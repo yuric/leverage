@@ -64,13 +64,17 @@ module Hosting
     # the fence is raised and again before the first renewal. With less
     # than a bounded statement needs (AppDatabase::SHORTEST_DROP) any of
     # those times, nothing is yielded and nil returned (no lease is taken
-    # at the first); the fence's statements are given only what is left.
-    def self.hold(deps, app_id, purpose, valid: -> {}, patience: PATIENCE, sends_until: nil, time_left: nil)
+    # at the first); the fence's statements, the take and every renewal
+    # are given only what is left. release_left: the seconds left for the
+    # release, which the caller keeps beyond time_left; the release is
+    # given that, and never less than RELEASE_SECONDS.
+    def self.hold(deps, app_id, purpose, valid: -> {}, patience: PATIENCE, sends_until: nil, time_left: nil,
+                  release_left: nil)
       return nil unless AppDatabase.enough_time?(time_left&.call)
 
-      lease = new(deps, app_id, purpose, valid, sends_until)
-      lease.take(patience)
+      lease = new(deps, app_id, purpose, valid, sends_until, time_left: time_left, release_left: release_left)
       begin
+        lease.take(patience)
         return nil unless AppDatabase.enough_time?(time_left&.call)
 
         AppDatabase.new(deps.database, log: deps.log).raise_fence!(app_id, lease.token, time_left: time_left)
@@ -83,19 +87,25 @@ module Hosting
       end
     end
 
-    def initialize(deps, app_id, purpose, valid, sends_until = nil)
+    # The seconds a release under a deadline is given at least: a single
+    # conditional write, kept out of what the holder's work may spend.
+    RELEASE_SECONDS = 2
+
+    def initialize(deps, app_id, purpose, valid, sends_until = nil, time_left: nil, release_left: nil)
       @sends_until = sends_until
       @deps = deps
       @store = deps.store
       @app_id = app_id
       @holder = "#{purpose}/#{SecureRandom.hex(8)}"
       @valid = valid
+      @time_left = time_left
+      @release_left = release_left
     end
 
     def take(patience)
       waited = 0
       begin
-        @app = @store.take_database_lease(@app_id, @holder, SECONDS)
+        @app = @store.take_database_lease(@app_id, @holder, SECONDS, timeout: write_timeout)
         @token = @app[Store::DATABASE_FENCE]
       rescue ConditionFailed
         # A record of another format is refused, not waited for.
@@ -104,13 +114,18 @@ module Hosting
         @deps.sleeper.call(POLL)
         waited += POLL
         retry
+      rescue StandardError
+        # The write may have landed though no answer came (a timeout): the
+        # release, conditional on this holder, is still sent.
+        @taken_unknown = true
+        raise
       end
     end
 
     # Renews the lease while it is still this holder's, reads the app as it
     # now is, and asks the validity check. Lost otherwise.
     def check!
-      @app = @store.renew_database_lease(@app_id, @holder, @token, SECONDS)
+      @app = @store.renew_database_lease(@app_id, @holder, @token, SECONDS, timeout: write_timeout)
       @valid.call
       @app
     rescue ConditionFailed
@@ -188,10 +203,29 @@ module Hosting
       raise Lost, "the database lease of #{@app_id} is no longer #{@holder}"
     end
 
+    # A release that fails or times out leaves the lease to pass at its
+    # time (SECONDS), as a holder that stopped does.
     def release
-      @store.release_database_lease(@app_id, @holder) if @token
+      return unless @token || @taken_unknown
+
+      timeout = @release_left && [@release_left.call, RELEASE_SECONDS].max
+      @store.release_database_lease(@app_id, @holder, timeout: timeout)
     rescue StandardError => e
       @deps.log.call({ "event" => "database_lease_unreleased", "app_id" => @app_id, "error" => e.class.name })
+    end
+
+    private
+
+    # What a lease write is given under a deadline (nil: none); too little
+    # left to begin it is a Timeout::Error, as for a bounded statement
+    # (AppDatabase#bounded).
+    def write_timeout
+      return nil unless @time_left
+
+      seconds = @time_left.call
+      raise Timeout::Error, "no time left for the lease write of #{@app_id}" unless AppDatabase.enough_time?(seconds)
+
+      seconds
     end
   end
 end

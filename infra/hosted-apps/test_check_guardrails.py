@@ -15,7 +15,9 @@ import tempfile
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
-SCRIPT = HERE / "check-guardrails.sh"
+# CHECK_GUARDRAILS_SCRIPT points the tests at another copy of the script,
+# to prove a regression test fails against an older one.
+SCRIPT = pathlib.Path(os.environ.get("CHECK_GUARDRAILS_SCRIPT", HERE / "check-guardrails.sh"))
 ACCOUNT = "111111111111"
 KEY_ARN = f"arn:aws:kms:us-east-1:{ACCOUNT}:key/00000000-0000-4000-8000-000000000001"
 
@@ -80,7 +82,15 @@ ALERT_BUDGETS = {
     for n in range(4)
 }
 
+APP_NETWORK_ACTIONS = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets",
+                       "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses",
+                       "ec2:UnassignPrivateIpAddresses"]
+# The deploy and teardown functions: the control API's only invoke targets.
+INVOKE_ARNS = [f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:leverage-hosting-deploy",
+               f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:leverage-hosting-teardown"]
+INVOKE_STATEMENT = {"Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": INVOKE_ARNS}
 APP_DENY = {"Version": "2012-10-17", "Statement": [
+    {"Effect": "Allow", "Action": APP_NETWORK_ACTIONS, "Resource": "*"},
     {"Effect": "Deny", "Action": "*", "Resource": "*",
      "Condition": {"Null": {"lambda:SourceFunctionArn": "false"}}}]}
 
@@ -95,6 +105,15 @@ EDGE_DOCUMENT = {"Version": "2012-10-17", "Statement": [
 # A stand-in answer that makes the call fail: a non-zero exit, a message on
 # standard error, nothing on standard output.
 FAILS = {"__fail__": "An error occurred (ThrottlingException)"}
+
+# roles.yaml's SiteUnpackRole document.
+UNPACK_REPOSITORIES = f"arn:aws:ecr:us-east-1:{ACCOUNT}:repository/apps/*"
+UNPACK_SITES = f"arn:aws:s3:::leverage-hosting-sites-{ACCOUNT}/sites/*"
+UNPACK_LOGS = f"arn:aws:logs:us-east-1:{ACCOUNT}:log-group:/aws/lambda/leverage-hosting-site-unpack:log-stream:*"
+UNPACK_DOCUMENT = {"Version": "2012-10-17", "Statement": [
+    {"Effect": "Allow", "Action": ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"], "Resource": UNPACK_REPOSITORIES},
+    {"Effect": "Allow", "Action": "s3:PutObject", "Resource": UNPACK_SITES},
+    {"Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents"], "Resource": [UNPACK_LOGS]}]}
 
 HEALTHY = {
     "sts get-caller-identity": ACCOUNT,
@@ -138,7 +157,8 @@ HEALTHY = {
     "lambda get-function-concurrency leverage-hosting-control": {"ReservedConcurrentExecutions": 10},
     "iam list-role-policies leverage-hosting": ["records"],
     "iam get-role-policy leverage-hosting records": {"Version": "2012-10-17", "Statement": [
-        {"Effect": "Allow", "Action": ["dynamodb:GetItem"], "Resource": ["arn:aws:dynamodb:us-east-1:111111111111:table/x"]}]},
+        {"Effect": "Allow", "Action": ["dynamodb:GetItem"], "Resource": ["arn:aws:dynamodb:us-east-1:111111111111:table/x"]},
+        INVOKE_STATEMENT]},
     # roles.yaml attaches its one managed policy, EdgeWrites, to the
     # control role.
     "iam list-attached-role-policies leverage-hosting": [
@@ -147,8 +167,7 @@ HEALTHY = {
     f"iam get-policy {EDGE_ARN}": "v1",
     f"iam get-policy-version {EDGE_ARN} v1": EDGE_DOCUMENT,
     "iam list-role-policies leverage-hosting-site-unpack": ["unpack"],
-    "iam get-role-policy leverage-hosting-site-unpack unpack": {"Version": "2012-10-17", "Statement": [
-        {"Effect": "Allow", "Action": ["ecr:BatchGetImage", "s3:PutObject"], "Resource": "*"}]},
+    "iam get-role-policy leverage-hosting-site-unpack unpack": UNPACK_DOCUMENT,
     "cloudformation list-exports": [{"Name": "LeverageHostingReceiptKey1Arn", "Value": KEY_ARN}],
     "kms list-aliases": [{"AliasName": "alias/leverage-hosting-receipt-1",
                           "TargetKeyId": "00000000-0000-4000-8000-000000000001"}],
@@ -331,6 +350,128 @@ class CheckGuardrailsTest(unittest.TestCase):
         for action in EDGE_DOCUMENT["Statement"][0]["Action"]:
             self.assertIn("              - " + action + "\n", roles)
         self.assertIn("arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:key-value-store/*", roles)
+
+    # Checks decide by comparing with what roles.yaml declares, never by
+    # searching for a bad substring.
+    CONTROL = "FAIL  control role: no Data API, no database secret, no invoke on app functions"
+
+    def control_with(self, *statements, replace_invoke=False):
+        document = copy.deepcopy(HEALTHY["iam get-role-policy leverage-hosting records"])
+        if replace_invoke:
+            document["Statement"].remove(INVOKE_STATEMENT)
+        document["Statement"].extend(statements)
+        return self.run_script({"iam get-role-policy leverage-hosting records": document})
+
+    def test_the_control_role_may_invoke_only_the_deploy_and_teardown_functions(self):
+        extra = INVOKE_ARNS + [f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:app-x"]
+        cases = {
+            "any function": [{"Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": "*"}],
+            "wildcard action": [{"Effect": "Allow", "Action": "lambda:Invoke*", "Resource": "*"}],
+            "every action": [{"Effect": "Allow", "Action": "*", "Resource": "*"}],
+            "a wildcard function": [{"Effect": "Allow", "Action": "lambda:InvokeFunction",
+                                     "Resource": f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:leverage-hosting-*"}],
+            "a third function": [{"Effect": "Allow", "Action": "lambda:InvokeFunction",
+                                  "Resource": INVOKE_ARNS + [f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:leverage-hosting-warm"]}],
+            "an app function": [{"Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": extra[2]}],
+        }
+        for name, statements in cases.items():
+            with self.subTest(name):
+                result = self.control_with(*statements)
+                self.assertEqual(1, result.returncode, result.stdout)
+                self.assertIn(self.CONTROL, result.stderr)
+
+    def test_the_control_role_must_keep_its_two_invoke_targets(self):
+        result = self.control_with(replace_invoke=True)
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertIn(self.CONTROL, result.stderr)
+        result = self.control_with(
+            {"Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": INVOKE_ARNS[0]}, replace_invoke=True)
+        self.assertEqual(1, result.returncode, result.stdout)
+
+    def test_the_control_role_may_not_use_the_data_api_by_pattern(self):
+        for action in ("rds-data:ExecuteStatement", "rds-data:*", "rds-d*", "rds*", "*:ExecuteStatement"):
+            with self.subTest(action):
+                result = self.control_with({"Effect": "Allow", "Action": action, "Resource": "*"})
+                self.assertEqual(1, result.returncode, result.stdout)
+                self.assertIn(self.CONTROL, result.stderr)
+
+    def test_the_control_role_may_not_read_any_secret(self):
+        for action, resource in (("secretsmanager:GetSecretValue", f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:other-AbCdEf"),
+                                 ("secretsmanager:Get*", "*"), ("secretsmanager:*", "*")):
+            with self.subTest(action):
+                result = self.control_with({"Effect": "Allow", "Action": action, "Resource": resource})
+                self.assertEqual(1, result.returncode, result.stdout)
+                self.assertIn(self.CONTROL, result.stderr)
+
+    def test_the_control_role_may_not_allow_by_exclusion(self):
+        for statement in ({"Effect": "Allow", "NotAction": "s3:*", "Resource": "*"},
+                          {"Effect": "Allow", "Action": "lambda:InvokeFunction", "NotResource": "*"}):
+            with self.subTest(statement):
+                result = self.control_with(statement)
+                self.assertEqual(1, result.returncode, result.stdout)
+                self.assertIn(self.CONTROL, result.stderr)
+
+    def test_the_site_unpacker_holds_exactly_the_template_s_permissions(self):
+        key = "iam get-role-policy leverage-hosting-site-unpack unpack"
+
+        def changed(edit):
+            document = copy.deepcopy(UNPACK_DOCUMENT)
+            edit(document["Statement"])
+            return document
+
+        cases = {
+            "writes anywhere": lambda s: s[1].update(Resource="*"),
+            "writes to another bucket": lambda s: s[1].update(Resource=f"arn:aws:s3:::other/sites/*"),
+            "reads any repository": lambda s: s[0].update(Resource="*"),
+            "logs to any group": lambda s: s[2].update(Resource="*"),
+            "an extra resource": lambda s: s[1].update(Resource=[UNPACK_SITES, "arn:aws:s3:::other/*"]),
+            "an extra action": lambda s: s.append({"Effect": "Allow", "Action": "s3:GetObject", "Resource": UNPACK_SITES}),
+            "an action on the wrong resource": lambda s: s.append(
+                {"Effect": "Allow", "Action": "s3:PutObject", "Resource": UNPACK_REPOSITORIES}),
+            "an action pattern": lambda s: s[1].update(Action="s3:Put*"),
+            "allow by exclusion": lambda s: s.append({"Effect": "Allow", "NotAction": "s3:*", "Resource": UNPACK_SITES}),
+            "allow all but a resource": lambda s: s.append({"Effect": "Allow", "Action": "s3:PutObject", "NotResource": UNPACK_LOGS}),
+            "a missing permission": lambda s: s.pop(1),
+        }
+        for name, edit in cases.items():
+            with self.subTest(name):
+                result = self.run_script({key: changed(edit)})
+                self.assertEqual(1, result.returncode, result.stdout)
+                self.assertIn("FAIL  site unpacker role: only ECR reads and site writes", result.stderr)
+
+    def test_the_site_unpacker_document_matches_roles_yaml(self):
+        roles = (HERE / "roles.yaml").read_text()
+        for resource in ("arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/apps/*",
+                         "arn:${AWS::Partition}:s3:::leverage-hosting-sites-${AWS::AccountId}/sites/*",
+                         "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:"
+                         "/aws/lambda/leverage-hosting-site-unpack:log-stream:*"):
+            self.assertIn(resource, roles)
+        self.assertIn("Action: [ecr:BatchGetImage, ecr:GetDownloadUrlForLayer]", roles)
+
+    def test_the_app_role_holds_only_its_network_interface_actions(self):
+        key = "iam get-role-policy leverage-hosting-app deny"
+        for action in ("lo*", "l*", "logs:PutLogEvents", "s3:GetObject", "ec2:*"):
+            with self.subTest(action):
+                document = copy.deepcopy(APP_DENY)
+                document["Statement"].append({"Effect": "Allow", "Action": action, "Resource": "*"})
+                result = self.run_script({key: document})
+                self.assertEqual(1, result.returncode, result.stdout)
+                self.assertIn("FAIL  app role: only the network interface actions", result.stderr)
+        document = copy.deepcopy(APP_DENY)
+        document["Statement"][0]["Action"] = APP_NETWORK_ACTIONS[:-1]
+        result = self.run_script({key: document})
+        self.assertEqual(1, result.returncode, result.stdout)
+
+    def test_the_receipt_key_denies_signing_to_this_accounts_deploy_role_only(self):
+        for principal in ("arn:aws:iam::999999999999:role/leverage-hosting-deploy",
+                          f"arn:aws:iam::{ACCOUNT}:role/not-leverage-hosting-deploy",
+                          [f"arn:aws:iam::{ACCOUNT}:role/leverage-hosting-deploy", "arn:aws:iam::999999999999:root"]):
+            with self.subTest(principal):
+                policy = {"Statement": [{"Effect": "Deny", "Action": "kms:Sign",
+                                         "Condition": {"ArnNotEquals": {"aws:PrincipalArn": principal}}}]}
+                result = self.run_script({"kms get-key-policy default": json.dumps(policy)})
+                self.assertEqual(1, result.returncode, result.stdout)
+                self.assertIn("FAIL  receipt key 1: kms:Sign denied to all but the deploy role", result.stderr)
 
     def test_the_edge_writes_policy_is_attached_to_the_control_role(self):
         roles = (HERE / "roles.yaml").read_text()

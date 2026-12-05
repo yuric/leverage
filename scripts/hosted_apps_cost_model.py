@@ -77,8 +77,9 @@ DYNAMODB_EVENTUAL_UNITS = 0.5
 DYNAMODB_WRITE_BYTES = 1024  # a write unit writes 1 KB
 DYNAMODB_TRANSACTION_UNITS = 2  # each item of a transaction is prepared and committed: twice the units
 DYNAMODB_ITEM_OVERHEAD_BYTES = 100  # DynamoDB counts 100 bytes of each item's storage
-FIGURE_DAYS = 2            # hosting Jobs::FIGURE_DAYS: each hourly run reads 48 hours of router lines
-FIGURE_DATES = FIGURE_DAYS + 1  # grouped by UTC date, 48 hours touch at most three dates
+FIGURE_DATES = 2   # hosting Jobs#figures: a steady hourly run reads from midnight of yesterday, two UTC dates
+FIGURE_REACH_DAYS = 13  # hosting Jobs::FIGURE_REACH_DAYS: a fold after missed runs reads back at most 13 dates
+FIGURES_FOLDED_UNITS = 1  # the fold's record (Store::FIGURES_FOLDED): one consistent read and one write a run
 # Inputs that are Lambda invocation durations and memory sizes.
 INVOCATION_SECONDS = ("request_seconds", "app_cold_start_seconds", "wake_app_seconds", "wake_seconds",
                       "guard_asleep_seconds", "guard_awake_seconds", "deploy_seconds")
@@ -213,7 +214,10 @@ def invalid(v, in_use, hours):
          f"edge_list_calls_per_run: {v.edge_list_calls_per_run:g} is less than the one ListKeys each reconcile makes")
     need(1 <= v.figures_day_rows_per_app_in_use <= FIGURE_DATES,
          f"figures_day_rows_per_app_in_use: {v.figures_day_rows_per_app_in_use:g} is outside 1 to {FIGURE_DATES}, "
-         "the UTC dates the hourly figures' 48 hours can touch")
+         "the UTC dates a steady hourly figures run reads, yesterday and today")
+    need(v.router_log_retention_days >= FIGURE_REACH_DAYS + 1,
+         f"router_log_retention_days: {v.router_log_retention_days:g} is less than the {FIGURE_REACH_DAYS + 1} days "
+         f"the hourly figures read back after missed runs ({FIGURE_REACH_DAYS} dates before today, and today)")
     for name in ("app_item_bytes", "name_entry_bytes", "figure_row_bytes"):
         need(getattr(v, name) >= DYNAMODB_ITEM_OVERHEAD_BYTES,
              f"{name}: {getattr(v, name):g} is less than DynamoDB's {DYNAMODB_ITEM_OVERHEAD_BYTES} bytes an item")
@@ -299,14 +303,17 @@ def lines(v, apps, in_use, hours):
     # The hourly figures (Jobs#figures) scan the records table (Store#all_apps),
     # query each app's every daily row (Store#days) before keeping seven, update
     # each app item, which its by-account index copies, and put each app in
-    # use's rows of the UTC dates in the last 48 hours; the figures table has no index.
+    # use's rows of the UTC dates from midnight of yesterday; the figures table has no index.
     # Each daily row is put in a transaction with a check of the app item
     # (Store#put_day): both items are billed as transactional writes, twice
-    # a standard write's units, the check by the app item's size.
+    # a standard write's units, the check by the app item's size. The
+    # fold's record of the last date folded whole is read and written once a run.
     records_scan_units = eventual_read_units(apps * (v.app_item_bytes + v.other_record_bytes_per_app))
     weekly_warm_runs = WEEKS
-    figures_read_units = records_scan_units + apps * eventual_read_units(v.figure_rows_per_app * v.figure_row_bytes)
-    figures_write_units = (apps * math.ceil(v.app_item_bytes / DYNAMODB_WRITE_BYTES) * (1 + v.index_copies)
+    figures_read_units = (records_scan_units + FIGURES_FOLDED_UNITS
+                          + apps * eventual_read_units(v.figure_rows_per_app * v.figure_row_bytes))
+    figures_write_units = (FIGURES_FOLDED_UNITS
+                           + apps * math.ceil(v.app_item_bytes / DYNAMODB_WRITE_BYTES) * (1 + v.index_copies)
                            + in_use * v.figures_day_rows_per_app_in_use * DYNAMODB_TRANSACTION_UNITS
                            * (math.ceil(v.figure_row_bytes / DYNAMODB_WRITE_BYTES)
                               + math.ceil(v.app_item_bytes / DYNAMODB_WRITE_BYTES)))
@@ -544,6 +551,10 @@ def doc_figures(data):
              for kind in ("published price, ", "measured in the spike, ")}
     edge_reconcile = (by_line["Key value store: the hourly reconcile's ListKeys"][0]
                       + by_line["Hourly scan of the name table for the edge reconcile"][0])
+    # One fold after missed runs reads up to FIGURE_REACH_DAYS dates and
+    # today of router lines, once, in place of a steady run's day query.
+    router_bytes_per_day = in_use * v.requests_per_hour * hours * v.router_log_bytes_per_request
+    figures_recovery = router_bytes_per_day * (FIGURE_REACH_DAYS + 1) / GIB * v.logs_insights_gb_usd
     others = [move for swings, move, *_ in sensitivity_rows(data, apps, in_use, hours) if not swings]
     # Awake all day, whatever the estimate or the measurement says.
     _, all_day = with_(measured_awake_hours_per_day=24)
@@ -563,6 +574,8 @@ def doc_figures(data):
         "secrets": f"{by_line['Administrator and router secrets'][0]:.2f}",
         "ecr": f"{by_line['One image per app'][0]:.2f}",
         "edge_reconcile": f"{edge_reconcile:.2f}",
+        "figures_recovery": f"{figures_recovery:.4f}",
+        "figures_reach_days": str(FIGURE_REACH_DAYS),
         "all_day_month": f"{all_day:.2f}",
         "all_day_cap_month": f"{all_day_cap:.2f}",
         "idle_awake": f"{idle_awake:.2f}",
