@@ -1022,8 +1022,28 @@ for Agent stopped repeatedly link to the work event through `cause_id`.
   says: a request in flight, a screenshot's pixels and the other test fixtures
   are not scanned and are checked by reading them.)
 - [x] One account whose usage read times out shows "unavailable" while the others still show their figures.
-- [x] When a run hits a limit, the next available credential in the order takes over, whatever its provider, and the log records the switch.
-- [x] With every candidate limited, the task is held with `credential_limit` and resumes after the earliest candidate reset, or returns to Ready when the seat's lease ends first.
+- [ ] When a run hits a limit, the next available credential in the order takes over, whatever its provider, and the log records the switch.
+  (Proven with stand-in tools on invented replies:
+  `mac/Tests/LeverageEndToEndTests/HandoffEndToEndTests.swift` "a limit on the
+  builder's login hands the task to the next login of the same provider
+  (L901)" and "a limit on the builder's login hands the task to a login of
+  another provider, with its model (L902)", run by `scripts/e2e_handoff.sh`;
+  `api/test/integration/handoff_test.rb` "A: a limit after work is saved hands
+  over at once, then waits for the reset and goes back to the seat's own
+  login". Still open: the limit replies those runs play,
+  `mac/Tests/StandIns/replies/claude/run-limit-five-hour.json` and its Codex
+  twin, are marked `"basis": "invented"`, so the line is not yet shown by
+  replaying recorded provider replies, as the paragraph after this list says.)
+- [ ] With every candidate limited, the task is held with `credential_limit` and resumes after the earliest candidate reset, or returns to Ready when the seat's lease ends first.
+  (Proven with stand-in tools on an invented reply: `HandoffEndToEndTests.swift`
+  "a limit with no other login holds the task until the reset, then the same
+  login goes on (L726)", run by `scripts/e2e_handoff.sh`;
+  `api/test/engine/candidates_test.rb` "rule 8: otherwise the earliest reset
+  among the signed-in candidates"; `api/test/engine/timers_test.rb` "a hold due
+  before the lease closes first; the lease's expiry follows at its own due
+  time" and "a lease due before the hold ends first and its expiry closes the
+  hold, at the lease's due time". Still open: the limit reply that run plays
+  is the invented Claude one, as in the line above.)
 - [x] A login found signed out during a run hands off like a limit. With no candidate available, the task is held with `credential_signed_out` until a login is verified.
 - [x] Removing a credential that a seat uses or that open work records is refused.
 - [ ] Refreshing usage spends no reset and changes no sign-in.
@@ -1045,7 +1065,13 @@ The limit and sign-out lines are shown by replaying recorded provider replies wi
 
 ## Providers and harnesses
 
-This section says how providers and the things that carry out their work are described and added. The owner chose the architecture in [ADR 0022](adr/0022-providers-and-harnesses.md). None of it is built yet: every line below is a requirement.
+This section says how providers and the things that carry out their work are
+described and added. The owner chose the architecture in
+[ADR 0022](adr/0022-providers-and-harnesses.md). It is built for harnesses that
+run a command-line tool, which every harness in `api/contract/harnesses/` does;
+the helper and the runner refuse a harness on Leverage's own loop. The problem
+below is how things stood before it was built. The acceptance criteria say
+which lines are shown to hold and what is still open.
 
 A credential has two sides. Its provider descriptor says who issues and bills it and what the server and the Mac need to know about it. Its harness is what carries out the work on it: a provider's own tool, such as Claude Code, Codex, Antigravity or Grok Build, a command-line tool that runs on other providers' keys, or a loop Leverage runs itself. A run is one harness on one credential. A provider's API speaks one or more wire families, the request and reply formats such as OpenAI chat completions, and a harness accepts the logins and the wire families it can run.
 
@@ -1874,11 +1900,14 @@ Version 1 is done when every line below is shown to hold.
   each test through `scripts/swift_test_complete.py`, so a run that exits 0
   before every test ran fails. Not proven: a run on real
   providers' tools.)
-- [ ] A login found signed out during a run hands off to the next available credential. With none available, the task is held with `credential_signed_out`, a Needs you item asks the owner to sign in again, and the work continues once a login is verified.
+- [x] A login found signed out during a run hands off to the next available credential. With none available, the task is held with `credential_signed_out`, a Needs you item asks the owner to sign in again, and the work continues once a login is verified.
   (Proven: `mac/Tests/LeverageEndToEndTests/HandoffEndToEndTests.swift` "a
   signed-out login hands the task to the next login (L903, first half)" and
   "a signed-out login with no other login holds the task until Sign in again
-  (L903, second half)", run by `scripts/e2e_handoff.sh`.)
+  (L903, second half)", run by `scripts/e2e_handoff.sh`, the same proof as the
+  ticked sign-out line of Acceptance criteria for Credentials. The stand-in
+  Claude tool plays `mac/Tests/StandIns/replies/claude/run-signed-out.json`,
+  recorded from the real tool with no login, `"basis": "recorded_no_login"`.)
 - [ ] One account reaches its limit while the next one in the order is signed out: the task is held, the Mac app notifies the owner, and after the owner signs in again the work continues with its passed criteria and evidence intact.
   (Proven in two parts, with stand-in tools. The hold and the continuation:
   `mac/Tests/LeverageEndToEndTests/HandoffEndToEndTests.swift` "a limit while
