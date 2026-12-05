@@ -88,7 +88,7 @@ enum AddTaskCopy: OwnerFacingCopy {
             "The task is saved in Backlog but was not sent to agents yet. Press Save task to send it again."
         case .addCriterion: "Add criterion"
         case .removeCriterion: "Remove criterion"
-        case .reviewCriterion: "An independent reviewer agrees."
+        case .reviewCriterion: ContractDraft.reviewCriterion
         }
     }
 }

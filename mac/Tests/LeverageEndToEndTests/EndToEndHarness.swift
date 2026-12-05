@@ -557,6 +557,27 @@ extension OwnerClient {
         }
     }
 
+    /// Save task as the Add task form sends it: the form's own code,
+    /// `ContractDraft` and `AddTaskSave` in LeverageKit, which
+    /// `AddTaskModel.save()` calls, folds the typed fields into Add task and
+    /// then Complete contract, each under its own key. Returns the task, the
+    /// two keys and Complete contract's answer (`pending` while a rule's
+    /// check runs).
+    func addTaskThroughForm(title: String, details: String, criteria: [String], folder: URL) async throws
+        -> (task: UUID, addKey: IdempotencyKey, contractKey: IdempotencyKey, contract: PlainOutcome) {
+        var draft = ContractDraft()
+        draft.title = title
+        draft.details = details
+        draft.criteriaText = criteria.joined(separator: "\n")
+        draft.workReference = folder.path
+        var save = AddTaskSave()
+        let saved = try await save.save(draft, projectID: nil, api: self)
+        guard let addKey = save.addKey, let contractKey = save.completeKey else {
+            throw EndToEndFailure("Save task kept no key")
+        }
+        return (saved.taskID, addKey, contractKey, saved.contract)
+    }
+
     /// Add task, then Complete contract with the build criteria given and
     /// the review criterion the form adds (IN-20). Returns the task's id
     /// and the two commands' keys.

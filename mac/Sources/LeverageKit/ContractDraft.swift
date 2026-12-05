@@ -1,0 +1,262 @@
+import Foundation
+
+/// What the owner typed into the form: the values of Add task and of
+/// Complete contract, which sends the same values again (IN-20). Shared by the
+/// Add task sheet and by the form on a Backlog task's page (MA-16). It holds no
+/// SwiftUI, so that an end-to-end run builds its commands with the form's own
+/// code (`AddTaskSave`).
+public struct ContractDraft: Equatable, Sendable {
+    /// The words of the independent review the form adds after the criteria
+    /// the owner typed; the app's `AddTaskCopy.reviewCriterion` shows them.
+    public static let reviewCriterion = "An independent reviewer agrees."
+
+    public var title = ""
+    public var details = ""
+    /// The usual form has one build criterion per line. Retained criteria which
+    /// cannot round-trip through that form each get a multiline field instead.
+    private var lines = ""
+    public var individualCriteria: [BuildCriterionField]?
+    public var criteriaText: String {
+        get { individualCriteria?.map(\.text).joined(separator: "\n") ?? lines }
+        set {
+            individualCriteria = nil
+            lines = newValue
+        }
+    }
+
+    public init() {}
+
+    public mutating func fillCriteria(from saved: [Criterion]) {
+        let ordered = saved.sorted { $0.position < $1.position }
+        fillBuildCriteria(ordered.filter { $0.kind == .build }.map { BuildCriterionField(id: $0.id, text: $0.text) })
+        reviewCriterionText = ordered.first { $0.kind == .review }?.text ?? Self.reviewCriterion
+    }
+
+    public mutating func fillCriteria(from suggested: [CriterionInput]) {
+        fillBuildCriteria(suggested.filter { $0.kind == .build }.map { BuildCriterionField(text: $0.text) })
+        if let review = suggested.first(where: { $0.kind == .review }) { reviewCriterionText = review.text }
+    }
+
+    private mutating func fillBuildCriteria(_ fields: [BuildCriterionField]) {
+        let texts = fields.map(\.text)
+        criteriaText = texts.joined(separator: "\n")
+        if lineCriteria != texts {
+            lines = ""
+            individualCriteria = fields
+        }
+    }
+
+    private var lineCriteria: [String] {
+        lines.split(whereSeparator: \.isNewline).compactMap { Self.nonEmpty(String($0)) }
+    }
+
+    private var buildCriteria: [String] {
+        individualCriteria?.map(\.text).filter { Self.nonEmpty($0) != nil } ?? lineCriteria
+    }
+    public var tags: [TagDraft] = []
+    public var labelIDs: [UUID] = []
+    public var actions: [OutwardActionDraft] = []
+    public var minimumStrength = ""
+    public var spendingLimit = ""
+    public var priority: Priority = .normal
+    public var workReference = ""
+    /// The words of the independent review. A task that has one keeps its own
+    /// words when the owner changes the task (HM-49).
+    public var reviewCriterionText = ContractDraft.reviewCriterion
+
+    public var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Whether an outward action has no description yet.
+    public var hasIncompleteActions: Bool {
+        actions.contains { $0.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    /// Whether Save task may send it: a title, and every action described.
+    public var isComplete: Bool { !trimmedTitle.isEmpty && !hasIncompleteActions }
+
+    /// Preserve the original formatting, including in details folded on upgrade.
+    private var detailsInput: String? { Self.nonEmpty(details) == nil ? nil : details }
+
+    private static func nonEmpty(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// The criteria the owner typed, then the independent review, which is
+    /// always last (the server asks the client for it; trace 09).
+    public var criteria: [CriterionInput] {
+        let typed = buildCriteria.map { CriterionInput(text: $0, kind: .build) }
+        return typed + [CriterionInput(text: reviewCriterionText, kind: .review)]
+    }
+
+    private var actionInputs: [ActionInput] {
+        actions.map { ActionInput(kind: $0.kind, description: $0.description) }
+    }
+
+    /// Add task: keep the details even if Complete contract has yet to run.
+    /// Criteria go with Complete contract.
+    public func addRequest(projectID: UUID?, state: TaskState = .backlog) -> AddTaskRequest {
+        var request = AddTaskRequest(
+            title: trimmedTitle, details: detailsInput, actions: actions.isEmpty ? nil : actionInputs,
+            projectID: projectID, priority: priority, workReference: Self.nonEmpty(workReference), state: state,
+            labelIDs: labelIDs.isEmpty ? nil : labelIDs)
+        request.tags = tags.isEmpty ? nil : tags.map(\.input)
+        return request
+    }
+
+    /// Save as an idea: Add task alone, into Ideas. It keeps the details
+    /// and leaves the criteria out, which are the contract's and go with
+    /// Complete contract after Move to Backlog (HM-48).
+    public func ideaRequest(projectID: UUID?) -> AddTaskRequest {
+        addRequest(projectID: projectID, state: .ideas)
+    }
+
+    /// Whether the owner typed criteria, which an idea does not keep.
+    public var hasTypedCriteria: Bool {
+        !buildCriteria.isEmpty
+    }
+
+    /// Complete contract: every field, the form's values sent again.
+    public func completeRequest() -> CompleteContractRequest {
+        CompleteContractRequest(
+            title: trimmedTitle, details: detailsInput, criteria: criteria,
+            actions: actionInputs, workReference: Self.nonEmpty(workReference))
+    }
+}
+
+public struct BuildCriterionField: Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public var text: String
+
+    public init(id: UUID = UUID(), text: String) {
+        self.id = id
+        self.text = text
+    }
+}
+
+public struct OutwardActionDraft: Equatable, Identifiable, Sendable {
+    public let id = UUID()
+    public var kind: ActionKind = .publish
+    public var description = ""
+
+    public init(kind: ActionKind = .publish, description: String = "") {
+        self.kind = kind
+        self.description = description
+    }
+}
+
+/// A Blocked or Warning tag as the form holds it, with what the form shows.
+public struct TagDraft: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public var input: ContractTag
+    public let title: String?
+    public let statement: String?
+
+    public init(kind: TagKind, statement: String) {
+        id = UUID()
+        input = ContractTag(kind: kind, statement: statement)
+        title = nil
+        self.statement = statement
+    }
+
+    public init(kind: TagKind, taskID: UUID, title: String) {
+        id = UUID()
+        input = ContractTag(kind: kind, targetTaskID: taskID)
+        self.title = title
+        statement = nil
+    }
+
+    public init(_ entry: OwnerTaskTag) {
+        id = entry.id
+        input = ContractTag(keeping: entry.tag)
+        title = entry.relatedTask?.title
+        statement = entry.tag.statement
+    }
+
+    public static func allowsBlocked(_ state: TaskState) -> Bool {
+        [.ideas, .backlog, .ready, .working].contains(state)
+    }
+}
+
+extension CommandOutcome {
+    /// Whether the server took the command: completed, or still waiting for the
+    /// checks of a rule, which is not a failure (RD-27). A refusal throws.
+    public func acceptedWhilePending() throws {
+        if outcome == .pending { return }
+        _ = try completedResult()
+    }
+}
+
+/// What Save task and Save as an idea send, and the keys they keep between
+/// presses (MA-13, SM-4, MA-16, HM-48). The Add task form drives it, and an
+/// end-to-end run adds its task through it.
+///
+/// Save task sends Add task and then Complete contract, each under its own
+/// key. A key is kept while its command has not been answered, so sending
+/// again sends the same command and a repeat writes nothing twice; the form
+/// drops the keys when it changes (`forgetKeys`), because the server refuses
+/// one key with two bodies. If Add task worked and Complete contract did not,
+/// the task is in Backlog: the next save sends only Complete contract, to
+/// that task.
+public struct AddTaskSave: Equatable, Sendable {
+    public enum Failure: Error, Equatable, Sendable {
+        /// The draft has no title, or an action has no description.
+        case incomplete
+    }
+
+    public private(set) var addKey: IdempotencyKey?
+    public private(set) var completeKey: IdempotencyKey?
+    public private(set) var ideaKey: IdempotencyKey?
+    /// The task Add task created, once it has answered.
+    public private(set) var createdTaskID: UUID?
+
+    public init() {}
+
+    /// The form changed: no kept key may carry another body.
+    public mutating func forgetKeys() {
+        addKey = nil
+        completeKey = nil
+        ideaKey = nil
+    }
+
+    /// The project changed, which only Add task carries.
+    public mutating func forgetAddKeys() {
+        addKey = nil
+        ideaKey = nil
+    }
+
+    /// Save task: Add task into Backlog unless it already answered, then
+    /// Complete contract. Returns the task and Complete contract's answer,
+    /// which is `pending` while a rule's check runs (RD-27). A refusal throws,
+    /// and the keys sent so far are kept for the next try.
+    @discardableResult
+    public mutating func save(
+        _ draft: ContractDraft, projectID: UUID?, api: any OwnerAPI
+    ) async throws -> (taskID: UUID, contract: PlainOutcome) {
+        guard draft.isComplete else { throw Failure.incomplete }
+        if createdTaskID == nil {
+            let key = addKey ?? IdempotencyKey()
+            addKey = key
+            let outcome = try await api.addTask(draft.addRequest(projectID: projectID), key: key)
+            guard let created = try outcome.completedResult() else { throw LeverageClientError.invalidBody }
+            createdTaskID = created.taskID
+        }
+        guard let taskID = createdTaskID else { throw LeverageClientError.invalidBody }
+        let key = completeKey ?? IdempotencyKey()
+        completeKey = key
+        let contract = try await api.completeContract(taskID: taskID, draft.completeRequest(), key: key)
+        try contract.acceptedWhilePending()
+        return (taskID, contract)
+    }
+
+    /// Save as an idea: Add task alone, into Ideas (HM-48). Returns the task.
+    @discardableResult
+    public mutating func saveAsIdea(_ draft: ContractDraft, projectID: UUID?, api: any OwnerAPI) async throws -> UUID {
+        guard draft.isComplete else { throw Failure.incomplete }
+        let key = ideaKey ?? IdempotencyKey()
+        ideaKey = key
+        let outcome = try await api.addTask(draft.ideaRequest(projectID: projectID), key: key)
+        guard let created = try outcome.completedResult() else { throw LeverageClientError.invalidBody }
+        return created.taskID
+    }
+}
