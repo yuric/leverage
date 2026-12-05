@@ -133,6 +133,12 @@ public actor ManagedGuestServer: ServerSupervising {
                     try Data(buildID.utf8).write(to: marker, options: .withoutOverwriting)
                 }
             }
+            // A killed app leaves its start's control folder behind. Under the
+            // app's lock no other start can be using one.
+            for name in (try? fm.contentsOfDirectory(atPath: support.path)) ?? []
+            where name.hasPrefix("boot-") && UUID(uuidString: String(name.dropFirst(5))) != nil {
+                try? fm.removeItem(at: support.appendingPathComponent(name, isDirectory: true))
+            }
             guard mkdir(control.path, 0o700) == 0 else { throw POSIXError(.EIO) }
             let vm = Process()
             vm.executableURL = executable

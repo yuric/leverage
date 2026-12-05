@@ -51,6 +51,33 @@ struct ManagedGuestServerTests {
         #expect(!FileManager.default.fileExists(atPath: native.appendingPathComponent("native-build").path))
     }
 
+    @Test("a start removes the control folders of earlier starts, which a killed app leaves behind")
+    func staleControlFolders() async throws {
+        let folder = try TemporaryFolder(prefix: "managed control folders")
+        defer { folder.remove() }
+        let fm = FileManager.default
+        let program = folder.path("workspace")
+        // The stand-in records the control folder it was given, then fails.
+        try "#!/bin/sh\necho \"$5\" >> \"$(dirname \"$0\")/calls\"\nexit 1\n"
+            .write(to: program, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
+        let support = folder.path("support")
+        let stale = support.appendingPathComponent("boot-" + UUID().uuidString)
+        try fm.createDirectory(at: stale, withIntermediateDirectories: true)
+        try Data("http://127.0.0.1:47130".utf8).write(to: stale.appendingPathComponent("endpoint"))
+        let unrelated = support.appendingPathComponent("boot-notes")
+        try Data().write(to: unrelated)
+
+        let state = await ManagedGuestServer(support: support, executable: program, buildID: Self.releaseID,
+            log: Log(component: "test", write: { _ in }), workspaceDirectoryName: "native", bindsWorkspaceToBuild: false).start()
+
+        #expect(state == .failed(reason: "The workspace could not start."))
+        let given = try String(contentsOf: folder.path("calls"), encoding: .utf8).trimmingCharacters(in: .newlines)
+        #expect(given.hasPrefix(support.appendingPathComponent("boot-").path) && given != stale.path)
+        #expect(!fm.fileExists(atPath: stale.path))
+        #expect(try fm.contentsOfDirectory(atPath: support.path).filter { $0.hasPrefix("boot-") } == ["boot-notes"])
+    }
+
     /// A start that fails stops its workspace process, often after it ended
     /// on its own, and from another thread than the one that started it.
     /// waitUntilExit() then never returned within a few dozen rounds.
