@@ -28,6 +28,15 @@ class DeployReceiptTamperTest < ActiveSupport::TestCase
     @helper = ::Helper.find_by!(workspace_id: @workspace_id)
     @helper.update!(last_reported_at: Time.current)
     assert_equal [ "started", "finishing", GRANT ], [ @action.state, @task.state, @action.grant_id ]
+    # A task blocked on the deploy's task: a receipt that finishes the task
+    # resolves this tag (FR-143), and a refused one must leave it open.
+    owner = User.find_by!(workspace_id: @workspace_id)
+    added = T.apply(T::Request.new(command: "add_task", workspace_id: @workspace_id, caller_kind: "owner", caller_id: owner.id,
+      key: "key-#{SecureRandom.hex(6)}", request_hash: SecureRandom.hex(32),
+      params: { "title" => "Check the hosted example", "tags" => [ { "kind" => "blocked", "target_task_id" => @task.id } ] }))
+    assert added.completed?, added.refusal&.code
+    @tag = TaskTag.find_by!(task_id: added.result.fetch("task_id"))
+    assert_equal "open", @tag.state
   end
 
   def unsigned(**changes)
@@ -57,6 +66,8 @@ class DeployReceiptTamperTest < ActiveSupport::TestCase
     assert_equal [ "started", nil ], @action.reload.values_at(:state, :app_address), why
     assert_equal "finishing", @task.reload.state, why
     assert_equal 0, Event.where(workspace_id: @workspace_id, task_id: @task.id, type: %w[action.reported_done task.done]).count, why
+    assert_equal [ "open", nil ], @tag.reload.values_at(:state, :resolution_source), "#{why}: the dependent stays blocked"
+    assert_equal 0, Event.where(workspace_id: @workspace_id, type: "task.tag_resolved").count, why
   end
 
   test "control: the untouched receipt, signed with the hosting key, is accepted" do
@@ -64,6 +75,7 @@ class DeployReceiptTamperTest < ActiveSupport::TestCase
       assert record(R.sign(unsigned, KEY)).completed?
       assert_equal "done", @action.reload.state
       assert_equal "done", @task.reload.state
+      assert_equal [ "resolved", "named_task_done" ], @tag.reload.values_at(:state, :resolution_source)
     end
   end
 
@@ -77,6 +89,36 @@ class DeployReceiptTamperTest < ActiveSupport::TestCase
 
   test "a receipt signed for another action is refused, however well signed" do
     with_key { assert_refused_as_invalid R.sign(unsigned("action_id" => STRANGER), KEY), "action_id" }
+  end
+
+  test "a receipt signed for another workspace and then edited to name this one is refused" do
+    with_key do
+      assert_refused_as_invalid R.sign(unsigned("workspace_id" => STRANGER), KEY).merge("workspace_id" => @workspace_id), "workspace_id after signing"
+    end
+  end
+
+  # Only the signature changes: every other field is the valid receipt's.
+  test "a valid receipt with one bit of its signature flipped is refused" do
+    with_key do
+      signed = R.sign(unsigned, KEY)
+      bytes = Base64.strict_decode64(signed["signature"])
+      bytes.setbyte(bytes.bytesize - 1, bytes.getbyte(bytes.bytesize - 1) ^ 1)
+      assert_refused_as_invalid signed.merge("signature" => Base64.strict_encode64(bytes)), "flipped signature bit"
+    end
+  end
+
+  test "a valid receipt carrying the signature of another receipt is refused" do
+    with_key do
+      other = R.sign(unsigned("address" => "https://another.apps.example"), KEY)
+      assert_refused_as_invalid unsigned.merge("signature" => other["signature"]), "transplanted signature"
+    end
+  end
+
+  test "a valid receipt whose signature is cut short is refused" do
+    with_key do
+      signed = R.sign(unsigned, KEY)
+      assert_refused_as_invalid signed.merge("signature" => Base64.strict_encode64(Base64.strict_decode64(signed["signature"])[0, 40])), "truncated signature"
+    end
   end
 
   test "a receipt for another digest than the approved one is refused" do
