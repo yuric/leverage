@@ -21,6 +21,7 @@ import uuid
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
+PG_VERSION = "17.12"
 PG_SHA = "6a1a18964e54f9c20cf3527bcfae9685d7c81f6211d02c3c5768b1f623056de5"
 KEY_SHA = "a639ce728eccd601558c0b72cfa58e9448e6476dba08d1a7b3c57d1d107ca124"
 TEAM = "G5Y92AUZTW"
@@ -101,6 +102,8 @@ def main():
     for relative, expected in helper["sha256"].items():
         if checksum(app / "Contents" / relative) != expected:
             raise ValueError(f"Unexpected signed release component: {relative}")
+    if run(app / "Contents/MacOS/crane", "version").strip() != helper["crane_version"]:
+        raise ValueError("Unexpected crane version")
 
     # The workspace: Ruby, the production Rails bundle and PostgreSQL.
     child = app / "Contents/Helpers/Leverage Native Workspace.app"
@@ -152,10 +155,14 @@ def main():
             run("ditto", mount / "Leverage PostgreSQL", res / "postgres")
         finally:
             run("hdiutil", "detach", mount)
+    if run(res / "postgres/bin/postgres", "--version").strip() != f"postgres (PostgreSQL) {PG_VERSION}":
+        raise ValueError("Unexpected PostgreSQL version")
     shutil.copy2(HERE / "runtime.rb", res / "runtime.rb")
     run("xcrun", "clang", "-target", "arm64-apple-macos14.0", "-O2", "-Wall", "-Werror", HERE / "launcher.c",
         "-o", child / "Contents/MacOS/NativeWorkspace")
-    for directory in ("ruby", "gems"):
+    # PostgreSQL comes signed without a secure timestamp, which notarization
+    # requires; it is checked and re-signed with the rest of the runtime.
+    for directory in ("ruby", "gems", "postgres"):
         for binary in runtime_code(res / directory):
             meta = run("xcrun", "vtool", "-arch", "arm64", "-show-build", binary)
             floor = re.search(r"\bminos (\S+)", meta)
@@ -170,6 +177,12 @@ def main():
             p.chmod(0o755 if p.is_dir() or p.stat().st_mode & 0o100 else 0o644)
     sign(child)
     run("codesign", "--verify", "--strict", "--deep", child)
+    # Notarization refuses code without the hardened runtime or a secure timestamp.
+    for binary in [*runtime_code(child), app / "Contents/MacOS/crane",
+                   app / "Contents/Helpers/Leverage Image Builder.app/Contents/MacOS/ImageBuilder"]:
+        details = subprocess.run(["codesign", "-dvvv", binary], capture_output=True, text=True).stderr
+        if not re.search(r"^Timestamp=", details, re.MULTILINE) or "(runtime)" not in details:
+            raise ValueError(f"{binary} lacks the hardened runtime or a secure timestamp")
     print(f"{child}: build {build}", flush=True)
 
 

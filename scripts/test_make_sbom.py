@@ -3,10 +3,10 @@
 
 Each case builds a small made-up tree in a temporary folder and runs the
 script on it: the components and hashes it lists, the gem variants Bundler
-installs in the linux/arm64 image, that two runs match byte for byte, that
---check compares bytes, that image references are read only from Dockerfile
-FROM lines and Compose service image keys, that the Sparkle pin is read from
-active code only, that --from-commit records the commit it read, and that
+installs in the native workspace and the groups it leaves out, the native
+Ruby, PostgreSQL and image tools pins, that no Docker image is listed, that
+two runs match byte for byte, that --check compares bytes, that the Sparkle
+pin is read from active code only, that --from-commit records the commit it read, and that
 the SBOM names the disk image it belongs to. The SBOM steps of
 deploy_mac_beta.py run here as that script runs them, with the real
 generator, on a stand-in for the stapled disk image. One case runs the
@@ -31,10 +31,15 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 SCRIPT = HERE / "make_sbom.py"
 HEX = "ab" * 32
-GNU = "a1" * 32
-GENERIC = "a2" * 32
-IMG = "cd" * 32
-IMG2 = "ef" * 32
+DARWIN = "a1" * 32
+PRISM = "cd" * 32
+RUBY_SHA = "11" * 32
+SSL_SHA = "22" * 32
+YAML_SHA = "33" * 32
+PG_SHA = "44" * 32
+BUILDER_SHA = "55" * 32
+CRANE_SHA = "66" * 32
+TOOLS_BUILD = "381a2b1e-0000-4000-8000-000000000001"
 REV = "12" * 20
 OTHER_REV = "34" * 20
 
@@ -47,7 +52,7 @@ LOCK = f"""GEM
       racc (~> 1.4)
     nokogiri (1.19.7-aarch64-linux-gnu)
       racc (~> 1.4)
-    nokogiri (1.19.7-aarch64-linux-musl)
+    nokogiri (1.19.7-arm64-darwin)
       racc (~> 1.4)
     nokogiri (1.19.7-x86_64-darwin)
       racc (~> 1.4)
@@ -72,22 +77,32 @@ DEPENDENCIES
   rack!
 
 CHECKSUMS
-  nokogiri (1.19.7-aarch64-linux-gnu) sha256={GNU}
-  nokogiri (1.19.7-aarch64-linux-musl) sha256={HEX}
+  nokogiri (1.19.7-aarch64-linux-gnu) sha256={HEX}
+  nokogiri (1.19.7-arm64-darwin) sha256={DARWIN}
   nokogiri (1.19.7-x86_64-darwin) sha256={HEX}
   pg (1.7.0) sha256={HEX}
-  pg (1.7.0-aarch64-linux) sha256={GENERIC}
+  pg (1.7.0-aarch64-linux) sha256={HEX}
   pg (1.7.0-x86_64-darwin) sha256={HEX}
   prism (2.1.0) sha256={HEX}
-  prism (2.1.0-arm64-darwin) sha256={IMG}
+  prism (2.1.0-arm64-darwin) sha256={PRISM}
   rack (3.1.0) sha256={HEX}
 
 BUNDLED WITH
    2.6.0
 """
 GEMFILE = 'source "https://rubygems.org"\ngem "nokogiri"\ngem "pg"\ngem "prism"\ngem "rack"\n'
-DOCKERFILE = f"FROM docker.io/library/ruby:4.0-slim@sha256:{IMG} AS base\nFROM base\n"
-COMPOSE = f"services:\n  db:\n    image: postgres:17@sha256:{IMG2}\n    x: leverage-api:local\n"
+RUBY_BUILD = f"""cp "$archives/ruby-4.0.10.tar.xz" .
+verify ruby-4.0.10.tar.xz {RUBY_SHA}
+verify openssl-3.6.5.tar.gz {SSL_SHA}
+verify libyaml-0.2.5.tar.gz {YAML_SHA}
+verify notices/krb5-NOTICE {HEX}
+"""
+PACKAGER = f'KEY_SHA = "{HEX}"\nPG_VERSION = "17.12"\nPG_SHA = "{PG_SHA}"\n'
+IMAGE_TOOLS = json.dumps({"build_id": TOOLS_BUILD, "crane_version": "0.22.1", "sha256": {
+    "MacOS/crane": CRANE_SHA,
+    "Helpers/Leverage Image Builder.app/Contents/MacOS/ImageBuilder": BUILDER_SHA,
+    "Resources/crane-LICENSE": HEX}}, indent=2)
+NATIVE = "scripts/runtime-prototype/native"
 SPARKLE = f'''    .package(url: "https://github.com/sparkle-project/Sparkle",
              revision: "{REV}") // 9.9.9'''
 
@@ -120,8 +135,9 @@ class Tree:
         self.root = Path(self.tmp.name)
         self.write("api/Gemfile", GEMFILE)
         self.write("api/Gemfile.lock", LOCK)
-        self.write("api/Dockerfile", DOCKERFILE)
-        self.write("compose.yaml", COMPOSE)
+        self.write(f"{NATIVE}/build-ruby.sh", RUBY_BUILD)
+        self.write(f"{NATIVE}/package.py", PACKAGER)
+        self.write(f"{NATIVE}/helper-input.json", IMAGE_TOOLS)
         self.write("mac/Package.swift", package(SPARKLE))
         return self
 
@@ -144,10 +160,12 @@ class Tree:
 
 
 class MakeSbomTests(unittest.TestCase):
-    def test_lists_the_installer_gems_images_and_sparkle_with_hashes(self):
+    def test_lists_the_native_workspace_image_tools_and_sparkle_with_hashes(self):
         with Tree() as tree:
             tree.write("accounts/Gemfile.lock", LOCK.replace("rack", "stripe"))
             tree.write("accounts/compose.test.yaml", f"    image: postgres:16@sha256:{HEX}\n")
+            tree.write("api/Dockerfile", f"FROM docker.io/library/ruby:4.0-slim@sha256:{HEX}\n")
+            tree.write("compose.yaml", f"services:\n  db:\n    image: postgres:17@sha256:{HEX}\n")
             bom = bom_of(tree.sbom("--version", "1.2.3"))
         self.assertEqual((bom["bomFormat"], bom["specVersion"]), ("CycloneDX", "1.5"))
         self.assertEqual(bom["metadata"]["component"]["version"], "1.2.3")
@@ -156,29 +174,98 @@ class MakeSbomTests(unittest.TestCase):
         refs = [component["bom-ref"] for component in bom["components"]]
         self.assertEqual(refs, sorted(refs))
         self.assertEqual(len(refs), len(set(refs)))
-        self.assertFalse([ref for ref in refs if "stripe" in ref or HEX in ref and ref.startswith("image:")])
+        self.assertFalse([ref for ref in refs if "stripe" in ref])
+        # The Docker API image and the compose services are not what the installer ships.
+        self.assertFalse([c for c in bom["components"] if c["type"] == "container" or "postgres:" in c["bom-ref"]])
         by_ref = {component["bom-ref"]: component for component in bom["components"]}
-        ruby = by_ref[f"image:docker.io/library/ruby@sha256:{IMG}"]
-        self.assertEqual(ruby["version"], "4.0-slim")
-        self.assertIn(f"image:postgres@sha256:{IMG2}", by_ref)
-        self.assertFalse([ref for ref in refs if "leverage-api" in ref])
+        native = {ref: (c["name"], c["version"], c["hashes"][0]["content"]) for ref, c in by_ref.items()
+                  if ref.startswith(("native:", "image-tools:"))}
+        self.assertEqual(native, {
+            "native:ruby@4.0.10": ("Ruby", "4.0.10", RUBY_SHA),
+            "native:openssl@3.6.5": ("OpenSSL", "3.6.5", SSL_SHA),
+            "native:libyaml@0.2.5": ("libyaml", "0.2.5", YAML_SHA),
+            "native:postgresql@17.12": ("PostgreSQL", "17.12", PG_SHA),
+            f"image-tools:image-builder@{TOOLS_BUILD}": ("Leverage Image Builder", TOOLS_BUILD, BUILDER_SHA),
+            "image-tools:crane@0.22.1": ("crane", "0.22.1", CRANE_SHA),
+        })
+        self.assertIn({"name": "leverage:linked-into", "value": "Ruby"}, by_ref["native:openssl@3.6.5"]["properties"])
+        self.assertEqual(by_ref["image-tools:crane@0.22.1"]["purl"],
+                         "pkg:golang/github.com/google/go-containerregistry@v0.22.1#cmd/crane")
         spark = by_ref[f"swiftpm:sparkle-project/Sparkle@{REV}"]
         self.assertEqual(spark["version"], "9.9.9")
 
-    def test_gems_are_the_variants_bundler_installs_on_linux_arm64(self):
+    def test_gems_are_the_variants_bundler_installs_on_apple_silicon(self):
         with Tree() as tree:
             bom = bom_of(tree.sbom())
         gems = {c["name"]: c for c in bom["components"] if c["purl"].startswith("pkg:gem/")}
-        self.assertEqual(sorted(gems), ["nokogiri", "pg", "prism", "racc", "rack"])
-        # The libc-specific variant over the generic Linux one over the source gem.
-        self.assertEqual(gems["nokogiri"]["purl"], "pkg:gem/nokogiri@1.19.7?platform=aarch64-linux-gnu")
-        self.assertEqual(gems["nokogiri"]["hashes"], [{"alg": "SHA-256", "content": GNU}])
-        self.assertEqual(gems["pg"]["purl"], "pkg:gem/pg@1.7.0?platform=aarch64-linux")
-        self.assertEqual(gems["pg"]["hashes"], [{"alg": "SHA-256", "content": GENERIC}])
-        self.assertEqual(gems["prism"]["purl"], "pkg:gem/prism@2.1.0")
+        self.assertEqual(sorted(gems), ["bundler", "nokogiri", "pg", "prism", "racc", "rack"])
+        # The arm64-darwin variant over the source gem; Linux variants are never chosen.
+        self.assertEqual(gems["nokogiri"]["purl"], "pkg:gem/nokogiri@1.19.7?platform=arm64-darwin")
+        self.assertEqual(gems["nokogiri"]["hashes"], [{"alg": "SHA-256", "content": DARWIN}])
+        self.assertEqual(gems["pg"]["purl"], "pkg:gem/pg@1.7.0")
+        self.assertEqual(gems["pg"]["hashes"], [{"alg": "SHA-256", "content": HEX}])
+        self.assertEqual(gems["prism"]["purl"], "pkg:gem/prism@2.1.0?platform=arm64-darwin")
+        self.assertEqual(gems["prism"]["hashes"], [{"alg": "SHA-256", "content": PRISM}])
         self.assertEqual(gems["rack"]["purl"], "pkg:gem/rack@3.1.0")
+        self.assertEqual(gems["bundler"]["purl"], "pkg:gem/bundler@2.6.0")
+        self.assertNotIn("hashes", gems["bundler"])
         scope = bom["metadata"]["properties"][0]["value"]
-        self.assertIn("aarch64-linux-gnu", scope)
+        self.assertIn("arm64-darwin", scope)
+        self.assertNotIn("linux", scope)
+
+    def test_the_gemfiles_development_and_test_groups_are_left_out(self):
+        lock = LOCK.replace("    racc (1.8.1)\n", "    racc (1.8.1)\n    rubocop (1.0.0)\n      lintonly (>= 0)\n"
+                            "    lintonly (1.0.0)\n").replace("  rack!\n", "  rack!\n  rubocop\n")
+        with Tree() as tree:
+            tree.write("api/Gemfile.lock", lock)
+            tree.write("api/Gemfile", GEMFILE + 'group :development, :test do\n  gem "rubocop", require: false\nend\n')
+            names = [c["name"] for c in bom_of(tree.sbom())["components"]]
+            self.assertNotIn("rubocop", names)
+            self.assertNotIn("lintonly", names)
+            for gemfile in (GEMFILE + 'group :production do\n  gem "rubocop"\nend\n',
+                            GEMFILE + 'group :test do\n  gem "rubocop"\nend\ngem "rubocop"\n'):
+                tree.write("api/Gemfile", gemfile)
+                names = [c["name"] for c in bom_of(tree.sbom())["components"]]
+                self.assertIn("rubocop", names, gemfile)
+                self.assertIn("lintonly", names, gemfile)
+            for gemfile in (GEMFILE + 'gem "rubocop", group: :test\n',
+                            GEMFILE + 'group :test do\n  gem "rubocop"\n',
+                            GEMFILE + 'group :test do\n  group :ci do\n    gem "rubocop"\n  end\nend\n',
+                            GEMFILE + 'source "https://gems.example.test" do\n  gem "rubocop"\nend\n'):
+                tree.write("api/Gemfile", gemfile)
+                result = tree.sbom()
+                self.assertEqual(result.returncode, 2, gemfile)
+                self.assertIn(b"api/Gemfile", result.stderr)
+
+    def test_bundler_is_the_version_the_lock_file_was_bundled_with(self):
+        with Tree() as tree:
+            tree.write("api/Gemfile.lock", LOCK.replace("   2.6.0\n", "  4.0.20\n"))
+            gems = [c["purl"] for c in bom_of(tree.sbom())["components"] if c["name"] == "bundler"]
+            self.assertEqual(gems, ["pkg:gem/bundler@4.0.20"])
+            tree.write("api/Gemfile.lock", LOCK.replace("BUNDLED WITH\n   2.6.0\n", ""))
+            result = tree.sbom()
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(b"BUNDLED WITH", result.stderr)
+
+    def test_each_native_pin_must_be_there_exactly_once(self):
+        broken = {
+            f"{NATIVE}/build-ruby.sh": (RUBY_BUILD.replace(f"verify openssl-3.6.5.tar.gz {SSL_SHA}\n", ""),
+                                        RUBY_BUILD + f"verify ruby-4.0.11.tar.xz {RUBY_SHA}\n"),
+            f"{NATIVE}/package.py": (PACKAGER.replace('PG_VERSION = "17.12"\n', ""),
+                                     PACKAGER.replace("17.12", "17"),
+                                     PACKAGER + f'PG_SHA = "{HEX}"\n'),
+            f"{NATIVE}/helper-input.json": (IMAGE_TOOLS.replace('"crane_version": "0.22.1",', ""),
+                                            IMAGE_TOOLS.replace(CRANE_SHA, "not a digest"),
+                                            IMAGE_TOOLS.replace("MacOS/crane", "MacOS/other"),
+                                            "{"),
+        }
+        for name, texts in broken.items():
+            for text in texts:
+                with self.subTest(name=name, text=text), Tree() as tree:
+                    tree.write(name, text)
+                    result = tree.sbom()
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(name.encode(), result.stderr)
 
     def test_a_gem_only_the_source_variant_needs_is_left_out(self):
         with Tree() as tree:
@@ -186,7 +273,7 @@ class MakeSbomTests(unittest.TestCase):
             names = [c["name"] for c in bom["components"]]
             self.assertNotIn("mini_portile2", names)
             self.assertIn("racc", names)
-            tree.write("api/Gemfile.lock", LOCK.replace("    nokogiri (1.19.7-aarch64-linux-gnu)\n      racc (~> 1.4)\n", ""))
+            tree.write("api/Gemfile.lock", LOCK.replace("    nokogiri (1.19.7-arm64-darwin)\n      racc (~> 1.4)\n", ""))
             names = [c["name"] for c in bom_of(tree.sbom())["components"]]
             self.assertIn("mini_portile2", names)
 
@@ -259,11 +346,11 @@ class MakeSbomTests(unittest.TestCase):
             tree.write("api/Gemfile.lock", lock)
             bom = bom_of(tree.sbom())
         gems = [c["purl"] for c in bom["components"] if c["purl"].startswith("pkg:gem/")]
-        self.assertEqual(gems, ["pkg:gem/rack@3.1.0"])
+        self.assertEqual(gems, ["pkg:gem/bundler@2.6.0", "pkg:gem/rack@3.1.0"])
 
-    def test_a_lock_that_cannot_install_on_linux_arm64_is_refused(self):
+    def test_a_lock_that_cannot_install_on_apple_silicon_is_refused(self):
         with Tree() as tree:
-            tree.write("api/Gemfile.lock", LOCK.replace("  aarch64-linux-gnu\n", "").replace("  ruby\n", ""))
+            tree.write("api/Gemfile.lock", LOCK.replace("  arm64-darwin\n", "").replace("  ruby\n", ""))
             result = tree.sbom()
             self.assertEqual(result.returncode, 2)
             self.assertIn(b"PLATFORMS", result.stderr)
@@ -273,11 +360,16 @@ class MakeSbomTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertIn(b"rack", result.stderr)
 
-    def test_the_image_platform_is_the_api_images(self):
-        # The public release no longer bundles this image (it runs the native
-        # workspace); until the SBOM describes that, it lists the image's gems.
-        base = re.search(r"^FROM (\S+)", (REPO / "api/Dockerfile").read_text(), re.MULTILINE)[1]
-        self.assertRegex(base, r"^docker\.io/library/ruby:[0-9.]+-slim@sha256:")  # Debian, so glibc
+    def test_the_native_pins_are_the_ones_the_release_build_checks(self):
+        # make_sbom reads these pins; the build fails unless the shipped bytes match them.
+        packager = (REPO / NATIVE / "package.py").read_text()
+        self.assertIn('checked_copy(args.pg, copy, PG_SHA)', packager)
+        self.assertIn('f"postgres (PostgreSQL) {PG_VERSION}"', packager)
+        self.assertIn('helper["crane_version"]', packager)
+        self.assertIn('for relative, expected in helper["sha256"].items():', packager)
+        ruby_build = (REPO / NATIVE / "build-ruby.sh").read_text()
+        for name in ("ruby", "openssl", "libyaml"):
+            self.assertRegex(ruby_build, rf'cp [^\n]*"\$archives/{name}-[0-9.]+\.tar\.')
 
     def test_two_runs_match_and_check_compares_bytes(self):
         with Tree() as tree:
@@ -307,142 +399,6 @@ class MakeSbomTests(unittest.TestCase):
         with Tree() as tree:
             bom = bom_of(tree.sbom("--timestamp", "2026-01-02T03:04:05Z"))
         self.assertEqual(bom["metadata"]["timestamp"], "2026-01-02T03:04:05Z")
-
-    def test_from_instructions_are_read_exactly(self):
-        dockerfile = "\n".join([
-            f"from registry.test:5000/team/base:v1@sha256:{IMG} as build",
-            f"FROM --platform=linux/arm64 registry.test:5000/team/base:stable@sha256:{IMG}",
-            f"FROM scratch@sha256:{IMG2}  # pinned",
-            "FROM base",
-            "RUN echo FROM x:1@sha256:" + HEX,
-        ])
-        with Tree() as tree:
-            tree.write("api/Dockerfile", dockerfile)
-            tree.write("compose.yaml", f'services:\n  a:\n    image: "ghcr.io/o/p:1@sha256:{HEX}"  # c\n')
-            bom = bom_of(tree.sbom())
-        images = {c["name"]: c for c in bom["components"] if c["type"] == "container"}
-        self.assertEqual(sorted(images), ["ghcr.io/o/p", "registry.test:5000/team/base", "scratch"])
-        base = images["registry.test:5000/team/base"]
-        self.assertEqual(base["bom-ref"], f"image:registry.test:5000/team/base@sha256:{IMG}")
-        self.assertIn({"name": "leverage:tags", "value": "stable,v1"}, base["properties"])
-        refs = [component["bom-ref"] for component in bom["components"]]
-        self.assertEqual(len(refs), len(set(refs)))
-
-    def test_compose_images_are_only_the_image_key_of_a_service(self):
-        compose = "\n".join([
-            "x-common: &common",
-            f"  image: fake/anchor@sha256:{HEX}",
-            "services:",
-            "  # image: fake/comment@sha256:" + HEX,
-            "  db:",
-            f"    image: 'postgres:17@sha256:{IMG2}'  # pinned",
-            "    environment:",
-            f"      image: fake/env@sha256:{HEX}",
-            "    command: |",
-            f"      image: fake/block@sha256:{HEX}",
-            "",
-            f"      image: fake/block2@sha256:{HEX}",
-            "    healthcheck:",
-            "      test: [\"CMD\", \"true\"]",
-            "  web:",
-            "    environment:",
-            f"      - image=fake/list@sha256:{HEX}",
-            f"      - image: fake/item@sha256:{HEX}",
-            "    labels:",
-            f"      image: fake/label@sha256:{HEX}",
-            f"    image: ghcr.io/o/web:2@sha256:{IMG}",
-            "volumes:",
-            "  data:",
-            f"    image: fake/volume@sha256:{HEX}",
-            f"image: fake/top@sha256:{HEX}",
-            "",
-        ])
-        with Tree() as tree:
-            tree.write("api/Dockerfile", "FROM base\n")
-            tree.write("compose.yaml", compose)
-            bom = bom_of(tree.sbom())
-        images = sorted(c["name"] for c in bom["components"] if c["type"] == "container")
-        self.assertEqual(images, ["ghcr.io/o/web", "postgres"])
-
-    def test_compose_quoted_keys_and_merged_anchors_are_read(self):
-        compose = "\n".join([
-            "x-db: &db",
-            f"  image: postgres:17@sha256:{IMG2}",
-            "x-plain: &plain",
-            "  restart: always",
-            "services:",
-            "  'web':",
-            f'    "image": ghcr.io/o/web:2@sha256:{IMG}',
-            "  db:",
-            "    <<: *db",
-            "  other:",
-            "    <<: [*plain, *db]",
-            f"    image: ghcr.io/o/own@sha256:{HEX}",
-            "",
-        ])
-        with Tree() as tree:
-            tree.write("api/Dockerfile", "FROM base\n")
-            tree.write("compose.yaml", compose)
-            bom = bom_of(tree.sbom())
-        images = sorted(c["name"] for c in bom["components"] if c["type"] == "container")
-        self.assertEqual(images, ["ghcr.io/o/own", "ghcr.io/o/web", "postgres"])
-
-    def test_a_compose_image_given_by_alias_is_refused(self):
-        for compose in (f"x-img: &img postgres@sha256:{IMG2}\nservices:\n  db:\n    image: *img\n",
-                        f"x-db: &db\n  image: &img postgres@sha256:{IMG2}\n  build: .\nservices:\n  db:\n    <<: *db\n"):
-            with self.subTest(compose=compose), Tree() as tree:
-                tree.write("compose.yaml", compose)
-                result = tree.sbom()
-                self.assertEqual(result.returncode, 2)
-                self.assertIn(b"db", result.stderr)
-
-    def test_a_continued_from_line_is_read(self):
-        with Tree() as tree:
-            tree.write("api/Dockerfile", f"FROM \\\n  ghcr.io/o/base:1@sha256:{IMG} \\\n  AS base\nRUN true\n")
-            bom = bom_of(tree.sbom())
-            self.assertIn("ghcr.io/o/base", [c["name"] for c in bom["components"]])
-            tree.write("api/Dockerfile", "# escape=`\nFROM ruby@sha256:" + IMG + "\n")
-            self.assertEqual(tree.sbom().returncode, 2)
-            tree.write("api/Dockerfile", "FROM\n")
-            self.assertEqual(tree.sbom().returncode, 2)
-
-    def test_compose_merges_are_followed_to_any_depth(self):
-        compose = "\n".join([
-            "x-base: &base",
-            f"  image: postgres:17@sha256:{IMG2}",
-            "x-db: &db",
-            "  <<: *base",
-            "  restart: always",
-            "services:",
-            "  db: # the local database",
-            "    <<: *db",
-            "  api:",
-            "    build: ./api",
-            "",
-        ])
-        with Tree() as tree:
-            tree.write("api/Dockerfile", "FROM base\n")
-            tree.write("compose.yaml", compose)
-            bom = bom_of(tree.sbom())
-        self.assertEqual([c["name"] for c in bom["components"] if c["type"] == "container"], ["postgres"])
-
-    def test_a_service_with_no_image_or_build_found_is_refused(self):
-        for services in ("  db:\n    restart: always\n", "  db:\n    <<: *missing\n",
-                         "  db:\n    <<: *loop\nx-loop: &loop\n  <<: *loop\n"):
-            with self.subTest(services=services), Tree() as tree:
-                tree.write("compose.yaml", "services:\n" + services)
-                result = tree.sbom()
-                self.assertEqual(result.returncode, 2)
-                self.assertIn(b"db", result.stderr)
-
-    def test_compose_service_syntax_it_cannot_read_is_refused(self):
-        for service in (f"  db: {{image: postgres@sha256:{IMG2}}}", "  db: *other", "  - db",
-                        f"  db:\n    image: >-\n      postgres@sha256:{IMG2}"):
-            with self.subTest(service=service), Tree() as tree:
-                tree.write("compose.yaml", "services:\n" + service + "\n")
-                result = tree.sbom()
-                self.assertEqual(result.returncode, 2)
-                self.assertIn(b"compose.yaml", result.stderr)
 
     def test_sparkle_is_matched_by_repository_and_must_be_pinned_once(self):
         other = f'    .package(url: "https://github.com/sample/Other", revision: "{OTHER_REV}") // 1.0.0'
@@ -523,10 +479,10 @@ class MakeSbomTests(unittest.TestCase):
 
     def test_a_missing_pinned_file_is_refused(self):
         with Tree() as tree:
-            (tree.root / "compose.yaml").unlink()
+            (tree.root / NATIVE / "helper-input.json").unlink()
             result = tree.sbom()
             self.assertEqual(result.returncode, 2)
-            self.assertIn(b"compose.yaml", result.stderr)
+            self.assertIn(b"helper-input.json", result.stderr)
 
     def test_from_commit_ignores_the_working_directory_and_ignored_files(self):
         with Tree() as tree:
@@ -535,11 +491,13 @@ class MakeSbomTests(unittest.TestCase):
             expected = tree.sbom("--from-commit", head, "--version", "1")
             self.assertEqual(expected.returncode, 0, expected.stderr)
             self.assertIn(head.encode(), expected.stdout)
-            tree.write("reports/compose.yaml", f"    image: private.example/secret@sha256:{HEX}\n")
+            tree.write("reports/package.py", 'PG_VERSION = "99.1"\n')
             tree.write("api/Gemfile.lock", LOCK.replace("3.1.0", "9.9.9"))
+            tree.write(f"{NATIVE}/package.py", PACKAGER.replace("17.12", "17.13"))
             tree.write("mac/Package.swift", package(SPARKLE.replace(REV, OTHER_REV)))
             self.assertEqual(tree.sbom("--from-commit", head, "--version", "1").stdout, expected.stdout)
-            self.assertNotIn(b"private.example", expected.stdout)
+            self.assertNotIn(b"99.1", expected.stdout)
+            self.assertIn(b"17.12", expected.stdout)
             self.assertNotEqual(tree.sbom("--version", "1").stdout, expected.stdout)
             self.assertEqual(tree.sbom("--from-commit", "0" * 40).returncode, 2)
 
@@ -574,18 +532,20 @@ class MakeSbomTests(unittest.TestCase):
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertEqual(first.stdout, run().stdout)
         bom = json.loads(first.stdout)
-        names = [component["name"] for component in bom["components"]]
-        self.assertIn("Sparkle", names)
-        self.assertIn("railties", names)
-        self.assertNotIn("stripe", names)
-        self.assertTrue(any(component["type"] == "container" for component in bom["components"]))
+        by_name = {component["name"]: component for component in bom["components"]}
+        for name in ("Sparkle", "railties", "pg", "puma", "bundler", "Ruby", "OpenSSL", "libyaml",
+                     "PostgreSQL", "Leverage Image Builder", "crane"):
+            self.assertIn(name, by_name)
+        ruby = (REPO / "api/.ruby-version").read_text().strip().removeprefix("ruby-")
+        self.assertEqual(by_name["Ruby"]["version"], ruby)
+        self.assertEqual(by_name["PostgreSQL"]["version"], "17.12")
+        self.assertFalse([c for c in bom["components"] if c["type"] == "container"])
         gems = [c for c in bom["components"] if c["purl"].startswith("pkg:gem/")]
         self.assertEqual(len(gems), len({c["name"] for c in gems}), "one variant per gem")
-        self.assertFalse([c["purl"] for c in gems if "darwin" in c["purl"] or "x86_64" in c["purl"]])
-        self.assertNotIn("mini_portile2", names)
-        self.assertNotIn("tzinfo-data", names)
-        images = sorted(c["name"] for c in bom["components"] if c["type"] == "container")
-        self.assertEqual(images, ["docker.io/library/ruby", "postgres"])
+        self.assertFalse([c["purl"] for c in gems if "?" in c["purl"] and not c["purl"].endswith("=arm64-darwin")])
+        self.assertEqual(by_name["pg"]["purl"].rpartition("=")[2], "arm64-darwin")
+        for left_out in ("stripe", "mini_portile2", "tzinfo-data", "rubocop", "rubocop-rails-omakase", "debug"):
+            self.assertNotIn(left_out, by_name)
         refs = [component["bom-ref"] for component in bom["components"]]
         self.assertEqual(len(refs), len(set(refs)))
 

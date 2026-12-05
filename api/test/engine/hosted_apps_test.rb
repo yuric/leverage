@@ -668,6 +668,33 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_nil @task.reload.holder_seat_id, "no builder lease covers the deploy (FR-179)"
   end
 
+  # Beta setup item 1: before the owner approves the digest the helper is
+  # asked for no deploy, so it requests no push grant, and a Start action
+  # it sends anyway is refused. Only the approval asks, for that digest.
+  test "before the owner's approval no deploy is asked of the helper and its Start action is refused" do
+    at(:image)
+    assert_equal "requested", @action.reload.state
+    refute HelperRequest.exists?(workspace_id: @workspace_id, kind: "deploy_app"), "no deploy request in any state"
+    build = HelperRequest.where(workspace_id: @workspace_id, kind: "build_image").order(:created_at).last
+    # Even a deploy request the server never asked for, as a stale or
+    # forged one would be, does not start the deploy before approval.
+    forged = HelperRequest.create!(workspace_id: @workspace_id, kind: "deploy_app", state: "queued", requested_at: Time.current,
+      params: { "task_id" => @task.id, "action_id" => @action.id, "image_digest" => DIGEST })
+    [ SecureRandom.uuid, build.id, forged.id ].each do |named|
+      start = { "id" => @action.id, "helper_request_id" => named, "grant_id" => "grant-early" }
+      assert_equal "invalid_state", refused(apply("start_action", @helper, start)), named
+    end
+    assert_equal "requested", @action.reload.state
+    assert_nil @action.grant_id
+    refute Event.exists?(workspace_id: @workspace_id, type: "action.started", subject_id: @action.id)
+    forged.destroy!
+
+    assert apply("approve_action", @owner, { "id" => @action.id, "binding" => approval_binding }).completed?
+    asked = request("deploy_app")
+    assert_equal DIGEST, asked.params["image_digest"], "the request carries the approved digest alone"
+    assert_equal 1, HelperRequest.where(workspace_id: @workspace_id, kind: "deploy_app").count
+  end
+
   test "a held start gives its request back, and the last hold's close asks again" do
     at(:approved)
     first = request("deploy_app")

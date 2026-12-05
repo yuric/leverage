@@ -86,12 +86,20 @@ struct HostedApps: Sendable {
     var snapshots: WorkSnapshot { WorkSnapshot(supportFolder: settings.supportFolder, limits: snapshotLimits) }
 
     var imageTool: any HostedImageTool {
+        #if LEVERAGE_PUBLIC_RELEASE
+        // The public build never falls back to Docker: without its bundled
+        // builder and pusher it reports bundled_image_tools_unavailable.
+        let tools = settings.managedImageToolsFolder
+            ?? URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
+        return ManagedImageTool(tools: tools, supportFolder: settings.supportFolder, timings: timings)
+        #else
         #if LEVERAGE_MANAGED_IMAGE_REHEARSAL
         if let tools = settings.managedImageToolsFolder {
             return ManagedImageTool(tools: tools, supportFolder: settings.supportFolder, timings: timings)
         }
         #endif
         return DockerTool(program: DockerTool.locate(settings: settings), home: settings.home, timings: timings)
+        #endif
     }
 
     /// Does the request; nil for the three that answer themselves.
