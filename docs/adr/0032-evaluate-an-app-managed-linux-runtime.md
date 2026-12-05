@@ -1,6 +1,9 @@
 # 0032. Evaluate an app-managed Linux runtime
 
-Status: Accepted (December 4, 2026): the native workspace is the Docker-free default
+Status: Accepted
+
+Accepted on 4 December 2026: the native workspace is the Docker-free
+default.
 
 ## Context
 
