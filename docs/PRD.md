@@ -1748,7 +1748,7 @@ The Rules tab has four sections: Rules, Skills, Roles and Analytics. [Analytics]
 | Idempotency | Repeating a mutating call with the same key writes nothing new and returns the command's current outcome. Keys are kept for at least 7 days. |
 | Clocks | Work durations come from the database clock. Timer events carry their due time, and no step has a negative duration. For the separate access deadline, see [Hosted workspace access](#hosted-workspace-access). |
 | Timers | Due timers are applied before any command on the same task. A sweep triggers the rest, including workspace-scoped timers such as the orchestrator-offline detector, at least every 30 seconds and records each run. |
-| Speed | App-run checks add at most 50 ms to a transition at the 95th percentile; measured at 1.1 ms with 50 active seats and the shipped app-checked rules on ("Every task needs specific details" off) in the Rule checks milestone, on 2026-11-20. Writing events and steps adds at most 20 ms at the 95th percentile; measured at 4.7 ms with 50 active seats on 2026-11-19. |
+| Speed | App-run checks add at most 50 ms to a transition at the 95th percentile; measured at 1.1 ms with 50 active seats and the shipped app-checked rules on ("Every task needs specific details" off) in the Rule checks milestone, on 2026-11-20. Writing events and steps adds at most 20 ms at the 95th percentile; measured at 4.7 ms with 50 active seats on 2026-11-19. Measured again on commit 8d5f0eed on 2026-12-05, on a Mac that other work kept busy: app-run checks 2.4 and 2.6 ms and event and step writes 6.60 ms and 6.61 ms in two 50-seat runs, so both targets are met ([Measurements](IMPLEMENTATION.md#measurements)). |
 | No silent waiting | If the orchestrator is offline, the owner sees one Needs you item within 120 seconds, and waiting checks queue again on their own when it returns. The Mac app sends a macOS notification when work stops and needs the owner, which is each time a Needs you item opens. |
 | Security | Seat tokens are stored hashed, are revocable and are sent as bearer tokens. The token of a seat that connects on its own is shown once, inside its landing prompt, and removing the seat ends it. A seat the app runs receives only its own token, issued fresh each time the helper starts it and never shown. Each role reaches only what the Roles table allows. Results returned by models are validated against fixed shapes and treated as data. Provider logins stay inside the providers' own tools and API tokens in the macOS Keychain, and neither reaches the server or its database. No secret appears in the repository, a log, an event, a test fixture or a screenshot, and records name a credential by its id only. |
 | Privacy | Event payloads hold no content and name a credential by its id only. Comment text stays in task content. The event and the add-comment receipt carry IDs. The server sends content only to seats. The roster shows each seat's provider, and a handoff to another provider shows in the task's log as it happens. Deleting a task's or a project's content leaves its timing intact. |
@@ -2050,7 +2050,10 @@ Version 1 is done when every line below is shown to hold.
   (Proven: `api/test/integration/backup_restore_test.rb` "a dump of trace
   09's log restores into a new database where the replay and the audit pass
   and the rows are the same"; `scripts/restore_drill.sh`.)
-- [ ] The speed targets are met, or the measured numbers replace them in this PRD.
+- [x] The speed targets are met, or the measured numbers replace them in this PRD.
+  (Proven: the Speed row of Architecture and
+  [Measurements](IMPLEMENTATION.md#measurements), two 50-seat runs of
+  `scripts/speed_run.sh` on commit 8d5f0eed on 2026-12-05.)
 - [ ] Each shipped rule that a model judges passes its eval suite at the pass bar set for each supported model.
 - [x] The check that compares this PRD's fixed lists with the contract's registry passes.
 

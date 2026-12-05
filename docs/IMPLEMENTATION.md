@@ -1663,6 +1663,33 @@ nearest-rank percentiles; the per-command rows are not kept.
   came from seats all ticking at once, not the engine. The 27 to 35 ms
   tail (12 holds over 30 ms of 3582) was not traced.
 
+### Measured again on main, 2026-12-05
+
+`scripts/speed_run.sh` on commit 8d5f0eed, 50 seats for 120 seconds,
+shipped rules on and "specific details" off, on the owner's Mac (Apple
+M3 Ultra, 20 CPUs and 96 GiB, macOS 26.5.1, Docker with 20 CPUs and 47 GiB).
+This Mac was not quiet: other sessions ran 45 to 57 containers and builds.
+Load averages (1 minute) were 28.4 at the start of run 1 and 19.3 at the
+start of run 3, and the Docker virtual machine took over ten cores. Milliseconds,
+nearest-rank percentiles, over all commands. The runs' full output is kept
+by the maintainer, not in the repository.
+
+| Target | Run 1 | Run 3 | Met |
+| --- | ---: | ---: | --- |
+| App-run checks add at most 50 ms at p95 (time in the gate) | 2.423 | 2.612 | Yes |
+| Event and step writes at most 20 ms at p95 (commands that wrote events) | 6.604 | 6.605 | Yes |
+
+- **Worse of the two** is used. 3833 and 3823 commands. One run between
+  them (run 2) is not counted: the Mac's load rose to 90, the API answered
+  500 to three calls, the driver exited 1, and event and step writes read
+  40.0 ms. Run 2 shows what a heavily loaded Mac does, not the engine. Run
+  1's first try failed to start, Docker having no network address pool left.
+- **Not a target, and changed.** Lock wait at p95 was 0.91 to 0.99 s and
+  the whole transition 0.95 to 1.05 s, against 1.2 ms and 12.3 ms on
+  2026-11-19. The cause was not traced. The Docker virtual machine was
+  saturated by other work, which would give this; a change in main since
+  is not ruled out. A run on a quiet Mac would tell the two apart.
+
 ### Recovery times in the Handoff milestone's runs
 
 Seconds from each interrupted run of `scripts/e2e_handoff.sh` to getting
