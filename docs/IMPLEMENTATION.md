@@ -511,13 +511,19 @@ Tests run the generated front under Node against a passing, a failing and a
 throwing migration.
 
 What the spike has shown, and what must pass before a customer's app runs.
-This section records the defects the spike found. The measurements it took
-are recorded with the cost model (PR #212), not here, and the boxes of the
+This section records the defects the spike found. Its measurements are
+recorded in the operator guide: those of 2 December 2026 under
+[Timeouts](../infra/hosted-apps/README.md#timeouts) (the cost model,
+PR #212, takes its inputs from them), and those of 5 December 2026 on the
+deployed service under
+[Results of 5 December 2026](../infra/hosted-apps/README.md#results-of-5-december-2026).
+The boxes of the
 [operator checklist](../infra/hosted-apps/README.md#the-spike-as-an-operator-checklist)
-are not ticked from them: that checklist and the Unverified list are the
-record of what is still open. The Ruby hosting service in `hosting/` was
-deployed on 4 December 2026, but no verification deployment or customer
-app has run on it; its tests use in-memory fakes and stubbed clients.
+are ticked only from a result recorded there: that checklist and the
+Unverified list are the record of what is still open. The Ruby hosting
+service in `hosting/` was deployed on 4 December 2026, and the test apps
+of its verification deployment ran on it on 5 December 2026; its tests
+use in-memory fakes and stubbed clients.
 
 The build order's bar is not met by a measurement of the stand-ins alone.
 Before any customer's app is deployed, the first step of the
@@ -528,7 +534,10 @@ are conditions, not assumptions; nothing below permits a deploy for a
 customer while one is open:
 
 - the wake after more than 24 hours (Done when 3, checklist item 2), and an
-  app with reserved concurrency of 2 waking as HA-17 says;
+  app with reserved concurrency of 2 waking as HA-17 says. Still open; the
+  database alone took 113 seconds to resume after about 30 hours paused,
+  and that resume was accepted for launch on 5 December 2026
+  ([what waits for the owner](#hosted-apps-what-waits-for-the-owner));
 - the cluster pausing within the checklist's bound with the database guard
   running. The pause (checklist item 3) must be measured with the scheduled
   guard enabled, since it makes up to four passes of Data API statements
@@ -541,6 +550,11 @@ customer while one is open:
 
 PR #212 records measurements of the pause, among them one that exceeded
 the checklist's 10-minute bound, so checklist item 3 is not met by them.
+On 5 December 2026, with the guard fix of #341 and #344 deployed, the
+cluster paused about 13 minutes after the last request with the guard
+running, also past that bound (question 41). Checklist item 1 passed the
+same day: five cold wakes answered in 19.2 to 26.5 seconds, with the data
+intact.
 
 A disposable deployment, with no customer's app, can collect that evidence.
 It also shows what the hosting service's tests only assume of AWS: the
@@ -2972,6 +2986,11 @@ skeleton's pull request description, as rule AR-004 asks.
     4 seconds, and no setting of ours sets when the cluster pauses.
     Decide whether HA-17's 5 seconds is the router's wait or what the
     visitor sees, and whether one pause past 10 minutes is acceptable.
+    On the deployed service on 5 December 2026 "Waking up" reached the
+    client 13.0 to 13.9 seconds after the request, and the cluster paused
+    about 13 minutes after the last request with the database guard
+    running
+    ([results](../infra/hosted-apps/README.md#results-of-5-december-2026)).
 
 42. **The old live apps per account value.** Plan features replaced the
     one setting with the Plan features grid, and nothing reads the old
@@ -3522,6 +3541,20 @@ changes they need are separate pull requests.
 - **The spike.** "run the Hosted apps spike in the apps member account".
   The operator signs in as a "New operator IAM user (Recommended)" of that
   account.
+- **The wake after a long sleep.** "accepted as built", 5 December 2026:
+  the database's 113-second resume after about 30 hours paused was
+  accepted for launch by the master orchestration thread under the
+  owner's delegation. Checklist item 2, an app's wake after more than 24
+  hours paused, is still open
+  ([results](../infra/hosted-apps/README.md#results-of-5-december-2026)).
+- **The database guard.** On 5 December 2026 the guard fix,
+  [#341](https://github.com/yuric/leverage/pull/341) and
+  [#344](https://github.com/yuric/leverage/pull/344), was accepted as
+  stopping the guard from holding the cluster awake; on a clean cycle the
+  cluster paused about 13 minutes after the last request.
+- **The verification apps.** The test apps and the two disposable test
+  accounts of the 5 December 2026 runs were deleted that day at the
+  owner's request.
 - **The abuse address.** `info@ageoflever.com` (item 4).
 - **IAM narrowing.** "Leave it for now."
 
@@ -3583,11 +3616,16 @@ changes they need are separate pull requests.
    so a successful migration would have counted as `migration_failed`.
    [#162](https://github.com/yuric/leverage/pull/162) (`f21f6064`) made
    the front answer with that body.
-   The measurements that the
+   On 5 December 2026 the spike's wake and pause items were run on the
+   deployed service with two disposable test accounts and four test apps,
+   which were deleted that day at the owner's request; the results are in
+   [Results of 5 December 2026](../infra/hosted-apps/README.md#results-of-5-december-2026).
+   Item 1 passed (19.2 to 26.5 seconds), item 3 paused about 13 minutes
+   after the last request, and item 2 stays open. The measurements that
+   the
    [gates before the first deploy](#gates-before-the-first-hosted-apps-deploy)
-   need are still listed as
-   [unverified](../infra/hosted-apps/README.md#unverified). The deploy
-   waits for them.
+   still need are listed as
+   [unverified](../infra/hosted-apps/README.md#unverified).
 7. **The AWS sign-in.** The owner chose a new operator IAM user of the
    apps account (the Hosted apps list above). This repository does not
    record how the spike's operator signed in.

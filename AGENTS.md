@@ -166,11 +166,13 @@ local folder. The reviewer checks the frozen files against their recorded hash.
 After review the helper builds an arm64 image, and after the owner
 approves that exact digest it pushes and deploys it through the hosting
 service and records a signed receipt; the task page's Live app card shows
-the app, Share and Remove app. Everything is tested against stand-ins,
-and no app has run on the deployed hosting service
+the app, Share and Remove app. Everything is tested against stand-ins
 ([docs/hosted-apps/PRD.md](docs/hosted-apps/PRD.md)). The spike ran in the
 apps member account
-([its status](docs/IMPLEMENTATION.md#hosted-apps-what-waits-for-the-owner)).
+([its status](docs/IMPLEMENTATION.md#hosted-apps-what-waits-for-the-owner)),
+and its wake and pause items ran on the deployed hosting service on 5
+December 2026 with test apps since deleted
+([results](infra/hosted-apps/README.md#results-of-5-december-2026)).
 The twelve gates set before the first Hosted apps deploy are closed, except
 what only the spike can prove
 ([docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md#gates-before-the-first-hosted-apps-deploy)).
@@ -258,8 +260,8 @@ research, and the following code and checks.
   its Minitest tests on in-memory fakes and stubbed AWS clients (run by
   `hosting/compose.test.yaml`, and by CI). Its HTTP interface is
   [docs/hosted-apps/hosting-api.md](docs/hosted-apps/hosting-api.md). It
-  was deployed to AWS on 4 December 2026; no verification deployment or
-  customer app has run on it;
+  was deployed to AWS on 4 December 2026, and its verification
+  deployment ran on it on 5 December 2026;
 - `infra/hosted-apps/`: the CloudFormation templates, operator checks and
   the spike's checklist for [Hosted apps](infra/hosted-apps/README.md),
   checked with cfn-lint and, in CI, by `test_templates.py` and
