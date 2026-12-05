@@ -429,6 +429,78 @@ class RestoreDrillProjectTests(unittest.TestCase):
                             if arguments.startswith("compose")), calls)
 
 
+FAKE_DOCKER_HANDOFF = """#!/bin/sh
+printf '%s|%s|%s\\n' "${API_IMAGE_TAG:-}" "${COMPOSE_PROJECT_NAME:-}" "$*" >>"$FAKE_LOG"
+case "$*" in
+  *" port api 3000"*) echo "127.0.0.1:40001"; exit 0 ;;
+  *"leverage:recovery_times"*)
+    echo "recovery_times: workspace made-up: 1 recovery times; bar $FAKE_BAR"
+    echo "recovery_times: pass"
+    exit 0 ;;
+  # The restore drill of form C's run stops at once: no event to restore.
+  *"FROM backup_runs"*) echo 1; exit 0 ;;
+  *"FROM events"*) echo "0 0 none"; exit 0 ;;
+  *"pg_dump"*)
+    printf '%s\\n' 'COPY public.credentials (id, plan, account_email) FROM stdin;'
+    printf '1\\t\\\\N\\t%s\\n' 'standin.owner@example.invalid'
+    printf '%s\\n' '\\.'
+    exit 0 ;;
+esac
+exit 0
+"""
+
+# Writes what one handoff test leaves (its secrets and the helper's log) and
+# the event stream of a finished run, so that scripts/swift_test_complete.py counts it as run.
+FAKE_SWIFT_HANDOFF = """#!/bin/sh
+[ "$1" = test ] || exit 0
+mkdir -p "$LEVERAGE_E2E_DIR/made-up/support/logs"
+echo "helper info: nothing to see" >"$LEVERAGE_E2E_DIR/made-up/support/logs/helper.log"
+printf '%s\\n' "$FAKE_SECRET" >"$LEVERAGE_E2E_DIR/made-up/secrets.txt"
+while [ $# -gt 0 ]; do
+  if [ "$1" = --event-stream-output-path ]; then
+    printf '%s\\n' '{"kind": "event", "payload": {"kind": "runEnded", "messages": []}}' >"$2"
+  fi
+  shift
+done
+exit 0
+"""
+
+
+class HandoffRecoveryTimesTests(unittest.TestCase):
+    """V59: each of the four interrupted runs of the release line on
+    recovery times (docs/PRD.md) is checked against the ceiling the owner
+    set, so e2e_handoff.sh refuses a recovery-time table that shows the
+    default bar for any run that sets the ceiling, captured or not. A run
+    that sets no ceiling may still be checked against the default bar."""
+
+    def handoff(self, test, bar):
+        run = Run()
+        self.addCleanup(run.close)
+        for name, text in (("docker", FAKE_DOCKER_HANDOFF), ("swift", FAKE_SWIFT_HANDOFF)):
+            (run.bin / name).write_text(text, encoding="utf-8")
+        # The secret scan reads every reply file's marker.
+        shutil.copytree(ROOT / "mac" / "Tests" / "StandIns" / "replies", run.repo / "mac" / "Tests" / "StandIns" / "replies")
+        return run.run(script="e2e_handoff.sh", API_IMAGE_TAG="made-up-tag", LEVERAGE_E2E_ONLY=test,
+                       FAKE_BAR=bar)
+
+    def test_a_run_of_the_four_that_sets_the_ceiling_refuses_the_default_bar(self):
+        for test in ("LimitHandoffEndToEndTests/testOtherProvider",
+                     "LimitThenSignedOutEndToEndTests/testHeldUntilTheNextSignsIn"):
+            with self.subTest(test=test):
+                code, output = self.handoff(test, "900 s (default)")
+                self.assertNotEqual(code, 0, output)
+                self.assertIn("checked against the default bar, not the ceiling the owner set", output)
+
+    def test_a_run_of_the_four_passes_against_the_owners_ceiling(self):
+        code, output = self.handoff("LimitHandoffEndToEndTests/testOtherProvider", "600 s")
+        self.assertEqual(code, 0, output)
+        self.assertIn("1 of 10 tests passed", output)
+
+    def test_a_run_that_sets_no_ceiling_keeps_the_default_bar(self):
+        code, output = self.handoff("LimitWaitEndToEndTests/testWaitsForTheReset", "900 s (default)")
+        self.assertEqual(code, 0, output)
+
+
 class ContinuousIntegrationTests(unittest.TestCase):
     def test_no_step_is_skipped_because_its_script_is_missing(self):
         guards = CI.read_text(encoding="utf-8").count("hashFiles(")

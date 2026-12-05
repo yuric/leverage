@@ -1943,10 +1943,18 @@ Version 1 is done when every line below is shown to hold.
   Two and is captured open; the wait stays within the owner's ceiling" (a
   limit while the next login is signed out), `checkCeilingAndCapture`
   asserts that the task page has one recovery time, closed, and no longer
-  than the ceiling, and `checkHandoff` that it starts at the interruption's
-  event and ends at the switch or the continuing seat's first event;
+  than the ceiling; the two other runs of those forms in
+  `HandoffEndToEndTests.swift`, "a limit on the builder's login hands the
+  task to a login of another provider, with its model (L902)" and "a limit
+  while the next login is signed out holds the task until Sign in again on
+  that login (L904)", set the same ceiling and `checkWithinCeiling` asserts
+  the same of them. In all eight, `checkHandoff` asserts that it starts at
+  the interruption's event and ends at the switch or the continuing seat's
+  first event;
   `scripts/e2e_handoff.sh` also runs `leverage:recovery_times` over each run
-  and rejects output that carries the literal "(default)" marker, which
+  and, for each of the eight, rejects output that carries the literal
+  "(default)" marker (`scripts/test_e2e_core_loop.py`
+  `HandoffRecoveryTimesTests` shows the refusal), which
   `api/test/engine/recovery_time_test.rb` "DEFAULT_CEILING_SECONDS is the bar
   only while the workspace has no ceiling" shows appears only while the
   workspace has no ceiling; the script does not compare the reported ceiling
@@ -1957,11 +1965,7 @@ Version 1 is done when every line below is shown to hold.
   `TaskPageModel` and asserts the Activity lines, for example "One was signed
   out, so Builder stopped. Back at work at once." (the account's name first),
   "Back at work after N minutes." for a wait, and, after a handoff, "Builder
-  moved from One to Two and went on from the saved work." The two other limit runs of
-  `HandoffEndToEndTests.swift`, "a limit on the builder's login hands the
-  task to a login of another provider, with its model (L902)" and "a limit
-  while the next login is signed out holds the task until Sign in again on
-  that login (L904)", are checked against the 900-second working bar only.
+  moved from One to Two and went on from the saved work."
   Not proven: any run on real providers' tools, and how the Activity looks
   on screen.)
 - [x] With the acceptance-criteria rule on, no call can move a task with only the review criterion into Ready. With it off, the same call with only the review criterion succeeds.
