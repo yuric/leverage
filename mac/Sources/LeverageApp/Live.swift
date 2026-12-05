@@ -91,7 +91,7 @@ enum Live {
     static func runtime() -> any AppRuntime {
         // Before any call: what an earlier version's URL cache kept of the
         // app's calls, the owner's session included.
-        #if !LEVERAGE_GUEST_REHEARSAL
+        #if !LEVERAGE_GUEST_REHEARSAL && !LEVERAGE_MANAGED_CANDIDATE
         LeftoverURLCache.remove()
         #endif
         do {
@@ -105,7 +105,9 @@ enum Live {
         } catch {
             // The window says the app could not start; the log says why, in
             // the support folder's log when that folder can be written.
-            #if LEVERAGE_GUEST_REHEARSAL
+            #if LEVERAGE_MANAGED_CANDIDATE
+            Log(component: "app").error("The candidate workspace could not be opened: \(error)")
+            #elseif LEVERAGE_GUEST_REHEARSAL
             FileHandle.standardError.write(Data("Private rehearsal configuration unavailable.\n".utf8))
             #else
             appLog(environment: ProcessInfo.processInfo.environment)
@@ -124,7 +126,18 @@ enum Live {
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) throws -> any AppRuntime {
         #if canImport(LeverageAppServices)
-        #if LEVERAGE_GUEST_REHEARSAL
+        #if LEVERAGE_MANAGED_CANDIDATE
+        let privateSupport = candidateSupport(home: home)
+        try FileManager.default.createDirectory(at: privateSupport, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let metadata = try FileManager.default.attributesOfItem(atPath: privateSupport.path)
+        guard metadata[.type] as? FileAttributeType == .typeDirectory,
+              (metadata[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
+              (metadata[.posixPermissions] as? NSNumber)?.intValue == 0o700 else {
+            throw LiveError.unavailable("The candidate needs its own private support folder.")
+        }
+        var environment = environment
+        environment[EnvironmentKeys.supportDir] = privateSupport.path
+        #elseif LEVERAGE_GUEST_REHEARSAL
         guard let explicit = environment[EnvironmentKeys.supportDir], explicit.hasPrefix("/") else {
             throw LiveError.unavailable("A private support directory is required.")
         }
@@ -141,14 +154,17 @@ enum Live {
         } catch {
             throw LiveError.unavailable("\(error)")
         }
-        #if LEVERAGE_PUBLIC_RELEASE
+        #if LEVERAGE_PUBLIC_RELEASE || LEVERAGE_MANAGED_CANDIDATE
         guard UUID(uuidString: settings.buildID)?.uuidString.lowercased() == settings.buildID,
               settings.imageTag == "release-\(settings.buildID)-arm64" else {
             throw LiveError.unavailable("The release build identifier and bundled image do not agree.")
         }
         #endif
         let log = appLog(environment: environment, home: home)
-        #if LEVERAGE_GUEST_REHEARSAL
+        #if LEVERAGE_MANAGED_CANDIDATE
+        let server = ManagedGuestServer(support: support, executable: settings.bundleURL.appendingPathComponent(
+            "Contents/Helpers/Leverage Workspace.app/Contents/MacOS/WorkspaceGuest"), buildID: settings.buildID, log: log)
+        #elseif LEVERAGE_GUEST_REHEARSAL
         let resources = settings.bundleURL.appendingPathComponent("Contents/Helpers")
         let server = RehearsalServer(support: support, executable: resources.appendingPathComponent("Leverage Workspace Probe.app/Contents/MacOS/WorkspaceProbe"))
         #else
@@ -174,8 +190,14 @@ enum Live {
         let subscriptionStore: any SubscriptionStoring = InMemorySubscriptionStore()
         let subscriptionPlansStore: any SubscriptionPlansStoring = InMemorySubscriptionPlansStore()
         let hosting: (any HostingAPI)? = nil
-        #elseif LEVERAGE_PUBLIC_RELEASE
+        #elseif LEVERAGE_PUBLIC_RELEASE || LEVERAGE_MANAGED_CANDIDATE
+        #if LEVERAGE_MANAGED_CANDIDATE
+        let releaseGate: ReleaseGate? = ReleaseGate(stagedBuildID: settings.buildID,
+            folder: support.appendingPathComponent("server/release-status"),
+            manifest: settings.bundleURL.appendingPathComponent("Contents/Resources/staging-manifest.json"))
+        #else
         let releaseGate: ReleaseGate? = ReleaseGate(buildID: settings.buildID, folder: support.appendingPathComponent("server/release-status"))
+        #endif
         let accountKey = SupportFolder(environment: environment, home: home).isolationSuffix ?? "owner"
         // The hosted session's item: the app alone reads it, and gives the
         // session to the helper it launches on its standard input (FR-188).
@@ -230,6 +252,12 @@ enum Live {
         #endif
     }
 
+    #if LEVERAGE_MANAGED_CANDIDATE
+    private static func candidateSupport(home: URL) -> URL {
+        home.appendingPathComponent("Library/Application Support/Leverage Managed Candidate", isDirectory: true)
+    }
+    #endif
+
     /// The app's log: standard error, and `<support folder>/logs/app.log`
     /// where the services are built.
     static func appLog(
@@ -237,7 +265,11 @@ enum Live {
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> Log {
         #if canImport(LeverageAppServices)
+        #if LEVERAGE_MANAGED_CANDIDATE
+        let file = AppLogFile(supportFolder: candidateSupport(home: home))
+        #else
         let file = AppLogFile(supportFolder: SupportFolder(environment: environment, home: home).url)
+        #endif
         return Log(component: "app", write: file.write)
         #else
         return Log(component: "app")

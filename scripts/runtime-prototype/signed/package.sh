@@ -8,6 +8,8 @@ if [[ "$#" != 6 ]]; then
   echo "Usage: $0 [--hosted-app-rehearsal] BASE_QCOW2 POSTGRES_TAR HOSTED_API_TAR API_REF DEB_DIR NEW_OUTPUT_DIR" >&2
   exit 2
 fi
+ref=$4
+[[ "$ref" =~ ^docker\.io/library/leverage-api:[A-Za-z0-9_.-]+$ ]] || { echo "Invalid API image reference" >&2; exit 1; }
 : "${LEVERAGE_SIGNING_IDENTITY:?Select a Developer ID Application identity}"
 if [[ "$(qemu-img --version | head -n 1)" != 'qemu-img version 11.1.3' ]]; then
   echo 'The signed runtime rehearsal requires qemu-img 11.1.3 on the packaging Mac.' >&2
@@ -23,7 +25,6 @@ fi
 base=$1
 pg=$2
 api=$3
-ref=$4
 packages=$5
 out=$6
 test "$(shasum -a 256 < "$pg" | cut -d' ' -f1)" = "$LEVERAGE_POSTGRES_SHA256"
@@ -32,7 +33,6 @@ git -C "$source_dir" rev-parse HEAD
 git -C "$source_dir" status --short -- .
 shasum -a 256 "$base" "$pg" "$api" "$source_dir"/{main.swift,guest.sh,health-bridge.py,package.sh}
 test "$(shasum -a 256 < "$base" | cut -d' ' -f1)" = 3dc8370d923978d4b610fa7964d1b36ba040eefb43198809ca5bc8ac51777b18
-[[ "$ref" =~ ^docker\.io/library/leverage-api:[A-Za-z0-9_.-]+$ ]]
 mkdir "$out"
 out=$(cd "$out" && pwd)
 stage="$out/stage"

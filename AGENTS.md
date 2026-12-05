@@ -294,6 +294,7 @@ research, and the following code and checks.
   [docs/DEPLOY.md](docs/DEPLOY.md)), `compose.test.yaml` (lets Docker pick
   the API's port in automated runs) and `.env.example`, whose three
   secrets are empty: `scripts/make_env.py` makes `.env` from it;
+- [`scripts/runtime-prototype/candidate/`](scripts/runtime-prototype/candidate/README.md): a signed staging app that opens a managed workspace guest from Finder;
 - `scripts/runtime-prototype/hosted/`: a private signed Mac app rehearsal
   for hosted sign-in and Task board on a guest workspace;
 - `scripts/`: besides the checks below, `build_app.sh` (builds
@@ -334,9 +335,10 @@ research, and the following code and checks.
   `eval_rule.sh` (both suites, scored by `eval_score.py`),
   `real_rule_check.sh`, `real_mcp_run.sh` and `real_approval_check.sh`;
 - `.github/workflows/private-workspace.yml` compiles the private guest app
-  and tests its runtime composition and retained checkpoint when the Mac or
-  rehearsal sources change, compiles the on-demand image builder and tests its
-  output reader and packager input checks;
+  and tests its runtime composition and retained checkpoint. It tests the
+  installed candidate’s release gate, guest startup and shutdown, and compiles
+  the on-demand image builder and tests its output reader and packager
+  input checks when Mac or rehearsal sources change;
 - `.github/workflows/ci.yml`: the API and Swift test suites, the
   migrations-from-zero check, the import check, the home folder check, the image secret
   check, the reply-file check, the capture self-test, the complete-run check of each

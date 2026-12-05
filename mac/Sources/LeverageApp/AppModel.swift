@@ -781,5 +781,8 @@ final class AppModel {
         connectivity?.cancel()
         screens?.feed.stop()
         await stopHelper().value
+        #if LEVERAGE_MANAGED_CANDIDATE
+        await runtime.server.pauseForRelease()
+        #endif
     }
 }
