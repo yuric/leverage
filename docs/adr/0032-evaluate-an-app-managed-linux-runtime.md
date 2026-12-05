@@ -32,9 +32,23 @@ open.
 
 ## Comparison
 
-The beta and candidates lack comparable budgets. First launch means public
-sign-in to interactive board. Peak and steady idle include all host and
-guest processes. Component timings below use different endpoints.
+The December 4 signed private candidate added 786.28 MiB to the beta.7
+download and 824.99 MiB to the installed app. On the shared M3 Ultra,
+cold open to the interactive board took 46.448 s versus 16.965 s for
+beta.7. From the Sign in click, the same board took 3.273 s versus
+3.420 s. The candidate app and dedicated workspace VM used 2,835.0 MiB
+median RSS on the board. Adding the on-demand builder raised sampled
+peak RSS to 4.608 GiB. The shared Docker VM also ran unrelated jobs,
+which prevents a beta-only memory comparison.
+[Signed builds, warm launch, disk growth and CPU measurements](../beta-setup/runtime-evaluation.md#signed-beta7-and-managed-candidate-december-4-2026)
+
+The available native PostgreSQL and Ruby executables target macOS 26
+and link to Homebrew paths. A signed, relocatable native workspace for
+macOS 14 still needs its own implementation and measurements. The public
+decision also requires fresh Docker-absent Mac tests and a physical
+8 GB M1. [Native component evidence](../beta-setup/runtime-evaluation.md#native-postgresql-component)
+
+The earlier diagnostic runs below used different endpoints.
 
 On the same M3 Ultra, the released beta.6 took 11.515 seconds from the
 Sign in click to the Task board and Add task, including a manual Set up

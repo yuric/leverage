@@ -1,7 +1,7 @@
 # Docker-free runtime measurements
 
-These December 2–3, 2026 component tests compare ways to run the workspace and
-build a live app on Apple Silicon without asking the owner to install Docker.
+These December 2026 measurements compare ways to run the workspace and build
+a live app on Apple Silicon without asking the owner to install Docker.
 
 The [proposed decision](../adr/0032-evaluate-an-app-managed-linux-runtime.md)
 records the candidate and release gates. The current public build continues
@@ -36,6 +36,59 @@ to require Docker Desktop.
   other containers and VM-wide overhead. They are neither peak nor
   steady idle measurements. No clean download or hosted-sign-in
   startup was timed.
+
+## Signed beta.7 and managed candidate, December 4, 2026
+
+The stock beta.7 build was `03fa8a16-50ce-4279-bd89-059f417766e6`.
+The private candidate was `b77323b3-2533-4857-92dd-9f6cdab232c7`,
+built from `13756e54`, with DMG SHA-256
+`1920ed467684be907d979bf13d4e5e4ae9563a0acdbd13670fe7923addb7843e`.
+Both opened through LaunchServices with fresh support folders on the same
+96 GiB M3 Ultra (Mac15,14), macOS 26.5.1 (25F80). The candidate needed
+no launch environment. The beta used Docker Desktop 4.85.0 with its images
+already present. Each run used the same verified hosted account and ended
+with sign-out and Quit. [Candidate build and verification](https://github.com/yuric/leverage/pull/324)
+
+| Measurement | Stock beta.7 | Private candidate |
+| --- | ---: | ---: |
+| Signed download, bytes | 171,608,551 | 996,084,131 |
+| Installed app, allocated KiB | 219,804 | 1,064,596 |
+| Cold open to sign-in form | 11.542 s | 41.015 s |
+| Sign in click to interactive board | 3.420 s | 3.273 s |
+| Cold open to interactive board, including form entry | 16.965 s | 46.448 s |
+| Warm open after ordinary Quit to interactive board | 4.957 s | 13.350 s |
+
+The observer waited for Task board and Add task, choosing Set up later
+when offered. The beta keeps its Compose services running after Quit.
+The candidate restarts its guest. A separate run of the same candidate
+took 76.915 s to reach the form and 13.332 s to reopen the board.
+
+After an eight-second settle, 46 samples over 30 seconds on each board
+gave the following medians. The Mac measured process trees with `ps`
+and identified each VM by its open disk. One logical core is 100% CPU.
+
+| Processes | Resident memory or working set | CPU |
+| --- | ---: | ---: |
+| Beta app and descendants | 164.5 MiB RSS | 15.15% |
+| Four beta containers, nine Docker samples | 516.0 MiB working set | 4.57% |
+| Whole shared Docker VM during the beta run | 40.35 GiB RSS | 135.35% |
+| Docker Desktop host processes and privileged helper | 1.45 GiB RSS | 10.30% |
+| Candidate app and its dedicated workspace VM, combined per sample | 2,835.0 MiB RSS | 25.50% |
+
+The Docker VM served 39–42 other running containers during the beta run.
+Its RSS already includes the container memory. An exclusive beta peak and
+idle overhead require a dedicated host. Docker Desktop itself occupied
+2.10 GiB on disk. Summed process RSS can count shared pages twice.
+
+During cold open to the board, the candidate reached 2,815.9 MiB RSS and
+181.5% CPU. Its 8 GiB sparse disk grew from 0.637 GiB first observed
+allocated to 1.967 GiB after Quit. The beta PostgreSQL data directory
+occupied 70,432 KiB at the board. Both builds wrote a daily backup.
+Building the static-site fixture while the candidate board stayed open
+took 54.07 s through local OCI layout verification. Across 81 samples,
+the app, worker and both VMs together reached 4.608 GiB RSS. The bundle
+included the 569.52 MiB workspace and 390.10 MiB on-demand builder.
+Both launchers require Apple's virtualization entitlement.
 
 ## Native PostgreSQL component
 
