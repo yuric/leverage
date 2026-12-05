@@ -14,8 +14,9 @@ module Leverage
   # order: only a change to a part of this task's briefing changes it, so
   # saving, switching or removing a rule in it does, and nothing else
   # about rules does. General work instructions, the work reference,
-  # review notes, answered questions, the builder's question ids and task
-  # comments are outside it.
+  # review notes, answered questions, the builder's question ids, task
+  # comments and a builder's Previous runs (TaskRuns, FR-201) are outside
+  # it.
   #
   # The answer's rules carry each rule's version id, key, name and text: a
   # model rule's instruction, or an app rule's sentence (Rules::Sentences,
@@ -73,7 +74,8 @@ module Leverage
         "contract" => contract(task),
         "answers" => answers(task),
         "tags" => Reads::TaskTags.new(task.workspace_id, [ task ]).briefing(task),
-        "comments" => Comments.for_task(task)
+        "comments" => Comments.for_task(task),
+        **(review ? {} : { "previous_runs" => TaskRuns.previous_for(task, seat, :seat) })
       }
     end
 

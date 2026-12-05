@@ -69,6 +69,7 @@ Non-goals for version 1:
 | Builder | The seat that last claimed a task. It is kept through In review and Finishing and cleared when the task returns to Ready or Backlog or is cancelled. A seat has held a task if it ever had a builder lease on it; reviews and jobs do not count. |
 | General seat | A seat whose role is General: it does the work of the other four roles, builds, reviews, drafts contracts and does the orchestrator's jobs, one piece of work at a time. It gets no role file. |
 | Briefing | What an agent must read before it works: the applicable rules, the project brief, its role file (a General seat has none) and the contract. |
+| Transcript | Leverage's own record of one run of a builder on a task: the prompts the runner sent and what the tool's output showed, kept so a later run can read it (FR-200). |
 | Credential | How a seat reaches its provider: a login or an API token, used through a harness. A login's harness is the provider's own tool. |
 | Provider | The vendor a credential belongs to. A login and an API token of one vendor are one provider; OpenRouter counts as its own. The provider rule and Handoff compare providers. |
 | Provider group | How the contract records a provider: the provider descriptors, one for each kind of credential, that count as one provider. |
@@ -639,6 +640,9 @@ Agents work through one HTTP interface. Every call carries the seat's token as `
 | `POST /v1/tasks/{id}/criteria/{cid}/start` | Builder | Optional. Announces the criterion being worked on. |
 | `POST /v1/tasks/{id}/criteria/{cid}/pass` | Builder | Marks a criterion passed, with evidence. |
 | `POST /v1/tasks/{id}/comments` | Holder or reviewer | Adds a comment to the task (FR-046). |
+| `GET /v1/tasks/{id}/runs` | Holder | Lists the task's runs with their transcript paths (FR-201). |
+| `GET /v1/tasks/{id}/runs/{rid}/transcript` | Holder | Reads one run's transcript (FR-202). |
+| `POST /v1/tasks/{id}/runs/current/transcript` | Holder | Adds entries to the transcript of the seat's current run on the task. A seat that connects on its own is refused (FR-200, FR-203). |
 | `POST /v1/tasks/{id}/questions` | Holder | Asks a question, with the worker's own assumption and whether the question blocks the work. It accepts two or three optional solutions (FR-138). |
 | `GET /v1/tasks/{id}/questions/{qid}` | Holder | Reads the answer. |
 | `POST /v1/tasks/{id}/access` | Holder | Says what access the task needs. It holds the task and opens a Needs you item. It returns the request’s id, records its asking seat and accepts two or three optional solutions, each with its settlement intent (FR-138). |
@@ -876,7 +880,7 @@ When a run hits a provider limit:
 
 When a credential is found signed out during a run, the same happens with a different first event. The server writes `credential.signed_out`, which starts the recovery time, marks the credential signed out, and hands the work to the first available candidate below it with `credential.switched`. A token found signed out during a run opens its own Needs you item, Token stopped working, with Verify and Remove in place of Sign in again (FR-065).
 
-**What the next credential is given.** On a handoff the seat starts a new run on the next credential with its briefing, the passed criteria with their evidence, and the work reference. That is the saved work. Nothing from the previous account's provider session, sign-in or settings folder is carried over, so the criterion that was in progress may be partly redone. Whether the files behind the work reference survived is checked by the owner by hand in version 1, because agents' files stay outside the app.
+**What the next credential is given.** On a handoff the seat starts a new run on the next credential with its briefing, the passed criteria with their evidence, and the work reference. That is the saved work. Nothing from the previous account's provider session, sign-in or settings folder is carried over, so the criterion that was in progress may be partly redone. The earlier runs' transcripts are linked from the briefing, and reading one is optional (see [Run transcripts](#run-transcripts)). Whether the files behind the work reference survived is checked by the owner by hand in version 1, because agents' files stay outside the app.
 
 **Which model continues.** A handoff to a credential of the same provider keeps the seat's model, effort and strength rank. Under Providers and harnesses, it keeps the model and effort only when the model catalog lists them for the target credential's kind; otherwise the run uses the credential's own. A handoff to another provider changes the model doing the work: the run uses the model, effort and strength rank set on that credential.
 
@@ -894,6 +898,19 @@ When no candidate is available:
 - **A seat that connects on its own** never hands off and is never held for a credential.
 
 **Recovery time.** Recovery time is the interval between two events in the log. It starts at the event that records the interruption: `credential.limit_reached` for a limit, and `credential.signed_out` for a sign-out found during a run. It ends at `credential.switched` when another credential takes over at once, and otherwise at the first event written for that task by the seat that continues it. Reads and heartbeats do not end it. The recovery time ceiling is a workspace setting: the longest recovery time the interrupted-run scenarios may show. It has no value yet. The owner sets it before the Handoff milestone is called done.
+
+### Run transcripts
+
+Every run of a builder on a task has a run record, so a replacement can open what an interrupted run did without asking the interrupted model anything.
+
+| ID | Requirement |
+| --- | --- |
+| FR-199 | The server records a run of a seat on a task when the seat claims the task or gets a fresh lease on it, and when a run of a seat the app runs starts to continue the task, as after `credential.switched` or a credential hold's close. A run names its task, seat, credential, provider and model, and is numbered from 1 in the order the task's runs started. A run ends when its seat stops holding the task. Every claim starts a new run, also the same seat's claim of a task it gave up, and so does a fresh lease after the seat's run on the task ended or after a later run of it. A retried claim, lease or start adds no second run: the run of the same seat's current run is used again, and an earlier run of that seat on the same credential with no entry, no provider thread id and no interruption takes the new start. No model output, comment, pasted text or project brief edit creates or changes a run. |
+| FR-200 | While a seat the app runs works on a task, its runner records the run's transcript as the run proceeds: each prompt before the tool runs, then the agent's text, the tool calls and the tool results that the tool's output shows, and the provider's own session or thread id as soon as the output names it. It sends what it has recorded before it ends for a limit or a sign-out, with a note naming the interruption, so a run interrupted mid-criterion keeps everything up to it. Text longer than 8,000 characters is cut and marked truncated; a run stores at most 500 entries and is marked truncated past them. Output the runner cannot read is recorded as a note saying so. The transcript is Leverage's own copy, so reading it needs no provider, login or token of the former credential. |
+| FR-201 | A builder's briefing lists the task's earlier runs as Previous runs, oldest first, each with its number, provider, model, how it ended, its transcript's state and the path that reads it, `GET /v1/tasks/{id}/runs/{rid}/transcript`. The transcript itself is not in the briefing or the prompt, and the list is outside the briefing hash. The reference runner writes the earlier transcripts to a temporary folder outside the work folder, names the files in its prompt under Previous runs and removes the folder when its work on the task ends. |
+| FR-202 | A transcript is read only by the seat that holds the task in Working or Finishing, and by the owner of its workspace. Any other task, run or workspace answers 404, the same as a run that does not exist. No path or answer carries a credential, a token or a provider's sharing link. |
+| FR-203 | A run's transcript says honestly what it holds: recording while the run may still add entries, complete when the runner finished it or its seat gave the task up after sending what it recorded (it submitted, released or finished it), truncated when material was cut or not stored or the seat lost the task otherwise with entries recorded, and unavailable with its reason when nothing was or can be recorded: the seat connects on its own, or the run ended with no entry. A seat that connects on its own cannot record a transcript. |
+| FR-204 | The task page shows the transcript link beside each `credential.limit_reached` or `credential.signed_out` event that ended a run, and lists the task's runs with the same links; a link opens the transcript in the app. Delete content removes a task's transcripts with its other content. Runs and transcripts are outside the event log and leave the task's state, lease, holds, account eligibility and handoff as they are. |
 
 ### Restarting agents
 
@@ -1635,6 +1652,8 @@ These tables are part of the shared contract, which is listed in full under Buil
 | `reviews` | One row per review round | Task, round, reviewer seat, lease due time, verdict, failed criteria, notes, and for a task with Deploy a live app the work snapshot's hash and path |
 | `questions` | Worker questions | Task, asking seat, text, assumption, blocking, outcome, answer, basis, answered by |
 | `comments` | Task comments | Task, author kind (owner or seat), author seat id for a seat, text, created at, content deleted at |
+| `task_runs` | One run of a seat on a task (FR-199) | Task, seat, credential, provider, model, number, the run's key, started at, interruption and its event, ended at, provider thread id, transcript state and why it is unavailable |
+| `task_run_entries` | A run's transcript (FR-200) | Run, position, kind (prompt, agent, tool call, tool result or note), text, truncated, recorded at |
 | `actions` | Outward actions named in a contract | Task, kind (publish, pay, send, delete or deploy), description, state (contracted, awaiting_build, requested, approved, started, stopped, waived, revoked, done), approved by, and for Deploy a live app its image digest and, from its receipt, the app's address. Revoked is written only by Cancel. A return for rework puts an action back to contracted. |
 | `holds` | Why something cannot move | Task or project, reason, causing rule or credential, opened at, closed at |
 | `pending_transitions` | A transition waiting on checks | Task, command key, command, requester, frozen rule versions, state (pending, completed, refused, cancelled; a transition under a `check_error` hold stays pending), reasons, and while it is pending the request it will complete with |

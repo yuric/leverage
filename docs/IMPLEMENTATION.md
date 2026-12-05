@@ -225,6 +225,13 @@ The Docker-free runtime rehearsal also exercises a helper restart while a
 live-app request is queued. The interrupted request can open its usual owner retry through the
 workspace timer (FR-173, FR-175, FR-180).
 
+- **Run transcripts** (FR-199 to FR-204,
+  [ADR 0036](adr/0036-run-transcripts-kept-by-leverage.md)) in
+  [#318](https://github.com/yuric/leverage/pull/318). The owner accepted
+  ADR 0036 on 2026-12-04. The end-to-end runs pass with stand-in tools;
+  no real provider run has been made, and whether Codex, Antigravity and
+  Grok can read the earlier transcripts' folder is not verified.
+
 - Subscription management covers customer renewal, per-user billing activity,
   revocation and the admin Settings cards. See the
   [subscription changes](admin/subscription-changes.md). Live billing deployment

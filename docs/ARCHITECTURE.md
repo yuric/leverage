@@ -610,6 +610,15 @@ units that do not run on the owner's Mac.
   job prompts give `job_rules` from the material. General eval mode
   measures these job prompts on app-managed default models.
   It writes no role, skill or Markdown file into a work folder.
+  Each builder tool run is recorded in the run's transcript
+  (`TranscriptRecorder`, FR-200): the prompt is sent with
+  `record_transcript` before the tool starts, then what the harness's
+  translation reads from its output, redacted of the seat token and a
+  token run's key, and an interruption's note before the `RunEndReport`.
+  What it recorded is sent before a submit or a release, while the seat
+  still holds the task; the server then ends the run, and the runner's
+  next flow on the task records from position 0.
+  [ADR 0036](adr/0036-run-transcripts-kept-by-leverage.md)
   `LeverageRunner eval` runs the two eval suites through the production
   `CheckJob` or `ApprovalJob` without serving the HTTP API.
   [ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md)
@@ -618,7 +627,10 @@ units that do not run on the owner's Mac.
   of a check or draft job, removed after the run. A mention reply's or a
   recommendation's run gets a new folder in the system's temporary folder
   instead, `leverage-mention-<id>` or `leverage-recommendation-<id>`, also
-  removed after it ([ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md)). It runs no tool in a folder that
+  removed after it ([ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md)).
+  A builder whose briefing lists earlier runs gets
+  `leverage-transcripts-<random>` there too, holding their transcripts,
+  removed when its work on the task ends (FR-201). It runs no tool in a folder that
   `WorkFolder.mayRunTool` refuses (see
   [Trust boundaries](#trust-boundaries)).
 - **Depends on:** LeverageKit.
@@ -938,6 +950,10 @@ and `USER` for Claude.
   rules live in `rules` and `rule_versions`, a check in `rule_checks` with
   one `rule_check_attempts` row per attempt and one `jobs` row per model
   attempt, and a waiting command in `pending_transitions`.
+  `task_runs` and `task_run_entries` hold each builder run and its
+  transcript ([ADR 0036](adr/0036-run-transcripts-kept-by-leverage.md));
+  `Leverage::TaskRuns` alone writes them, outside the event log and the
+  replay.
   `pending_transitions.params` is the request the command will complete
   with; it is task text, a check refuses it unless the transition is
   `pending`, and the transition empties it when it completes, is refused
@@ -1785,3 +1801,4 @@ missing from this list):
 - [0033. Best-effort isolation for app-run replies and recommendations](adr/0033-best-effort-isolation-for-app-run-replies.md)
 - [0034. Each source build tags its own API image](adr/0034-each-source-build-tags-its-own-api-image.md)
 - [0035. One fenced lease per app database](adr/0035-one-fenced-lease-per-app-database.md)
+- [0036. Run transcripts kept by Leverage](adr/0036-run-transcripts-kept-by-leverage.md)

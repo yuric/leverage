@@ -399,6 +399,42 @@ module ExpectedSchema
       indexes: [ idx("workspace_id"), idx("task_id", "created_at", "id") ],
       foreign_keys: [ fk("workspace_id", "workspaces"), fk("task_id", "tasks"), fk("author_seat_id", "seats") ]
     },
+    # FR-199: one run of a seat on a task. credential_id has no foreign key:
+    # a removed credential keeps its runs.
+    "task_runs" => {
+      columns: OWNED.merge(
+        "task_id" => uuid,
+        "seat_id" => uuid,
+        "credential_id" => uuid(null: true),
+        "provider" => text(null: true),
+        "model" => text(null: true),
+        "position" => int,
+        "run_key" => text,
+        "started_at" => time(null: false),
+        "interruption" => text(null: true),
+        "interruption_event_id" => uuid(null: true),
+        "ended_at" => time,
+        "provider_thread_id" => text(null: true),
+        "transcript_state" => text,
+        "unavailable_reason" => text(null: true)
+      ).merge(STAMPS),
+      indexes: [ idx("workspace_id", "task_id"), idx("task_id", "position", unique: true),
+                 idx("task_id", "seat_id", "run_key", unique: true) ],
+      foreign_keys: [ fk("workspace_id", "workspaces"), fk("task_id", "tasks"), fk("seat_id", "seats") ]
+    },
+    # FR-200: a run's transcript.
+    "task_run_entries" => {
+      columns: OWNED.merge(
+        "task_run_id" => uuid,
+        "position" => int,
+        "kind" => text,
+        "text" => text,
+        "truncated" => col("boolean"),
+        "recorded_at" => time(null: false)
+      ).merge(CREATED),
+      indexes: [ idx("workspace_id"), idx("task_run_id", "position", unique: true) ],
+      foreign_keys: [ fk("workspace_id", "workspaces"), fk("task_run_id", "task_runs", on_delete: :cascade) ]
+    },
     "actions" => {
       columns: OWNED.merge(
         "task_id" => uuid,

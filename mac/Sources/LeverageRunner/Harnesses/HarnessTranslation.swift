@@ -18,6 +18,10 @@ struct TranslationInput: Sendable {
     /// The run's own folder, `<support>/runs/<id>`, for a run on an API
     /// token; nil for a login (ADR 0024 item 4).
     var runFolder: String? = nil
+    /// Folders outside the work folder a build may read: the earlier runs'
+    /// transcripts (FR-201). A harness that needs a flag to read outside
+    /// its folder passes one for each; an isolated invocation gets none.
+    var readableFolders: [String] = []
 }
 
 /// What one line of a tool's standard output says while the tool runs
@@ -64,6 +68,42 @@ protocol HarnessTranslation: Detector {
     func refusal(toolVersion version: String?) -> String?
     /// The answer, from a run that exited 0 by itself.
     func read(standardOutput: Data, outputFile: Data?) throws -> ToolAnswer
+    /// What the tool's standard output shows of one run, for the run's
+    /// transcript (FR-200): the agent's text, the tool calls and their
+    /// results where the output shows them, and the provider's session or
+    /// thread id where it names one. It reads a finished run and a failed
+    /// one alike; `outputFile` is the answer file of a tool that writes one,
+    /// nil when there is none. Output it cannot read gives no entries. It
+    /// has no default, so a harness added to the contract does not compile
+    /// until it says what its output shows.
+    func transcript(standardOutput: Data, outputFile: Data?) -> HarnessTranscript
+}
+
+/// What one tool run's output showed, read by its harness's translation
+/// for the run's transcript (FR-200). The text is the tool's, as it printed
+/// it: `TranscriptRecorder` redacts, cuts and numbers it before it is sent.
+struct HarnessTranscript: Equatable, Sendable {
+    struct Entry: Equatable, Sendable {
+        let kind: TranscriptEntryKind
+        let text: String
+
+        init(_ kind: TranscriptEntryKind, _ text: String) {
+            self.kind = kind
+            self.text = text
+        }
+    }
+
+    /// The provider tool's own session or thread id, when the output names one.
+    var threadID: String?
+    var entries: [Entry]
+
+    init(threadID: String? = nil, entries: [Entry] = []) {
+        self.threadID = threadID
+        self.entries = entries
+    }
+
+    /// Output the translation could not read.
+    static let unreadable = HarnessTranscript()
 }
 
 /// The invocation of a mention reply or a recommendation (FR-131): text only,
@@ -170,6 +210,26 @@ enum HarnessTranslations {
     static func usage(_ usage: Any?) -> RunUsage {
         let usage = usage as? [String: Any]
         return RunUsage(inputTokens: count(usage?["input_tokens"]), outputTokens: count(usage?["output_tokens"]))
+    }
+
+    /// A JSON value as compact text with sorted keys, for a transcript
+    /// entry: a string as it is, anything else as JSON; nil for nothing.
+    static func text(_ value: Any?) -> String? {
+        guard let value, !(value is NSNull) else { return nil }
+        if let text = value as? String { return text }
+        // Written inside an array so that a bare number or Boolean is valid;
+        // the brackets are taken off again.
+        guard JSONSerialization.isValidJSONObject([value]),
+              let data = try? JSONSerialization.data(withJSONObject: [value], options: [.sortedKeys]),
+              let wrapped = String(data: data, encoding: .utf8)
+        else { return String(describing: value) }
+        return String(wrapped.dropFirst().dropLast())
+    }
+
+    /// The text of a non-empty string field, or nil.
+    static func string(_ value: Any?) -> String? {
+        guard let text = value as? String, !text.isEmpty else { return nil }
+        return text
     }
 
     /// The Boolean value of a JSON field, or nil.

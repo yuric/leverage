@@ -110,6 +110,9 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
         public var removeView: IDCommand = { _, _ in throw FakeAPIError.notScripted(.removeView) }
         public var board: @Sendable () async throws -> Board = { throw FakeAPIError.notScripted(.getBoard) }
         public var task: @Sendable (UUID) async throws -> TaskPage = { _ in throw FakeAPIError.notScripted(.getTask) }
+        public var taskRunTranscript: @Sendable (UUID, UUID) async throws -> TaskRunTranscript = { _, _ in
+            throw FakeAPIError.notScripted(.getOwnerTaskRunTranscript)
+        }
         public var addComment: @Sendable (UUID, AddCommentRequest, IdempotencyKey) async throws
             -> CommandOutcome<AddCommentResult> = { _, _, _ in throw FakeAPIError.notScripted(.addTaskComment) }
         public var seats: @Sendable () async throws -> SeatsList = { throw FakeAPIError.notScripted(.listSeats) }
@@ -437,6 +440,11 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
 
     public func task(id: UUID) async throws -> TaskPage {
         try await record(.getTask, Self.id(id)).task(id)
+    }
+
+    public func taskRunTranscript(taskID: UUID, runID: UUID) async throws -> TaskRunTranscript {
+        let call = FakeCall(.getOwnerTaskRunTranscript, path: ["id": taskID.contractString, "rid": runID.contractString])
+        return try await state.record(call).taskRunTranscript(taskID, runID)
     }
 
     public func seats() async throws -> SeatsList {

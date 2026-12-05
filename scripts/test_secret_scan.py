@@ -351,6 +351,55 @@ class ReplyFileTests(unittest.TestCase):
         markers = sum(1 for _ in stand_ins.rglob("*.json"))
         self.assertIn(f"{markers} reply files", output)
 
+    def transcript_dump(self, thread, text, also=""):
+        return ("COPY public.task_runs (id, provider_thread_id, transcript_state) FROM stdin;\n"
+                f"r1\t{thread}\tcomplete\n\\.\n"
+                "COPY public.task_run_entries (id, task_run_id, text) FROM stdin;\n"
+                f"e1\tr1\t{text}\n\\.\n"
+                "COPY public.commands (id, result) FROM stdin;\n"
+                f'c1\t{{"run": {{"provider_thread_id": "{thread}"}}}}\n\\.\n' + also)
+
+    def test_with_transcripts_a_reply_is_allowed_only_in_a_transcript(self):
+        # FR-200, ADR 0036: a run transcript keeps what the tool's output showed.
+        self.scan.file("dump.sql", self.transcript_dump(MARKER, "the tool said " + LONG_LINE))
+        self.scan.file("capture.json", json.dumps({"runs": [{"provider_thread_id": MARKER}]}) + "\n")
+        code, output = self.scan.run(
+            "--secrets", self.scan.secrets(PASSWORD), "--replies", self.scan.root / "replies", "--transcripts",
+            self.scan.logs)
+        self.assertEqual(code, 0, output)
+        self.assertIn("no secret found", output)
+
+    def test_without_transcripts_the_same_dump_is_a_hit(self):
+        self.scan.file("dump.sql", self.transcript_dump(MARKER, "plain"))
+        code, output = self.run_scan()
+        self.assertEqual(code, 1, output)
+        self.assertIn("marker of claude/run-limit.json", output)
+
+    def test_with_transcripts_a_reply_outside_a_transcript_is_still_a_hit(self):
+        self.scan.file("dump.sql", self.transcript_dump(MARKER, "plain", also=f"COPY public.events (id, payload) FROM stdin;\nv1\t{{\"note\": \"{MARKER}\"}}\n\\.\n"))
+        self.scan.file("runner.log", f"run ended: {MARKER}\n")
+        code, output = self.scan.run(
+            "--secrets", self.scan.secrets(PASSWORD), "--replies", self.scan.root / "replies", "--transcripts",
+            self.scan.logs)
+        self.assertEqual(code, 1, output)
+        self.assertIn("runner.log:1: marker of claude/run-limit.json", output)
+        self.assertIn("dump.sql:11: marker of claude/run-limit.json", output)
+
+    def test_with_transcripts_a_secret_in_a_transcript_is_still_found(self):
+        self.scan.file("dump.sql", self.transcript_dump(SEAT, f"the tool printed {PASSWORD}"))
+        code, output = self.scan.run(
+            "--secrets", self.scan.secrets(PASSWORD), "--replies", self.scan.root / "replies", "--transcripts",
+            self.scan.logs)
+        self.assertEqual(code, 1, output)
+        self.assertIn("dump.sql:5: secret 1 of", output)
+        self.assertIn("token shape", output)
+
+    def test_transcripts_without_replies_is_refused(self):
+        self.scan.file("clean.log", "nothing here\n")
+        code, output = self.scan.run("--secrets", self.scan.secrets(PASSWORD), "--transcripts", self.scan.logs)
+        self.assertEqual(code, 2, output)
+        self.assertIn("--transcripts needs --replies", output)
+
     def test_a_reply_file_with_no_marker_is_refused(self):
         (self.replies / "run-limit.json").write_text(reply_file(marker=""), encoding="utf-8")
         self.scan.file("clean.log", "nothing here\n")

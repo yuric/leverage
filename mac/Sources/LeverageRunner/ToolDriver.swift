@@ -13,16 +13,20 @@ enum ToolPurpose: String, Sendable, CaseIterable {
 
 /// The text a tool answered, the usage its output gives (none where it
 /// gives none, CL-11), and the spend of a run on an API token, priced from
-/// the model catalog (FR-077); 0 for a login.
+/// the model catalog (FR-077); 0 for a login. A tool run's answer also
+/// carries what its output showed, read by the harness's translation for
+/// the run's transcript (FR-200); nil when no output was read.
 struct ToolAnswer: Equatable, Sendable {
     let text: String
     let usage: RunUsage
     var spend: Decimal = 0
+    var transcript: HarnessTranscript? = nil
 }
 
 /// How a tool run failed. A failure is a release (CL-22) unless
-/// `Interruption` reads the run as a limit or a sign-out (HD-5); the tool's
-/// own output is never kept or logged, only this.
+/// `Interruption` reads the run as a limit or a sign-out (HD-5). The tool's
+/// own output is never logged, only this; what its harness's translation
+/// reads of it goes to the run's transcript (FR-200).
 enum ToolFailure: Error, Equatable, Sendable, CustomStringConvertible {
     case couldNotStart(String)
     case exited(Int32)
@@ -61,8 +65,9 @@ enum ToolFailure: Error, Equatable, Sendable, CustomStringConvertible {
 /// How one tool run ended: the answer, or the failure with the run's
 /// evidence when the tool ran at all: a command-line tool's record, or a
 /// failed provider request's (ADR 0022). The evidence goes to
-/// `Interruption` and to nobody else (plan §2.2): it is never logged, kept
-/// or sent.
+/// `Interruption` (plan §2.2), and to the driver's `transcript(of:)`, which
+/// reads what the run's transcript keeps of it (FR-200); the record itself
+/// is never logged, kept or sent.
 enum ToolRun: Equatable, Sendable {
     case answered(ToolAnswer)
     /// The evidence is nil when the tool did not start.
@@ -83,13 +88,20 @@ struct ToolRunRequest: Equatable, Sendable {
     /// pass them; the probe's answering check never does; a job's check run
     /// does, so that the model the owner chose judges (RV-5).
     let seatModel: Bool
+    /// Folders outside `folder` the tool may read: a build's earlier runs'
+    /// transcripts (FR-201). Empty for anything else.
+    let readableFolders: [URL]
 
-    init(prompt: String, folder: URL, purpose: ToolPurpose, timeLimitSeconds: Int? = nil, seatModel: Bool? = nil) {
+    init(
+        prompt: String, folder: URL, purpose: ToolPurpose, timeLimitSeconds: Int? = nil, seatModel: Bool? = nil,
+        readableFolders: [URL] = []
+    ) {
         self.prompt = prompt
         self.folder = folder
         self.purpose = purpose
         self.timeLimitSeconds = timeLimitSeconds
         self.seatModel = seatModel ?? (purpose != .check)
+        self.readableFolders = readableFolders
     }
 }
 
@@ -104,6 +116,12 @@ protocol ToolDriver: Sendable {
     /// API token that failed part way, the requests it finished. The default
     /// reports a failure other than the ceiling as nothing, as a login's is.
     func spent(by run: ToolRun) -> RunSpent
+    /// What `run`, one of this driver's runs, showed of itself for its
+    /// transcript (FR-200): an answer's own, and for a failure the reading
+    /// of its output by the harness's translation; nil when there was no
+    /// output to read, as for a tool that never started. The default reads
+    /// an answer's and no failure's.
+    func transcript(of run: ToolRun) -> HarnessTranscript?
 }
 
 /// A verified invocation that exposes no file, shell, MCP or seat API tools to the model.
@@ -125,6 +143,11 @@ extension ToolRun {
 
 extension ToolDriver {
     func spent(by run: ToolRun) -> RunSpent { run.reported }
+
+    func transcript(of run: ToolRun) -> HarnessTranscript? {
+        guard case .answered(let answer) = run else { return nil }
+        return answer.transcript
+    }
     /// A run with the configuration's limit, and the seat's model unless it
     /// is the answering check (milestone 2's form).
     func execute(prompt: String, in folder: URL, purpose: ToolPurpose) async throws -> ToolRun {
@@ -254,7 +277,9 @@ struct ProcessToolDriver: ToolDriver {
         do {
             let answer = try translation.read(standardOutput: result.standardOutput, outputFile: written)
             let spend = run.pricing?.spend(ofOutput: result.standardOutput, translation: translation) ?? 0
-            return .answered(ToolAnswer(text: answer.text, usage: answer.usage, spend: spend))
+            return .answered(ToolAnswer(
+                text: answer.text, usage: answer.usage, spend: spend,
+                transcript: translation.transcript(standardOutput: result.standardOutput, outputFile: written)))
         } catch let failure as ToolFailure {
             return .failed(failure, record)
         }
@@ -273,6 +298,19 @@ struct ProcessToolDriver: ToolDriver {
             if case .usage(let request) = translation.watch(line: Data(line)) { meter.add(request) }
         }
         return RunSpent(tokens: meter.usage.tokens, spend: meter.spend)
+    }
+
+    /// A failed run's output, read by the harness's translation for the
+    /// run's transcript (FR-200); an answer carries its own. A run with no
+    /// tool output (one that never started, one stopped at its spend
+    /// ceiling, a provider request's) has none.
+    func transcript(of toolRun: ToolRun) -> HarnessTranscript? {
+        switch toolRun {
+        case .answered(let answer): answer.transcript
+        case .failed(_, .process(let record)?):
+            translation.transcript(standardOutput: record.standardOutput, outputFile: nil)
+        case .failed: nil
+        }
     }
 
     /// Runs a tool that reads its prompt from standard input: the prompt is
@@ -325,7 +363,7 @@ struct ProcessToolDriver: ToolDriver {
             prompt: request.prompt, folder: request.folder.path, purpose: request.purpose,
             model: model, effort: seat ? run.effort : nil,
             outputFile: outputFile?.path, timeoutSeconds: seconds, provider: run.provider,
-            runFolder: run.runFolder?.path)
+            runFolder: run.runFolder?.path, readableFolders: request.readableFolders.map(\.path))
         let arguments = isolated?.isolatedArguments(input) ?? translation.arguments(input)
         let environment: [String: String]
         if let isolated {
@@ -380,6 +418,7 @@ struct IsolatedProcessToolDriver: IsolatedToolDriver {
     }
 
     func spent(by run: ToolRun) -> RunSpent { process.spent(by: run) }
+    func transcript(of run: ToolRun) -> HarnessTranscript? { process.transcript(of: run) }
 }
 
 /// The driver of a run, chosen by its harness's runtime (ADR 0022): the

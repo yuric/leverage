@@ -77,7 +77,7 @@ class TableGroupsTest < ActiveSupport::TestCase
   VIEW_COMMANDS = %w[create_label change_label remove_label set_task_labels save_view remove_view install_default_views].freeze
 
   test "the Questions and approvals commands are served in their groups" do
-    assert_equal 153, Table::COMMANDS.size
+    assert_equal 154, Table::COMMANDS.size
     assert_equal registry.fetch("commands").sort, Table::COMMANDS.sort
     assert_equal MILESTONE_5_TIMERS, Table::TIMERS.drop(11).first(2)
     MILESTONE_5.each do |group, commands|
@@ -147,11 +147,11 @@ class TableGroupsTest < ActiveSupport::TestCase
     end
   end
 
-  test "the table names 153 distinct served commands with registry rows" do
+  test "the table names 154 distinct served commands with registry rows" do
     with_rows = Leverage::Contract.state_machine.fetch("groups").flat_map { |group| group.fetch("rows") }
       .map { |row| row.fetch("command") }
 
-    assert_equal 153, Table::COMMANDS.size
+    assert_equal 154, Table::COMMANDS.size
     assert_equal Table::COMMANDS.uniq, Table::COMMANDS
     Table::COMMANDS.each do |command|
       assert_includes registry.fetch("commands"), command

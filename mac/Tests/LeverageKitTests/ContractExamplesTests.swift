@@ -28,6 +28,7 @@ enum ContractDocument {
     }
 
     static let served = coreLoop + handoff + ruleChecks + questionsAndApprovals + credentials + roundTwo + ownerWorkspace + hostedApps + directing
+        + runTranscripts
 
     // Milestone 2 (Core loop).
     static let coreLoop: [String] = [
@@ -86,6 +87,10 @@ enum ContractDocument {
         "start_deploy", "stop_deploy", "record_deploy_receipt", "report_deploy_failed",
         "retry_snapshot", "retry_build", "retry_deploy", "set_app_share", "remove_app",
     ]
+    // Run transcripts (FR-199 to FR-204): the agent's operations. The
+    // owner's are listed with the owner client's.
+    static let runTranscripts = ["get_task_runs", "get_task_run_transcript", "record_transcript"]
+
     static let directing = [
         "get_agent_floor", "search_workspace", "get_access_response", "save_access_response",
         "declare_capabilities", "add_inbox_note", "get_inbox_navigation",
@@ -192,6 +197,9 @@ struct ContractExamplesTests {
         "SeatConnectedCompleted": decodes(CommandOutcome<SeatConnected>.self),
         "SeatTokenPickupCompleted": decodes(CommandOutcome<SeatTokenPickupAnswer>.self),
         "BriefingResponse": decodes(BriefingResponse.self),
+        "TaskRunsResponse": decodes(TaskRunsResponse.self),
+        "TaskRunTranscript": decodes(TaskRunTranscript.self),
+        "RecordTranscriptCompleted": decodes(CommandOutcome<RecordTranscriptResult>.self),
         "Health": decodes(Health.self),
         "EventsPage": decodes(EventsPage.self),
         "SearchResults": decodes(WorkspaceSearch.self),
@@ -251,7 +259,7 @@ struct ContractExamplesTests {
 
     @Test("every served operation is in the registry and the interface schema")
     func servedOperationsExist() {
-        #expect(ContractDocument.served.count == 170)
+        #expect(ContractDocument.served.count == 173)
         #expect(ContractDocument.handoff.first == "report_limit")
         #expect(ContractDocument.handoff.last == "change_seat")
         #expect(ContractDocument.ruleChecks.first == "claim_next_job")
@@ -295,7 +303,7 @@ struct ContractExamplesTests {
                 }
             }
         }
-        #expect(decoded == 1206)
+        #expect(decoded == 1222)
     }
 
     @Test("every reader's contract example decodes and keeps its required fields")

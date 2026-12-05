@@ -13,6 +13,7 @@ module V1
       def access = run("request_access", "request_access", ids: [ :id ])
       def cost = run("report_cost", "report_cost", ids: [ :id ])
       def add_comment = run("add_comment", "add_comment", ids: [ :id ])
+      def record_transcript = run("record_transcript", "record_transcript", ids: [ :id ])
 
       def access_response
         answer = Leverage::Transitions::ReadAccessResponses.call(current_seat, uuid_param!(:id), uuid_param!(:rid))
@@ -31,10 +32,33 @@ module V1
       # claimant, which holds a Ready task with no lease, gets no briefing
       # until its claim gate passes (L392, RE-5).
       def briefing
-        task = Task.where(id: uuid_param!(:id), workspace_id: current_seat.workspace_id, holder_seat_id: current_seat.id,
-          state: %w[working finishing]).where(Leverage::Reads::NextItem::LIVE).take || raise(NotFound, "No such task")
+        task = held_task
         render json: { briefing: Leverage::Briefing.build(task, current_seat), work_reference: task.work_reference,
                        review_notes: Leverage::Briefing.review_notes(task) }
+      end
+
+      # GET /v1/tasks/{id}/runs: the task's runs, oldest first (FR-201),
+      # read only by the seat that holds it, as the briefing is (FR-202).
+      def runs
+        render json: { runs: Leverage::TaskRuns.for_task(held_task, :seat) }
+      end
+
+      # GET /v1/tasks/{id}/runs/{rid}/transcript: one run's transcript, from
+      # Leverage's own copy (FR-202). A run of another task is 404.
+      def transcript
+        answer = Leverage::TaskRuns.transcript(held_task, uuid_param!(:rid), :seat)
+        raise NotFound, "No such run" unless answer
+
+        render json: answer
+      end
+
+      private
+
+      # The task the seat holds in Working or Finishing under a live or
+      # paused lease, else 404.
+      def held_task
+        Task.where(id: uuid_param!(:id), workspace_id: current_seat.workspace_id, holder_seat_id: current_seat.id,
+          state: %w[working finishing]).where(Leverage::Reads::NextItem::LIVE).take || raise(NotFound, "No such task")
       end
     end
   end

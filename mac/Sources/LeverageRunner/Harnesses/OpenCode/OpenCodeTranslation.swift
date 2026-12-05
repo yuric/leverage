@@ -235,6 +235,46 @@ struct OpenCodeTranslation: IsolatedHarnessTranslation {
         return ToolAnswer(text: answer.joined(separator: "\n"), usage: usage)
     }
 
+    /// The transcript of a run (FR-200), from its JSON lines (spike,
+    /// section 2): every line's `sessionID` is the thread id, a `text`
+    /// part is the agent's text, and a `tool_use` part is a tool call with
+    /// its input and, by its state, its output or its error. An `error`
+    /// line is a note naming its type, status and message; the provider's
+    /// raw reply body in it is not kept.
+    func transcript(standardOutput: Data, outputFile: Data?) -> HarnessTranscript {
+        var transcript = HarnessTranscript()
+        var read = false
+        let text = HarnessTranslations.text
+        for line in standardOutput.split(separator: UInt8(ascii: "\n")) {
+            guard let event = HarnessTranslations.object(Data(line)) else { continue }
+            read = true
+            transcript.threadID = transcript.threadID ?? HarnessTranslations.string(event["sessionID"])
+            let part = event["part"] as? [String: Any]
+            switch event["type"] as? String {
+            case "text":
+                if let value = HarnessTranslations.string(part?["text"]) {
+                    transcript.entries.append(.init(.agent, value))
+                }
+            case "tool_use":
+                let state = part?["state"] as? [String: Any]
+                let input = text(state?["input"]).map { ": \($0)" } ?? ""
+                transcript.entries.append(.init(.toolCall, "Tool \(text(part?["tool"]) ?? "(unnamed)")\(input)"))
+                if let output = text(state?["output"]) ?? text(state?["error"]) {
+                    transcript.entries.append(.init(.toolResult, output))
+                }
+            case "error":
+                let error = event["error"] as? [String: Any]
+                let parts = [text(error?["type"]), Self.status(error?["status"]).map { "status \($0)" },
+                             text(error?["message"])].compactMap { $0 }
+                transcript.entries.append(.init(
+                    .note, "The tool reported an error" + (parts.isEmpty ? "." : ": " + parts.joined(separator: ", "))))
+            default:
+                continue
+            }
+        }
+        return read ? transcript : .unreadable
+    }
+
     /// `TokenUsage.Info` (token-usage.ts L6-L18): input, output, reasoning
     /// and cache read and write. Reasoning is output; opencode's `cost` is
     /// not read.

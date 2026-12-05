@@ -934,6 +934,57 @@ CREATE TABLE public.task_labels (
 
 
 --
+-- Name: task_run_entries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.task_run_entries (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    task_run_id uuid NOT NULL,
+    "position" integer NOT NULL,
+    kind text NOT NULL,
+    text text NOT NULL,
+    truncated boolean NOT NULL,
+    recorded_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT task_run_entries_kind CHECK ((kind = ANY (ARRAY['prompt'::text, 'agent'::text, 'tool_call'::text, 'tool_result'::text, 'note'::text]))),
+    CONSTRAINT task_run_entries_position CHECK ((("position" >= 0) AND ("position" <= 499))),
+    CONSTRAINT task_run_entries_text_length CHECK ((char_length(text) <= 8000))
+);
+
+
+--
+-- Name: task_runs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.task_runs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    seat_id uuid NOT NULL,
+    credential_id uuid,
+    provider text,
+    model text,
+    "position" integer NOT NULL,
+    run_key text NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    interruption text,
+    interruption_event_id uuid,
+    ended_at timestamp with time zone,
+    provider_thread_id text,
+    transcript_state text NOT NULL,
+    unavailable_reason text,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT task_runs_interruption CHECK ((interruption = ANY (ARRAY['limit'::text, 'signed_out'::text]))),
+    CONSTRAINT task_runs_position CHECK (("position" >= 1)),
+    CONSTRAINT task_runs_provider_thread_id_length CHECK (((char_length(provider_thread_id) >= 1) AND (char_length(provider_thread_id) <= 200))),
+    CONSTRAINT task_runs_transcript_state CHECK ((transcript_state = ANY (ARRAY['recording'::text, 'complete'::text, 'truncated'::text, 'unavailable'::text]))),
+    CONSTRAINT task_runs_unavailable_reason CHECK ((unavailable_reason = ANY (ARRAY['connects_on_its_own'::text, 'not_recorded'::text])))
+);
+
+
+--
 -- Name: task_steps; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1419,6 +1470,22 @@ ALTER TABLE ONLY public.tag_release_exclusions
 
 ALTER TABLE ONLY public.task_labels
     ADD CONSTRAINT task_labels_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: task_run_entries task_run_entries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.task_run_entries
+    ADD CONSTRAINT task_run_entries_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: task_runs task_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.task_runs
+    ADD CONSTRAINT task_runs_pkey PRIMARY KEY (id);
 
 
 --
@@ -2401,6 +2468,41 @@ CREATE INDEX index_task_labels_on_workspace_id ON public.task_labels USING btree
 
 
 --
+-- Name: index_task_run_entries_on_task_run_id_and_position; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_task_run_entries_on_task_run_id_and_position ON public.task_run_entries USING btree (task_run_id, "position");
+
+
+--
+-- Name: index_task_run_entries_on_workspace_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_task_run_entries_on_workspace_id ON public.task_run_entries USING btree (workspace_id);
+
+
+--
+-- Name: index_task_runs_on_task_id_and_position; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_task_runs_on_task_id_and_position ON public.task_runs USING btree (task_id, "position");
+
+
+--
+-- Name: index_task_runs_on_task_id_and_seat_id_and_run_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_task_runs_on_task_id_and_seat_id_and_run_key ON public.task_runs USING btree (task_id, seat_id, run_key);
+
+
+--
+-- Name: index_task_runs_on_workspace_id_and_task_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_task_runs_on_workspace_id_and_task_id ON public.task_runs USING btree (workspace_id, task_id);
+
+
+--
 -- Name: index_task_steps_on_cause_rule_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2864,6 +2966,14 @@ ALTER TABLE ONLY public.mentions
 
 
 --
+-- Name: task_runs fk_rails_33c1973435; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.task_runs
+    ADD CONSTRAINT fk_rails_33c1973435 FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id);
+
+
+--
 -- Name: access_requests fk_rails_358955d135; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2941,6 +3051,14 @@ ALTER TABLE ONLY public.actions
 
 ALTER TABLE ONLY public.credential_readings
     ADD CONSTRAINT fk_rails_45b7bb7ecf FOREIGN KEY (credential_id) REFERENCES public.credentials(id) ON DELETE CASCADE;
+
+
+--
+-- Name: task_run_entries fk_rails_463791de57; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.task_run_entries
+    ADD CONSTRAINT fk_rails_463791de57 FOREIGN KEY (task_run_id) REFERENCES public.task_runs(id) ON DELETE CASCADE;
 
 
 --
@@ -3096,6 +3214,14 @@ ALTER TABLE ONLY public.comments
 
 
 --
+-- Name: task_run_entries fk_rails_6c4dfa934a; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.task_run_entries
+    ADD CONSTRAINT fk_rails_6c4dfa934a FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id);
+
+
+--
 -- Name: task_steps fk_rails_6e2a215aa0; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3205,6 +3331,14 @@ ALTER TABLE ONLY public.holds
 
 ALTER TABLE ONLY public.reviews
     ADD CONSTRAINT fk_rails_84fbef28ca FOREIGN KEY (failed_rule_check_id) REFERENCES public.rule_checks(id);
+
+
+--
+-- Name: task_runs fk_rails_851f8ab966; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.task_runs
+    ADD CONSTRAINT fk_rails_851f8ab966 FOREIGN KEY (seat_id) REFERENCES public.seats(id);
 
 
 --
@@ -3664,6 +3798,14 @@ ALTER TABLE ONLY public.holds
 
 
 --
+-- Name: task_runs fk_rails_f1636ab6aa; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.task_runs
+    ADD CONSTRAINT fk_rails_f1636ab6aa FOREIGN KEY (task_id) REFERENCES public.tasks(id);
+
+
+--
 -- Name: inbox_items fk_rails_f3cbd78074; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3718,6 +3860,7 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261204120000'),
 ('20261203120000'),
 ('20261203010000'),
 ('20261202013800'),

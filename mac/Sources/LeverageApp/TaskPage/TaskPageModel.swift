@@ -250,8 +250,20 @@ final class TaskPageModel {
         guard let page else { return [] }
         return TaskLog.entries(
             events: page.events, names: page.names, criteria: page.criteria, recoveryTimes: page.recoveryTimes,
-            accounts: accountNames, ruleChecks: page.ruleChecks, clock: clock)
+            accounts: accountNames, ruleChecks: page.ruleChecks, clock: clock, runs: page.runs)
     }
+
+    /// The Runs list, oldest first; empty for a task with no run (FR-204).
+    var runRows: [RunRow] {
+        (page?.runs ?? []).sorted { $0.position < $1.position }.map(RunRow.init)
+    }
+
+    /// The sheet that shows a run's transcript, while it is open.
+    private(set) var transcript: RunTranscriptModel?
+
+    func openTranscript(_ run: TaskRun) { transcript = RunTranscriptModel(run: run, api: api) }
+
+    func closeTranscript() { transcript = nil }
 
     var thread: [TaskThreadEntry] {
         guard let page, !isContentDeleted else { return [] }

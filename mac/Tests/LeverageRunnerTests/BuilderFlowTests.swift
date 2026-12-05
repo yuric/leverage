@@ -273,7 +273,8 @@ struct BuilderFlowTests {
             (.startCriterion, layout), (.reportCost, nil), (.passCriterion, layout), (.submitTask, nil),
             (.getNext, nil),
         ]
-        let calls = harness.api.calls
+        // The run transcript's calls are checked in TranscriptFlowTests.
+        let calls = harness.api.calls.filter { !Harness.transcriptOperations.contains($0.operation) }
         #expect(calls.map(\.operation) == expected.map(\.0))
         #expect(calls.map(\.cid) == expected.map(\.1))
         // Every command has a key of its own.
