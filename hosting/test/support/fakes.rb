@@ -635,7 +635,18 @@ module Fakes
   end
 
   class Metrics
-    attr_accessor :database_state
+    # How many seconds ago the router last answered (nil: not within any
+    # window asked), and whether the cluster held a connection throughout.
+    attr_accessor :database_state, :router_request_age, :connections_held
+
+    def initialize
+      @router_request_age = 0
+      @connections_held = false
+    end
+
+    def router_requests_within?(seconds) = !@router_request_age.nil? && @router_request_age <= seconds
+
+    def connections_held?(_seconds) = @connections_held
   end
 
   # The CloudFront key value store the viewer function reads: name =>

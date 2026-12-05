@@ -15,6 +15,24 @@ module Hosting
     GUARD_PASSES = 4
     GUARD_PAUSE = 14
     GUARD_BUDGET = 45
+    # Every statement the guard sends counts as activity, so a guard that
+    # ran whenever the cluster was awake kept it from ever pausing. It
+    # touches the database only when an app may have a session there,
+    # decided from CloudWatch alone, without a statement: the router was
+    # invoked in the last GUARD_ACTIVE_SECONDS (an app's idle session ends
+    # after 60 seconds and its statements after 25 unless it turned them
+    # off; the rest is CloudWatch's delay in publishing the invocations),
+    # or, once the router has been quiet for GUARD_DRAIN_SECONDS, the
+    # cluster still held a connection in each minute of the last
+    # GUARD_HELD_SECONDS (a session the app kept open, or a statement it
+    # let run on). Between the two the guard leaves the database alone:
+    # its own Data API connection must have ended before it reads the
+    # count, or it would keep itself running, and the cluster has been
+    # seen holding a connection about four minutes after its last work
+    # (2 December 2026).
+    GUARD_ACTIVE_SECONDS = 180
+    GUARD_DRAIN_SECONDS = 720
+    GUARD_HELD_SECONDS = 180
 
     # The ISO week a visitor key's salt belongs to.
     def self.week(time)
@@ -45,8 +63,8 @@ module Hosting
       end
     end
 
-    # Ends app statements past the timeout, only while the cluster is awake,
-    # in several passes a minute: the schedule's finest rate is one minute,
+    # Ends app statements past the timeout, only while the cluster is awake
+    # and an app may be using it (guard_path), in several passes a minute: the schedule's finest rate is one minute,
     # and the login can turn its statement timeout off for its own session.
     # The first pass also closes any database over the size cap, so a full
     # one is closed within a minute rather than at the next hourly figures,
@@ -57,6 +75,10 @@ module Hosting
       # counts against the run's budget too.
       started = @deps.now
       return 0 unless awake?
+      path = guard_path
+      @deps.log.call({ "event" => "database_guard", "path" => path })
+      return 0 unless %w[app_requests connections_held].include?(path)
+
       ended = 0
       database = AppDatabase.new(@deps.database, log: @deps.log)
       GUARD_PASSES.times do |pass|
@@ -440,6 +462,17 @@ module Hosting
 
     def awake?
       @deps.metrics.database_state == :awake
+    end
+
+    # Why the guard may touch the awake cluster this minute, or why not
+    # (GUARD_ACTIVE_SECONDS): "app_requests", "draining", "connections_held"
+    # or "quiet".
+    def guard_path
+      metrics = @deps.metrics
+      return "app_requests" if metrics.router_requests_within?(GUARD_ACTIVE_SECONDS)
+      return "draining" if metrics.router_requests_within?(GUARD_DRAIN_SECONDS)
+
+      metrics.connections_held?(GUARD_HELD_SECONDS) ? "connections_held" : "quiet"
     end
   end
 end

@@ -82,6 +82,47 @@ class JobsTest < Minitest::Test
     assert_equal 42, @w.time - started, "14 seconds apart, within the function's 55 seconds"
   end
 
+  # An awake cluster no app is using is left alone, so it can pause: every
+  # statement the guard sends is activity that restarts the cluster's idle
+  # timer. Measured on AWS on 5 December 2026: a guard that ran whenever
+  # the cluster was awake kept it awake with no app traffic.
+  def test_an_awake_cluster_no_app_is_using_is_left_to_pause
+    @w.metrics.database_state = :awake
+    start = @w.time
+    {
+      "quiet" => [nil, false],
+      "draining" => [Hosting::Jobs::GUARD_ACTIVE_SECONDS + 60, true]
+    }.each do |path, (age, held)|
+      @w.metrics.router_request_age = age
+      @w.metrics.connections_held = held
+      @w.lines.clear
+      assert_equal 0, @jobs.database_guard, path
+      assert_empty @w.database.statements, "#{path}: no statement reaches the cluster"
+      assert_equal start, @w.time, "#{path}: no pause between passes"
+      assert_equal [{ "event" => "database_guard", "path" => path }], @w.lines, path
+    end
+  end
+
+  # An app request within the active window, or a connection the cluster
+  # still holds long after the router went quiet (a statement the login
+  # let run on), still gets every pass.
+  def test_the_guard_runs_while_an_app_may_hold_a_session
+    @w.metrics.database_state = :awake
+    {
+      "app_requests" => [Hosting::Jobs::GUARD_ACTIVE_SECONDS, false],
+      "connections_held" => [nil, true]
+    }.each do |path, (age, held)|
+      @w.metrics.router_request_age = age
+      @w.metrics.connections_held = held
+      @w.lines.clear
+      @w.database.statements.clear
+      @jobs.database_guard
+      assert_equal({ "event" => "database_guard", "path" => path }, @w.lines.first, path)
+      passes = @w.database.statements.grep(/pg_terminate_backend/)
+      assert_equal 4, passes.length, "#{path}: four passes in the minute"
+    end
+  end
+
   # Gate 4: the guard ends statements past the 25-second timeout plus a
   # margin, which the login may have turned off for its session.
   def test_the_guard_ends_statements_past_the_timeout_the_login_could_override

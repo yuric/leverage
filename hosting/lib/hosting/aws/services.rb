@@ -190,9 +190,11 @@ module Hosting
       end
     end
 
-    # CloudWatch: whether the shared cluster is awake, asleep, or not known.
+    # CloudWatch: whether the shared cluster is awake, asleep, or not known,
+    # and whether an app may be using it (Jobs#guard_path).
     class Metrics
       FRESH_SECONDS = 180
+      ROUTER = "leverage-hosting-router".freeze
       def initialize(client:, cluster_id:, clock: -> { Time.now })
         @client = client
         @cluster_id = cluster_id
@@ -212,6 +214,32 @@ module Hosting
         latest = result.datapoints.max_by(&:timestamp)
         return :unknown unless latest&.maximum && now - latest.timestamp <= FRESH_SECONDS
         latest.maximum.positive? ? :awake : :asleep
+      end
+
+      # Whether the router was invoked in the last `seconds`: every visit
+      # to an app goes through it. Lambda writes no datapoint for a minute
+      # without invocations.
+      def router_requests_within?(seconds)
+        now = @clock.call
+        result = @client.get_metric_statistics(
+          namespace: "AWS/Lambda", metric_name: "Invocations",
+          dimensions: [{ name: "FunctionName", value: ROUTER }],
+          start_time: now - seconds, end_time: now, period: 60, statistics: ["Sum"]
+        )
+        result.datapoints.any? { |point| point.sum.to_f.positive? }
+      end
+
+      # Whether the cluster held at least one connection in every minute of
+      # the last `seconds` that has a datapoint, and there was one.
+      def connections_held?(seconds)
+        now = @clock.call
+        result = @client.get_metric_statistics(
+          namespace: "AWS/RDS", metric_name: "DatabaseConnections",
+          dimensions: [{ name: "DBClusterIdentifier", value: @cluster_id }],
+          start_time: now - seconds, end_time: now, period: 60, statistics: ["Minimum"]
+        )
+        points = result.datapoints
+        points.any? && points.all? { |point| point.minimum.to_f >= 1 }
       end
     end
 
