@@ -74,17 +74,19 @@ class JobsTest < Minitest::Test
       [[1]]
     end
     @w.deps.database = resuming
-    @w.metrics.database_state = :asleep
 
     assert_equal 17.3, @jobs.wake_database
     assert_equal [["SELECT 1", nil]], sent
     assert_equal({ "event" => "database_wake", "seconds" => 17.3 }, @w.lines.last)
-    assert_nil @w.store.app_activity_at, "the wake is not app code: the guard does not run for it"
+    assert_nil @w.store.app_activity_at, "the wake is not app code: the guard takes no app_requests path for it"
     assert_nil @w.store.guard_sent_at
   end
 
-  def test_the_daily_wake_connects_while_the_cluster_is_awake_too
-    @w.metrics.database_state = :awake
+  # The wake reads no cluster state: it connects whether the cluster is
+  # awake or not, so a CloudWatch reading that is missing or stale never
+  # keeps it from waking the cluster.
+  def test_the_daily_wake_connects_without_reading_the_clusters_state
+    @w.deps.metrics = nil
     assert_equal 0.0, @jobs.wake_database
     assert_equal ["SELECT 1"], @w.database.statements
   end

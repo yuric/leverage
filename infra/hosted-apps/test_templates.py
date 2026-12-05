@@ -2263,6 +2263,27 @@ class DailyWakeTest(unittest.TestCase):
         self.assertGreater(timeout, wait)
         self.assertIn("      Handler: handlers.Hosting::Handlers.wake_database", function)
 
+    # A wake that never runs (its schedule or role gone, the function
+    # never invoked) raises no Errors: a day with no invocation, or no
+    # data at all, alarms, like the guard's -silent alarm.
+    def test_a_wake_that_never_runs_alarms(self):
+        alarms = block_text((HERE / "alarms.yaml").read_text(), "AWS::CloudWatch::Alarm")
+        [alarm] = [a for a in alarms if "AlarmName: leverage-hosting-wake-database-silent" in a]
+        for line in ("MetricName: Invocations", "Namespace: AWS/Lambda",
+                     "Dimensions: [{Name: FunctionName, Value: leverage-hosting-wake-database}]",
+                     "Statistic: Sum", "Period: 86400", "EvaluationPeriods: 1", "Threshold: 1",
+                     "ComparisonOperator: LessThanThreshold", "TreatMissingData: breaching",
+                     "AlarmActions: [!Ref Topic]"):
+            self.assertIn(line, alarm)
+
+    # Lambda retries a failed asynchronous invoke; the wake is retried
+    # once, so one failure does not wait for the next day.
+    def test_a_failed_wake_is_retried_once(self):
+        config = "\n".join(resource_block(self.service, "WakeDatabaseRetries"))
+        self.assertIn("Type: AWS::Lambda::EventInvokeConfig", config)
+        self.assertIn("FunctionName: !Ref WakeDatabase", config)
+        self.assertIn("MaximumRetryAttempts: 1", config)
+
     def test_only_its_schedule_may_invoke_it(self):
         roles = (HERE / "roles.yaml").read_text()
         role = "\n".join(resource_block(roles, "WakeDatabaseScheduleRole"))

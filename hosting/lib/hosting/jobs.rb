@@ -62,10 +62,13 @@ module Hosting
     # missed the 30-second bar (about 75 seconds after 24.1 hours, 3
     # December 2026), so the hosting service connects to the cluster once a
     # day. A pause then lasts less than a day. One statement, sent whether
-    # the cluster is awake or not, waited for and timed; nothing is
-    # recorded, so the guard does not take it for app code (guard_path),
-    # and the cluster pauses again after its idle time. A statement that
-    # never answered raises, which the function's Errors alarm counts.
+    # the cluster is awake or not, waited for and timed. It records no app
+    # activity, so the guard takes no app_requests path for it; the guard
+    # may still take connections_held a few minutes later, if CloudWatch
+    # shows a connection held, send its passes and back off for
+    # GUARD_LINGER_SECONDS, which keeps the cluster awake a few minutes
+    # more before it pauses (guard_path). A statement that never answered
+    # raises, which the function's Errors alarm counts.
     # Returns the seconds it took, which the log line keeps as a measure
     # of the resume.
     def wake_database

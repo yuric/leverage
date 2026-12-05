@@ -281,6 +281,24 @@ Review the printed change set in CloudFormation and execute it when
 approved. After it completes, run the figures and control revision
 checks from step 11 of [Provisioning order](#provisioning-order).
 
+A release that adds a scheduled function updates three stacks, in this
+order. The daily wake (`leverage-hosting-wake-database`) is one:
+
+1. The roles stack, by the IAM administrator: it adds the schedule's role
+   (`leverage-hosting-schedule-wake-database`) and lets the jobs role
+   write the function's log streams.
+2. The service stack, through `release_service.py` as above: the log
+   group, the function, its retry setting and the schedule.
+3. The alarms stack: the function's `-errors` and `-silent` alarms.
+
+If the service stack goes first, its schedule names a role that does not
+exist yet. Whether EventBridge Scheduler then refuses the schedule, which
+fails the update and rolls it back, or accepts it and fails each invoke
+(no wake, no `Errors`, only the `-silent` alarm once it exists) has not
+been tried. The function's own log lines are refused until the jobs
+role's grant is there. The alarms stack goes last so its `-silent` alarm
+does not start before the function and its schedule.
+
 ## Router key
 
 The data stack holds the secret `leverage-hosting/router`, one generated
@@ -672,11 +690,20 @@ request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
   time to the answer, which measures each day's resume; a wake that never
   answered fails the invocation, which
   `leverage-hosting-wake-database-errors` counts, and the next pause may
-  then reach the deeper sleep. It records nothing, so the database guard
-  does not take it for app code, and the cluster pauses again after its
-  idle time. That pause, about 13 minutes after the wake on the deployed
-  service, ends at the next wake, minutes short of a day; whether AWS's
-  deeper sleep begins exactly at 24 hours is not known.
+  then reach the deeper sleep; a wake that never runs at all is caught
+  by `leverage-hosting-wake-database-silent`. A failed wake is retried
+  once. The wake records no app activity, so the guard takes no
+  `app_requests` path for it. If CloudWatch shows the wake's connection
+  held for 3 minutes, the guard takes `connections_held` at about 04:03,
+  sends its passes and backs off for 5 minutes; it finds the cluster
+  quiet by about 04:10, and the cluster pauses its idle time after the
+  last statement. On Mondays the weekly warm invoke also runs at 04:00
+  and records app activity, so the guard takes `app_requests` until about
+  04:03 instead. Either way the cluster is awake about 9 to 17 minutes a
+  day for the wake, more if the guard finds a connection held again
+  after it backs off; the cost model takes 13 (not measured). That pause ends at
+  the next wake, minutes short of a day; whether AWS's deeper sleep
+  begins exactly at 24 hours is not known.
 - The database guard runs each minute, the schedule's finest rate, and
   returns at once while the cluster is asleep. Awake, it first decides,
   without a statement, whether an app may be using the cluster, because
@@ -802,7 +829,10 @@ site unpacker from Lambda's side: the unpacker never runs, so its
 `throttled`. Every hosting function
 has an `Errors` alarm, `leverage-hosting-<function>-errors` for the
 admin, site unpacker, warm, daily wake, figures, database guard and
-salt functions.
+salt functions. `leverage-hosting-wake-database-silent` fires when the
+daily wake was not invoked in the last day, missing data included; it
+also fires in the first day after the alarms stack adds it, if that day's
+wake has not yet run.
 `leverage-hosting-database-guard-silent` fires when the guard, which runs
 each minute with no retry, ran fewer than 3 times in 5 minutes twice
 running. No alarm sees a guard that runs but leaves the cluster alone

@@ -232,8 +232,11 @@ spike saw Data API statements leave the cluster to pause, but never ran
 the guard. ADR 0030's daily wake, which the hosting service runs because
 the wake after more than 24 hours missed its bar, is left out of the table:
 it wakes the idle cluster once a day, and the deployed service was seen to
-pause about 13 minutes after its last request (5 December 2026), about
-6.6 hours a month, which makes the idle month
+pause about 13 minutes after its last request (5 December 2026). After the
+wake the database guard may run once more and back off, so the cluster
+stays awake about 9 to 17 minutes, more if it finds a connection held
+again (not measured); at 13 a day, about 6.6 hours a month,
+the idle month is
 $26.24<!-- fig:idle_daily_wake --> (`--set idle_awake_hours=6.6`).
 
 The measured inputs can move too: whether ECR bills layers that images in
