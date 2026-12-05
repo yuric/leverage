@@ -8,8 +8,8 @@ import Darwin
 import Glibc
 #endif
 
-/// Image storage and transport without Docker, for the managed workspace
-/// installer and the private rehearsal build. The signed image builder in
+/// Image storage and transport without Docker, for the public build, the
+/// managed workspace installer and the private rehearsal build. The signed image builder in
 /// `Contents/Helpers/` builds each reviewed snapshot in its own offline
 /// guest; the helper verifies and retains its OCI layout by task and
 /// digest; crane pushes only a fresh, verified copy of the approved digest.

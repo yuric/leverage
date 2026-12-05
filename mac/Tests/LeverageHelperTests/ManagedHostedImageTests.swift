@@ -102,7 +102,9 @@ struct ManagedHostedImageTests {
         #expect(HostedEndpoints.hostingURL(environment: environment) == HostedEndpoints.publicHostingOrigin)
         let fixture = try HostedRig()
         let hosted = try configured(fixture)
-        #expect(hosted.imageTool is ManagedImageTool)
+        // The tools are the ones beside the helper's own executable, in the app bundle.
+        let tool = try #require(hosted.imageTool as? ManagedImageTool)
+        #expect(tool.tools.standardizedFileURL == fixture.rig.toolDir.standardizedFileURL)
         #expect(await hosted.perform(fixture.request(.snapshotWork)))
         let hash = try #require(fixture.body(.recordWorkSnapshot, as: RecordWorkSnapshotRequest.self)?.snapshotHash)
         #expect(!(await hosted.perform(fixture.request(.buildImage, snapshotHash: hash))))
