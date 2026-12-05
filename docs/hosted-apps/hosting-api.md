@@ -1184,8 +1184,9 @@ the hold by listing the account's apps from the by-account index, which
 lags behind writes. A Make private of a brand-new app that races an Allow
 share of a different app of the same account can therefore find the new
 app missing from the index and lift the hold, so Share can be allowed
-for the account's other apps. The new app stays refused throughout. A record of flagged apps written in the same
-transaction as each flag, which would remove the gap, is tracked in
+for the account's other apps. The new app stays refused throughout. A
+record of flagged apps written in the same transaction as each flag,
+which would remove the gap, is tracked in
 [issue 353](https://github.com/yuric/leverage/issues/353).
 
 Response `200 OK`:
