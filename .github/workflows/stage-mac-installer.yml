@@ -57,6 +57,8 @@ jobs:
         run: scripts/notarize_mac_candidate.sh "$RUNNER_TEMP/Leverage-signed-candidate.dmg" "$RUNNER_TEMP/final" "$RUNNER_TEMP/notary-log.json"
       - name: Keep Apple's notary log
         if: always() && steps.draft.outputs.needs_notary == 'true'
+        # Evidence only: the notarizing step already refused a log with issues.
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: notary-log-${{ inputs.release_tag }}

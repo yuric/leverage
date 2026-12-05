@@ -54,7 +54,7 @@ case "$1 $2" in
   'notarytool log')
     [[ -z ${LEVERAGE_NOTARY_PASSWORD:-} && $3 == submission-123 && $* == *'--password fixture'* ]] || exit 1
     [[ -n ${LOG_ISSUES:-} ]] && issues=$LOG_ISSUES || issues=null
-    printf '{"jobId":"%s","status":"%s","issues":%s}\n' "${LOG_ID:-submission-123}" "${APPLE_STATUS:-Accepted}" "$issues" >"${@: -1}" ;;
+    printf '{"jobId":"%s","status":"%s","issues":%s}\n' "${LOG_ID:-submission-123}" "${LOG_STATUS:-${APPLE_STATUS:-Accepted}}" "$issues" >"${@: -1}" ;;
   'stapler staple') printf 'stapled\n' >>"$3" ;;
   'stapler validate') exit "${STAPLER_STATUS:-0}" ;;
   *) exit 2 ;;
@@ -84,6 +84,7 @@ reject APPLE_STATUS=Invalid
 jq -e '.status == "Invalid"' "$fixture/log.json" >/dev/null || exit 1
 reject LOG_ISSUES='[{"severity":"warning","path":"Leverage.app/x","message":"fixture"}]'
 reject LOG_ID=another-submission
+reject LOG_STATUS=Invalid
 reject STAPLER_STATUS=1
 reject ASSESS_STATUS=1
 LOG_ISSUES='[]' "$script" "$input" "$fixture/final" "$fixture/log.json"
