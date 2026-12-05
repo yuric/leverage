@@ -490,6 +490,9 @@ module Hosting
       now = @deps.now
       sent = @store.guard_sent_at
       since = [now - GUARD_HELD_SECONDS, sent && (sent + GUARD_LINGER_SECONDS)].compact.max
+      # CloudWatch rounds a start time down to its minute, which would count
+      # a minute that began inside the linger: start at the next whole one.
+      since = Time.at(-(-since.to_i / 60) * 60).utc
       return "backing_off" if now - since < 60
 
       @deps.metrics.connections_held_since?(since) ? "connections_held" : "quiet"
