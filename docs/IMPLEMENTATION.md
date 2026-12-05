@@ -221,6 +221,15 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 ### In flight
 
+The owner approved fresh review and approval on the same task after the
+Mac loses an approved deploy image. The workspace and Mac recovery flow is
+on `codex/live-app-image-recovery` (FR-180). The owner confirmed that approval
+stays on the Mac. Hosting continues to bind a scoped grant to the digest
+submitted by the approved helper flow. The replacement round preserves
+started and finished actions and asks the owner about each action still
+underway at the passing review. A later stop preserves that action’s
+recorded start until the owner settles it.
+
 The Docker-free runtime rehearsal also exercises a helper restart while a
 live-app request is queued. The interrupted request can open its usual owner retry through the
 workspace timer (FR-173, FR-175, FR-180).

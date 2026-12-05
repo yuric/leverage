@@ -27,7 +27,8 @@ class ReturnForReworkTest < ActiveSupport::TestCase
     requested.update!(approval_job_id: job.id)
     actions = Action.where(task_id: @task.id).order(:position).to_a
     withdrawals = []
-    withdraw = lambda do |ctx, task|
+    withdraw = lambda do |ctx, task, replacement_id:|
+      assert_nil replacement_id
       withdrawals << [ ctx.request.command, task.id, ctx.events.map(&:type),
         action_holds.map { |hold| hold.reload.closed_at } ]
       actions.each do |action|
@@ -125,7 +126,7 @@ class ReturnForReworkTest < ActiveSupport::TestCase
     end
   end
 
-  def with_rework_seams(withdraw: ->(_ctx, _task) { }, holds_task: true, &block)
+  def with_rework_seams(withdraw: ->(_ctx, _task, replacement_id:) { assert_nil replacement_id }, holds_task: true, &block)
     steps = Leverage::Steps.method(:on_event)
     track = ->(ctx, event) { steps.call(ctx, event) unless event.type == "task.returned_for_rework" }
     with_methods(Leverage::Steps, on_event: track) do
@@ -137,7 +138,9 @@ class ReturnForReworkTest < ActiveSupport::TestCase
 
   def with_methods(mod, **methods)
     originals = methods.keys.to_h { |name| [ name, mod.method(name) ] }
-    methods.each { |name, body| mod.define_singleton_method(name, &body) }
+    methods.each do |name, body|
+      mod.define_singleton_method(name) { |*args, **kwargs| body.call(*args, **kwargs) }
+    end
     yield
   ensure
     originals&.each { |name, original| mod.define_singleton_method(name, original) }

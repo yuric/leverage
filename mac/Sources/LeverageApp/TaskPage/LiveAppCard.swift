@@ -144,7 +144,9 @@ struct LiveAppCard: Equatable, Sendable {
             guard let item = page.inboxItems.last(where: {
                 $0.kind == kind && $0.state == .open && (!byAction || $0.actionID == action) && (itemID == nil || $0.id == itemID)
             }), let revision = item.revision, item.choices.contains(choice) else { return nil }
-            let shown = item.solutions?.first(where: { $0.choice == choice })?.shownValues ?? [:]
+            let solution = item.solutions?.first(where: { $0.choice == choice })
+            if kind == .deployFailed && choice == .returnForRework && solution == nil { return nil }
+            let shown = solution?.shownValues ?? [:]
             return SolutionBinding(itemID: item.id, revision: revision, choice: choice, shownValues: shown)
         }
         var found: [LiveAppButton: SolutionBinding?] = [:]
@@ -161,6 +163,8 @@ struct LiveAppCard: Equatable, Sendable {
         case .buildNotPossible:
             found[.tryAgain] = binding(.buildUnavailable, .tryAgain)
             found[.waive] = binding(.buildUnavailable, .waive)
+        case .failedAfterStart(_, .approvedImageUnavailable):
+            found[.returnForRework] = binding(.deployFailed, .returnForRework)
         case .failedAfterStart:
             found[.tryAgain] = binding(.deployFailed, .tryAgain)
             found[.waive] = binding(.deployFailed, .waive)
@@ -264,7 +268,7 @@ struct LiveAppCard: Equatable, Sendable {
     /// The step a failure after the start stopped at (FR-180).
     static func step(for cause: DeployFailureCause?) -> LiveAppStep {
         switch cause {
-        case .pushFailed?, .noHelperRunning?: .upload
+        case .pushFailed?, .noHelperRunning?, .approvedImageUnavailable?: .upload
         case .healthCheckFailed?, .hostingUnreachable?, .receiptInvalid?, nil: .check
         }
     }
@@ -341,11 +345,13 @@ struct LiveAppCard: Equatable, Sendable {
     var qrText: String? { address?.absoluteString }
 
     /// The choices FR-181 gives each state. Share on, Share off, Make
-    /// private and Remove app are offered exactly when the server says so
-    /// (`share_offered`, `make_private_offered`, `remove_offered`); no state,
-    /// step, cause or pending change adds or hides them here. Make private
-    /// sends what Share off sends, so it is left out beside a Share off.
+    /// private and Remove app follow the server's choices. Recovering a
+    /// missing approved build acts only on the task, even when an earlier
+    /// deployment is still serving.
     var buttons: [LiveAppButton] {
+        if case .failedAfterStart(_, .approvedImageUnavailable) = state {
+            return bindings[.returnForRework] == nil ? [] : [.returnForRework]
+        }
         var buttons = otherButtons
         if shareOffered { buttons.append(shared ? .shareOff : .shareOn) }
         if makePrivateOffered, !buttons.contains(.shareOff) { buttons.append(.makePrivate) }
@@ -411,6 +417,7 @@ enum LiveAppWords {
         case .hostingUnreachable?: .failHostingUnreachable
         case .receiptInvalid?: .failReceipt
         case .noHelperRunning?: .failNoHelper
+        case .approvedImageUnavailable?: .failApprovedImageUnavailable
         case nil: nil
         }
         return sentence(failed(step), reason)

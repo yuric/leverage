@@ -63,7 +63,9 @@ class HostedAppsContractTest < Minitest::Test
       refute_nil item, reason
       assert_equal [ "task", reason ], item.values_at("about", "hold_reason")
       operations = item.fetch("choices").map { |choice| choice["operation_id"] }
-      assert_equal [ retried_by, "waive_action", "add_task_comment" ], operations, reason
+      expected = [ retried_by, "waive_action" ]
+      expected << "return_for_rework" if reason == "deploy_failed"
+      assert_equal expected + [ "add_task_comment" ], operations, reason
       assert_includes item.fetch("facts").fetch("required"), "action_id", reason
 
       closers = rows.select { |row| row["holds_closed"].include?(reason) }.map { |row| row["command"] }

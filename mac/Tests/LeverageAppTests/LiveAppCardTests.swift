@@ -59,8 +59,8 @@ struct LiveAppCardTests {
             #expect(card(Fixtures.buildUnavailable(cause))?.state == .buildNotPossible(cause))
         }
         let after: [(DeployFailureCause, LiveAppStep)] = [
-            (.pushFailed, .upload), (.healthCheckFailed, .check), (.hostingUnreachable, .check),
-            (.receiptInvalid, .check), (.noHelperRunning, .upload),
+            (.approvedImageUnavailable, .upload), (.pushFailed, .upload), (.healthCheckFailed, .check),
+            (.hostingUnreachable, .check), (.receiptInvalid, .check), (.noHelperRunning, .upload),
         ]
         #expect(after.map(\.0) == DeployFailureCause.allCases)
         for (cause, step) in after {
@@ -186,6 +186,7 @@ struct LiveAppCardTests {
     func failureWords() {
         let words = DeployFailureCause.allCases.map { card(Fixtures.deployFailed($0))?.headline ?? "" }
         #expect(words == [
+            "Couldn't upload it to Leverage: the approved build is missing or damaged on this Mac.",
             "Couldn't upload it to Leverage: the upload didn't finish.",
             "Couldn't put it online: the app didn't answer its health check within 2 minutes.",
             "Couldn't put it online: Leverage's hosting couldn't be reached.",
@@ -295,6 +296,29 @@ struct LiveAppCardTests {
             == [.open, .copyLink, .removeApp])
         #expect(card(Fixtures.live(shared: true, shareOffered: true, removeOffered: false))?.buttons
             == [.open, .copyLink, .shareOff])
+    }
+
+    @Test("A lost approved image sends the same task back for rework from its current card")
+    func missingApprovedImage() async throws {
+        let page = Fixtures.missingApprovedImage(removeOffered: true)
+        let (model, owner, _, _, _) = await loaded(page)
+        #expect(model.card?.buttons == [.returnForRework])
+        #expect(model.card?.headline.contains("approved build is missing or damaged") == true)
+        #expect(card(Fixtures.missingApprovedImage(offersRework: false))?.buttons == [])
+        for button in [LiveAppButton.tryAgain, .waive, .removeApp] { await model.perform(button) }
+        #expect(owner.calls.isEmpty)
+        await model.perform(.returnForRework)
+        let selection = try #require(model.rework?.selection)
+        #expect(selection.criteria.map(\.id) == [Fixtures.criterionID])
+        model.rework?.selection.selected = [Fixtures.criterionID]
+        await model.confirmRework()
+        let call = try #require(owner.calls.last)
+        #expect(call.operation == .returnForRework)
+        #expect(call.path == ["id": Fixtures.taskID.contractString])
+        #expect(call.body?["criterion_ids"] == .array([.string(Fixtures.criterionID.contractString)]))
+        #expect(call.body?["live_app_revision"] == .number(Double(Fixtures.revision)))
+        #expect(call.body?["binding"]?["item_id"] == .string(page.inboxItems[0].id.contractString))
+        #expect(call.body?["binding"]?["choice"] == .string("return_for_rework"))
     }
 
     @Test("Remove app is offered on a waived or cancelled app only when its teardown failed, and sends Remove app")
@@ -569,7 +593,7 @@ struct LiveAppCardTests {
 
     @Test("Remove app is offered after a deploy whose receipt failed its check, and no other failure (FR-178)")
     func removeAfterReceiptFailed() async throws {
-        for cause in DeployFailureCause.allCases where cause != .receiptInvalid {
+        for cause in DeployFailureCause.allCases where cause != .receiptInvalid && cause != .approvedImageUnavailable {
             #expect(card(Fixtures.deployFailed(cause))?.buttons == [.tryAgain, .waive], "\(cause)")
         }
         #expect(card(Fixtures.deployFailed(nil))?.buttons == [.tryAgain, .waive])

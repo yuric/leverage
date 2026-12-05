@@ -222,6 +222,16 @@ enum LiveAppFixtures {
             events: [event(.actionStarted, seq: 9, at: 110)], started: true)
     }
 
+    static func missingApprovedImage(offersRework: Bool = true, removeOffered: Bool = false) -> TaskPage {
+        let cause = DeployFailureCause.approvedImageUnavailable.rawValue
+        var item = held(.deployFailed, choices: [.returnForRework, .other], cause: cause)
+        if !offersRework { item.solutions?.removeAll { $0.choice == .returnForRework } }
+        return page(
+            liveApp(.failed, cause: cause, removeOffered: removeOffered), action: action(.started),
+            holds: [hold(.deployFailed)],
+            items: [item], events: [event(.actionStarted, seq: 9)], started: true)
+    }
+
     static func stopped(_ cause: DeployStopCause?, rework: Bool = true) -> TaskPage {
         let choices: [InboxChoice] = rework ? [.waive, .returnForRework, .cancel] : [.waive, .cancel]
         return page(

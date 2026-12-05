@@ -11,7 +11,14 @@ module Leverage
           @builder = Seat.find_by(id: @task.builder_seat_id, workspace_id: ctx.workspace.id)
           Timers.apply_held_by(ctx, @builder) if available_builder? && @task.state == "finishing"
           @task.reload
-          @hold = Holds.open_holds(@task).find { |hold| hold.reason == "action_unconfirmed" }
+          holds = Holds.open_holds(@task).select { |hold| hold.reason == "action_unconfirmed" }
+          item_id = ctx.request.params.dig("binding", "item_id")
+          @hold = if item_id
+            selected = InboxItem.find_by(id: item_id, workspace_id: @task.workspace_id, state: "open")
+            holds.find { |hold| hold.id == selected&.hold_id }
+          elsif holds.one? && holds.first.action_id.nil?
+            holds.first
+          end
         end
 
         def refusals(ctx)
