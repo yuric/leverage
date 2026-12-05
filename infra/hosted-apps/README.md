@@ -231,8 +231,11 @@ fixed, so the roles stack can name them before they exist.
     writer shows the parameter group `leverage-hosting-apps` as `in-sync`;
     reboot the writer once if it shows `pending-reboot`.
 15. Run `infra/hosted-apps/check-guardrails.sh`.
-16. Copy the public keys from the control API's `GET /v1/keys` into the
-    contract, as step 2 of the PRD's [build order](../../docs/hosted-apps/PRD.md#build-order)
+16. Copy the public keys from the control API's `GET /v1/keys` into
+    `HostedEndpoints.publicReceiptKeys`
+    (`mac/Sources/LeverageKit/HostedEndpoints.swift`), which a public
+    build writes to the API's `LEVERAGE_HOSTING_KEYS`, and into the managed
+    installer's pinned `receipt-keys.json`, as step 2 of the PRD's [build order](../../docs/hosted-apps/PRD.md#build-order)
     and [Public keys](../../docs/hosted-apps/hosting-api.md#public-keys)
     say. The Mac never fetches them.
 17. Point the Mac's configuration at the service stack's `ControlUrl`
