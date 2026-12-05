@@ -273,10 +273,21 @@ on private signed build `d325c28b`, not the December 4 matched build. In
 that run the Mac had Docker installed but denied to the app. The receipt
 records no account token or registry write before the owner's approval, a
 push grant and deploy bound to the approved digest, and a registry manifest
-with that digest, against a loopback registry and stand-in hosting. It does
-not show that an early push or a different digest is refused. Those
-refusals, a grant before approval, cross-repository refusal, failed
-migration, permits, offline unlock, sweep and backup remain open. The
+with that digest, against a loopback registry and stand-in hosting. It did
+not exercise refusals. [Automated tests](../beta-setup/runtime-evaluation.md#live-app-push-refusals-in-automated-tests-december-5-2026)
+show the workspace refusing a deploy before approval, the helper and
+hosting refusing a different digest, and each grant's credentials scoped
+to its own repository. They used fakes and stubbed AWS clients, so ECR's
+refusal of an upload without a grant and IAM's refusal of a
+cross-repository push are not observed. Hosting does not refuse a grant
+before the workspace approval: it has no record of approvals, so a holder
+of the owner's hosted session token can obtain a grant and push without
+the Mac approval. This is accepted for beta by the orchestrator under the
+owner's delegation, pending the owner's review.
+[#343](https://github.com/yuric/leverage/issues/343) tracks hosting
+verifying the owner's approval before general availability or any
+invitation beyond the beta. Failed migration, permits, offline unlock, sweep and
+backup remain open. The
 native Ruby and PostgreSQL bundle passed the workspace rehearsal only, with
 no Docker socket or VM disk open. It has no live-app build rehearsal of its
 own and would use the same Linux builder.

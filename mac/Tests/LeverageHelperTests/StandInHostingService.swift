@@ -43,6 +43,9 @@ final class StandInHostingService: @unchecked Sendable {
 
     // Scripted by a test, under `lock`.
     private var grantRefusal: (Int, String)?
+    /// The digest every grant names from now on, whatever was asked.
+    private var grantDigest: String?
+    private var deployRefusal: (Int, String)?
     private var deployFailure: (HostedDeploy.Step, String)?
     private var unavailableAnswers = 0
     private var sharesDropped = false
@@ -76,6 +79,11 @@ final class StandInHostingService: @unchecked Sendable {
     init(dockerState: URL) { self.dockerState = dockerState }
 
     func refuseGrants(status: Int, code: String) { lock.withLock { grantRefusal = (status, code) } }
+    /// Each grant from now on binds `digest`, not the digest asked, as a
+    /// faulty or hostile service could answer.
+    func grantFor(digest: String) { lock.withLock { grantDigest = digest } }
+    /// Each `POST /v1/deploys` from now on is refused with this code.
+    func refuseDeploys(status: Int, code: String) { lock.withLock { deployRefusal = (status, code) } }
     func failDeploys(at step: HostedDeploy.Step, code: String) { lock.withLock { deployFailure = (step, code) } }
     func clearFailure() { lock.withLock { deployFailure = nil } }
     func answerUnavailable(times: Int) { lock.withLock { unavailableAnswers = times } }
@@ -245,10 +253,11 @@ final class StandInHostingService: @unchecked Sendable {
 
     private func pushGrant(_ body: [String: JSONValue]) -> StubURLProtocol.Answer {
         if let (status, code) = grantRefusal { return error(status, code) }
-        guard let task = string(body, "task_id"), let digest = string(body, "image_digest"),
+        guard let task = string(body, "task_id"), let asked = string(body, "image_digest"),
               let action = string(body, "action_id"), let workspace = string(body, "workspace_id"),
               case .object(let manifest)? = body["manifest"], case .string(let stack)? = manifest["stack"],
               body["catalog_entry"] != nil else { return error(400, "invalid_request") }
+        let digest = grantDigest ?? asked
         if let bound = bindings[task] {
             if bound.action != action { return error(409, "binding_mismatch") }
             if bound.stack != stack { return error(409, "stack_changed") }
@@ -289,6 +298,7 @@ final class StandInHostingService: @unchecked Sendable {
         guard let grantID = string(body, "grant_id"), let digest = string(body, "image_digest") else {
             return error(400, "invalid_request")
         }
+        if let (status, code) = deployRefusal { return error(status, code) }
         guard let grant = grants[grantID] else { return error(404, "not_found") }
         if grantsExpired { return error(409, "grant_expired") }
         if newestGrant[grant.task] != grantID { return error(409, "grant_superseded") }

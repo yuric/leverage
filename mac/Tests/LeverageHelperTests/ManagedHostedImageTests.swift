@@ -309,7 +309,9 @@ struct ManagedImageStorageTests {
         #expect(await hosted.perform(fixture.request(.buildImage, snapshotHash: snapshot.snapshotHash)))
         let built = try #require(fixture.body(.recordImageDigest, as: RecordImageDigestRequest.self))
         #expect(built.imageDigest == digest && built.snapshotHash == snapshot.snapshotHash)
-        #expect(fixture.service.requests.isEmpty)
+        // Before the server asks for the deploy, which it does only after
+        // the owner approves the digest: no hosting token, grant or upload.
+        #expect(fixture.service.requests.isEmpty && fixture.service.accountRequests.isEmpty)
         let pushed = fixture.rig.tools.state.appendingPathComponent("docker-pushed.json")
         #expect(!FileManager.default.fileExists(atPath: pushed.path))
 
