@@ -39,6 +39,20 @@ module Leverage
         !ProviderRecord.groups(task.id).include?(Providers.group(provider))
       end
 
+      # allowed? for each of the task ids, in a fixed number of statements
+      # however many there are (issue #369). Returns a Hash of task id to
+      # true or false.
+      def allowed_by_task(task_ids, provider)
+        tasks = Task.where(id: task_ids).to_a
+        entries = tasks.map(&:workspace_id).uniq.to_h do |workspace_id|
+          [ workspace_id, Catalog.at(workspace_id, HOOK).select { |entry| entry.version.checker_function == FUNCTION } ]
+        end
+        covered = tasks.select { |task| entries.fetch(task.workspace_id).any? { |entry| Scope.covers?(entry.version, task) } }
+        built = ProviderRecord.groups_by_task(covered)
+        group = Providers.group(provider)
+        task_ids.to_h { |id| [ id, !built.fetch(id, []).include?(group) ] }
+      end
+
       # Whether the rule keeps the task's review from the seat now, judged
       # on the account its run is on.
       def refuses?(seat, task)

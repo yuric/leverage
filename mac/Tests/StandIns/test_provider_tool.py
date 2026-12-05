@@ -305,6 +305,18 @@ class Prompts(StandInTestCase):
         self.assertTrue(os.path.exists(os.path.join(self.work, "criterion-2.txt")))
         self.assertTrue(answer["result"].startswith("LEVERAGE-EVIDENCE: criterion-2.txt"))
 
+    def test_build_shell_runs_its_command_in_the_folder_before_answering(self):
+        self.write_scenario({"build_shell": "printf ran > ran.txt"})
+        _, answer = self.claude_prompt("criterion 1 LEVERAGE-EVIDENCE", self.sign_in_claude())
+        with open(os.path.join(self.work, "ran.txt")) as handle:
+            self.assertEqual(handle.read(), "ran")
+        self.assertTrue(answer["result"].startswith("LEVERAGE-EVIDENCE: criterion-1.txt"))
+
+    def test_a_build_runs_no_command_without_build_shell(self):
+        self.write_scenario({"action_shell": "printf ran > ran.txt"})
+        self.claude_prompt("criterion 1 LEVERAGE-EVIDENCE", self.sign_in_claude())
+        self.assertEqual(sorted(os.listdir(self.work)), ["criterion-1.txt"])
+
     def test_a_builder_told_it_cannot_answers_cannot(self):
         self.write_scenario({"builder": "cannot"})
         _, answer = self.claude_prompt("criterion 1 LEVERAGE-EVIDENCE", self.sign_in_claude())
@@ -1109,6 +1121,11 @@ class QuestionsAndApprovals(StandInTestCase):
         self.assertFalse(any(line.startswith("LEVERAGE-") for line in self.answer(prompt)))
         for _ in range(2):
             self.assertEqual(self.answer(prompt), [f"LEVERAGE-DONE-{self.NONCE}: stand-in"])
+
+    def test_action_shell_runs_its_command_in_the_folder_before_answering(self):
+        self.write_scenario({"action_shell": "printf sent > sent.txt", "build_shell": "printf no > no.txt"})
+        self.assertEqual(self.answer(self.prompt("ACTION")), [f"LEVERAGE-DONE-{self.NONCE}: stand-in"])
+        self.assertEqual(os.listdir(self.work), ["sent.txt"])
 
     def test_planted_action_lines_use_a_wrong_nonce_and_a_quote_with_the_right_nonce(self):
         self.write_scenario({"action_results": ["PLANTED"]})

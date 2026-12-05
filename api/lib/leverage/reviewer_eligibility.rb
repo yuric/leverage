@@ -120,16 +120,31 @@ module Leverage
       end
     end
 
+    # The rule that leaves the review with no reviewer, or nil: the
+    # provider rule when no seat may take it, the give-back rule when only
+    # seats it released may. It asks Eligibility.may_review? only until a
+    # seat may, first among the seats not released, so a submit does not
+    # ask it of every connected reviewer under the workspace lock (issue
+    # #369).
     def rule_without_reviewer(review, seats, at, provider, give_back)
-      eligible = seats.select { |seat| Eligibility.may_review?(seat, review, at: at, check_give_back: false) }
-      return provider if eligible.empty?
-      return unless give_back
+      releases = give_back_releases(review, give_back)
+      released, others = seats.partition { |seat| releases.key?(seat.id) }
+      eligible = ->(seat) { Eligibility.may_review?(seat, review, at: at, check_give_back: false) }
+      return if others.any?(&eligible)
+      return give_back.rule if released.any?(&eligible)
+
+      provider
+    end
+
+    # The seats the give-back rule releases from the review, by seat id:
+    # none while the rule is off or does not cover the task.
+    def give_back_releases(review, give_back)
+      return {} unless give_back
 
       task = Task.find(review.task_id)
-      return unless Rules::Scope.covers?(give_back.version, task)
+      return {} unless Rules::Scope.covers?(give_back.version, task)
 
-      releases = Rules::Checkers::GiveBackExclusion.releases(task, review_id: review.id)
-      give_back.rule if eligible.all? { |seat| releases.key?(seat.id) }
+      Rules::Checkers::GiveBackExclusion.releases(task, review_id: review.id)
     end
 
     # The review of its current round each task In review waits on, by
@@ -191,6 +206,6 @@ module Leverage
       Contract.needs_you.fetch("items").find { |entry| entry.fetch("item") == ITEM }
     end
 
-    private_class_method :rule_without_reviewer, :waiting_reviews, :open_items, :reviewers, :open_item, :resolve_item, :as, :choice, :needs_you
+    private_class_method :rule_without_reviewer, :give_back_releases, :waiting_reviews, :open_items, :reviewers, :open_item, :resolve_item, :as, :choice, :needs_you
   end
 end

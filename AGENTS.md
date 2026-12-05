@@ -354,7 +354,8 @@ research, and the following code and checks.
   changelog fragments in `changelog.d/`), and the maintainer's runs on
   real tools,
   `eval_rule.sh` (both suites, scored by `eval_score.py`),
-  `real_rule_check.sh`, `real_mcp_run.sh` and `real_approval_check.sh`;
+  `real_rule_check.sh`, `real_mcp_run.sh`, `real_approval_check.sh` and
+  `real_harness_facts.sh`;
 - The private guest workspace job in `.github/workflows/ci.yml` compiles the
   private guest app and tests its runtime composition and retained checkpoint,
   the installed candidate's release gate, guest startup and shutdown, and
@@ -545,6 +546,7 @@ python3 -I scripts/test_e2e_core_loop.py             # the end-to-end script's p
 python3 -I scripts/test_speed_report.py              # self-test of the speed report
 python3 -I scripts/test_real_gemini_through_app.py   # the real Gemini check's refusals
 python3 -I scripts/test_real_provider_run.py         # the developer check, with stand-in tools
+python3 -I scripts/test_real_harness_facts.py        # the harness facts check, with stand-in tools
 python3 -I mac/Tests/StandIns/test_provider_tool.py  # self-test of the stand-in tools
 python3 -I scripts/check_evals.py                    # both suites' cases, results and registry list
 python3 -I scripts/test_check_evals.py               # self-test of that check
@@ -754,7 +756,15 @@ LEVERAGE_EVAL=approves-actions LEVERAGE_EVAL_REAL=1 scripts/eval_rule.sh approve
 LEVERAGE_REAL_MCP=1 LEVERAGE_REAL_PROVIDER=claude scripts/real_mcp_run.sh claude
 LEVERAGE_REAL_PROVIDER=claude scripts/real_approval_check.sh claude   # or codex, gemini
 LEVERAGE_REAL_PROVIDER=claude scripts/real_rule_check.sh claude   # or codex, gemini; gemini --through-app
+LEVERAGE_REAL_PROVIDER=claude scripts/real_harness_facts.sh claude    # can_run_commands, can_act, can_review
 ```
+
+The harness facts check runs a build, an approved action that stays in its
+work folder, and a review with the arguments a seat's run gives the tool,
+prints each fact with its evidence, and never edits a descriptor. It
+refuses when the Claude Code settings it loads have hooks or added
+folders, and reports a fact that needs the shell as not attributable when
+they could grant the shell.
 
 No other agent sets these switches. Against the stand-ins, with
 `LEVERAGE_TOOL_DIR` on a copy of `mac/Tests/StandIns/bin` and the switch

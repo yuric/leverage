@@ -1728,6 +1728,51 @@ by the maintainer, not in the repository.
   saturated by other work, which would give this; a change in main since
   is not ruled out. A run on a quiet Mac would tell the two apart.
 
+### The workspace lock wait, traced (#369)
+
+`scripts/speed_run.sh`, 50 seats for 120 seconds, on the owner's Mac
+(Apple M3 Ultra), 2026-12-05, interleaved in the order below, 48 other
+containers running, load averages 5 to 11. Milliseconds, nearest-rank
+percentiles over all commands; "claim_review p50" and "submit p50" are
+the whole transition's median, which follows how long the command holds
+the lock and does not swing from run to run.
+
+| Run | Commit | Lock wait p95 | Transition p95 | Gate p95 | Writes p95 | claim_review p50 | submit p50 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | the fix | 1.339 | 22.124 | 1.227 | 3.178 | 19.3 | 14.7 |
+| 2 | 2e0881c4 | 0.847 | 10.541 | – | 3.394 | 7.7 | 5.8 |
+| 3 | 3f9f0a77 (main) | 255.049 | 264.847 | 1.338 | 3.466 | 36.7 | 35.8 |
+| 4 | the fix | 417.068 | 509.562 | 1.308 | 4.124 | 20.2 | 15.6 |
+| 5 | 2e0881c4 | 0.798 | 9.350 | – | 3.043 | 7.9 | 5.7 |
+| 6 | 3f9f0a77 (main) | 19.319 | 42.197 | 1.204 | 3.253 | 29.8 | 31.4 |
+| 7 | e02e2ace | 0.757 | 10.065 | – | 3.234 | 8.1 | 6.1 |
+| 8 | 1f239fe7 | 884.609 | 1037.729 | 1.386 | 5.510 | 28.6 | 13.0 |
+| 9 | 24bc3b6e | 2.015 | 23.072 | 0.999 | 3.284 | 25.1 | 10.9 |
+| 10 | 41065946 | 25.737 | 50.498 | 1.316 | 3.285 | 32.0 | 33.9 |
+
+- **The cause.** Every transition holds the workspace lock to commit. Two
+  reads under it grew with the workspace. Claim-next read the provider
+  rule's record once per open review (`Rules::ClaimFilter`, from 1f239fe7,
+  the rule checks merge; claim_review's median went from 8.1 to 28.6 ms).
+  "No reviewer is eligible" asked every connected reviewer whether it may
+  take a submitted review (`ReviewerEligibility`, from 41065946, the
+  task-claim lease rules; submit's median went from 10.9 to 33.9 ms).
+  With 25 open reviews and 25 reviewers, a claim_review sent about 265
+  statements and a submit about 268.
+- **The fix** reads the provider rule for all open reviews at once and
+  stops at the first reviewer that may take the review: 89 and 76
+  statements. `api/test/engine/lock_hold_queries_test.rb` fails if either
+  grows again with the open reviews or the reviewers.
+- **Not yet within 3× of 2e0881c4.** Run 1 is (1.6× and 2.1×); run 4 is
+  not. Commands still hold the lock two to three times longer than on
+  2e0881c4 (a claim's median is 20 ms against 6 ms, 67 statements of the
+  rules engine, task runs, steps and the briefing). Under that load a
+  burst of claims and submits at the start of a run can saturate the lock
+  for several seconds, and a run then reads hundreds of milliseconds at
+  p95; with the lock-wait timeline of one such run, after its first 19
+  seconds the p95 was 0.74 ms. Main shows the same swing (runs 3 and 6),
+  as did 24bc3b6e against 1f239fe7.
+
 ### Recovery times in the Handoff milestone's runs
 
 Seconds from each interrupted run of `scripts/e2e_handoff.sh` to getting

@@ -27,37 +27,56 @@ module Leverage
       # Returns an Array of Strings.
       def groups(task_id)
         task = Task.find_by(id: task_id)
-        return [] unless task
-
-        credential_ids, seat_ids = builders(task)
-        providers = Credential.where(id: credential_ids).pluck(:id, :provider).to_h
-        providers = removed_providers(task.workspace_id, credential_ids - providers.keys).merge(providers)
-        seats = Seat.where(id: seat_ids).pluck(:id, :provider, :credential_id).to_h { |id, *rest| [ id, rest ] }
-        own = seat_ids.filter_map do |seat_id|
-          provider, credential_id = seats[seat_id]
-          provider if credential_id.nil?
-        end
-        (credential_ids.filter_map { |id| providers[id] } + own).map { |provider| Providers.group(provider) }.uniq
+        task ? groups_by_task([ task ]).fetch(task.id) : []
       end
 
-      # The credentials that did the task's build work, and the seats given
-      # a builder lease on it with no credential named, in log order.
-      def builders(task)
-        credential_ids = []
-        seat_ids = []
-        Event.where(workspace_id: task.workspace_id, task_id: task.id,
-          type: [ Leases::BUILDER_GRANT, "credential.switched", *LEASE_GRANTS ]).order(:seq).each do |event|
-          payload = event.payload
-          case event.type
-          when Leases::BUILDER_GRANT
-            payload["credential_id"] ? credential_ids << payload["credential_id"] : seat_ids << payload["seat_id"]
-          when "credential.switched"
-            credential_ids << event.subject_id if payload["review_id"].nil? && payload["job_id"].nil?
-          else
-            seat_ids << payload["lease_seat_id"] if payload["lease_seat_id"]
+      # groups for each of tasks (Task rows), read in a fixed number of
+      # statements however many there are: what claim-next asks of every
+      # open review under the workspace lock (issue #369).
+      #
+      # Returns a Hash of task id to an Array of Strings.
+      def groups_by_task(tasks)
+        return {} if tasks.empty?
+
+        built = builders(tasks)
+        credential_ids = built.values.flat_map(&:first).uniq
+        seat_ids = built.values.flat_map(&:last).uniq
+        providers = Credential.where(id: credential_ids).pluck(:id, :provider).to_h
+        removed = credential_ids - providers.keys
+        providers = tasks.map(&:workspace_id).uniq
+          .reduce({}) { |found, workspace_id| found.merge(removed_providers(workspace_id, removed)) }.merge(providers)
+        seats = Seat.where(id: seat_ids).pluck(:id, :provider, :credential_id).to_h { |id, *rest| [ id, rest ] }
+        tasks.to_h do |task|
+          task_credentials, task_seats = built.fetch(task.id)
+          own = task_seats.filter_map do |seat_id|
+            provider, credential_id = seats[seat_id]
+            provider if credential_id.nil?
+          end
+          [ task.id, (task_credentials.filter_map { |id| providers[id] } + own).map { |provider| Providers.group(provider) }.uniq ]
+        end
+      end
+
+      # The credentials that did each task's build work, and the seats given
+      # a builder lease on it with no credential named, in log order: a
+      # Hash of task id to [credential ids, seat ids].
+      def builders(tasks)
+        built = tasks.to_h { |task| [ task.id, [ [], [] ] ] }
+        tasks.group_by(&:workspace_id).each do |workspace_id, of_workspace|
+          Event.where(workspace_id: workspace_id, task_id: of_workspace.map(&:id),
+            type: [ Leases::BUILDER_GRANT, "credential.switched", *LEASE_GRANTS ]).order(:seq).each do |event|
+            credential_ids, seat_ids = built.fetch(event.task_id)
+            payload = event.payload
+            case event.type
+            when Leases::BUILDER_GRANT
+              payload["credential_id"] ? credential_ids << payload["credential_id"] : seat_ids << payload["seat_id"]
+            when "credential.switched"
+              credential_ids << event.subject_id if payload["review_id"].nil? && payload["job_id"].nil?
+            else
+              seat_ids << payload["lease_seat_id"] if payload["lease_seat_id"]
+            end
           end
         end
-        [ credential_ids.uniq, seat_ids.uniq ]
+        built.transform_values { |credential_ids, seat_ids| [ credential_ids.uniq, seat_ids.uniq ] }
       end
 
       # A run_add_checks result whose every check passed, at least one: the
