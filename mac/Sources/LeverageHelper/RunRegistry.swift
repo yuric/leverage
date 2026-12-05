@@ -76,3 +76,28 @@ actor RunRegistry {
     var all: [SeatRun] { Array(runs.values) }
     var seats: [UUID] { Array(runs.keys) }
 }
+
+/// Work on one seat's run, one piece at a time per seat, in the order it
+/// was asked for: the launcher's starts and stops (`Launcher`). Work for
+/// different seats runs at once.
+actor SeatWork {
+    private var last: [UUID: Task<Void, Never>] = [:]
+
+    /// Runs `work` once every piece asked for the seat before it has
+    /// finished, and returns its value. Cancelling the caller cancels the
+    /// work; the next piece still waits for it to end.
+    func one<Value: Sendable>(
+        for seat: UUID, _ work: @escaping @Sendable () async -> Value
+    ) async -> Value {
+        let previous = last[seat]
+        let task = Task {
+            await previous?.value
+            return await work()
+        }
+        let done = Task { _ = await task.value }
+        last[seat] = done
+        let value = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        if last[seat] == done { last[seat] = nil }
+        return value
+    }
+}

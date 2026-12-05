@@ -26,6 +26,14 @@ import Glibc
 /// it then closes; the environment says only `LEVERAGE_CREDENTIAL_KIND`
 /// (FR-069, ADR 0024 item 8). A login's runner reads /dev/null.
 ///
+/// A seat's starts and stops are done one at a time, in the order they
+/// reach the launcher (`SeatWork`), though the request loop does every
+/// request at once. A stop that came while a start of the same seat was
+/// under way would otherwise end the old run while the start went on to
+/// begin a new one on another account: that run's token was issued before
+/// the stop, the old run's report names a credential the seat is no
+/// longer on, and nothing would ever stop the new run.
+///
 /// When a run ends by a stop or by itself, `report_run_stopped` says so;
 /// when it ends with code 5 and its report line, the account stopped and
 /// `InterruptionReporter` sends `report_limit` or `report_signed_out`
@@ -36,6 +44,8 @@ final class Launcher: Sendable {
     let timings: HelperTimings
     let log: Log
     let registry = RunRegistry()
+    /// A seat's starts and stops, one at a time.
+    private let seatWork = SeatWork()
     /// Where an API token's value is read at a start, and nowhere else.
     private let vault: any TokenVault
     private let now: @Sendable () -> Date
@@ -72,6 +82,11 @@ final class Launcher: Sendable {
     // MARK: Start
 
     func start(_ request: HelperRequest) async -> HelperRequestResult {
+        guard let seat = request.seatID else { return await startRun(request) }
+        return await seatWork.one(for: seat) { await self.startRun(request) }
+    }
+
+    private func startRun(_ request: HelperRequest) async -> HelperRequestResult {
         func failed(_ checks: [HelperCheckResult] = [], version: String? = nil) -> HelperRequestResult {
             HelperRequestResult(outcome: .failed, checks: checks, toolVersion: version)
         }
@@ -288,11 +303,16 @@ final class Launcher: Sendable {
 
     // MARK: Stop
 
+    /// Stops the seat's run, after any start of the seat under way has
+    /// finished, so the run that start began is the one stopped.
     func stop(_ request: HelperRequest) async -> HelperRequestResult {
-        if let seat = request.seatID, let run = await registry.run(for: seat) {
-            await run.stop()
-            await registry.remove(run)
-            log.info("stopped the run of seat \(seat.contractString)")
+        if let seat = request.seatID {
+            await seatWork.one(for: seat) {
+                guard let run = await self.registry.run(for: seat) else { return }
+                await run.stop()
+                await self.registry.remove(run)
+                self.log.info("stopped the run of seat \(seat.contractString)")
+            }
         }
         return HelperRequestResult(outcome: .finished, checks: [], toolVersion: nil)
     }

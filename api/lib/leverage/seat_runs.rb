@@ -187,6 +187,20 @@ module Leverage
     STALE_RESULT = { "outcome" => "failed", "checks" => [], "tool_version" => nil, "plan" => nil,
                      "account_email" => nil }.freeze
 
+    # The owner's Stop, or turning the seat off: every start_seat request of
+    # the seat still to be finished is stale, as owner_start treats one, and
+    # is failed, so the helper is given no token for it (issue_seat_token
+    # refuses a failed request) and no run starts after the stop. Without
+    # this, a start the sweep queued to move an idle seat to its first
+    # available account (seat_run_placement), done by the helper at the
+    # same time as the stop, would start a run on the new account that no
+    # stop ends: the stop ends the old run, whose report then names a
+    # credential the seat's run is no longer on and changes nothing.
+    def fail_unfinished_starts(ctx, seat)
+      HelperRequest.where(workspace_id: seat.workspace_id, seat_id: seat.id, kind: "start_seat", state: UNFINISHED)
+        .update_all(state: "failed", finished_at: ctx.at, result: STALE_RESULT, updated_at: ctx.at)
+    end
+
     # A seat removed (IN-17, IN-40): its token answers no more from this
     # moment, it is no longer wanted running, a Working task it holds is
     # released with seat_removed (caused by removed, the seat.removed

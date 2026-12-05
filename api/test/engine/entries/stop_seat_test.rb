@@ -22,6 +22,28 @@ class StopSeatTest < ActiveSupport::TestCase
     assert signs_in?(seat)
   end
 
+  # A start of the seat still to be finished, the sweep's move to its first
+  # available account among them, would start a run after the Stop: the
+  # helper does both at once, and a run started on the new account outlives
+  # a stop of the old one. Stop fails every such start, as owner_start fails
+  # a stale one, so its token is refused and no run starts.
+  test "it fails every start of the seat still to be finished, so none of them is given a token" do
+    seat = running_seat
+    queued = queue_request("start_seat", seat: seat, credential: scenario.credential)
+    picked = queue_request("start_seat", seat: seat, credential: scenario.credential, state: "picked_up")
+    finished = queue_request("start_seat", seat: seat, credential: scenario.credential, state: "finished")
+    other = queue_request("start_seat", seat: running_seat, credential: scenario.credential)
+
+    assert_completed(owner_command("stop_seat", { "id" => seat.id }))
+
+    [ queued, picked ].each do |start|
+      assert_equal [ "failed", Leverage::SeatRuns::STALE_RESULT ], start.reload.attributes.values_at("state", "result")
+      assert_refused("invalid_state", helper_command("issue_seat_token", { "id" => start.id }))
+    end
+    assert_equal %w[finished queued], [ finished.reload.state, other.reload.state ]
+    assert_equal "queued", HelperRequest.find_by!(seat_id: seat.id, kind: "stop_seat").state
+  end
+
   test "a seat that connects on its own is not the app's to stop" do
     assert_refused("invalid_state", owner_command("stop_seat", { "id" => own_seat.id }))
   end
