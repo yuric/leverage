@@ -17,7 +17,9 @@ migrates. If the backup cannot be verified, the workspace does not start
 and its database is left as it was. An older build refuses a newer schema.
 Importing a Docker beta workspace is not supported yet. The app also
 bundles the signed image builder and registry client (crane) of the image
-tools build pinned in `helper-input.json`.
+tools build pinned in `helper-input.json`; its helper builds and pushes
+live apps only with them and never uses Docker. When either is missing it
+holds the build with `bundled_image_tools_unavailable`.
 
 The hosted API reads its sealed hosted mode and build UUID from
 `api/config/native-release` inside the signed bundle, and its release
@@ -52,8 +54,11 @@ Then make the inputs folder `scripts/build_mac_release.sh` reads from
 | `receipt-keys.json` | the verified hosting receipt **public** keys |
 
 `package.py` checks the PostgreSQL and key digests, the image tools'
-signature, build and file digests, and that every Ruby and gem binary
-targets macOS 14 and links only system libraries. With
+signature, build and file digests, and that every Ruby, gem and PostgreSQL
+binary targets macOS 14 and links only system libraries. It signs them with
+the hardened runtime and a secure timestamp (the PostgreSQL disk image's
+own signatures have no timestamp) and refuses a workspace binary, crane or
+image builder without both, as notarization would. With
 `LEVERAGE_SIGNING_IDENTITY` set to the Developer ID Application identity:
 
 ```sh

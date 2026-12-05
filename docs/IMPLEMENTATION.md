@@ -322,10 +322,12 @@ workspace timer (FR-173, FR-175, FR-180).
   pending migration. Following ADR 0032, the public build now runs it in
   the ordinary support folder, `scripts/build_mac_release.sh` packages it
   with the image builder and crane and no Docker image, and the CAIO
-  receipt requires Docker to be absent. A clean macOS 14 run, a beta
-  workspace import, the helper's use of the bundled image tools
-  ([#335](https://github.com/yuric/leverage/pull/335)), an SBOM of the
-  native contents and a CAIO without Docker remain open.
+  receipt requires Docker to be absent. The public helper builds live apps
+  only with the bundled image builder and crane, never Docker, and the
+  release SBOM lists the native Ruby, gems, PostgreSQL and image tools
+  instead of the Docker API image. A clean macOS 14 run, a beta workspace
+  import, notarization of a native build and a CAIO without Docker remain
+  open.
   A [private Mac app rehearsal](beta-setup/runtime-evaluation.md#mac-task-board-with-the-managed-linux-guest-december-3-2026)
   then used an authorized disposable account to sign in to a hosted
   variant of that guest and open Task board. The Mac app revoked its

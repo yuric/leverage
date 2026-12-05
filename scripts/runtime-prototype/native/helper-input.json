@@ -1,5 +1,6 @@
 {
   "build_id": "381a2b1e-8198-4e04-b78e-e65ddc9577f8",
+  "crane_version": "0.22.1",
   "sha256": {
     "MacOS/crane": "42d619fc2c701642259e1576586723557098d536a66d94dec5de081bf0011cc7",
     "Helpers/Leverage Image Builder.app/Contents/MacOS/ImageBuilder": "ff426d7b42dd574ea8de1e80ad7de6169cd704ae467d2c43bb778a2da954f5ac",

@@ -351,16 +351,20 @@ release without its SBOM stops unchanged and is not promoted.
 the SBOM and the appcast only on a finalized draft, and requires each to
 keep its asset ID and digest across its reads.
 
-The SBOM still describes the Docker API image the installer no longer
-ships, not the native workspace's Ruby, gems and PostgreSQL; until it is
-changed, it does not list what the installer runs. It lists the
-gems Bundler installs in the linux/arm64 API image: from the locked gems in
-`DEPENDENCIES`, the variant of each gem for that platform and the gems that
-variant depends on, with their checksums. Gemfile groups are not applied,
-because the lock file does not record them. It also lists the images that
-`api/Dockerfile`'s `FROM` lines and `compose.yaml`'s services name by
-digest, and the pinned Sparkle revision. The hosted accounts and hosting
-services are not in it. It omits what a build pulls in without a pin.
+The SBOM lists what the public installer ships. For the native workspace:
+Ruby, and the OpenSSL and libyaml linked into it, by the source archive
+digests `build-ruby.sh` verifies; the production gems Bundler installs on
+Apple Silicon (from the locked gems in `DEPENDENCIES` that the Gemfile does
+not put only in its `development` and `test` groups, the `arm64-darwin`
+variant of each gem, else the source gem, and the gems that variant depends
+on, with their checksums) and Bundler of `BUNDLED WITH`; and PostgreSQL, by
+the version and disk image digest `package.py` checks. For live apps: the
+signed image builder and crane, by the image tools build, executable
+digests and crane version `helper-input.json` pins; `package.py` refuses a
+build whose copies differ. And the pinned Sparkle revision. The Docker API
+image of source builds, the hosted accounts and hosting services are not in
+it. It omits what a build pulls in without a pin, such as what the image
+builder's signed guest media hold.
 Build provenance attestation is not done: the app is built and signed on
 the release Mac, not in GitHub Actions, and none is added, as decided on
 the owner's behalf on 2026-12-04
@@ -375,19 +379,22 @@ anything is signed:
   `PATH`. Every `GEM` line is a source line, a gem or a gem's dependency.
   Every `DEPENDENCIES` row is in Bundler's form, `name`,
   `name (requirements)`, either with a trailing `!`. `PLATFORMS` must name
-  `aarch64-linux-gnu`, `aarch64-linux` or `ruby`. Each gem it reaches has
-  one locked version, with a variant for the image.
-- `api/Gemfile` with no `platforms` or `install_if` block and no `gem`
-  line continued on the next line. A gem whose one `gem` line has a
-  `platforms:` option that names no `ruby` or `mri` platform is left out,
-  with what only it needs. A gem in `DEPENDENCIES` that is not locked must
-  be one of these.
-- `compose.yaml` services written as block mappings, with plain or quoted
-  keys. Each service has an `image` or a `build` key, its own or merged in
-  through `<<:` aliases of anchors at any depth. An `image` value is a
-  plain or quoted reference, not an anchor, an alias or a block scalar.
-- `api/Dockerfile` images in `FROM` lines, which may continue with `\`,
-  and no `escape` parser directive.
+  `arm64-darwin` or `ruby`. Each gem it reaches has one locked version.
+  `BUNDLED WITH` names one version.
+- `api/Gemfile` with no `platforms` or `install_if` block, no block other
+  than top-level `group :a, :b do` … `end`, no `group:` option and no `gem`
+  line continued on the next line. A gem whose every `gem` line has a
+  `platforms:` option that names no `ruby` or `mri` platform, or sits in a
+  group block of only `development` and `test`, is left out, with what only
+  it needs. A gem in `DEPENDENCIES` that is not locked must be one of these.
+- `scripts/runtime-prototype/native/build-ruby.sh` with exactly one
+  `verify <name>-<version>.tar.xz|gz <SHA-256>` line each for `ruby`,
+  `openssl` and `libyaml`.
+- `scripts/runtime-prototype/native/package.py` with one
+  `PG_VERSION = "major.minor"` and one `PG_SHA = "<SHA-256>"` line.
+- `scripts/runtime-prototype/native/helper-input.json` with `build_id`,
+  `crane_version` and the SHA-256 of `MacOS/crane` and of the image
+  builder's executable.
 - `mac/Package.swift` declaring Sparkle once, as
   `.package(url: "https://github.com/sparkle-project/Sparkle", revision:)`,
   outside `#if`, comments and string literals. The version is the
