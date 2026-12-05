@@ -450,6 +450,32 @@ class ControlApiTest < Minitest::Test
     refute real.call(app_id)["shared"]
   end
 
+  # D139: a removal that lands after Share read the app, and before its
+  # write, wins: Share answers 409 app_removed and neither record is shared.
+  def test_a_removal_that_lands_while_share_runs_wins
+    [{}, { "share_sequence" => 5 }].each do |sequence|
+      @w = World.new
+      deploy = @w.deploy!
+      app_id = deploy["app"]["app_id"]
+      names = deploy["app"]["name"]
+      store = @w.store
+      original = store.method(:write_share)
+      raced = false
+      store.define_singleton_method(:write_share) do |*args, **options|
+        unless raced
+          raced = true
+          update_app(app_id, set: { "state" => "removing" })
+          update_name(names, set: { "state" => "removed" })
+        end
+        original.call(*args, **options)
+      end
+      status, body = @w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => true }.merge(sequence))
+      assert_equal [409, "app_removed"], [status, body.dig("error", "code")], sequence.inspect
+      refute store.name(names)["shared"], sequence.inspect
+      refute store.app(app_id)["shared"], sequence.inspect
+    end
+  end
+
   # Review H1 (c), the other order: Make private right after Share on's
   # first write. Share on writes both records at once, so nothing is left
   # between them for Make private to land in: it lands after, and both
