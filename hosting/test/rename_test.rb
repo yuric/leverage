@@ -339,4 +339,94 @@ class RenameTest < Minitest::Test
     assert_equal body["app"]["name"], @w.admin_call("GET", "/admin/v1/apps/#{app_id}").last["name"]
     assert_equal 12, @w.admin_call("GET", "/admin/v1/apps/#{app_id}").last["figures"]["views_7d"]
   end
+
+  # --- Retry keys --------------------------------------------------------
+
+  # A rename ID is kept with every admin rename the app has had, not only
+  # the last: replaying an older one after a newer rename draws no name.
+  def test_an_older_rename_id_replayed_draws_no_name
+    app_id = @w.deploy!["app"]["app_id"]
+    first = SecureRandom.uuid
+    admin_rename(app_id, "one", first)
+    current = admin_rename(app_id, "two").last["name"]
+    status, body = admin_rename(app_id, "one", first)
+    assert_equal [200, current], [status, body["name"]]
+    assert_equal 2, @w.store.app(app_id)["renames"]
+  end
+
+  # A retry key used again with another prefix is not a retry: it is
+  # refused, and nothing is renamed.
+  def test_a_rename_id_replayed_with_another_prefix_is_refused
+    app_id = @w.deploy!["app"]["app_id"]
+    id = SecureRandom.uuid
+    name = admin_rename(app_id, "one", id).last["name"]
+    assert_equal ["rename_mismatch", 409], refusal(admin_rename(app_id, "other", id))
+    assert_equal [name, 1], @w.store.app(app_id).values_at("name", "renames")
+  end
+
+  def test_a_rename_sequence_replayed_with_another_prefix_is_refused
+    app_id = @w.deploy!["app"]["app_id"]
+    alpha = rename("alpha", 5).last["app"]["name"]
+    assert_equal ["rename_mismatch", 409], refusal(rename("beta", 5))
+    assert_equal [200, alpha], rename("alpha", 5).then { |status, body| [status, body["app"]["name"]] }
+    # An older sequence the app applied is held to its own prefix too.
+    gamma = rename("gamma", 6).last["app"]["name"]
+    assert_equal ["rename_mismatch", 409], refusal(rename("beta", 5))
+    assert_equal [200, gamma], rename("alpha", 5).then { |status, body| [status, body["app"]["name"]] }
+    assert_equal [gamma, 2], @w.store.app(app_id).values_at("name", "renames")
+  end
+
+  # --- The name check ----------------------------------------------------
+
+  def test_a_prefix_holding_a_blocked_word_is_refused
+    app_id = @w.deploy!["app"]["app_id"]
+    %w[my-paypa1-login lever-age g00gle paypa1 s3cure 5tripe my-wallet bank4 sign-in].each_with_index do |prefix, i|
+      assert_equal ["invalid_name", 400], refusal(rename(prefix, 10 + i)), prefix
+      assert_equal ["invalid_name", 400], refusal(admin_rename(app_id, prefix)), prefix
+    end
+    assert_equal 200, rename("birthday-sam", 100).first
+  end
+
+  # A new app's short name is held to the same check.
+  def test_a_short_name_holding_a_blocked_word_is_refused
+    assert_equal ["invalid_request", 400], refusal(@w.call("POST", "/v1/push-grants", @w.grant_body(short_name: "my-paypa1-login")))
+    assert_equal ["invalid_request", 400], refusal(@w.call("POST", "/v1/push-grants", @w.grant_body(short_name: "lever-age")))
+    assert_equal 201, @w.call("POST", "/v1/push-grants", @w.grant_body(short_name: "notes")).first
+  end
+
+  # --- The switch --------------------------------------------------------
+
+  # Renaming stays dark until the service's setting turns it on: both
+  # calls answer as calls that do not exist.
+  def test_renaming_answers_nothing_while_its_setting_is_off
+    app_id = @w.deploy!["app"]["app_id"]
+    @w.deps.config.renames_enabled = false
+    assert_equal ["not_found", 404], refusal(rename("dark", 10))
+    assert_equal ["not_found", 404], refusal(admin_rename(app_id, "dark"))
+    assert_equal 0, @w.store.app(app_id)["renames"].to_i
+    @w.deps.config.renames_enabled = true
+    assert_equal 200, rename("lit", 11).first
+  end
+
+  def test_the_setting_is_off_unless_the_environment_turns_it_on
+    refute Hosting::Config.from_env({}).renames_enabled
+    refute Hosting::Config.from_env({ "RENAMES_ENABLED" => "yes" }).renames_enabled
+    assert Hosting::Config.from_env({ "RENAMES_ENABLED" => "true" }).renames_enabled
+  end
+
+  # --- The router's cache ------------------------------------------------
+
+  # A router that cached a shared static site's name before the rename
+  # answers it as no app at once: a live route is read again before every
+  # answer, a static site's as a web app's.
+  def test_a_cached_static_site_name_answers_no_app_at_once_after_a_rename
+    deploy = @w.deploy!(manifest: STATIC)
+    old = deploy["app"]["name"]
+    share(true)
+    @w.time += 61
+    assert_equal 200, @w.visit("GET", "#{old}.apps.example").status
+    name = rename("moved", 10).last["app"]["name"]
+    assert_equal 404, @w.visit("GET", "#{old}.apps.example").status
+    assert_equal 200, @w.visit("GET", "#{name}.apps.example").status
+  end
 end

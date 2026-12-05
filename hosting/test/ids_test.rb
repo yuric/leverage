@@ -45,4 +45,32 @@ class IdsTest < Minitest::Test
       end
     end
   end
+
+  # The name check (HA-28): lower case, then 0, 1, 3 and 5 read as o, l, e
+  # and s, then hyphens and the other digits dropped; a name holding a
+  # blocked word anywhere is refused.
+  def test_the_name_check
+    %w[my-paypa1-login lever-age leverage ageoflever login signin verify account secure wallet bank paypal apple google
+       microsoft amazon stripe my-bank-app LOGIN g00gle paypa1 s3cure 5tripe sign-in wal1et ama-z0n bank4].each do |name|
+      assert Hosting::Ids.blocked_name?(name), name
+    end
+    %w[pocket-to-do birthday-sam notes party a 7 to-do my-app-2 lever age banjo].each do |name|
+      refute Hosting::Ids.blocked_name?(name), name
+    end
+  end
+
+  # Each lookalike is read before the digits are dropped.
+  def test_each_lookalike_is_mapped_before_digits_go
+    { "g00gle" => "0", "paypa1" => "1", "s3cure" => "3", "5tripe" => "5" }.each do |name, digit|
+      assert Hosting::Ids.blocked_name?(name), "#{name} (#{digit})"
+      refute Hosting::Ids.blocked_name?(name.delete(digit)), "#{name} without #{digit}"
+    end
+  end
+
+  # The four drawn characters never complete a blocked word the prefix
+  # did not hold: that draw is drawn again.
+  def test_a_draw_that_completes_a_blocked_word_is_drawn_again
+    # l, 2, 3, 4 would read "paypa-l234": paypal.
+    assert_equal "paypa-aaaa", Hosting::Ids.app_name("paypa", Draws.new([11, 28, 29, 30, 0, 0, 0, 0]))
+  end
 end
