@@ -355,6 +355,59 @@ existing subscriber can still change plans there, so point
 `StripePortalConfiguration` at a configuration without plan switching for
 as long as the pause must cover plan changes too.
 
+### Rolling back the live switch
+
+The live switch is step 5 with live values: the live key and signing secret
+in the two secrets, and live Price ids on the admin page's Plans page. Both
+paths below pause purchases first. Pausing never touches the webhook, so
+payments already made keep being recorded.
+
+Before any live sale, with no live subscription and no live open Checkout
+(check the admin page's Plans and the Stripe dashboard in live mode):
+
+1. Update the stack with `BillingPurchaseAccounts=none`. Wait for the web
+   service to stabilize.
+2. Put the sandbox values back with `put-secret-value`, from files only you
+   can read, as in step 4, and remove the files afterwards:
+   `leverage-accounts-production/stripe-api-key` takes the sandbox
+   restricted key and `leverage-accounts-production/stripe-webhook-secret`
+   the signing secret of the sandbox endpoint. Restart the web and worker
+   services.
+3. On the Plans page, set each plan's Price back to its sandbox Price. Do
+   this after the restart: saving a Price checks it with Stripe, using the
+   key now in place. The stack's `StripePrice*` parameters seed the table
+   once and change nothing now; set them to the sandbox ids anyway, so the
+   stack agrees with what runs.
+4. Verify: `https://accounts.ageoflever.com/up` answers 200;
+   `GET /subscription/plans` answers 200 with the three plans, whose
+   amounts equal the live ones, so read the Price ids on the Plans page
+   instead; a test event from the sandbox dashboard delivers 200.
+5. Leave `BillingPurchaseAccounts` at `none`, or at the test accounts'
+   UUIDs, until the next go-live.
+
+Once a live subscription or a live open Checkout exists, do not go back to
+the sandbox key. Without the live key the service reads as the sandbox and
+cannot see those live rows (see the note after step 6). Keep the key, the
+signing secret and the live Prices, and:
+
+1. Update the stack with `BillingPurchaseAccounts=none` and wait for the web
+   service to stabilize. New purchases stop; renewals, the webhook, the
+   portal, Cancel subscription and the admin page keep working. If the
+   portal configuration allows switching Prices, see
+   [Pausing purchases](#pausing-purchases).
+2. Undo only the change that failed. For an image, update the stack with the
+   previous digest as in step 9 of the provisioning order, or by
+   [Releases that change billing writes](#releases-that-change-billing-writes)
+   when the move crosses `sync_version`. For a stack parameter, put that
+   parameter back and leave the others. Check `/up`, and in the Stripe
+   dashboard resend any event that failed delivery.
+3. Help the customers the failure touched from the admin page's Plans for
+   the account (change the plan, end renewal at period end, or revoke
+   immediately with a prorated settlement) and, for a refund or a dispute,
+   from the Stripe dashboard. Refunds and disputes are the owner's.
+   Reopen purchases by setting `BillingPurchaseAccounts` back to empty only
+   after the failure is fixed.
+
 ### Releases that change billing writes
 
 Step 9 of the provisioning order runs the previous release's web task
