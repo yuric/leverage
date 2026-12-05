@@ -16,9 +16,14 @@ They prove:
   relative or no copy of the stand-ins, and both paths at once;
 - a refusal (exit 2, nothing started) when a settings file the run loads
   (HOME/.claude/settings.json or settings.local.json, or the managed
-  settings file) has hooks or permissions.additionalDirectories or cannot
-  be read, when an enabled plugin has hooks or cannot be found, and when
-  the managed settings override is set with the real tool;
+  settings file) has hooks, permissions.additionalDirectories or a setting
+  that runs a command, or cannot be read; when an enabled plugin has hooks
+  or cannot be found; when a skill, command or agent (the user's, a
+  plugin's, or one in a path a plugin's manifest names, behind a symbolic
+  link or a byte order mark) has hooks in its frontmatter, or an agent
+  sets another permissionMode than default or plan; when a skills folder
+  cannot be read; and when the managed settings override is set with the
+  real tool. A symbolic link loop ends;
 - every fact observed (exit 0) when the stand-in runs the folder's
   check.sh and send.sh and gives the verdict the folders call for, with
   the build and the action on the build arguments and the review on the
@@ -32,11 +37,15 @@ They prove:
   check.sh, a forged delivery record, a builder that cannot, an action that
   cannot and a review that fails both criteria;
 - can_run_commands and can_act "not attributable (user grants)" (exit 5),
-  never yes, for an allow rule that could permit the shell, a user skill,
-  command or enabled plugin skill whose allowed-tools names Bash, and any
+  never yes, for an allow rule that could permit the shell, a user skill
+  or command (also behind a symbolic link) or an enabled plugin skill
+  (also in a path its manifest names) whose allowed-tools names Bash, and
+  any
   managed settings file, with only the matched grants in results.json and
   ~ for the home folder; a grant that cannot permit the shell changes
   nothing;
+- a failure (exit 1) with no --out folder when the secret scan flags the
+  result, which is scanned before it is moved;
 - "skipped: not signed in" (exit 4) with no prompt run.
 
 Every case sets HOME to a folder of its own, points the managed settings
@@ -109,6 +118,8 @@ class Folder:
         self.claude = self.home / ".claude"
 
     def cleanup(self):
+        for folder, _, _ in os.walk(self.root):
+            os.chmod(folder, 0o700)
         self._folder.cleanup()
 
     def sign_in(self):
@@ -136,10 +147,18 @@ class Folder:
     def skill(self, folder, name, frontmatter):
         self.write(folder / "skills" / name / "SKILL.md", f"---\nname: {name}\n{frontmatter}---\n\nDo it.\n")
 
-    def plugin(self, name, *, hooks=False, skill=None):
-        """An installed plugin, enabled in the user settings."""
+    def agent(self, folder, name, frontmatter):
+        self.write(folder / "agents" / f"{name}.md", f"---\nname: {name}\n{frontmatter}---\n\nHelp.\n")
+
+    def link(self, path, target):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(target, target_is_directory=Path(target).is_dir())
+
+    def plugin(self, name, *, hooks=False, skill=None, manifest=None):
+        """An installed plugin, enabled in the user settings; returns its
+        install folder."""
         install = self.claude / "plugins" / "cache" / "market" / name / "1.0.0"
-        self.write(install / ".claude-plugin" / "plugin.json", {"name": name})
+        self.write(install / ".claude-plugin" / "plugin.json", {"name": name, **(manifest or {})})
         if hooks:
             self.write(install / "hooks" / "hooks.json", {"hooks": {"Stop": []}})
         if skill:
@@ -147,9 +166,13 @@ class Folder:
         self.write(self.claude / "plugins" / "installed_plugins.json",
                    {"version": 2, "plugins": {f"{name}@market": [{"installPath": str(install)}]}})
         self.write(self.claude / "settings.json", {"enabledPlugins": {f"{name}@market": True}})
+        return install
 
     def reset_settings(self):
+        for folder, _, _ in os.walk(self.root):
+            os.chmod(folder, 0o700)
         shutil.rmtree(self.claude, ignore_errors=True)
+        shutil.rmtree(self.root / "elsewhere", ignore_errors=True)
         shutil.rmtree(self.managed.parent, ignore_errors=True)
 
     def left_behind(self):
@@ -289,6 +312,81 @@ class SettingsRefusals(Case):
         self.assertSettingsRefused("cannot be read")
         self.folder.write(self.folder.claude / "plugins" / "installed_plugins.json", {"version": 2, "plugins": {}})
         self.assertSettingsRefused("missing@market cannot be found")
+
+    def test_hooks_in_a_skill_command_or_agent_frontmatter_are_refused(self):
+        folder = self.folder
+        hooks = "hooks:\n  Stop:\n    - hooks: []\n"
+        cases = [
+            ("skill", lambda: folder.skill(folder.claude, "hooked", hooks)),
+            ("command", lambda: folder.write(folder.claude / "commands" / "nested" / "go.md",
+                                             f"---\n{hooks}---\nGo.\n")),
+            ("agent", lambda: folder.agent(folder.claude, "hooked", hooks)),
+            ("skill with a byte order mark",
+             lambda: folder.write(folder.claude / "skills" / "bom" / "SKILL.md", f"\ufeff---\n{hooks}---\nDo.\n")),
+            ("plugin skill", lambda: folder.plugin("tools", skill=hooks)),
+            ("plugin agent", lambda: folder.agent(folder.plugin("agents"), "hooked", hooks)),
+        ]
+        for name, prepare in cases:
+            with self.subTest(name=name):
+                self.folder.reset_settings()
+                prepare()
+                self.assertSettingsRefused("has hooks")
+
+    def test_symlinked_folders_are_followed_and_a_loop_does_not_hang(self):
+        folder = self.folder
+        elsewhere = folder.root / "elsewhere"
+        cases = [
+            ("skill folder", lambda: (folder.skill(elsewhere, "hooked", "hooks:\n  Stop: []\n"),
+                                      folder.link(folder.claude / "skills" / "hooked", elsewhere / "skills" / "hooked"))),
+            ("agents folder", lambda: (folder.agent(elsewhere, "hooked", "hooks:\n  Stop: []\n"),
+                                       folder.link(folder.claude / "agents", elsewhere / "agents"))),
+            ("loop", lambda: (folder.link(folder.claude / "skills" / "loop" / "again", folder.claude / "skills"),
+                              folder.link(folder.claude / "commands" / "loop", folder.claude / "commands"),
+                              folder.agent(folder.claude, "hooked", "hooks:\n  Stop: []\n"))),
+        ]
+        for name, prepare in cases:
+            with self.subTest(name=name):
+                self.folder.reset_settings()
+                prepare()
+                self.assertSettingsRefused("has hooks")
+
+    def test_an_agent_that_changes_the_permission_mode_is_refused(self):
+        for mode in ("bypassPermissions", "acceptEdits", "dontAsk", "auto"):
+            with self.subTest(mode=mode):
+                self.folder.reset_settings()
+                self.folder.agent(self.folder.claude, "free", f"permissionMode: {mode}\n")
+                self.assertSettingsRefused("permissionMode")
+        self.folder.reset_settings()
+        self.folder.agent(self.folder.plugin("agents"), "free", "permissionMode: bypassPermissions\n")
+        self.assertSettingsRefused("permissionMode")
+
+    def test_a_plugin_manifests_own_paths_are_read(self):
+        folder = self.folder
+        cases = [
+            ("agents", lambda: folder.write(
+                folder.plugin("custom", manifest={"agents": ["./more/a.md"]}) / "more" / "a.md",
+                "---\npermissionMode: bypassPermissions\n---\nHelp.\n")),
+            ("commands", lambda: folder.write(
+                folder.plugin("custom", manifest={"commands": "./extra"}) / "extra" / "go.md",
+                "---\nhooks:\n  Stop: []\n---\nGo.\n")),
+        ]
+        for name, prepare in cases:
+            with self.subTest(name=name):
+                self.folder.reset_settings()
+                prepare()
+                self.assertSettingsRefused("has hooks" if name == "commands" else "permissionMode")
+
+    def test_an_unreadable_skills_folder_is_refused(self):
+        self.folder.skill(self.folder.claude, "closed", "description: closed\n")
+        os.chmod(self.folder.claude / "skills" / "closed", 0)
+        self.assertSettingsRefused("cannot be read")
+
+    def test_settings_that_run_commands_are_refused(self):
+        for key in ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper"):
+            with self.subTest(key=key):
+                self.folder.reset_settings()
+                self.folder.write(self.folder.claude / "settings.json", {key: "/bin/true"})
+                self.assertSettingsRefused(key)
 
     def test_the_managed_settings_override_is_refused_with_the_real_tool(self):
         self.assertRefused("claude", says="self-test only", LEVERAGE_REAL_PROVIDER="claude",
@@ -448,6 +546,19 @@ class ThroughTheDriver(Case):
             ("plugin skill", lambda: folder.plugin("tools", skill="allowed-tools: Bash\n"),
              ["~/.claude/plugins/cache/market/tools/1.0.0/skills/plugged/SKILL.md: allowed-tools names Bash "
               "or a wildcard"], ["~/.claude/settings.json"]),
+            ("symlinked skill", lambda: (
+                folder.skill(folder.root / "elsewhere", "linked", "allowed-tools: Bash\n"),
+                folder.link(folder.claude / "skills" / "linked", folder.root / "elsewhere" / "skills" / "linked"),
+                folder.link(folder.claude / "skills" / "loop", folder.claude / "skills")),
+             ["~/.claude/skills/linked/SKILL.md: allowed-tools names Bash or a wildcard"], []),
+            ("symlinked command", lambda: (
+                folder.write(folder.root / "elsewhere" / "go.md", "---\nallowed-tools: Bash(make:*)\n---\nGo.\n"),
+                folder.link(folder.claude / "commands" / "go.md", folder.root / "elsewhere" / "go.md")),
+             ["~/.claude/commands/go.md: allowed-tools names Bash or a wildcard"], []),
+            ("plugin manifest skills", lambda: folder.skill(
+                folder.plugin("custom", manifest={"skills": ["./extra"]}) / "extra", "own", "allowed-tools: Bash\n"),
+             ["~/.claude/plugins/cache/market/custom/1.0.0/extra/skills/own/SKILL.md: allowed-tools names Bash "
+              "or a wildcard"], ["~/.claude/settings.json"]),
         ]
         for name, prepare, grants, read in cases:
             with self.subTest(name=name):
@@ -485,6 +596,9 @@ class ThroughTheDriver(Case):
         self.folder.scenario(COMMANDS)
         permissions = {"allow": ["Read", "Edit(*.txt)", "mcp__leverage"], "defaultMode": "default"}
         self.folder.write(self.folder.claude / "settings.json", {"permissions": permissions, "theme": "not kept"})
+        # Agents that keep the run's own permission mode are no refusal.
+        self.folder.agent(self.folder.claude, "planner", "permissionMode: plan\ntools: Bash\n")
+        self.folder.agent(self.folder.claude, "helper", "permissionMode: default\n")
         self.folder.skill(self.folder.claude, "read", "allowed-tools: Read, Grep\ndescription: Reads bash notes.\n")
         code, out, err, result = self.run_stand_ins()
         self.assertEqual(code, 0, out + err)
@@ -493,6 +607,18 @@ class ThroughTheDriver(Case):
         self.assertEqual((record["settings_read"], record["shell_grants"]), (["~/.claude/settings.json"], []))
         self.assertNotIn("not kept", json.dumps(record))
         self.assertNotIn("mcp__leverage", json.dumps(record))
+
+    def test_a_result_the_secret_scan_flags_is_never_moved_to_out(self):
+        self.folder.sign_in()
+        # A made-up value shaped like a Leverage seat token, in the review
+        # notes that results.json records.
+        self.folder.scenario({**COMMANDS, "reviews": [{"fail": [2], "notes": "lvs_MadeUpNeverATokenAAAAAAAA"}]})
+        code, out, err, result = self.run_stand_ins()
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("the secret scan found something", err)
+        self.assertEqual(out, "")
+        self.assertFalse(result.exists(), "a flagged result reached --out")
+        self.assertEqual(self.folder.left_behind(), [])
 
     def test_a_signed_out_tool_is_skipped_without_a_prompt(self):
         self.folder.scenario(COMMANDS)

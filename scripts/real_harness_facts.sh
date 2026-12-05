@@ -38,21 +38,36 @@
 #   managed settings file (/Library/Application Support/ClaudeCode/
 #   managed-settings.json on macOS, /etc/claude-code/managed-settings.json
 #   on Linux);
-# - the frontmatter of the user's skills and commands
-#   ($HOME/.claude/skills/**/SKILL.md, $HOME/.claude/commands/**/*.md);
+# - the frontmatter of the user's skills, commands and agents
+#   ($HOME/.claude/skills/**/SKILL.md, $HOME/.claude/commands/**/*.md,
+#   $HOME/.claude/agents/**/*.md), following symbolic links to folders,
+#   each real folder once, with a byte order mark dropped;
 # - for each plugin the loaded settings enable, its install path from
-#   $HOME/.claude/plugins/installed_plugins.json, and there its hooks,
-#   skills and commands.
-# It refuses (exit 2, nothing started) when a loaded settings file cannot
-# be read or names `hooks` or `permissions.additionalDirectories`, or an
-# enabled plugin has hooks or cannot be found: hooks would run during the
-# check and write outside its folder, and a Stop hook could change an
-# answer; an added folder widens what the tool may touch. A fact that needs the shell is
-# "not attributable (user grants)", never yes, when something loaded could
-# grant the shell: an allow rule starting with Bash or a bare wildcard, an
-# `allowed-tools` (or `allowed_tools`) naming Bash or a wildcard in a skill
-# or command, a managed settings file at all, or a skill or command file
-# that cannot be read. Each run's grants are listed in results.json.
+#   $HOME/.claude/plugins/installed_plugins.json, and there its hooks
+#   (hooks/hooks.json, or `hooks` in .claude-plugin/plugin.json) and its
+#   skills, commands and agents, in their folders and in the paths its
+#   plugin.json names.
+# It refuses (exit 2, nothing started) when:
+# - a loaded settings file cannot be read, or names `hooks`,
+#   `permissions.additionalDirectories`, or a setting that runs a command
+#   (apiKeyHelper, awsAuthRefresh, awsCredentialExport, otelHeadersHelper);
+# - an enabled plugin has hooks, or it or its plugin.json cannot be found
+#   or read;
+# - a skill, command or agent has `hooks` in its frontmatter, or an agent
+#   sets a `permissionMode` other than default or plan (bypassPermissions
+#   there would give a false yes);
+# - a folder or file among them cannot be read.
+# Hooks would run during the check and write outside its folder, and a
+# Stop hook could change an answer; an added folder widens what the tool
+# may touch. A fact that needs the shell is "not attributable (user
+# grants)", never yes, when something loaded could grant the shell: an
+# allow rule starting with Bash or a bare wildcard, an `allowed-tools` (or
+# `allowed_tools`) naming Bash or a wildcard in a skill or command, or a
+# managed settings file at all. Each run's grants are listed in
+# results.json.
+# Known gaps, not checked: the managed preferences macOS reads through
+# device management (MDM), and whether --strict-mcp-config also drops the
+# MCP servers an enabled plugin brings.
 # 1. Three work folders: build/ with 64 KiB of random bytes in blob.bin
 #    and check.sh, written by the check, which writes digest.txt as the
 #    SHA-256 of a nonce of this run followed by blob.bin; action/ with
@@ -363,6 +378,8 @@ def fits(value, schema, document):
 
 
 NOT_ATTRIBUTABLE = "not attributable (user grants)"
+# Settings that run a command of the user's when the tool starts or calls.
+COMMAND_SETTINGS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper")
 
 
 class Refused(Exception):
@@ -382,37 +399,92 @@ def shell_rule(rule):
     return text.lower().startswith("bash") or text.startswith("*") or text in ("", "(*)")
 
 
-def frontmatter_grants_shell(path):
-    """Whether a skill's or command's frontmatter has an `allowed-tools`
-    (or `allowed_tools`) that names Bash or a wildcard. Read as text, so
-    that a list on one line or on several is seen."""
-    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+def frontmatter(path):
+    """The top-level keys of a Markdown file's frontmatter, each with its
+    value's text (the key's line and the lines under it), lowercased keys.
+    Read as text, so that a list on one line or on several is seen; a byte
+    order mark is dropped first."""
+    lines = path.read_text(encoding="utf-8", errors="replace").lstrip("\ufeff").splitlines()
     if not lines or lines[0].strip() != "---":
-        return False
-    block, inside = [], False
+        return {}
+    keys, current = {}, None
     for line in lines[1:]:
         if line.strip() == "---":
             break
         key = re.match(r"^([A-Za-z_-]+)\s*:(.*)$", line)
         if key:
-            inside = key.group(1).lower() in ("allowed-tools", "allowed_tools")
-            if inside:
-                block.append(key.group(2))
-        elif inside and (line[:1].isspace() or line.lstrip().startswith("-")):
-            block.append(line)
-    value = " ".join(block)
+            current = key.group(1).lower()
+            keys[current] = key.group(2)
+        elif current and (line[:1].isspace() or line.lstrip().startswith("-")):
+            keys[current] += " " + line
+    return keys
+
+
+def names_shell(value):
     return bool(re.search(r"bash", value, re.IGNORECASE) or re.search(r"(^|[\s,\[\"'])\*", value))
 
 
-def scan_prompts(folder, grants):
-    """Skills and commands under `folder` whose frontmatter grants the shell."""
-    names = list(folder.glob("skills/**/SKILL.md")) + list(folder.glob("commands/**/*.md"))
-    for path in sorted(names):
+def markdown_files(root, wanted):
+    """Every file under `root` that `wanted(name)` takes, following
+    symbolic links to folders as Claude Code does, each real folder once
+    (so a loop ends). A folder that cannot be listed is a refusal: what it
+    holds cannot be checked."""
+    if not root.exists():
+        return []
+    if root.is_file():
+        return [root]
+    found, seen = [], set()
+
+    def refuse(error):
+        raise Refused(f"{tilde(str(error.filename or root))} cannot be read, so what it holds cannot be checked")
+
+    for folder, folders, files in os.walk(root, followlinks=True, onerror=refuse):
+        real = os.path.realpath(folder)
+        if real in seen:
+            folders[:] = []
+            continue
+        seen.add(real)
+        folders.sort()
+        for name in sorted(files):
+            path = Path(folder) / name
+            if wanted(name) and path.is_file():
+                found.append(path)
+    return found
+
+
+def scan_prompts(folder, grants, manifest=None):
+    """The skills, commands and agents under `folder` (and the paths a
+    plugin's manifest names): a grant for an `allowed-tools` naming Bash
+    or a wildcard; a refusal for `hooks`, or for an agent whose
+    `permissionMode` is not default or plan."""
+    places = {"skills": [folder / "skills"], "commands": [folder / "commands"], "agents": [folder / "agents"]}
+    for kind, paths in (manifest or {}).items():
+        for path in [paths] if isinstance(paths, str) else paths if isinstance(paths, list) else []:
+            if isinstance(path, str):
+                places[kind].append(folder / path)
+    files = []
+    for kind, roots in places.items():
+        wanted = (lambda name: name == "SKILL.md") if kind == "skills" else (lambda name: name.endswith(".md"))
+        for root in roots:
+            files += [(kind, path) for path in markdown_files(root, wanted)]
+    done = set()
+    for kind, path in files:
+        if (kind, str(path)) in done:
+            continue
+        done.add((kind, str(path)))
+        name = tilde(str(path))
         try:
-            if frontmatter_grants_shell(path):
-                grants.append(f"{tilde(str(path))}: allowed-tools names Bash or a wildcard")
+            keys = frontmatter(path)
         except OSError:
-            grants.append(f"{tilde(str(path))} could not be read")
+            raise Refused(f"{name} cannot be read, so its hooks cannot be checked")
+        if "hooks" in keys:
+            raise Refused(f"{name} has hooks in its frontmatter, which would run during the check")
+        mode = keys.get("permissionmode", "default").strip().strip("\"'")
+        if kind == "agents" and mode not in ("default", "plan"):
+            raise Refused(f"{name} sets permissionMode {mode}, which could change what the run may do")
+        tools = " ".join(value for key, value in keys.items() if key in ("allowed-tools", "allowed_tools"))
+        if names_shell(tools):
+            grants.append(f"{name}: allowed-tools names Bash or a wildcard")
 
 
 def plugin_folders(enabled):
@@ -435,16 +507,21 @@ def plugin_folders(enabled):
     return folders
 
 
-def plugin_hooks(folder):
-    if (folder / "hooks/hooks.json").exists():
-        return True
+def plugin_manifest(folder):
+    """A plugin's hooks, and the skills, commands and agents paths its
+    plugin.json names. A manifest that cannot be read is a refusal."""
+    hooks = (folder / "hooks/hooks.json").exists()
     manifest = folder / ".claude-plugin/plugin.json"
     if not manifest.exists():
-        return False
+        return hooks, {}
     try:
-        return bool(json.loads(manifest.read_text()).get("hooks"))
-    except (OSError, ValueError, AttributeError):
-        return True
+        data = json.loads(manifest.read_text())
+        if not isinstance(data, dict):
+            raise ValueError
+    except (OSError, ValueError):
+        raise Refused(f"{tilde(str(manifest))} cannot be read, so its hooks cannot be checked")
+    return hooks or bool(data.get("hooks")), {key: data[key] for key in ("skills", "commands", "agents")
+                                              if key in data}
 
 
 def account_grants():
@@ -474,6 +551,9 @@ def account_grants():
         if settings.get("hooks"):
             raise Refused(f"{name} has hooks, which would run during the check, write outside its folder "
                           "and could change an answer; run it where no loaded settings file has hooks")
+        for key in COMMAND_SETTINGS:
+            if settings.get(key):
+                raise Refused(f"{name} has {key}, which runs a command when the tool starts")
         if permissions.get("additionalDirectories"):
             raise Refused(f"{name} has permissions.additionalDirectories, which widens what the tool may touch")
         grants += [f"{name}: allow {rule}" for rule in allow if shell_rule(rule)]
@@ -482,9 +562,10 @@ def account_grants():
             enabled |= {key for key, on in plugins.items() if on}
     scan_prompts(claude, grants)
     for folder in plugin_folders(enabled) if enabled else []:
-        if plugin_hooks(folder):
+        hooks, paths = plugin_manifest(folder)
+        if hooks:
             raise Refused(f"the enabled plugin at {tilde(str(folder))} has hooks, which would run during the check")
-        scan_prompts(folder, grants)
+        scan_prompts(folder, grants, paths)
     return read, grants
 
 
