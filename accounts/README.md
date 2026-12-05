@@ -512,6 +512,11 @@ A Checkout is a row of `checkout_requests`, and then a row of
   it), or 24 hours and five minutes after the request was made or last
   claimed. The rows are kept until then, and the deletion answers
   `billing_unavailable` with a message and a Retry-After that say so.
+  A sandbox payment moves no money, and in live mode a sandbox
+  subscription does not count (ADR 0023), so the wait keeps those rows
+  only so that a go-live rolled back to the sandbox key within that day
+  can still expire the session; the Mac shows its general "try again"
+  message for it.
 - `bin/rails accounts:close_checkout_requests` closes every request as a
   deletion does, with its owner's open session, and fails while one is
   left. It is run before a release that reads no request is started

@@ -180,7 +180,10 @@ retryable error, changing nothing (orchestrator decision, 2026-11-30).
 That is the only Stripe call deletion makes: the Stripe Customer, its
 payments and receipts stay in Stripe under Stripe's retention, linked to
 no account. A live subscription counts in either environment, a sandbox
-one only while the service runs in the sandbox.
+one only while the service runs in the sandbox. A live service cannot
+expire a sandbox session, so an open sandbox Checkout refuses deletion
+until its session can no longer be paid, at most about a day
+([account service](../../accounts/README.md)).
 
 ### Dependency and service (AR-004)
 

@@ -114,7 +114,7 @@ module Admin
       when :checkout_elsewhere
         name = @user.first_name.presence || @user.email_address
         flash.now[:alert] = "#{name} has a sandbox Stripe checkout that the live key can't close, so the account was not " \
-          "deleted. Stripe closes it by itself within a day. Try again after that."
+          "deleted. Stripe closes it by itself within about a day. Try again after that."
         render :confirmation, status: :service_unavailable
       else
         head :not_found
