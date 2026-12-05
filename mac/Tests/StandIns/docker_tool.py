@@ -55,6 +55,10 @@ files beside it, in `state/`:
 Logins are kept as real Docker keeps them without a credential store: in
 `config.json` of the folder `DOCKER_CONFIG` names (`state/docker-config`
 when unset), under `auths`, so a push needs a login in its own folder.
+Each login call records `credential_store`: whether real Docker would have
+used a credential store, which it does when the configuration names one,
+names credential helpers, or has no entry under `auths` (it then picks the
+platform's default helper, on macOS the login keychain).
 
 The build's digest is the SHA-256 of the Dockerfile and of every file of
 the build context the ignore file leaves, by path, so the same context
@@ -239,7 +243,11 @@ def main(argv):
         password = sys.stdin.buffer.read()
         entry["stdin_bytes"] = len(password)
         config = load_config()
-        entry["credential_store"] = "credsStore" in config or "credHelpers" in config
+        # As the Docker CLI decides: a configuration with no credsStore, no
+        # credHelpers and no entry under auths gets the platform's default
+        # credential helper (the macOS keychain when its helper is on the PATH).
+        entry["credential_store"] = ("credsStore" in config or "credHelpers" in config
+                                     or not config.get("auths"))
     record(entry)
     if not argv:
         return fail("usage: docker COMMAND")

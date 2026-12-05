@@ -162,16 +162,18 @@ struct DockerTool: HostedImageTool {
     ///
     /// Each push has a Docker configuration folder of its own, made under
     /// `configParent` with mode 0700 and removed when the push ends: its
-    /// `config.json` names no credential store or helper, so the grant's
+    /// `config.json` names no credential store or helper and already holds
+    /// the grant's registry login (`makePrivateConfig`), so the grant's
     /// password is written nowhere but that folder, never in the owner's
-    /// Docker configuration or a store another push shares. The engine is
-    /// the one the owner's current Docker context names.
+    /// Docker configuration, the login keychain or a store another push
+    /// shares. The engine is the one the owner's current Docker context
+    /// names.
     func push(taskID: UUID, digest: String, grant: PushGrant, configParent: URL) async throws(Failure) -> String {
         let engine = await currentEngine()
         let config = configParent.appendingPathComponent(
             "docker-config-\(UUID().uuidString.lowercased())", isDirectory: true)
         do {
-            try Self.makePrivateConfig(config)
+            try Self.makePrivateConfig(config, registry: grant.registry, credentials: grant.credentials)
         } catch {
             throw .pushFailed
         }
@@ -225,16 +227,34 @@ struct DockerTool: HostedImageTool {
     }
 
     /// A configuration folder with mode 0700 whose `config.json` names no
-    /// credential store and no credential helpers.
-    static func makePrivateConfig(_ folder: URL) throws {
+    /// credential store and no credential helpers, and holds the grant's
+    /// login for its registry under `auths`.
+    ///
+    /// The login must already be there. When a configuration has no
+    /// `credsStore`, no `credHelpers` and no entry under `auths`, the
+    /// Docker CLI picks the platform's default credential helper, on macOS
+    /// `docker-credential-osxkeychain` whenever it is on the PATH (as
+    /// Docker Desktop puts it), so `docker login` with `{"auths":{}}`
+    /// would put the grant's password in the owner's login keychain. With
+    /// an entry it uses the file, and the login below only writes the
+    /// same entry again.
+    static func makePrivateConfig(_ folder: URL, registry: String, credentials: RegistryCredentials) throws {
         let manager = FileManager.default
         try manager.createDirectory(
             at: folder.deletingLastPathComponent(), withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700])
         try manager.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let file = folder.appendingPathComponent("config.json")
-        guard manager.createFile(atPath: file.path, contents: Data(#"{"auths":{}}"#.utf8),
+        guard manager.createFile(atPath: file.path, contents: try privateConfig(registry: registry, credentials: credentials),
                                  attributes: [.posixPermissions: 0o600]) else { throw Failure.pushFailed }
+    }
+
+    /// The `config.json` of a push's folder: only `auths`, with the grant's
+    /// registry and its `username:password` in base64, as `docker login`
+    /// writes it to a file.
+    static func privateConfig(registry: String, credentials: RegistryCredentials) throws -> Data {
+        let auth = Data("\(credentials.username):\(credentials.password)".utf8).base64EncodedString()
+        return try JSONEncoder().encode(["auths": [registry: ["auth": auth]]])
     }
 
     /// Every local tag of the task's images (`leverage-app-<task id>:<tag>`);
