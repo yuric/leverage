@@ -135,10 +135,14 @@ def main():
         elif name != "public":
             raise FileNotFoundError(src)
     with tempfile.TemporaryDirectory() as home:
+        bundle = {"HOME": home, "PATH": "/usr/bin:/bin", "BUNDLE_GEMFILE": str(api / "Gemfile"),
+                  "BUNDLE_PATH": str(args.gems.resolve()), "BUNDLE_FROZEN": "true",
+                  "BUNDLE_WITHOUT": "development:test", "BUNDLE_DISABLE_SHARED_GEMS": "true"}
         inventory = subprocess.check_output([args.ruby / "bin/ruby", HERE / "gem-notices.rb", notices / "Ruby-LEGAL"],
-            env={"HOME": home, "PATH": "/usr/bin:/bin", "BUNDLE_GEMFILE": str(api / "Gemfile"),
-                 "BUNDLE_PATH": str(args.gems.resolve()), "BUNDLE_FROZEN": "true", "BUNDLE_WITHOUT": "development:test",
-                 "BUNDLE_DISABLE_SHARED_GEMS": "true"}, text=True)
+                                            env=bundle, text=True)
+        # The Bundler and the libraries compiled into gems that the SBOM lists.
+        print(subprocess.check_output([args.ruby / "bin/ruby", HERE / "gem-libraries.rb", HERE / "gem-libraries.json"],
+                                      env=bundle, text=True), end="", flush=True)
     (notices / "production-gems.json").write_text(inventory)
     config = api / "config/native-release"
     config.mkdir()
