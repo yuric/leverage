@@ -416,7 +416,12 @@ module Hosting
     # withdrawal that fails fails the call (EdgeSites): the records are
     # written and the name entry marked, so the retry, with a sequence or
     # without, writes again and withdraws it.
-    def set_share(app, shared, sequence = nil)
+    #
+    # Share writes only while the app still has the name it read (HA-28): a
+    # rename that lands in between refuses the write, and Share runs again
+    # on the app as it now is, so it reaches the new name, never the one
+    # the app left.
+    def set_share(app, shared, sequence = nil, tries: SHARE_TRIES)
       raise Error.new(409, "app_not_live") unless app["state"] == "live"
       entry = @store.name(app["name"])
       # The app as read may predate the newer Share its name entry shows.
@@ -441,15 +446,21 @@ module Hosting
       # name entry went, or, for Share on, an admin's Make private or hold
       # landed.
       current = @store.app(app["app_id"])
-      now = @store.name(app["name"])
-      raise Error.new(404, "not_found") if current.nil? || now.nil?
+      raise Error.new(404, "not_found") if current.nil?
       raise Error.new(409, "app_removed") if %w[removing removed].include?(current["state"])
+      return set_share(current, shared, sequence, tries: tries - 1) if current["name"] != app["name"] && tries > 1
+      now = @store.name(current["name"])
+      raise Error.new(404, "not_found") if now.nil?
       return Http.json(200, { "app" => view(current) }) if superseded?(current, now, sequence, shared)
       raise Error.new(409, "admin_private") if shared
       raise Error.new(503, "unavailable", "the app changed while Share ran", headers: { "retry-after" => BUSY_RETRY })
     rescue Busy
       raise Error.new(503, "unavailable", "another write of the app ran at once", headers: { "retry-after" => BUSY_RETRY })
     end
+
+    # Shares of one call, each on the app as read, before it is answered:
+    # one more for each rename that lands while it runs.
+    SHARE_TRIES = 3
 
     # The attribute of the app and of its name entry that holds the
     # sequence of the last sequenced Share written to it.

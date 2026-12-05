@@ -696,8 +696,10 @@ module Hosting
       account = @store.account(account_id)
       unless account["state"] == "torn_down"
         @store.mark_account(account_id, "tearing_down")
-        @store.names_for_account(account_id).each do |entry|
-          @store.update_name(entry["name"], set: { "account_state" => "tearing_down" })
+        # Every name the account's apps have now, never one an app has
+        # left (Store#account_names, HA-28).
+        @store.account_names(account_id).each_key do |name|
+          @store.write_account_name(name, set: { "account_state" => "tearing_down" })
         end
         if apps_left(account_id).zero?
           @store.mark_account(account_id, "torn_down")

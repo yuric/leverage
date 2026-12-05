@@ -274,13 +274,34 @@ module Hosting
     # that lands while Share runs wins; and the account is held, so no app
     # of it, a new one included, may be shared until an admin allows it
     # (409 admin_private, AD-7).
+    #
+    # The app and its name entry are written together, only while the app
+    # still has the name read (Store#write_app_and_name): a rename that
+    # lands in between (HA-28) refuses the write, and the app is read again,
+    # so the flag reaches the name the app now has, never the one it left.
     def make_private(app_id)
-      app = app!(app_id)
-      entry = @store.update_name(app["name"], set: { "shared" => false, "admin_private" => true }, add: { "gate_generation" => 1 })
-      @store.update_app(app_id, set: { "shared" => false, "shared_at" => nil, "admin_private" => true })
-      @store.set_admin_hold(app["account_id"], true)
+      entry = with_current_name(app_id) do |app|
+        @store.write_app_and_name(app, name_set: { "shared" => false, "admin_private" => true }, name_add: { "gate_generation" => 1 },
+                                       app_set: { "shared" => false, "shared_at" => nil, "admin_private" => true })
+      end
+      @store.set_admin_hold(@store.app(app_id)["account_id"], true)
       Http.json(200, { "app_id" => app_id, "shared" => false, "admin_private" => true,
                        "gate_generation" => entry["gate_generation"] })
+    end
+
+    # Reads of the app, each followed by one write of it and its name
+    # entry, before the call is answered unavailable.
+    NAME_WRITE_TRIES = 3
+
+    # Yields the app as read, again after a write refused because the app
+    # was renamed (or its name entry changed) meanwhile.
+    def with_current_name(app_id, flagged_removed: false)
+      NAME_WRITE_TRIES.times do
+        return yield app!(app_id, flagged_removed: flagged_removed)
+      rescue ConditionFailed, Busy
+        next
+      end
+      raise Error.new(503, "unavailable", "the app kept changing", headers: { "retry-after" => "1" })
     end
 
     # Clears an admin's Make private of the app, and the account's hold
@@ -294,10 +315,11 @@ module Hosting
     # after the clear sees that app's flag, or its hold lands after the
     # clear.
     def allow_share(app_id)
-      app = app!(app_id, flagged_removed: true)
+      app = with_current_name(app_id, flagged_removed: true) do |read|
+        @store.write_app_and_name(read, name_set: { "admin_private" => false }, app_set: { "admin_private" => false })
+        read
+      end
       account_id = app["account_id"]
-      @store.update_app(app_id, set: { "admin_private" => false })
-      @store.update_name(app["name"], set: { "admin_private" => false })
       held = flagged_app?(account_id)
       unless held
         @store.set_admin_hold(account_id, false)
@@ -338,15 +360,18 @@ module Hosting
       Check.bad("version") unless version.is_a?(Integer) && version.positive?
       account = @store.set_account_state(account_id, state, version)
       applied = account["state_version"] == version && account["state"] == state
-      @store.names_for_account(account_id).each do |entry|
+      # Every name the account's apps have now, from the names' index and
+      # from the apps' records, which a rename just before cannot hide
+      # (Store#account_names); never a name an app has left (HA-28).
+      @store.account_names(account_id).each do |name, app_id|
         set = { "account_state" => account["state"] }
         add = {}
         if applied && state == "disabled"
           set["shared"] = false
           add["gate_generation"] = 1
         end
-        @store.update_name(entry["name"], set: set, add: add)
-        @store.update_app(entry["app_id"], set: { "shared" => false, "shared_at" => nil }) if set.key?("shared")
+        written = @store.write_account_name(name, set: set, add: add)
+        @store.update_app(app_id, set: { "shared" => false, "shared_at" => nil }) if written && set.key?("shared")
       end
       Http.json(200, { "account_id" => account_id, "state" => account["state"], "version" => account["state_version"] })
     end
