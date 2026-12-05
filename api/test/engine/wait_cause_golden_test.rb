@@ -232,6 +232,25 @@ class WaitCauseGoldenTest < ActiveSupport::TestCase
       waiting_builder
       ready
     } ],
+    [ "an available General seat running a claimed job beside a waiting one", "credential_limit", lambda {
+      general = @scenario.seat(role: "general", credential: @scenario.credential(provider: "codex"))
+      @scenario.job(kind: "contract_draft", task: @scenario.task, state: "claimed", seat: general)
+      waiting_builder
+      ready
+    } ],
+    [ "an available General seat whose job has finished is idle", nil, lambda {
+      general = @scenario.seat(role: "general", credential: @scenario.credential(provider: "codex"))
+      @scenario.job(kind: "contract_draft", task: @scenario.task, state: "finished", seat: general)
+      waiting_builder
+      ready
+    } ],
+    [ "an available builder holding a review whose lease has ended is still busy", "credential_limit", lambda {
+      builder = free_builder
+      review = @scenario.review(in_review, reviewer: builder)
+      review.update_columns(lease_due_at: @now - 60)
+      waiting_builder
+      ready
+    } ],
     [ "an available builder waiting on its Finishing task's outward action beside a waiting one", "credential_limit", lambda {
       builder = free_builder
       task = @scenario.finishing_task(builder: builder, holder: false,
