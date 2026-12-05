@@ -853,6 +853,65 @@ signed-workspace release folder.
 The run did not exercise refusal of an early push or of a different
 digest.
 
+## Live-app push refusals in automated tests, December 5, 2026
+
+These are automated tests of `main` at `c76c2952` and the tests added
+with this section, run on the maintainer's Mac without Docker. The
+hosting service ran on its in-memory fakes and the AWS SDK's stubbed
+clients, the helper against its stand-in hosting service and stand-in
+`docker` and `crane`, and the API against a local PostgreSQL. No
+registry, AWS account or hosting deployment was used, so nothing below
+shows what ECR or IAM enforce.
+
+**A push before approval.** The workspace asks the helper for no deploy
+before the owner approves the digest. It refuses the helper's Start
+action before approval, even one naming a deploy request the server
+never queued. Approval then asks for the approved digest only
+(`api/test/engine/hosted_apps_test.rb`, "before the owner's approval no
+deploy is asked of the helper and its Start action is refused"). The
+managed helper's snapshot and build mint no hosting token and send no
+grant or upload request (`ManagedHostedImageTests`, "The private helper
+deploys its recorded managed image"). The installed run above recorded
+the same before approval. The hosting service makes registry credentials
+only for a grant it issues; a refused grant call makes none
+(`hosting/test/push_grant_scope_test.rb`). In the service templates only
+the push role may upload an image, and only the control API's role may
+assume it (`infra/hosted-apps/test_templates.py`, `PushRoleTest`). The
+December 3 probe saw a local registry refuse a push without credentials
+(HTTP 401). ECR's refusal of an upload without the grant's credentials
+has not been observed.
+
+**A different digest.** The helper's pusher refuses a grant for another
+digest before `crane` runs, and fails the push when the registry reports
+another digest (`ManagedImageStorageTests`). The helper stops before
+Start action when a grant binds another digest than the approved one,
+and reports a failed push with no receipt when hosting refuses the
+deploy `digest_mismatch` (`HostedDeployTests`). Hosting refuses a deploy
+of another digest even when that image is in the grant's repository
+(`409 digest_mismatch`). It finds no image when the approved digest is in
+another app's repository (`409 image_not_found`), and publishes the app
+from `<repository>@sha256:<grant digest>` only
+(`push_grant_scope_test.rb`, `control_api_test.rb`). The workspace
+refuses a receipt for another digest
+(`deploy_receipt_tamper_test.rb`).
+
+**A grant before approval.** The hosting service has no record of the
+owner's approval and does not check one. A valid hosting token for the
+account gets a grant for any digest. Before approval the workspace
+issues no deploy request, refuses Start action and accepts a receipt
+only for a started deploy's grant. A process holding the owner's hosted
+session could still get a grant, push and deploy outside the helper. A hosting-side refusal would need a
+design change and an owner decision.
+
+**Another repository.** Each grant's role session is narrowed to its
+app's repository. Its policy allows the upload actions on that
+repository only. It does not allow them on another app's repository
+under the same registry, a name sharing its prefix, or the same path in
+another account or region (`push_grant_scope_test.rb`). The helper's
+pusher refuses a grant whose repository is outside the grant's registry
+(`ManagedImageStorageTests`). IAM's enforcement of that session policy
+against a real push has not been observed.
+
 ## Next measurements
 
 Repeat the signed beta and the managed candidate on an idle dedicated Mac to include
