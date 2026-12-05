@@ -3,10 +3,14 @@
 # each from the first sign-in to the first Done with a run interrupted in
 # one of the three forms (a limit after work is saved, a login found signed
 # out, one account at its limit while the next is signed out), plus a run
-# that the sweep restarts after it stops with an error. Six of the nine set
-# the recovery time ceiling as the owner does (two of them so that the
-# owner's handoff order picks the other provider), and each keeps what it
-# read from the API for the app's own code to show (step 2a). It is built
+# that the sweep restarts after it stops with an error. Eight of the nine set
+# the recovery time ceiling as the owner does: every run of the four
+# interrupted runs the release line on recovery times names (a limit handed
+# to the same or another provider, a login found signed out, a limit while
+# the next login is signed out); only the wait for a reset (L726) does not.
+# Six of the eight (two so that the owner's handoff order picks the other
+# provider) also keep what they read from the API for the app's own code to
+# show (step 2a). It is built
 # like scripts/e2e_core_loop.sh: the real API, sweep and backup in
 # containers, the real helper and runner built once with LEVERAGE_ONLY=e2e,
 # every provider's tool a stand-in. It needs Docker and Swift and nothing
@@ -32,7 +36,8 @@
 #   4. leverage:recovery_times with OPEN=fail: each interval beside the
 #      workspace's recovery time ceiling when one is set, else beside the
 #      working bar of 900 s (DEFAULT_CEILING_SECONDS, plan HE-1), failing on
-#      one longer or still open;
+#      one longer or still open, and failing a test that sets the ceiling
+#      when the table shows the default bar;
 #   5. the secret scan of the containers' logs, the helper's and the runs'
 #      logs, the stand-ins' record of each call, a data-only dump of the
 #      database and the backup folder's listing, for the secrets the test
@@ -87,8 +92,7 @@ tests=(
   "HandoffOrderEndToEndTests/testOrderPicksClaude"
   "HandoffNoticeEndToEndTests/testNoticeAndCeiling"
 )
-# The tests that set the owner's ceiling and keep a capture: their recovery
-# times must be checked against that ceiling, never against the default bar.
+# The tests that keep a capture of what they read for the app lane.
 capture_tests=(
   "LimitHandoffEndToEndTests/testSameProvider"
   "SignedOutEndToEndTests/testHandsOff"
@@ -100,6 +104,21 @@ capture_tests=(
 keeps_capture() {
   local name
   for name in "${capture_tests[@]}"; do [ "$name" = "$1" ] && return 0; done
+  return 1
+}
+# The tests that set the owner's ceiling: every capture test, and the runs
+# of the other provider (L902) and of a limit while the next login is
+# signed out (L904), so that each of the four interrupted forms runs
+# against it. Their recovery times must be checked against that ceiling,
+# never against the default bar.
+ceiling_tests=(
+  "${capture_tests[@]}"
+  "LimitHandoffEndToEndTests/testOtherProvider"
+  "LimitThenSignedOutEndToEndTests/testHeldUntilTheNextSignsIn"
+)
+sets_ceiling() {
+  local name
+  for name in "${ceiling_tests[@]}"; do [ "$name" = "$1" ] && return 0; done
   return 1
 }
 drill_test="LimitThenSignedOutEndToEndTests/testHeldUntilTheNextSignsIn"
@@ -260,7 +279,7 @@ for test in "${tests[@]}"; do
     exit 1
   }
   cat "$folder/recovery-times.txt"
-  if keeps_capture "$test" && grep -q "(default)" "$folder/recovery-times.txt"; then
+  if sets_ceiling "$test" && grep -q "(default)" "$folder/recovery-times.txt"; then
     say "$n. $test: checked against the default bar, not the ceiling the owner set"
     exit 1
   fi

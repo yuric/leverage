@@ -812,7 +812,8 @@ units that do not run on the owner's Mac.
   push grants, deploys with their signed receipts, Share and Remove app
   for the Mac helper; the router with the gate, waking and static sites;
   the admin API, account states and teardowns for the account service;
-  and the scheduled warm invoke, figures, database guard and visitor salt.
+  and the scheduled warm invoke, daily database wake, figures, database
+  guard and visitor salt.
   Its HTTP interface is [hosting-api.md](hosted-apps/hosting-api.md). It
   is Ruby with no framework, run as Lambda functions from one code unit;
   it shares no code, table or contract file with the API or the account
@@ -1802,3 +1803,4 @@ missing from this list):
 - [0034. Each source build tags its own API image](adr/0034-each-source-build-tags-its-own-api-image.md)
 - [0035. One fenced lease per app database](adr/0035-one-fenced-lease-per-app-database.md)
 - [0036. Run transcripts kept by Leverage](adr/0036-run-transcripts-kept-by-leverage.md)
+- [0037. Subscription plans in an admin-edited table of the account service](adr/0037-subscription-plans-in-an-admin-edited-table.md)

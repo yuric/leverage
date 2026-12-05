@@ -60,6 +60,45 @@ class JobsTest < Minitest::Test
     assert_equal this_week, @w.store.salt("2026-W49"), "a week's salt is never replaced"
   end
 
+  # ADR 0030, Waking and warm invokes: the spike's wake after more than 24
+  # hours paused missed the 30-second bar, so the hosting service connects
+  # to the cluster once a day. One statement, awake or asleep, waited for
+  # and timed, and nothing recorded that the guard would read as app code.
+  def test_the_daily_wake_connects_to_the_cluster_and_logs_how_long_it_took
+    resuming = Object.new
+    sent = []
+    world = @w
+    resuming.define_singleton_method(:execute) do |sql, timeout: nil|
+      sent << [sql, timeout]
+      world.time += 17.25
+      [[1]]
+    end
+    @w.deps.database = resuming
+
+    assert_equal 17.3, @jobs.wake_database
+    assert_equal [["SELECT 1", nil]], sent
+    assert_equal({ "event" => "database_wake", "seconds" => 17.3 }, @w.lines.last)
+    assert_nil @w.store.app_activity_at, "the wake is not app code: the guard takes no app_requests path for it"
+    assert_nil @w.store.guard_sent_at
+  end
+
+  # The wake reads no cluster state: it connects whether the cluster is
+  # awake or not, so a CloudWatch reading that is missing or stale never
+  # keeps it from waking the cluster.
+  def test_the_daily_wake_connects_without_reading_the_clusters_state
+    @w.deps.metrics = nil
+    assert_equal 0.0, @jobs.wake_database
+    assert_equal ["SELECT 1"], @w.database.statements
+  end
+
+  # A wake that never answered fails the invocation, so the function's
+  # Errors alarm counts it.
+  def test_a_failed_daily_wake_raises
+    @w.database.fail_on = "SELECT 1"
+    assert_raises(RuntimeError) { @jobs.wake_database }
+    refute(@w.lines.any? { |line| line["event"] == "database_wake" })
+  end
+
   def test_the_database_guard_runs_only_while_the_cluster_is_awake
     start = @w.time
     @w.metrics.database_state = :asleep

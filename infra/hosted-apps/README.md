@@ -242,6 +242,29 @@ fixed, so the roles stack can name them before they exist.
     output; there is no control host alias yet. The account service has
     the admin URL since step 11.
 
+## Who deploys
+
+Only the operator deploys the hosting service, and only from a checkout of
+`main` at a commit whose CI and Docs runs have passed. No one deploys from
+a branch or a pull request: `release_service.py` takes a full commit SHA,
+and [`require_main_ci.py`](../../scripts/require_main_ci.py) refuses one
+that is not a `main` push with both workflows successful, before the script
+builds or contacts AWS. The operator signs in with a named AWS CLI profile
+whose identity is in the apps account (`OrganizationAccountAccessRole`,
+reached from the shared account's operator login), and checks it with
+`aws sts get-caller-identity` first. The script refuses a profile outside
+the account of `--role-arn`. The operator does not assume
+`leverage-hosting-infra`: that role is the CloudFormation service role
+passed as `--role-arn`, which only CloudFormation can assume, so the
+stack's changes run under it and not under the operator's own rights.
+
+The command is the one under [Publishing a service release](#publishing-a-service-release).
+The script creates a change set and does not execute it. The operator
+reviews it and executes it, then runs `check-guardrails.sh` and the figures
+and control revision checks of [Operator checks](#operator-checks) and
+step 11 of [Provisioning order](#provisioning-order). Other stacks are
+deployed by hand in the same way, each from reviewed `main`.
+
 ## Publishing a service release
 
 Use the release script from the current operator checkout to create the
@@ -290,6 +313,24 @@ such a field: deploy the service release that accepts it before any Mac
 release that sends it, and never roll the service back past that
 release while such a Mac release is out
 ([Deployment](../../docs/DEPLOY.md#hosted-apps)).
+
+A release that adds a scheduled function updates three stacks, in this
+order. The daily wake (`leverage-hosting-wake-database`) is one:
+
+1. The roles stack, by the IAM administrator: it adds the schedule's role
+   (`leverage-hosting-schedule-wake-database`) and lets the jobs role
+   write the function's log streams.
+2. The service stack, through `release_service.py` as above: the log
+   group, the function, its retry setting and the schedule.
+3. The alarms stack: the function's `-errors` and `-silent` alarms.
+
+If the service stack goes first, its schedule names a role that does not
+exist yet. Whether EventBridge Scheduler then refuses the schedule, which
+fails the update and rolls it back, or accepts it and fails each invoke
+(no wake, no `Errors`, only the `-silent` alarm once it exists) has not
+been tried. The function's own log lines are refused until the jobs
+role's grant is there. The alarms stack goes last so its `-silent` alarm
+does not start before the function and its schedule.
 
 ## Router key
 
@@ -545,7 +586,8 @@ still `removing`, and the next run goes on.
 | CloudFront's wait for the router | `OriginReadTimeout` | 45 s | HA-13: 45 s | — |
 | "Waking up" reloads, `Retry-After` | `Router#page`, `RETRY_AFTER` | 5 s | The hosting API: 5 s | — |
 | An app's function | `Deployer::TIMEOUT` | 60 s | HA-13: 60 s | An invocation the router left ran 15.7 s (item 11) |
-| Each Data API statement while the cluster resumes: deploy worker, removal and teardown, figures | `DataApi::RESUME_WAIT` | 60 s per statement; none for the minute's guard | No requirement states a figure; ADR 0030, Waking and warm invokes, cites AWS's resume of about 15 s, and 30 s or more after a day asleep | The resume took 14.2 to 15.2 s (item 1) |
+| The daily wake's statement while the cluster resumes | `Jobs::WAKE_WAIT`, `WakeDatabase` in `service.yaml` | 150 s; the function 180 s | ADR 0030, Waking and warm invokes: longer than the longest resume seen | About 75 s after 24.1 hours paused, 113 s after about 30 hours (3 and 5 December 2026) |
+| Each Data API statement while the cluster resumes: deploy worker, removal and teardown, figures | `DataApi::RESUME_WAIT` | 60 s per statement; none for the minute's guard | No requirement states a figure; ADR 0030, Waking and warm invokes, cites AWS's resume of about 15 s, and 30 s or more after a day asleep | The resume took 14.2 to 15.2 s (item 1); after about 30 hours paused, 113.2 s, answered `DatabaseResumingException` until 81.5 s (5 December 2026, item 2) |
 | A new app function leaving Pending | `Functions::WAIT_ATTEMPTS` × `WAIT_SECONDS` | 300 s | None | 220.9 s for the first function in the network, 7.8 s for the next (item 8) |
 | Each step of a function update | The same | 300 s | None | 5.8 s and 8.0 s (item 8) |
 | The migrate event | `Deployer::TIMEOUT` | 60 s | HA-13: 60 s | 3.1 to 6.7 s (item 8) |
@@ -562,7 +604,14 @@ owner, and until the owner answers the settings stay as they are:
 "Waking up" within 5 seconds holds for the router's own wait, but the
 visitor sees it about 1.4 seconds later, after the router's cold start,
 CloudFront and TLS; and the cluster paused within 10 minutes of the last
-request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
+request in 4 of 5 cycles, and after 10.2 minutes in one (item 3). On
+the deployed service on 5 December 2026, "Waking up" reached the client
+13.0 to 13.9 seconds after the request, and the cluster paused about 13
+minutes after the last request
+([results](#results-of-5-december-2026)). The database's resume after
+about 30 hours paused, 113.2 seconds, is longer than the 60 seconds a
+Data API statement waits (`DataApi::RESUME_WAIT`); that resume was
+accepted for launch, and the wait is unchanged.
 
 ## Design choices the ADR leaves open
 
@@ -672,6 +721,29 @@ request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
   missing or empty) it answers every call that needs a token `503
   unavailable`, not `401 session_invalid`, so a missing setting never
   signs a Mac out.
+- The daily wake (`leverage-hosting-wake-database`, 04:00 UTC) sends
+  one Data API statement, `SELECT 1`, whether the cluster is awake or
+  not, and waits up to 150 seconds for the answer, so that no pause lasts
+  a day: after more than 24 hours paused the cluster can fall into a
+  deeper sleep, whose resume took 75 to 113 seconds (ADR 0030, Waking and
+  warm invokes). It logs `{"event":"database_wake","seconds":…}`, the
+  time to the answer, which measures each day's resume; a wake that never
+  answered fails the invocation, which
+  `leverage-hosting-wake-database-errors` counts, and the next pause may
+  then reach the deeper sleep; a wake that never runs at all is caught
+  by `leverage-hosting-wake-database-silent`. A failed wake is retried
+  once. The wake records no app activity, so the guard takes no
+  `app_requests` path for it. If CloudWatch shows the wake's connection
+  held for 3 minutes, the guard takes `connections_held` at about 04:03,
+  sends its passes and backs off for 5 minutes; it finds the cluster
+  quiet by about 04:10, and the cluster pauses its idle time after the
+  last statement. On Mondays the weekly warm invoke also runs at 04:00
+  and records app activity, so the guard takes `app_requests` until about
+  04:03 instead. Either way the cluster is awake about 9 to 17 minutes a
+  day for the wake, more if the guard finds a connection held again
+  after it backs off; the cost model takes 13 (not measured). That pause ends at
+  the next wake, minutes short of a day; whether AWS's deeper sleep
+  begins exactly at 24 hours is not known.
 - The database guard runs each minute, the schedule's finest rate, and
   returns at once while the cluster is asleep. Awake, it first decides,
   without a statement, whether an app may be using the cluster, because
@@ -778,7 +850,7 @@ neither list holds.
   failed.
 - `database_close_step_failed`: a best-effort step of closing a full
   database, which HA-12 does not count on.
-- `budget_stop` and `edge_reconciled`: not failures.
+- `budget_stop`, `edge_reconciled` and `database_wake`: not failures.
 - `deploy_duplicate_worker`: not a failure; a second delivery of the
   deploy worker found the first one holding the deploy and stopped.
 - `deploy_switch_found`: not a failure; a switch whose answer was lost
@@ -796,7 +868,11 @@ site unpacker from Lambda's side: the unpacker never runs, so its
 `function_failed` and logs `site_unpack_failed` with `reason`
 `throttled`. Every hosting function
 has an `Errors` alarm, `leverage-hosting-<function>-errors` for the
-admin, site unpacker, warm, figures, database guard and salt functions.
+admin, site unpacker, warm, daily wake, figures, database guard and
+salt functions. `leverage-hosting-wake-database-silent` fires when the
+daily wake was not invoked in the last day, missing data included; it
+also fires in the first day after the alarms stack adds it, if that day's
+wake has not yet run.
 `leverage-hosting-database-guard-silent` fires when the guard, which runs
 each minute with no retry, ran fewer than 3 times in 5 minutes twice
 running. No alarm sees a guard that runs but leaves the cluster alone
@@ -1205,13 +1281,16 @@ account. The operator signs in as a new IAM user of the apps account.
 The bar is a wake under 30 seconds in 5 of 5 cold wakes and in the wake
 after more than 24 hours paused, with every wall and guard holding;
 otherwise the runtime is reconsidered. The isolation and placement items,
-5, 6 and 7, have no recorded pass: they are prerequisites of the first
-customer app, run on the disposable verification deployment
-([Provisioning order](#provisioning-order), step 12).
+5, 6 and 7, are prerequisites of the first customer app, run on the
+disposable verification deployment
+([Provisioning order](#provisioning-order), step 12). What was measured
+on the deployed service is under
+[Results of 5 December 2026](#results-of-5-december-2026).
 
-- [ ] 1. Five cold wakes, cluster paused and no warm function: record the
+- [x] 1. Five cold wakes, cluster paused and no warm function: record the
   time to the app's first byte and when "Waking up" showed. Pass: each
-  under 30 seconds.
+  under 30 seconds. Passed on 5 December 2026, 19.2 to 26.5 seconds
+  ([results](#results-of-5-december-2026)).
 - [ ] 2. One wake after more than 24 hours paused. Pass: under 30 seconds.
 - [ ] 3. The cluster pauses within 10 minutes of the last request while
   the functions are still warm, with the scheduled database guard
@@ -1219,7 +1298,10 @@ customer app, run on the disposable verification deployment
   makes up to four passes through the Data API in each invocation
   (`Jobs#database_guard`), which may itself keep the cluster awake. It
   did, on 5 December 2026, before the guard asked first whether an app
-  may be using the cluster; rerun this item on that release. The guard
+  may be using the cluster ([#341](https://github.com/yuric/leverage/pull/341),
+  [#344](https://github.com/yuric/leverage/pull/344)); the item was rerun
+  on that release the same day
+  ([results](#results-of-5-december-2026)). The guard
   still runs for about 4 minutes after the last request (3 minutes, plus
   CloudWatch's delay in publishing the router's invocations, or 3 minutes
   after a deploy's last event or a warm invoke), and the
@@ -1346,12 +1428,17 @@ customer app, run on the disposable verification deployment
   it.
 - [ ] 9. A side-by-side update: the old version runs while its image is
   kept and goes Inactive once its image is deleted. Record both.
+  Waived (owner, 2026-12-05), unproven: needs disposable hosted test
+  accounts; procedure written
+  ([Items left for the owner](#items-left-for-the-owner)).
 - [ ] 10. The images' compressed size in ECR. Record it for the costs.
 - [ ] 11. An invocation the router stops waiting for at 5 seconds runs to
   its end. Pass: the next visit finds the app awake.
 - [ ] 12. The weekly warm invoke. Pass: the cluster stays paused.
 - [ ] 13. Optional: a Lambda Web Function's idle billing and whether
   origin access control passes a browser POST to it. Record both.
+  Not pursued (owner, 2026-12-05): no deployed path uses it
+  ([Items left for the owner](#items-left-for-the-owner)).
 - [ ] 14. As the administrator (`rds_superuser`), on a database its login
   owns: `ALTER ROLE … CONNECTION LIMIT 0`, `pg_terminate_backend` of the
   login's sessions, `ALTER DATABASE … SET default_transaction_read_only`,
@@ -1366,7 +1453,9 @@ customer app, run on the disposable verification deployment
   Record how long a put and a delete in the edge store take to reach the
   viewer function.
 - [ ] 16. The WAF rule blocks an address past `WafRateLimit` requests in 5
-  minutes. Record how soon.
+  minutes. Record how soon. Waived (owner, 2026-12-05), unproven: needs
+  disposable hosted test accounts; procedure written
+  ([Items left for the owner](#items-left-for-the-owner)).
 - [ ] 17. The budget stop, "Stop new apps only": invoke
   `leverage-hosting-budget-stop` with a test event. Pass: the stop record
   exists and the alarm emails; a push grant for a new task and one for a
@@ -1378,6 +1467,360 @@ customer app, run on the disposable verification deployment
   test message to `leverage-hosting-spend-alerts` and check that every
   `AlertEmails` address and the SMS forwarder receive it. Whether AWS
   Budgets' own messages reach both topics is shown only by real spend.
+  Waived (owner, 2026-12-05), unproven: needs disposable hosted test
+  accounts; procedure written
+  ([Items left for the owner](#items-left-for-the-owner)).
+
+### Results of 5 December 2026
+
+Measured on 5 December 2026 (UTC) on the deployed hosting service, after
+the release with the database guard fix
+([#341](https://github.com/yuric/leverage/pull/341),
+[#344](https://github.com/yuric/leverage/pull/344)), with two disposable
+test accounts and four test apps. The test apps and accounts were
+deleted the same day at the owner's request. The operator's record of
+these runs holds account and resource identifiers and is not in the
+repository.
+
+- Item 1, passed. Five cold wakes of one test web app. Each began with
+  the cluster paused (`ServerlessDatabaseCapacity` 0 in three 1-minute
+  readings in a row) and at least 12 minutes without a request. The first
+  request was answered "Waking up" (503) 13.0 to 13.9 seconds after it
+  was sent. The client asked again 5 seconds after each such answer, the
+  page's `Retry-After`. The app's own page (200) came 19.2, 20.2, 19.4,
+  21.3 and 26.5 seconds after the first request: on the second try in
+  four wakes and on the third in the fifth. A to-do saved before each
+  pause was there after each wake. The "Waking up" answer came later
+  than on 2 December, when the service stack was not deployed (6.1 to
+  6.5 seconds, [Timeouts](#timeouts)); why is not established. It bears
+  on [question 41](../../docs/IMPLEMENTATION.md#questions-for-the-owner).
+- Item 2, open. No app-level wake after more than 24 hours paused has
+  passed. On 3 December, after 24.1 hours paused, the first request was
+  answered 500 after 18.1 seconds (the app's database connection timed
+  out), and the cluster took about 75 seconds to resume. On 5 December,
+  the database alone, after about 30 hours paused: a Data API
+  `SELECT 1` was answered `DatabaseResumingException` until 81.5 seconds
+  and succeeded at 113.2 seconds. That resume was accepted for launch
+  ("accepted as built") under the owner's delegation on 5 December
+  ([what waits for the owner](../../docs/IMPLEMENTATION.md#hosted-apps-what-waits-for-the-owner));
+  it does not pass this item, whose bar is 30 seconds.
+- Item 3, recorded; it does not meet the 10-minute bound. Before the
+  fix, the guard's Data API statements, about every 15 seconds while the
+  cluster was awake, kept it awake for more than three hours with no app
+  traffic. After the redeploy, the guard logged `draining`,
+  `connections_held`, `backing_off` and then `quiet`, with no router
+  invocation recorded in the 5 minutes before each reading, and the
+  cluster paused (06:23 UTC). On a clean cycle the cluster paused about
+  13 minutes after the last request: the guard runs for about 4 minutes
+  after it, and the cluster holds a connection for about 4 minutes after
+  its last work. The guard's `Invocations` and `Errors` over the interval are not
+  recorded. Whether that bound holds is
+  [question 41](../../docs/IMPLEMENTATION.md#questions-for-the-owner).
+- Items 5, 6 and 7: the description of
+  [#340](https://github.com/yuric/leverage/pull/340) records that the
+  isolation checks, the credential check and the placement guards held
+  on the verification deployment of 5 December 2026. No per-check result
+  is recorded in this guide, so their boxes stay open.
+- Items 4, 8, 10 to 12, 14 and 15: no result of this run is recorded
+  here.
+- Items 9, 16 and 17 are waived and item 13 is not pursued, as below.
+
+#### Items left for the owner
+
+The owner's delegate decided on 5 December 2026 that items 9, 16 and 17
+are waived (owner, 2026-12-05), unproven: each needs disposable hosted
+test accounts, which a read-only check cannot use. That check found the
+following. Item 9: the deploy worker deletes an old version before its
+image, and never deletes an image a remaining version uses
+(`Deployer#clean_up!`, `Images.delete_unused`), so only a deletion by
+hand can show the second half. Item 16: the rule is deployed (1,000
+requests in 5 minutes per address, then Block) and has never fired.
+Item 17: the stop's wiring is in place; the stop itself has never run.
+The procedures below let the owner prove each item later, or approve
+someone to run it. Once the test apps are live, each takes a few
+minutes, except the wait for Lambda in item 9.
+
+Item 13 is not pursued: no deployed path uses a Lambda Web Function. The
+router is a function URL behind CloudFront, guarded by its origin header
+([Router key](#router-key)); origin access control is set only on the
+sites bucket's origin, and the placement guard refuses a function URL on
+every `app-` function. Each app keeps its Lambda function, as ADR 0030
+decided until this item says otherwise. Run it only if a design puts a
+Web Function behind CloudFront.
+
+##### Before any of them
+
+One sitting can run all three with the same two accounts. Run item 16
+before item 17, which removes item 16's static site.
+
+1. Make two disposable hosted test accounts, `<test-account-a>` and
+   `<test-account-b>`, the way step 12 of
+   [Provisioning order](#provisioning-order) made its two: sign up at the
+   account service with addresses that reach no one's inbox, verify them,
+   and give each a live apps limit of at least two. Keep each password in
+   a file of mode 600, never on a command line.
+2. For each account, sign in natively and mint a hosting token, which is
+   good for 15 minutes
+   ([Mint a hosting token](../../docs/hosted-apps/hosting-api.md#mint-a-hosting-token)).
+   `<sign-in.json>` holds
+   `{"session": {"email_address": "…", "password": "…"}}`:
+
+   ```bash
+   session=$(curl -sS -X POST https://accounts.ageoflever.com/session \
+     -H 'Content-Type: application/json' --data-binary @<sign-in.json> |
+     jq -er .token)
+   token=$(curl -sS -X POST https://accounts.ageoflever.com/hosting_tokens \
+     -H "Authorization: Bearer $session" -H 'Content-Type: application/json' \
+     -d '{}' | jq -er .token)
+   ```
+
+3. Deploy each test app through the control API, as step 12 did: `POST
+   <control-url>/v1/push-grants` with made-up workspace, task and action
+   IDs, push the image to the grant's `repository` with its
+   `credentials`, `POST <control-url>/v1/deploys`, then poll `GET
+   <control-url>/v1/deploys/<deploy-id>` until `state` is `succeeded`
+   ([Mac calls](../../docs/hosted-apps/hosting-api.md#mac-calls)).
+   `<control-url>` is the service stack's `ControlUrl` output. Every call
+   carries `Authorization: Bearer $token`. Make:
+   - for `<test-account-a>`, one `web_app` with a database, task
+     `<task-a>`, built as two different images, `<digest-1>` and
+     `<digest-2>` (items 9 and 17);
+   - for `<test-account-b>`, one `static_site`, task `<task-b>`, with
+     Share on (`PUT …/tasks/<task-b>/app/share` with `"shared": true`)
+     (items 16 and 17).
+
+   Record each app's `<app-id>` and `<app-name>` from the grant's `app`.
+4. The operator's AWS calls use `--profile <apps-profile> --region
+   us-east-1`. Check first that `aws sts get-caller-identity` names the
+   apps account. These calls act on the live service, which other
+   accounts' apps share.
+
+##### Item 9: an old version and its image
+
+1. Deploy `<digest-1>` for `<task-a>`. Read its version, `<v1>`:
+
+   ```bash
+   aws lambda list-versions-by-function --function-name app-<app-id> \
+     --query 'Versions[?Version!=`$LATEST`].[Version,State]'
+   ```
+
+2. Deploy `<digest-2>` for the same task, with a new grant and the same
+   action ID. Its version, `<v2>`, goes live. `<v1>` stays: the cleanup
+   deletes only the version two deploys back
+   ([The deploy object](../../docs/hosted-apps/hosting-api.md#the-deploy-object)).
+3. At once, show that the old version runs while its image is kept:
+
+   ```bash
+   aws lambda get-function --function-name app-<app-id> --qualifier <v1> \
+     --query '[Configuration.State, Code.ResolvedImageUri]'
+   aws lambda invoke --function-name app-<app-id> --qualifier <v1> \
+     --cli-binary-format raw-in-base64-out --payload '{"leverage":"warm"}' \
+     --query '[StatusCode, FunctionError]' out.json
+   ```
+
+   Pass: `Active`, an image URI ending `@sha256:<digest-1>`, status
+   `200` and no `FunctionError`. The warm event never reaches the
+   database
+   ([Events the hosting service sends an app](../../docs/hosted-apps/hosting-api.md#events-the-hosting-service-sends-an-app)).
+4. Delete `<digest-1>`'s image by hand. The product never does this while
+   `<v1>` exists, and afterwards a Waive cannot put `<v1>` back, so use
+   only a test app:
+
+   ```bash
+   aws ecr batch-delete-image --repository-name apps/<app-id> \
+     --image-ids imageDigest=sha256:<digest-1>
+   ```
+
+5. Every 5 minutes, read `<v1>`'s state until it changes, and record the
+   time since step 4:
+
+   ```bash
+   aws lambda get-function-configuration --function-name app-<app-id> \
+     --qualifier <v1> --query '[State, StateReasonCode, StateReason]'
+   ```
+
+   How long Lambda takes is not known; stop after 24 hours and record
+   that it did not change.
+6. Check the live version is untouched: step 3's `invoke` with
+   `--qualifier <v2>` answers `200` with no `FunctionError`.
+
+Pass: `<v1>` ran in step 3, and in step 5 its `State` became `Inactive`.
+Record both, with the `StateReasonCode`. If Lambda reports another state,
+such as `Failed`, record it: the item then fails as written, and the
+owner decides whether that matters, since the product never deletes an
+image under a version.
+
+Teardown: Remove app for `<task-a>`, unless item 17 follows
+([Teardown](#teardown)).
+
+##### Item 16: the WAF rate rule
+
+A blocked address cannot reach any app or static site under
+`ageoflever.com` until its rate falls below the limit, which can take
+the rule's whole 5-minute window after the burst ends. So run the burst from a machine and
+address that no other work shares: not an office network, not a VPN
+others use, not the Mac that runs Leverage. The control API and the
+account service have no WAF in front, so the operator's AWS and sign-in
+calls are not blocked.
+
+1. Read the web ACL's name, ID and ARN (`<web-acl-id>`,
+   `<web-acl-arn>`), then its rule:
+
+   ```bash
+   aws wafv2 list-web-acls --scope CLOUDFRONT \
+     --query "WebACLs[?Name=='leverage-hosting-apps'].[Id,ARN]"
+   aws wafv2 get-web-acl --scope CLOUDFRONT --name leverage-hosting-apps \
+     --id <web-acl-id> \
+     --query 'WebACL.Rules[0].Statement.RateBasedStatement'
+   ```
+
+   Pass: `Limit` 1000, `EvaluationWindowSec` 300, `AggregateKeyType`
+   `IP`.
+2. From the separate address, send 2,200 requests within 5 minutes to
+   `<test-account-b>`'s shared static site, which the edge answers from
+   its cache without the router, and log the time and status of each:
+
+   ```bash
+   for i in $(seq 1 2200); do
+     printf '%s %s %s\n' "$i" "$(python3 -c 'import time; print(time.time())')" \
+       "$(curl -s -o /dev/null -w '%{http_code}' \
+         https://<app-name>.ageoflever.com/index.html)"
+   done > burst.log
+   ```
+
+   If the loop sends fewer than 2,200 in 5 minutes, run two or three
+   copies at once, each with its own log. Never aim it at an app that is
+   not a test account's.
+3. Record how soon: the number and time of the first `403`, against the
+   time of request 1,001. A `403` here comes from the WAF: a shared
+   static site has no gate.
+4. Read what AWS recorded over the burst, `<start>` to `<end>`:
+
+   ```bash
+   aws cloudwatch get-metric-statistics --namespace AWS/WAFV2 \
+     --metric-name BlockedRequests --statistics Sum --period 60 \
+     --dimensions Name=WebACL,Value=leverage-hosting-apps \
+       Name=Rule,Value=leverage-hosting-rate-per-address \
+     --start-time <start> --end-time <end>
+   aws wafv2 get-sampled-requests --scope CLOUDFRONT \
+     --web-acl-arn <web-acl-arn> \
+     --rule-metric-name leverage-hosting-rate-per-address \
+     --time-window StartTime=<start>,EndTime=<end> --max-items 100
+   aws cloudwatch describe-alarm-history \
+     --alarm-name leverage-hosting-waf-rate-blocks --max-records 5
+   ```
+
+Pass: requests past the 1,000th from the address are answered `403`;
+`BlockedRequests` has data points under the dimensions `WebACL` and
+`Rule` above; the sampled requests show the address with action `BLOCK`;
+and, if 1,000 or more were blocked in one 5-minute period, the alarm
+`leverage-hosting-waf-rate-blocks` went to `ALARM`. That last check also
+settles the alarm's dimension names ([Unverified](#unverified)).
+
+Teardown: wait until a request from the address answers `200` again.
+Nothing else is removed; item 17 uses the static site.
+
+##### Item 17: the budget stop
+
+While the stop record exists, the control API refuses every account's
+push grants and new deploys, customers' included. Run it when no one is
+deploying, keep the window to a few minutes, and always end with step 9.
+Check live apps only through the test accounts' apps: never read, share
+or remove a customer's static site or app.
+
+1. Check that the alarm and spend alert topics reach someone: no
+   subscription is `PendingConfirmation`, and the SMS forwarder's HTTPS
+   subscription is there. The read-only check of 5 December 2026 found
+   each topic's one email subscription pending and no forwarder
+   subscribed; until that is fixed, the emails of steps 3 and 10 do not
+   arrive ([The alerts](#the-alerts), step 13 of
+   [Provisioning order](#provisioning-order)):
+
+   ```bash
+   for t in leverage-hosting-alarms leverage-hosting-spend-alerts; do
+     aws sns list-subscriptions-by-topic \
+       --topic-arn "arn:aws:sns:us-east-1:<apps-account-id>:$t" \
+       --query 'Subscriptions[].[Protocol, SubscriptionArn]'
+   done
+   ```
+
+2. Record the reserved concurrency of the router (50 by default) and the
+   control API (10):
+
+   ```bash
+   aws lambda get-function-concurrency --function-name leverage-hosting-router
+   aws lambda get-function-concurrency --function-name leverage-hosting-control
+   ```
+
+3. Invoke the stop. Its handler ignores the event (`Jobs#budget_stop`):
+
+   ```bash
+   aws lambda invoke --function-name leverage-hosting-budget-stop \
+     --cli-binary-format raw-in-base64-out --payload '{}' out.json
+   cat out.json   # {"new_apps_stopped":true}
+   aws dynamodb get-item --table-name leverage-hosting-records \
+     --key '{"pk": {"S": "STOP"}, "sk": {"S": "STOP"}}' --consistent-read
+   ```
+
+   Pass: the item is there. Within about 5 minutes the alarm
+   `leverage-hosting-budget-stopped` goes to `ALARM` and its email
+   reaches `AlarmEmail`.
+4. As `<test-account-a>`, request a push grant for a new task, and one
+   for `<task-a>`, a redeploy of a live app. Pass: both are refused `403
+   budget_reached`.
+5. Check that live apps still serve: the web app's page at
+   `https://<app-name>.ageoflever.com/` answers as before (through the
+   gate as `<test-account-a>`, or with Share on), and of two
+   `curl -sI https://<app-name>.ageoflever.com/index.html` to
+   `<test-account-b>`'s static site, the second shows `X-Cache: Hit from
+   cloudfront`.
+6. Repeat step 2. Pass: both figures are unchanged.
+7. As `<test-account-a>`, set Share off, then on, for `<task-a>`. Pass:
+   both answer `200`.
+8. As `<test-account-b>`, Remove app for `<task-b>` with `grant_id`
+   null. Pass: the removal is accepted and, within a few minutes, the
+   site's address answers `404` "No app here".
+9. Clear the stop. Only the operator can: `Store#new_apps_stopped?`
+   (`hosting/lib/hosting/store.rb`) checks only whether the item with
+   `pk` and `sk` `STOP` exists, and nothing in the service deletes it:
+
+   ```bash
+   aws dynamodb delete-item --table-name leverage-hosting-records \
+     --key '{"pk": {"S": "STOP"}, "sk": {"S": "STOP"}}'
+   aws dynamodb get-item --table-name leverage-hosting-records \
+     --key '{"pk": {"S": "STOP"}, "sk": {"S": "STOP"}}' --consistent-read
+   ```
+
+   Pass: the second call prints nothing, and a push grant for `<task-a>`
+   is issued again (`201`); left unused, it expires after 15 minutes.
+10. Publish one test message to the spend alerts:
+
+    ```bash
+    aws sns publish \
+      --topic-arn arn:aws:sns:us-east-1:<apps-account-id>:leverage-hosting-spend-alerts \
+      --subject 'Leverage test alert' \
+      --message 'A test of the spend alerts. No action is needed.'
+    ```
+
+    Pass: every `AlertEmails` address gets the email, and the SMS
+    forwarder's numbers get the text.
+
+Pass: every step passed. Whether AWS Budgets' own messages reach both
+topics is still shown only by real spend. If anything stops the run
+between steps 3 and 9, do step 9 before anything else.
+
+##### Teardown
+
+1. Check the stop record is absent, as in step 9 of item 17.
+2. As each test account, Remove app for each of its apps still there
+   (`POST <control-url>/v1/workspaces/<workspace-id>/tasks/<task-id>/app/remove`
+   with `grant_id` null).
+3. Pass: each app's address answers `404` "No app here", and
+   `aws lambda get-function --function-name app-<app-id>` and
+   `aws ecr describe-repositories --repository-names apps/<app-id>`
+   answer that it is not found.
+4. Delete each test account with its password from the web account
+   page.
 
 ## Costs
 
@@ -1413,8 +1856,9 @@ The spike ran in the apps account on 2026-12-02, without the service and
 alarms stacks. The repository records its results only where this guide
 says so: the defects it found and their fixes (see
 [docs/IMPLEMENTATION.md](../../docs/IMPLEMENTATION.md#gates-before-the-first-hosted-apps-deploy)),
-the measurements under [Timeouts](#timeouts), and the one line below with
-a result. Every other line has no recorded result and stays unverified
+the measurements under [Timeouts](#timeouts) and
+[Results of 5 December 2026](#results-of-5-december-2026), and the lines
+below with a result. Every other line has no recorded result and stays unverified
 until one is recorded here. The isolation and placement checks are
 prerequisites of the first customer app: the PRD's spike bar is every
 wall and guard holding, so each must pass on the disposable verification
@@ -1511,10 +1955,12 @@ deploy, the verification deployment included.
   `InvokedViaFunctionUrl` besides `lambda:InvokeFunctionUrl`; the service
   stack grants both, which is harmless if only the second is needed.
   Deferred to the first deploy.
-- Whether the Data API answers `DatabaseResumingException` while a paused
-  cluster resumes, which the hosting service waits out for up to 60
-  seconds ([Timeouts](#timeouts)), or holds the call until the cluster is
-  up. Deferred to the first deploy.
+- Resolved on 5 December 2026: the Data API answers
+  `DatabaseResumingException` while a paused cluster resumes, rather than
+  holding the call until the cluster is up. After about 30 hours paused
+  it did so for 81.5 seconds, and the first statement succeeded at 113.2
+  seconds, past the 60 seconds the hosting service waits
+  ([Timeouts](#timeouts)).
 - That an image function's `RevisionId` read once its update has
   finished is still current when `PublishVersion` names it, that
   `PublishVersion` refuses a stale `RevisionId` or `CodeSha256` with
@@ -1542,8 +1988,9 @@ before it. An earlier artifact makes and drops app databases with no
 lease and no fence, and the code keeps no rule for records it wrote. The
 service stack, the alarms stack and the DNS exist, and the first
 deployment was made from the ADR 0035 release, so no such record exists:
-no app record has ever been written. The verification deployment (step
-12) and spike items 1 to 7 have no recorded pass.
+every app record was written by that release or a later one. Of spike items 1 to
+7, item 1 has a recorded pass
+([results](#results-of-5-december-2026)).
 
 The code enforces what it can: every app record carries the store's
 format (`format`, 1), and an app record of any other format is refused

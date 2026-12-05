@@ -10,9 +10,10 @@ import Testing
 // adds the reviewer's login first, so it stands above the builder's and is
 // never one of the builder's candidates; no test interrupts the reviewer.
 // Reset times are near (L732) and are data only: the stand-ins' directives
-// count prompts (HD-11). The same-provider limit and both sign-out tests
-// also set the owner's recovery time ceiling and keep a capture for the
-// app's Activity and notification (HandoffOrderNoticeCeilingEndToEndTests).
+// count prompts (HD-11). Every test but the wait for a reset sets the
+// owner's recovery time ceiling and checks its recovery time against it;
+// the same-provider limit and both sign-out tests also keep a capture for
+// the app's Activity and notification (HandoffOrderNoticeCeilingEndToEndTests).
 
 private let criteria = ["criterion-1.txt exists.", "criterion-2.txt exists."]
 private let claudeModel = HandoffWorld.defaultModel(.claude)
@@ -94,6 +95,7 @@ struct LimitHandoffEndToEndTests {
                 .reply("codex/run-limit-five-hour.json", tool: "codex", account: world.accountFolder(team),
                        onPrompt: 2, resetInSeconds: 3600, times: 1),
             ]))
+            let ceiling = try await setOwnerCeiling(world)
             _ = try await world.addLogin(.codex, name: "Reviewer", id: reviewerLogin)
             _ = try await world.addLogin(.codex, name: "Team", id: team)
             _ = try await world.addLogin(.claude, name: "One", id: one)
@@ -131,6 +133,7 @@ struct LimitHandoffEndToEndTests {
                 #expect(claudeWork.allSatisfy { $0.argv.contains(model) }, "each run names One's model")
             }
             try await checkHandoff(world, task: task, builder: builder, recoveries: [.handedOff])
+            try await checkWithinCeiling(world, task: task, ceiling: ceiling)
             try await world.stopSeats([builder, reviewer])
         }
     }
@@ -298,6 +301,7 @@ struct LimitThenSignedOutEndToEndTests {
                 .reply("claude/run-limit-five-hour.json", tool: "claude", account: world.accountFolder(one),
                        onPrompt: 2, resetInSeconds: 3600, times: 1),
             ]))
+            let ceiling = try await setOwnerCeiling(world)
             _ = try await world.addLogin(.codex, name: "Reviewer", id: reviewerLogin)
             _ = try await world.addLogin(.claude, name: "One", id: one)
             _ = try await world.addLogin(.claude, name: "Two", id: two)
@@ -343,6 +347,7 @@ struct LimitThenSignedOutEndToEndTests {
                 .type(.taskDone) { $0.taskID == task },
             ])
             try await checkHandoff(world, task: task, builder: builder, recoveries: [.waited])
+            try await checkWithinCeiling(world, task: task, ceiling: ceiling)
             try await world.stopSeats([builder, reviewer])
         }
     }

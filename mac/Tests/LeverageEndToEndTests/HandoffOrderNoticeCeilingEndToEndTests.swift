@@ -14,9 +14,10 @@ import Testing
 // - every recovery time is within the ceiling the owner set in Workspace
 //   settings, and the app's plain-language Activity is rendered from the
 //   run's own log.
-// These tests, and three of HandoffEndToEndTests.swift, set the ceiling
-// with the command Rules > Workspace settings sends, and write what they
-// read from the API (HandoffCapture). scripts/e2e_handoff.sh hands each
+// These tests, and every interrupted run of HandoffEndToEndTests.swift
+// but the wait for a reset, set the ceiling with the command Rules >
+// Workspace settings sends; these and three of those write what they read
+// from the API (HandoffCapture). scripts/e2e_handoff.sh hands each
 // capture, on a Mac, to the app lane's HandoffCaptureRenderTests, and CI's
 // macOS job does the same with the Linux job's captures: the app's own
 // InboxWatcher and TaskLog show them there.
@@ -40,18 +41,26 @@ func setOwnerCeiling(_ world: HandoffWorld, seconds: Int = ownerCeilingSeconds) 
     return ceiling
 }
 
-/// Every recovery time of the task is closed and within the owner's
-/// ceiling; then writes the capture the app lane shows.
-func checkCeilingAndCapture(
-    _ world: HandoffWorld, task: UUID, stopped: UUID, continued: UUID, handedOff: Bool, ceiling: Int,
-    notice: HandoffCapture.Notice? = nil
-) async throws {
+/// The task page has one recovery time, closed and within the owner's
+/// ceiling; returns the page.
+@discardableResult
+func checkWithinCeiling(_ world: HandoffWorld, task: UUID, ceiling: Int) async throws -> TaskPage {
     let page = try await world.owner.task(id: task)
     #expect(page.recoveryTimes.count == 1, "\(page.recoveryTimes)")
     for time in page.recoveryTimes {
         let seconds = time.seconds ?? Int.max
         #expect(time.endedAt != nil && seconds <= ceiling, "recovery time of \(seconds) s against \(ceiling) s")
     }
+    return page
+}
+
+/// Every recovery time of the task is closed and within the owner's
+/// ceiling; then writes the capture the app lane shows.
+func checkCeilingAndCapture(
+    _ world: HandoffWorld, task: UUID, stopped: UUID, continued: UUID, handedOff: Bool, ceiling: Int,
+    notice: HandoffCapture.Notice? = nil
+) async throws {
+    let page = try await checkWithinCeiling(world, task: task, ceiling: ceiling)
     try HandoffCapture(
         taskID: task, stopped: stopped, continued: continued, handedOff: handedOff, ceilingSeconds: ceiling,
         notice: notice, page: page, credentials: try await world.owner.credentials()
