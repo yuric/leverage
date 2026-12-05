@@ -45,6 +45,9 @@ jobs:
     outputs:
       revision: ${{ steps.check.outputs.revision }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Require successful CI and docs runs for main
         id: check
         env:
@@ -54,17 +57,12 @@ jobs:
           # cannot publish older work or miss a change carried by a later push.
           revision=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
           [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
-          for workflow in ci.yml docs.yml; do
-            conclusion=$(gh api --method GET \
-              "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
-              -f branch=main -f event=push -f head_sha="$revision" -f per_page=1 \
-              --jq '.workflow_runs[0].conclusion // "pending"')
-            if [[ "$conclusion" != success ]]; then
-              printf '%s for %s is %s.\n' "$workflow" "$revision" "$conclusion"
-              exit 0
-            fi
-          done
-          printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+          if python3 -I scripts/require_main_ci.py "$revision"; then
+            printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+          else
+            status=$?
+            [[ "$status" == 1 || "$status" == 3 ]] || exit "$status"
+          fi
 
   publish:
     name: Publish Age of Lever
@@ -73,6 +71,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
+      actions: read
       contents: read
       id-token: write
     steps:
@@ -88,6 +87,7 @@ jobs:
           allowed-account-ids: '138035228493'
       - name: Publish changed marketing files
         env:
+          GH_TOKEN: ${{ github.token }}
           MARKETING_BUCKET: ageoflever-web-sitebucket-wymjk9jfrnqo
           MARKETING_DISTRIBUTION: E2753A9QFGUJ6U
         run: bash scripts/deploy_marketing_page.sh

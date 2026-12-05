@@ -44,12 +44,7 @@ jobs:
           [[ "$CANDIDATE_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
           revision=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
           git merge-base --is-ancestor "$revision" "$GITHUB_SHA"
-          for workflow in ci.yml docs.yml; do
-            result=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
-              -f event=push -f branch=main -f head_sha="$revision" -f per_page=1 \
-              --jq '.workflow_runs[0].conclusion')
-            [[ "$result" == success ]] || exit 1
-          done
+          python3 -I scripts/require_main_ci.py "$revision"
           needs_notary=$(python3 -I scripts/mac_draft_assets.py prepare "$TAG" "$revision" "$RUNNER_TEMP" --candidate "$CANDIDATE_SHA256")
           echo "needs_notary=$needs_notary" >> "$GITHUB_OUTPUT"
           echo "SOURCE_COMMIT=$revision" >> "$GITHUB_ENV"

@@ -38,6 +38,7 @@ class ChannelFixture:
         self.binary = None
         self.headers = None
         self.interrupt_on = None
+        self.require_checked_build = Mock()
         self.corrupt_asset = False
         self.compete = False
 
@@ -127,6 +128,41 @@ class ReleaseTest(unittest.TestCase):
     def change(self, action, key, source_revision=None):
         tag, data = ASSETS[key]
         channel.run(self.store, action, key=key, tag=tag, sha=digest(data), source_revision=source_revision)
+
+    def test_new_and_resumed_promotion_require_checked_release_before_writing(self):
+        self.change("candidate", ONE)
+        for interrupted in (False, True):
+            if interrupted:
+                self.store.require_checked_build.side_effect = None
+                self.store.interrupt_on = channel.DOWNLOAD
+                with self.assertRaisesRegex(ValueError, "interrupted"):
+                    self.change("promote", ONE)
+            before = copy.deepcopy(self.store.record), self.store.binary
+            self.store.require_checked_build.side_effect = ValueError("CI not green")
+            with self.assertRaisesRegex(ValueError, "CI not green"):
+                self.change("promote", ONE)
+            self.assertEqual(before, (self.store.record, self.store.binary))
+            self.store.require_checked_build.assert_called_with(ONE, ASSETS[ONE][0], digest(ASSETS[ONE][1]))
+
+    def test_mac_ci_uses_tagged_commit_and_matching_notarization_receipt(self):
+        commit = "a" * 40
+        tag, content = ASSETS[ONE]
+        receipt = dict(tag=tag, id=ONE, sha256=digest(content), source_commit=commit)
+        store = object.__new__(channel.Storage)
+        for change in ({}, {"tag": "another"}, {"id": TWO}, {"sha256": "c"*64}, {"source_commit": "b"*40}):
+            with self.subTest(change=change), patch.object(subprocess, "check_output",
+                    side_effect=[commit, json.dumps(dict(receipt, **change))]) as gh, patch.object(subprocess, "run") as check:
+                if change:
+                    with self.assertRaises(ValueError):
+                        store.require_checked_build(ONE, tag, digest(content))
+                    check.assert_not_called()
+                else:
+                    store.require_checked_build(ONE, tag, digest(content))
+                    self.assertIn(f"repos/yuric/leverage/commits/{tag}", gh.call_args_list[0].args[0])
+                    self.assertIn("build.json", gh.call_args_list[1].args[0])
+                    self.assertEqual(check.call_args.args[0][-1], commit)
+                    self.assertEqual(Path(check.call_args.args[0][-2]).name, "require_main_ci.py")
+                    self.assertTrue(check.call_args.kwargs["check"])
 
     def test_init_preserves_catalog_and_candidate_cannot_change_download(self):
         self.assertEqual(1, self.store.record["revision"])

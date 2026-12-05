@@ -35,12 +35,12 @@
 #
 #   change-router-key.sh                      a new key
 #   change-router-key.sh --to <version ID>    back to an earlier version
-#   change-router-key.sh --migrate --artifact-key <key> [--concurrency-quota <n>]
+#   change-router-key.sh --migrate --source-sha <sha> [--concurrency-quota <n>]
 #
 # --migrate moves a stack that has RouterKeySlot to RouterKeyVersion with
-# the key the router uses now, from slot a or slot b, the service.yaml
-# beside this script and the hosting service's package built from the same
-# commit, uploaded under <key>. For slot b the key is copied into a version
+# the key the router uses now, from slot a or slot b, and the checked
+# service template and package from the selected source commit.
+# For slot b the key is copied into a version
 # of leverage-hosting/router that becomes its AWSCURRENT, which is what the
 # earlier router reads, so the router finds the right key at every moment
 # of the update. OriginSecret and every other parameter keep their values.
@@ -50,16 +50,16 @@
 set -euo pipefail
 : "${AWS_PROFILE:?Set AWS_PROFILE to the AWS CLI profile of the apps account}"
 usage() {
-  echo "usage: change-router-key.sh [--to <version ID> | --migrate --artifact-key <key> [--concurrency-quota <n>]]" >&2
+  echo "usage: change-router-key.sh [--to <version ID> | --migrate --source-sha <sha> [--concurrency-quota <n>]]" >&2
   exit 2
 }
-mode=change target='' artifact='' quota=''
+mode=change target='' source_sha='' quota=''
 case "${1:-}" in
   "") [[ $# -eq 0 ]] || usage ;;
   --to) [[ $# -eq 2 ]] || usage; mode=to; target=$2 ;;
   --migrate)
-    [[ ($# -eq 3 || $# -eq 5) && $2 == --artifact-key && -n $3 ]] || usage
-    mode=migrate artifact=$3
+    [[ ($# -eq 3 || $# -eq 5) && $2 == --source-sha && $3 =~ ^[0-9a-f]{40}$ ]] || usage
+    mode=migrate source_sha=$3
     if [[ $# -eq 5 ]]; then
       [[ $4 == --concurrency-quota ]] || usage
       quota=$5
@@ -70,8 +70,7 @@ esac
 [[ -z $quota || $quota =~ ^[1-9][0-9]{0,6}$ ]] || { echo "not a concurrency quota: $quota" >&2; exit 2; }
 version_form='^[0-9A-Za-z-]{32,64}$'
 [[ $mode != to || $target =~ $version_form ]] || { echo "not a version ID: $target" >&2; exit 2; }
-[[ $mode != migrate || $artifact =~ ^[0-9A-Za-z._/-]+$ ]] || { echo "not an artifact key: $artifact" >&2; exit 2; }
-service_template=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/service.yaml
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 stack=leverage-hosting-service
 secret=leverage-hosting/router
 umask 077
@@ -81,8 +80,8 @@ cd "$dir"
 
 aws_() { aws --profile "$AWS_PROFILE" --region us-east-1 "$@"; }
 
-# Reads the stack once into status, current, previous, slot and
-# distribution. A failed read stops the script: an empty value is only
+# Reads the stack's status, versions, slot and distribution, and the
+# artifact bucket and role needed for migration. An empty value is only
 # ever one the stack holds.
 read_stack() {
   rm -f stack.json stack.fields
@@ -92,12 +91,13 @@ s = json.load(open("stack.json"))["Stacks"][0]
 p = {x["ParameterKey"]: x.get("ParameterValue", "") for x in s.get("Parameters", [])}
 o = {x["OutputKey"]: x["OutputValue"] for x in s.get("Outputs", [])}
 row = [s["StackStatus"], p.get("RouterKeyVersion", ""), p.get("PreviousRouterKeyVersion", ""),
-       p.get("RouterKeySlot", ""), o.get("DistributionId", "")]
-forms = [r"[A-Z_]+", r"([0-9A-Za-z-]{32,64})?", r"([0-9A-Za-z-]{32,64})?", r"[ab]?", r"[0-9A-Z]*"]
+       p.get("RouterKeySlot", ""), o.get("DistributionId", ""), p.get("ArtifactBucket", ""), s.get("RoleARN") or ""]
+forms = [r"[A-Z_]+", r"([0-9A-Za-z-]{32,64})?", r"([0-9A-Za-z-]{32,64})?", r"[ab]?", r"[0-9A-Z]*",
+         r"[a-z0-9.-]*", r"(arn:aws:iam::[0-9]{12}:role/[\w+=,.@/-]+)?"]
 if not all(re.fullmatch(f, v) for f, v in zip(forms, row)):
     raise SystemExit("the service stack has a value of an unexpected form")
 open("stack.fields", "x").write("|".join(row) + "\n")'
-  IFS='|' read -r status current previous slot distribution <stack.fields
+  IFS='|' read -r status current previous slot distribution artifact_bucket role_arn <stack.fields
 }
 
 label_of() { printf 'leverage-router-keep-%s' "${1:0:12}"; }
@@ -128,7 +128,7 @@ release() {
 
 # One update of the service stack, every parameter not named keeping its
 # value: update <expected current> <expected previous> <expected slot>
-# <new current> <new previous> [origin secret] [template] [artifact key]
+# <new current> <new previous> [origin secret] [template] [artifact file]
 # [concurrency quota].
 # Only --migrate passes a template, which drops RouterKeySlot.
 update() {
@@ -140,7 +140,8 @@ change = {"RouterKeyVersion": os.environ["CURRENT"], "PreviousRouterKeyVersion":
 if os.environ["ORIGIN"]:
     change["OriginSecret"] = os.environ["ORIGIN"]
 if os.environ["ARTIFACT"]:
-    change["ArtifactKey"] = os.environ["ARTIFACT"]
+    with open(os.environ["ARTIFACT"]) as artifact:
+        change.update(json.load(artifact))
 if os.environ["QUOTA"]:
     change["ConcurrencyQuota"] = os.environ["QUOTA"]
 drop = {"RouterKeySlot"} if os.environ["MIGRATE"] else set()
@@ -198,6 +199,12 @@ raise SystemExit(0 if "ConcurrencyQuota" in keys else 1)'; then
     echo "the service stack has no ConcurrencyQuota: pass --concurrency-quota <the granted quota>; stop" >&2
     exit 1
   fi
+  if [[ -z $artifact_bucket || -z $role_arn ]]; then
+    echo "the service stack must name an artifact bucket and CloudFormation role; stop" >&2
+    exit 1
+  fi
+  python3 -I "$script_dir/release_service.py" "$source_sha" --artifact-bucket "$artifact_bucket" \
+    --role-arn "$role_arn" --stage-artifact "$dir/release"
   if [[ $slot == a ]]; then
     key_of "$secret"
     version=$(<version.txt)
@@ -211,7 +218,7 @@ raise SystemExit(0 if "ConcurrencyQuota" in keys else 1)'; then
       --client-request-token "$version" --version-stages AWSCURRENT "$(label_of "$version")" \
       --output text --query VersionId >/dev/null
   fi
-  update "" "" "$slot" "$version" "" "" "$service_template" "$artifact" "$quota"
+  update "" "" "$slot" "$version" "" "" "$dir/release/service.yaml" "$dir/release/artifact.json" "$quota"
   echo "moved from slot $slot to version $current; now update the roles stack, then the data stack"
   exit 0
 fi

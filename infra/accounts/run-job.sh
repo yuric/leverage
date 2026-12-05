@@ -3,10 +3,10 @@
 set -euo pipefail
 : "${AWS_PROFILE:?Set the authorized AWS CLI profile}"
 aws_cmd=(aws --profile "$AWS_PROFILE" --region us-east-1)
-if (( $# > 2 )) || { (( $# == 2 )) && [[ ( "$1" != migrate && "$1" != check ) || ! "$2" =~ ^sha256:[0-9a-f]{64}$ ]]; }; then
-  echo 'Expected bootstrap, make-admin, sync-stripe-emails, close-checkout-requests, backfill-billing-history, or migrate/check with an optional sha256 image digest.' >&2
-  exit 2
-fi
+case "${1:-}/$#" in
+  bootstrap/3|migrate/3|check/3|check/1|make-admin/1|sync-stripe-emails/1|close-checkout-requests/1|backfill-billing-history/1) ;;
+  *) echo 'Use bootstrap or migrate with SHA DIGEST, check [SHA DIGEST], make-admin, sync-stripe-emails, close-checkout-requests or backfill-billing-history.' >&2; exit 2 ;;
+esac
 case "${1:-}" in
   bootstrap) task=BootstrapTask; overrides='{}' ;;
   migrate) task=WebTask; overrides='{"containerOverrides":[{"name":"web","command":["bin/rails","db:migrate"]}]}' ;;
@@ -41,15 +41,20 @@ stack_output() {
     --query "Stacks[0].Outputs[?OutputKey=='$2'].OutputValue | [0]" --output text
 }
 definition=$(stack_output leverage-accounts-production "$task")
-if (( $# == 2 )); then
-  # Clone the deployed web definition so migration and validation can use the
-  # candidate image before either serving service is updated.
-  candidate=$("${aws_cmd[@]}" ecs describe-task-definition --task-definition "$definition" --output json |
-    jq -ce --arg digest "$2" '.taskDefinition
+if (( $# == 3 )); then
+  image=$("$(dirname "$0")/release.sh" verify "$2" "$3")
+  deployed=$("${aws_cmd[@]}" ecs describe-task-definition --task-definition "$definition" --output json)
+fi
+if [[ "$1" == bootstrap ]]; then
+  jq -e --arg image "$image" '[.taskDefinition.containerDefinitions[].image] == [$image]' \
+    <<<"$deployed" >/dev/null || { echo 'Bootstrap task differs from the verified image.' >&2; exit 1; }
+elif (( $# == 3 )); then
+  # Run the candidate with the serving web task's network and credentials.
+  candidate=$(jq -ce --arg image "$image" '.taskDefinition
       | select((.containerDefinitions | length) == 1 and .containerDefinitions[0].name == "web")
       | del(.taskDefinitionArn,.revision,.status,.requiresAttributes,.compatibilities,.registeredAt,.registeredBy,.deregisteredAt)
       | .family = "leverage-accounts-production-migrate"
-      | .containerDefinitions[0].image |= (split("@")[0] + "@" + $digest)')
+      | .containerDefinitions[0].image = $image' <<<"$deployed")
   definition=$("${aws_cmd[@]}" ecs register-task-definition --cli-input-json "$candidate" \
     --query taskDefinition.taskDefinitionArn --output text)
   trap '"${aws_cmd[@]}" ecs deregister-task-definition --task-definition "$definition" >/dev/null' EXIT
