@@ -676,7 +676,9 @@ or when the app or its name entry is gone by the time Share writes;
 an admin's Make private holds (`admin_private` in the app object). Share
 on writes only while neither the app nor its name entry carries an admin
 flag and the account is not held, so a Make private that lands while
-Share runs still wins and Share answers `409 admin_private`. Share off is
+Share runs still wins and Share answers `409 admin_private`. Share writes
+only while the app is not `removing` or `removed`, so a removal that lands
+while Share runs wins and Share answers `409 app_removed`. Share off is
 never refused for that. A `share_sequence` that is not a whole number
 from 1 to 2^53 − 1 (and not `null`) is refused `400 invalid_request`.
 
