@@ -57,15 +57,31 @@ from them.
 
 ## Quick start
 
-Install the public Mac build:
+![The Task board in the app's design mockup, with a task in In progress](docs/onboarding/screenshots/assistant-6-task-board.png)
 
-1. You need an Apple Silicon Mac, macOS 14 or later, and Docker Desktop
-   ([installation help](https://ageoflever.com/help.html),
-   [prerequisites](docs/DEPLOY.md#prerequisites)).
-2. Choose Download for Mac at <https://ageoflever.com/download/mac>, open
-   the disk image, drag Leverage into Applications and open it.
-3. The app starts Docker Desktop if needed and starts its server. Opening a
-   board needs an active Leverage account and a reachable account service.
+The picture is a screenshot of the design mockup of the Task board
+([onboarding design](docs/onboarding/PRD.md)), in the dark appearance, with
+sample data. It is not a capture of the shipped app.
+
+Install the public beta, `v0.1.0-beta.9`, the newest supported beta
+([SECURITY.md](SECURITY.md)):
+
+1. You need an Apple Silicon Mac with macOS 14 or later and an internet
+   connection for the first setup. The public app needs no Docker
+   ([prerequisites](docs/DEPLOY.md#prerequisites),
+   [installation help](https://ageoflever.com/help.html)).
+2. Choose Download for Mac at <https://ageoflever.com/download/mac>. The
+   marketing page shows the button once the
+   [release manifest](https://ageoflever.com/.well-known/leverage-releases.json)
+   names an approved build; if the installer is unavailable, request beta
+   access from the page. Open the disk image in Finder, drag Leverage into
+   Applications and open it from Applications. Keep Gatekeeper on.
+3. The first time you open your board, sign in online with a verified
+   Leverage account. If you have none,
+   [sign up](https://accounts.ageoflever.com/signup) and verify your email.
+   The app checks its release status and opens its server itself; later it
+   offers Update App when a newer approved build exists
+   ([release status](docs/DEPLOY.md#release-status-and-rollback)).
 
 Run the app from source, on a Mac with Docker Desktop running and Xcode 26
 or later ([prerequisites](docs/DEPLOY.md#prerequisites)):
