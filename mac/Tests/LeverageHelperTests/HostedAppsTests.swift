@@ -321,6 +321,34 @@ struct HostedDeployTests {
         #expect(!hosted.dockerArguments().contains { $0.first == "push" })
     }
 
+    @Test("a grant that binds another digest than the approved one stops the action before Start action and uploads nothing")
+    func grantForAnotherDigest() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        let other = String(repeating: digest.first == "b" ? "c" : "b", count: 64)
+        hosted.service.grantFor(digest: other)
+        #expect(!(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest))))
+        let asked = try #require(hosted.service.requests.first { $0.path == "/v1/push-grants" }?.body)
+        #expect(asked["image_digest"] == .string(digest), "the helper asks for the approved digest")
+        #expect(hosted.body(.stopDeploy, as: StopDeployRequest.self)?.cause == .pushGrantRefused)
+        #expect(hosted.rig.calls(.startDeploy).isEmpty)
+        #expect(!hosted.dockerArguments().contains { ["login", "push"].contains($0.first ?? "") })
+        #expect(!hosted.service.requests.contains { $0.path == "/v1/deploys" })
+        #expect(hosted.rig.calls(.recordDeployReceipt).isEmpty)
+    }
+
+    @Test("a deploy the hosting service refuses as digest_mismatch is a failed push, and no receipt is recorded")
+    func deployRefusedForDigest() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        hosted.service.refuseDeploys(status: 409, code: "digest_mismatch")
+        #expect(!(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest))))
+        #expect(hosted.service.answers(status: 409, code: "digest_mismatch") == 1, "asked once, not again")
+        #expect(hosted.body(.reportDeployFailed, as: ReportDeployFailedRequest.self)?.cause == .pushFailed)
+        #expect(hosted.rig.calls(.recordDeployReceipt).isEmpty)
+        #expect(!hosted.service.requests.contains { $0.path.hasPrefix("/v1/deploys/") })
+    }
+
     @Test("with no hosted session, or no hosting service, nothing is asked and the action stops")
     func noSession() async throws {
         for hosted in [try HostedRig(session: nil), try HostedRig(hasHosting: false)] {

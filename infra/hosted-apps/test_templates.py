@@ -2532,5 +2532,42 @@ class DynamoPermissionsTest(unittest.TestCase):
         self.assertIn("dynamodb:DeleteItem", self.used([remover["clear_site"]]))
 
 
+class PushRoleTest(unittest.TestCase):
+    """Only a push grant uploads an image (FR-177, HA-8): the push role is
+    the one role of the service allowed to upload to a repository, only the
+    control API's role may assume it, and each session of it is narrowed
+    to the grant's repository (hosting/test/push_grant_scope_test.rb)."""
+
+    UPLOADS = ("ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage")
+
+    def setUp(self):
+        self.roles = (HERE / "roles.yaml").read_text()
+        [self.push] = [b for b in block_text(self.roles, "AWS::IAM::Role")
+                       if "RoleName: leverage-hosting-push\n" in b]
+
+    def test_only_the_push_role_may_upload_an_image(self):
+        for template in TEMPLATES:
+            text = template.read_text()
+            outside = text.replace(self.push, "") if template.name == "roles.yaml" else text
+            with self.subTest(template=template.name):
+                for action in self.UPLOADS:
+                    self.assertNotIn(action, outside)
+                self.assertNotRegex(outside, r"ecr:\*|ecr:[A-Za-z]*\*")
+                # The only every-action statement is the app role's Deny.
+                for match in re.finditer(r"Action: '\*'", outside):
+                    before = outside[:match.start()].splitlines()[-2:]
+                    self.assertTrue(any("Effect: Deny" in line for line in before), before)
+        for action in self.UPLOADS:
+            self.assertIn(f"- {action}\n", self.push)
+
+    def test_only_the_control_apis_role_may_assume_the_push_role(self):
+        trust = self.push.split("AssumeRolePolicyDocument:", 1)[1].split("Policies:", 1)[0]
+        self.assertEqual(["{AWS: !GetAtt HostingRole.Arn}"], re.findall(r"Principal: (.*)", trust))
+        self.assertEqual(1, trust.count("Effect:"))
+        self.assertIn("Effect: Allow", trust)
+        [uploads] = [s for s in self.push.split("- Effect: ") if "ecr:PutImage" in s]
+        self.assertIn("repository/apps/*'", uploads)
+
+
 if __name__ == "__main__":
     unittest.main()
