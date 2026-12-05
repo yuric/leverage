@@ -25,7 +25,7 @@ class ReleasePermitTest < ActiveSupport::TestCase
     end
   end
 
-  test "the release image and the native Mac candidate each read their own sealed identity and permit" do
+  test "the release image and the native Mac runtime each read their own sealed identity and permit" do
     paths = Leverage::ReleasePaths
     stub_const(paths, :DARWIN, false) do
       assert_equal "/etc/leverage-owner-auth", paths.marker("leverage-owner-auth")
@@ -35,8 +35,23 @@ class ReleasePermitTest < ActiveSupport::TestCase
     stub_const(paths, :DARWIN, true) do
       assert_equal Rails.root.join("config/native-release/leverage-release-build").to_s,
         paths.marker("leverage-release-build")
-      assert_equal File.join(Etc.getpwuid.dir,
-        "Library/Application Support/Leverage Native Candidate/server/release-status/status.json"), paths.record
+      record = "/private/support/server/release-status/status.json"
+      with_record(record) { assert_equal record, paths.record }
+      # Without the runtime's path no permit is found, so a hosted build refuses to start.
+      with_record(nil) do
+        assert_equal "", paths.record
+        assert_not Leverage::ReleasePermit.allowed?(build: "f53ee094-b71d-4216-9dd8-d365d1dc83e5", path: paths.record)
+      end
     end
+  end
+
+  private
+
+  def with_record(value)
+    previous = ENV["LEVERAGE_RELEASE_RECORD"]
+    value ? ENV["LEVERAGE_RELEASE_RECORD"] = value : ENV.delete("LEVERAGE_RELEASE_RECORD")
+    yield
+  ensure
+    previous ? ENV["LEVERAGE_RELEASE_RECORD"] = previous : ENV.delete("LEVERAGE_RELEASE_RECORD")
   end
 end

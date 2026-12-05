@@ -17,7 +17,15 @@ from contextlib import contextmanager
 from pathlib import Path
 
 TEAM = 'G5Y92AUZTW'
-DOCKER = '/Applications/Docker.app/Contents/Resources/bin/docker'
+DOCKER_PATHS = [
+    '/Applications/Docker.app', '~/Applications/Docker.app',
+    '/usr/local/bin/docker', '/opt/homebrew/bin/docker', '/usr/bin/docker', '~/.docker/bin/docker',
+    '/Applications/Docker.app/Contents/Resources/bin/docker',
+    '/var/run/docker.sock', '~/.docker/run/docker.sock',
+    '~/Library/Containers/com.docker.docker', '~/.docker/contexts',
+]
+DOCKER_PROCESSES = ['com.docker.backend', 'Docker Desktop', 'dockerd', 'containerd']
+LOCK_WAIT = 60
 ASSET = 'Leverage-macOS-arm64.dmg'
 
 
@@ -134,17 +142,44 @@ def stop_own_app(support, executable):
     raise RuntimeError('Rehearsal app is still running.')
 
 
-def launch(app, support, project, build):
+def docker_absent(home=None):
+    home = Path.home() if home is None else Path(home)
+    checked, found = [], []
+    for item in DOCKER_PATHS:
+        path = str(home / item[2:]) if item.startswith('~/') else item
+        checked.append(path)
+        if os.path.lexists(path):
+            found.append(path)
+    for name in DOCKER_PROCESSES:
+        checked.append(name)
+        if subprocess.run(['pgrep', '-x', name], stdout=subprocess.DEVNULL).returncode == 0:
+            found.append(f'running process {name}')
+    require(not found, f'Docker is present on CAIO: {", ".join(found)}.')
+    return checked
+
+
+def wait_for_native_release(support):
+    lock = support / 'native/runtime.lock'
+    if not lock.exists():
+        return
+    deadline = time.monotonic() + LOCK_WAIT
+    with lock.open('rb') as handle:
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('The native workspace is still running.')
+                time.sleep(.5)
+
+
+def launch(app, support, build):
     executable = (app / 'Contents/MacOS/LeverageApp').resolve()
-    image = f'leverage-api:release-{build}-arm64'
-    require(not output(DOCKER, 'image', 'ls', '-q', image), 'The candidate server image is already on CAIO.')
-    compose = support / 'server/compose.yaml'
-    commands = [DOCKER, 'compose', '--project-directory', compose.parent, '-f', compose, '-p', project]
     try:
-        run('/usr/bin/open', '-n', '-a', app, '--env', f'LEVERAGE_SUPPORT_DIR={support}',
-            '--env', f'LEVERAGE_COMPOSE_PROJECT={project}', timeout=180)
+        run('/usr/bin/open', '-n', '-a', app, '--env', f'LEVERAGE_SUPPORT_DIR={support}', timeout=180)
         # The app writes this notice when its hosted SwiftUI form actually
-        # appears, after its release gate and local Docker startup succeed.
+        # appears, after its release gate and native workspace startup succeed.
         mark = support / 'logs/app.log'
         deadline = time.monotonic() + 390
         # A quarantined first launch runs from an App Translocation shadow.
@@ -158,19 +193,24 @@ def launch(app, support, project, build):
                 accepted = path
             if (path and path in (executable, accepted) and mark.is_file()
                     and 'app info: Hosted sign-in screen appeared\n' in mark.read_text()):
-                actual = output(*commands, 'exec', '-T', 'api', 'cat', '/etc/leverage-release-build', '/etc/leverage-owner-auth')
-                require(actual.splitlines() == [build, 'hosted'], 'The running server does not match the hosted candidate.')
+                # Only the signed runtime writes native-build, after the build's
+                # release permit passed; sign-in shows only once its API answers.
+                stamp = support / 'native-build'
+                sealed = app / 'Contents/Helpers/Leverage Native Workspace.app/Contents/Resources/api/config/native-release'
+                try:
+                    actual = [stamp.read_text().strip() if stamp.is_file() and not stamp.is_symlink() else None,
+                              (sealed / 'leverage-release-build').read_text().strip(),
+                              (sealed / 'leverage-owner-auth').read_text().strip()]
+                except OSError:
+                    actual = []
+                require(actual == [build, build, 'hosted'] and stamp.read_text() == build,
+                        'The running workspace does not match the hosted candidate.')
                 return
             time.sleep(2)
-        raise RuntimeError('CAIO did not show hosted sign-in. Check the CAIO GUI, ordinary Apple Open prompt, candidate record, and Docker Desktop.')
+        raise RuntimeError('CAIO did not show hosted sign-in. Check the CAIO GUI, ordinary Apple Open prompt, candidate record, and logs/native-workspace.log.')
     finally:
         stop_own_app(support, executable)
-        if compose.exists():
-            run(*commands, 'down', '--volumes', '--timeout', '15')
-        require(not output(DOCKER, 'ps', '-aq', '--filter', f'label=com.docker.compose.project={project}'),
-                'Rehearsal containers are still present.')
-        if output(DOCKER, 'image', 'ls', '-q', image) and not output(DOCKER, 'ps', '-aq', '--filter', f'ancestor={image}'):
-            run(DOCKER, 'image', 'rm', image)
+        wait_for_native_release(support)
 
 
 def stage(path, build, source, expected):
@@ -180,9 +220,7 @@ def stage(path, build, source, expected):
     require(output('/usr/sbin/spctl', '--status') == 'assessments enabled', 'Enable normal Gatekeeper assessments.')
     require(subprocess.run(['pgrep', '-x', 'LeverageApp'], stdout=subprocess.DEVNULL).returncode == 1,
             'Another Leverage instance is running. Leave that session untouched.')
-    with open('/Applications/Docker.app/Contents/Info.plist', 'rb') as info:
-        docker_desktop = plistlib.load(info)['CFBundleShortVersionString']
-    engine = output(DOCKER, 'version', '--format', '{{.Server.Version}}')
+    docker_absent()
     quarantine(dmg)
     run('hdiutil', 'verify', dmg)
     requirement = (f'=anchor apple generic and certificate leaf[subject.OU] = "{TEAM}"'
@@ -206,11 +244,14 @@ def stage(path, build, source, expected):
                 'Installed app identity does not match the staged release.')
         for name in ['LeverageApp', 'LeverageHelper', 'LeverageRunner', 'LeverageMCP']:
             require(output('lipo', '-archs', app / 'Contents/MacOS' / name) == 'arm64', f'{name} architecture mismatch.')
-        project = f'leverage-rehearsal-{uuid.uuid4().hex}'
-        launch(app, Path(support), project, build)
+        for name, binary in [('crane', app / 'Contents/MacOS/crane'),
+                             ('NativeWorkspace', app / 'Contents/Helpers/Leverage Native Workspace.app/Contents/MacOS/NativeWorkspace')]:
+            require(output('lipo', '-archs', binary) == 'arm64', f'{name} architecture mismatch.')
+        launch(app, Path(support), build)
+        checked = docker_absent()
     return {'stage': 'hosted-sign-in', 'build_id': build, 'source_commit': source, 'gatekeeper': 'accepted',
             'notarization': 'stapled', 'macos': output('sw_vers', '-productVersion'), 'chip': output('sysctl', '-n', 'machdep.cpu.brand_string'),
-            'docker_engine': engine, 'docker_desktop': docker_desktop}
+            'docker': 'absent', 'docker_checked': sorted(checked)}
 
 
 @contextmanager

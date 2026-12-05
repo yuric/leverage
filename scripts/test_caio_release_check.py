@@ -1,5 +1,6 @@
 """Exercise the release receipt boundaries without a Mac, network, or Docker."""
 import contextlib
+import fcntl
 import hashlib
 import importlib.util
 import io
@@ -78,20 +79,98 @@ class ReleaseCheckTests(unittest.TestCase):
                     self.assertEqual(command, ['/usr/bin/codesign', '--verify', '--deep', '--strict', shadow.resolve()])
                     return subprocess.CompletedProcess(command, int(case == 'invalid seal'))
 
-                def report(*command, **kwargs):
-                    return 'build-for-this-test\nhosted\n' if 'exec' in command else ''
+                sealed = app / 'Contents/Helpers/Leverage Native Workspace.app/Contents/Resources/api/config/native-release'
+                sealed.mkdir(parents=True)
+                (sealed / 'leverage-release-build').write_text('build-for-this-test\n')
+                (sealed / 'leverage-owner-auth').write_text('hosted\n')
+                (support / 'native-build').write_text('build-for-this-test')
 
-                with patch.object(check, 'output', side_effect=report), patch.object(check, 'run'), \
+                with patch.object(check, 'run'), \
                      patch.object(check, 'lock_process', return_value=(42, observed)), \
                      patch.object(check, 'process_path', side_effect=[observed, observed, observed, None]), \
                      patch.object(subprocess, 'run', side_effect=assess), patch.object(check.os, 'kill') as kill:
                     if case == 'matches':
-                        check.launch(app, support, 'project-for-this-test', 'build-for-this-test')
+                        check.launch(app, support, 'build-for-this-test')
                         kill.assert_called_once_with(42, signal.SIGTERM)
                     else:
                         with self.assertRaisesRegex(RuntimeError, 'different path'):
-                            check.launch(app, support, 'project-for-this-test', 'build-for-this-test')
+                            check.launch(app, support, 'build-for-this-test')
                         kill.assert_not_called()
+
+    def launch_fixture(self, folder, stamp):
+        support = folder / 'support'
+        (support / 'logs').mkdir(parents=True)
+        (support / 'logs/app.log').write_text('app info: Hosted sign-in screen appeared\n')
+        app = folder / 'Leverage.app'
+        executable = app / 'Contents/MacOS/LeverageApp'
+        executable.parent.mkdir(parents=True)
+        executable.write_bytes(b'x')
+        sealed = app / 'Contents/Helpers/Leverage Native Workspace.app/Contents/Resources/api/config/native-release'
+        sealed.mkdir(parents=True)
+        (sealed / 'leverage-release-build').write_text('build-1\n')
+        (sealed / 'leverage-owner-auth').write_text('hosted\n')
+        if stamp is not None:
+            (support / 'native-build').write_text(stamp)
+        return app, support, executable.resolve()
+
+    def test_launch_refuses_a_workspace_started_from_another_build(self):
+        for stamp in ('build-0', None):
+            with self.subTest(stamp=stamp), tempfile.TemporaryDirectory() as temporary:
+                app, support, executable = self.launch_fixture(Path(temporary), stamp)
+                with patch.object(check, 'run'), patch.object(check, 'stop_own_app'), \
+                     patch.object(check, 'lock_process', return_value=(42, executable)), \
+                     self.assertRaisesRegex(RuntimeError, 'does not match the hosted candidate'):
+                    check.launch(app, support, 'build-1')
+
+    def test_launch_refuses_a_symlinked_native_build(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app, support, executable = self.launch_fixture(Path(temporary), None)
+            (support / 'elsewhere').write_text('build-1')
+            (support / 'native-build').symlink_to(support / 'elsewhere')
+            with patch.object(check, 'run'), patch.object(check, 'stop_own_app'), \
+                 patch.object(check, 'lock_process', return_value=(42, executable)), \
+                 self.assertRaisesRegex(RuntimeError, 'does not match the hosted candidate'):
+                check.launch(app, support, 'build-1')
+
+    def test_a_held_native_lock_fails_the_launch_cleanup(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            support = Path(temporary)
+            (support / 'native').mkdir()
+            with (support / 'native/runtime.lock').open('w') as holder:
+                fcntl.flock(holder, fcntl.LOCK_EX)
+                with patch.object(check, 'LOCK_WAIT', .6), patch.object(check.time, 'sleep'), \
+                     self.assertRaisesRegex(RuntimeError, 'still running'):
+                    check.wait_for_native_release(support)
+            check.wait_for_native_release(support)
+            check.wait_for_native_release(support / 'missing')
+
+    def absent(self, home, pgrep=1, paths=('~/.docker/bin/docker', '~/.docker/run/docker.sock', '/nonexistent/docker')):
+        with patch.object(check, 'DOCKER_PATHS', list(paths)), \
+             patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], pgrep)):
+            return check.docker_absent(home)
+
+    def test_docker_absent_passes_on_a_clean_mac(self):
+        with tempfile.TemporaryDirectory() as home:
+            checked = self.absent(home)
+        self.assertIn(f'{home}/.docker/bin/docker', checked)
+        self.assertIn('dockerd', checked)
+
+    def test_docker_presence_is_named_and_refused(self):
+        with tempfile.TemporaryDirectory() as home:
+            bin = Path(home) / '.docker/bin'
+            bin.mkdir(parents=True)
+            (bin / 'docker').symlink_to(Path(home) / 'gone')
+            with self.assertRaisesRegex(RuntimeError, r'^Docker is present on CAIO: .*\.docker/bin/docker'):
+                self.absent(home)
+            (bin / 'docker').unlink()
+            self.absent(home)
+            (Path(home) / '.docker/run').mkdir()
+            (Path(home) / '.docker/run/docker.sock').touch()
+            with self.assertRaisesRegex(RuntimeError, 'docker.sock'):
+                self.absent(home)
+            (Path(home) / '.docker/run/docker.sock').unlink()
+            with self.assertRaisesRegex(RuntimeError, 'running process com.docker.backend'):
+                self.absent(home, pgrep=0)
 
     def test_another_release_host_cannot_share_the_same_rehearsal(self):
         with tempfile.TemporaryDirectory() as folder:

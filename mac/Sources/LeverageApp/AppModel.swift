@@ -781,7 +781,8 @@ final class AppModel {
         connectivity?.cancel()
         screens?.feed.stop()
         await stopHelper().value
-        #if LEVERAGE_MANAGED_CANDIDATE
+        // The workspace's PostgreSQL and services stop with the app.
+        #if LEVERAGE_MANAGED_CANDIDATE || LEVERAGE_PUBLIC_RELEASE
         await runtime.server.pauseForRelease()
         #endif
     }

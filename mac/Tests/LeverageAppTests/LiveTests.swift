@@ -13,9 +13,7 @@ import Testing
 struct LiveTests {
     private let bundle = URL(fileURLWithPath: "/Applications/Made Up/Leverage.app", isDirectory: true)
     private let releaseID = "f53ee094-b71d-4216-9dd8-d365d1dc83e5"
-    #if LEVERAGE_NATIVE_CANDIDATE
-    private static let candidateFolder = "Library/Application Support/Leverage Native Candidate"
-    #elseif LEVERAGE_MANAGED_CANDIDATE
+    #if LEVERAGE_MANAGED_CANDIDATE
     private static let candidateFolder = "Library/Application Support/Leverage Managed Candidate"
     #endif
 
