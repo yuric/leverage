@@ -22,19 +22,25 @@ module Hosting
     # this rename, from Share's sequence space (FR-187). A rename whose
     # sequence the app has already applied, or one older than that,
     # changes nothing and answers the app as it is: a retry never draws a
-    # second name, and an older rename that arrives late never lands.
+    # second name, and an older rename that arrives late never lands. A
+    # sequence the app applied with another prefix is no retry
+    # (rename_mismatch).
     def owner(app, prefix, sequence)
       run(app, prefix, by: "owner", owner: true, sequence: sequence) do |current|
         applied = current[Store::RENAME_SEQUENCE]
-        applied.is_a?(Numeric) && applied >= sequence
+        made?(current, Store::RENAME_SEQUENCE, sequence, prefix) || (applied.is_a?(Numeric) && applied >= sequence)
       end
     end
 
     # An admin's rename. rename_id: the account service's ID of this
-    # rename; the app's last admin rename with the same ID is answered as
-    # it is, so a repeated submission never draws a second name.
+    # rename; a rename the app has had with the same ID, its last or an
+    # earlier one, is answered with the app as it is, so a repeated
+    # submission never draws a second name. An ID the app had with
+    # another prefix is no retry (rename_mismatch).
     def admin(app, prefix, rename_id)
-      run(app, prefix, by: "admin", owner: false, rename_id: rename_id) { |current| current[Store::RENAME_ID] == rename_id }
+      run(app, prefix, by: "admin", owner: false, rename_id: rename_id) do |current|
+        made?(current, Store::RENAME_ID, rename_id, prefix)
+      end
     end
 
     private
@@ -56,6 +62,15 @@ module Hosting
         app = @store.app(app["app_id"]) or raise Error.new(404, "not_found")
       end
       raise Error.new(503, "unavailable", "the app kept changing while it was renamed", headers: { "retry-after" => BUSY_RETRY })
+    end
+
+    # Whether the app had a rename with this retry key, from the keys it
+    # keeps (Store::RENAME_KEYS); rename_mismatch when that rename gave a
+    # name of another prefix.
+    def made?(app, attr, value, prefix)
+      made = (app[Store::RENAME_KEYS] || []).find { |key| key[attr] == value } or return false
+      return true if Ids.prefix_of(made["name"]) == prefix
+      raise Error.new(409, "rename_mismatch", "this rename's #{attr} was used with another prefix")
     end
 
     def refuse!(app, owner)

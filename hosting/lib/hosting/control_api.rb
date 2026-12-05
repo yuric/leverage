@@ -362,6 +362,7 @@ module Hosting
         app = bound_app!(account_id, workspace_id, task_id, Check.uuid(fields, "action_id"))
         set_share(app, Check.boolean(fields, "shared"), sequence)
       when ["PUT", "/name"]
+        raise Error.new(404, "not_found") unless @deps.config.renames_enabled
         fields = Http.body!(request, %w[action_id prefix rename_sequence])
         account_id = account_for!(request)
         sequence = Check.sequence(fields, "rename_sequence")

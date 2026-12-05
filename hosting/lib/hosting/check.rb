@@ -44,7 +44,7 @@ module Hosting
     def rename_prefix(value)
       return value if Ids.rename_prefix?(value)
       raise Error.new(400, "invalid_name", "prefix is not 1 to 42 lowercase letters, digits and single hyphens, " \
-                                           "starting and ending with a letter or digit, without leverage or ageoflever")
+                                           "starting and ending with a letter or digit, holding no blocked word")
     end
 
     def account_id(value)
@@ -56,6 +56,7 @@ module Hosting
       return nil if value.nil?
       bad("catalog_entry") unless value.is_a?(Hash) && (value.keys - %w[id version short_name]).empty?
       pattern(value["short_name"], Ids::SHORT_NAME, "catalog_entry.short_name")
+      bad("catalog_entry.short_name") if Ids.blocked_name?(value["short_name"])
       bad("catalog_entry.id") unless value["id"].nil? || (value["id"].is_a?(String) && (1..128).cover?(value["id"].length))
       bad("catalog_entry.version") unless value["version"].nil? || (value["version"].is_a?(Integer) && value["version"].positive?)
       value

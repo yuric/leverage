@@ -133,29 +133,30 @@ class RenameRacesTest < Minitest::Test
     assert_equal 403, @w.visit("GET", "#{name}.apps.example").status
   end
 
-  # A rename that lands after Unlock wrote the account, and before it
-  # wrote the account's names, still has its new name unlocked.
-  def test_unlock_racing_a_rename_reaches_the_new_name
+  # A rename tried after Unlock wrote the account, and before it wrote
+  # the account's names, finds the name still locked: it is refused,
+  # rather than copying the lock to a new name no write of Unlock's would
+  # reach, and goes through once Unlock has written the name.
+  def test_a_rename_after_unlock_wrote_the_account_waits_for_its_names
     deploy = @w.deploy!
     app_id = deploy["app"]["app_id"]
     old = deploy["app"]["name"]
     lock("disabled", 1)
     store = @w.store
-    world = self
-    kv = @w.kv
+    world = @w
     real = store.method(:set_account_state)
-    name = nil
+    tried = nil
     store.define_singleton_method(:set_account_state) do |*args|
       account = real.call(*args)
       singleton_class.send(:remove_method, :set_account_state)
-      kv.lag!(:names)
-      name = world.admin_rename(app_id, "raced")
+      tried = world.admin_call("POST", "/admin/v1/apps/#{app_id}/rename", { "prefix" => "raced", "rename_id" => SecureRandom.uuid })
       account
     end
     assert_equal 200, lock("active", 2).first
-    assert name, "the rename landed"
+    assert_equal [503, "unavailable"], [tried[0], tried[1].dig("error", "code")]
+    assert_equal [old, "active"], [@w.store.app(app_id)["name"], @w.store.name(old)["account_state"]]
+    name = admin_rename(app_id, "raced")
     assert_equal "active", @w.store.name(name)["account_state"]
-    assert_equal "disabled", @w.store.name(old)["account_state"], "no state lands on the old name"
     assert_equal 302, @w.visit("GET", "#{name}.apps.example", headers: { "accept" => "text/html" }).status
   end
 

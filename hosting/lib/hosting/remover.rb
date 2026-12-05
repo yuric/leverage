@@ -643,11 +643,16 @@ module Hosting
     # approved digest. With none, the route is withdrawn instead, so the
     # waived deploy's version, which is deleted next, never answers.
     # Returns the app.
+    #
+    # Both write the name the app has (HA-28): one refused because a
+    # rename landed after the app was read is made again on the app as it
+    # now is, so the version goes back, or the route goes, under the new
+    # name, never on the one the app left.
     def restore_previous!(app, deploy)
       previous = Deployer.restorable_previous(@deps, deploy)
       begin
         if previous
-          @store.restore!(app, deploy, previous)
+          app = on_current_name(app) { |current| @store.restore!(current, deploy, previous) }
           @deps.log.call({ "event" => "deploy_restored", "deploy_id" => deploy["deploy_id"], "app_id" => app["app_id"] })
           return @store.app(app["app_id"])
         end
@@ -655,7 +660,7 @@ module Hosting
         app = @store.app(app["app_id"])
       end
       begin
-        @store.withdraw_route!(app, deploy)
+        on_current_name(app) { |current| @store.withdraw_route!(current, deploy) }
         @deps.log.call({ "event" => "deploy_route_withdrawn", "deploy_id" => deploy["deploy_id"], "app_id" => app["app_id"] })
       rescue ConditionFailed
         nil
@@ -664,6 +669,24 @@ module Hosting
       # that no route names it.
       Deployer.retire_wrong_previous(@deps, deploy)
       @store.app(app["app_id"])
+    end
+
+    # Renames of one write before it is refused for good: one more for
+    # each rename that lands while it runs.
+    NAME_TRIES = 3
+
+    # Yields the app, and again, read anew, while a refusal of the write
+    # is a rename's: the app has another name now. Returns the app the
+    # write was made on; ConditionFailed otherwise.
+    def on_current_name(app)
+      NAME_TRIES.times do |try|
+        yield app
+        return app
+      rescue ConditionFailed
+        current = @store.app(app["app_id"])
+        raise if current.nil? || current["name"] == app["name"] || try == NAME_TRIES - 1
+        app = current
+      end
     end
 
     # Marks the live deploy's replaced version, the waived one, as being

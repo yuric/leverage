@@ -1034,10 +1034,14 @@ module Hosting
     RENAMES = "renames".freeze
     RENAME_LIMIT = 20
     # The last owner's rename applied (its change sequence, which the
-    # Leverage API gives from Share's sequence space) and the last admin's
-    # (the account service's ID of the rename), for retries.
+    # Leverage API gives from Share's sequence space), and every rename's
+    # retry key with the name it gave (RENAME_KEYS: the owner's sequence
+    # or the admin's rename ID, the account service's), at most
+    # RENAME_LIMIT, so a retry, however late, is known and held to the
+    # prefix it was made with.
     RENAME_SEQUENCE = "rename_sequence".freeze
     RENAME_ID = "rename_id".freeze
+    RENAME_KEYS = "rename_keys".freeze
     # The attributes of a name entry that its writers set. A rename copies
     # the entry to its new name only while each is still as read, so a
     # Share, a Make private, a Lock, a switch or a withdrawal that lands
@@ -1054,7 +1058,7 @@ module Hosting
     # the old name, is live with the same newest grant, is under the rename
     # limit and, with sequence, has applied no newer owner's rename; its
     # newest grant's deploy, as read, has ended (or none was started); and
-    # the account is active. owner: the owner's rename, which an admin's
+    # the account and the old entry are both active. owner: the owner's rename, which an admin's
     # Make private of the app or hold of its account refuses.
     #
     # Returns the app as renamed, :busy while a deploy of the app is
@@ -1084,12 +1088,17 @@ module Hosting
         app_set[RENAME_SEQUENCE] = sequence
         app_condition[:below][RENAME_SEQUENCE] = sequence
       end
-      app_set[RENAME_ID] = rename_id if rename_id
+      key = sequence ? { RENAME_SEQUENCE => sequence } : { RENAME_ID => rename_id }
+      app_set[RENAME_KEYS] = (app[RENAME_KEYS] || []) + [key.compact.merge("name" => new_name)]
       app_condition[:not_in] = { "admin_private" => [true] } if owner
       writes = [
         { put: :names, item: fresh, condition: { absent: true } },
+        # The entry must also hold the account's state: one Unlock has not
+        # yet reached is copied locked to the new name, which Unlock, having
+        # listed the old one, then never writes.
         { update: :names, key: { "name" => old_name }, set: retire,
-          condition: { exists: true, equals: ENTRY_FIELDS.to_h { |attr| [attr, entry[attr]] } } },
+          condition: { exists: true, equals: ENTRY_FIELDS.to_h { |attr| [attr, entry[attr]] },
+                       not_in: { "account_state" => NOT_RENAMED_IN } } },
         { update: :records, key: app_key(app["app_id"]), set: app_set, add: { RENAMES => 1 }, condition: app_condition },
         { check: :records, key: account_key(app["account_id"]), condition: { not_in: { "state" => NOT_RENAMED_IN } } }
       ]

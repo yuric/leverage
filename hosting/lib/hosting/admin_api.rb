@@ -69,6 +69,7 @@ module Hosting
         Http.body!(request, [])
         allow_share(Regexp.last_match(1))
       when %r{\A/admin/v1/apps/([^/]+)/rename\z}
+        raise Error.new(404, "not_found") unless @deps.config.renames_enabled
         allow!(role, WEB, method, "POST")
         rename(Regexp.last_match(1), Http.body!(request, %w[prefix rename_id]))
       when %r{\A/admin/v1/apps/([^/]+)/take-down\z}

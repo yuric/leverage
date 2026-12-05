@@ -5,6 +5,7 @@ module Hosting
     :apps_domain, :abuse_address, :accounts_url, :deploy_function_name, :teardown_function_name, :unpack_function_name,
     :app_role_arn, :app_subnet_ids, :app_security_group_id, :cluster_endpoint,
     :receipt_keys, :accounts_web_role_arn, :accounts_worker_role_arn, :hosting_token_keys, :web_app_places,
+    :renames_enabled,
     keyword_init: true
   ) do
 
@@ -27,7 +28,11 @@ module Hosting
         # (hosting-api.md, "Mac calls"). With none, every call that needs a
         # token answers 503 unavailable.
         hosting_token_keys: env["HOSTING_TOKEN_KEYS"] ? JSON.parse(env["HOSTING_TOKEN_KEYS"]) : [],
-        web_app_places: web_app_places(env)
+        web_app_places: web_app_places(env),
+        # Renaming (HA-28) stays dark until this is "true": both rename
+        # calls answer 404 until then, so the service can be released
+        # before the Mac and the admin page offer Rename.
+        renames_enabled: env["RENAMES_ENABLED"] == "true"
       )
     end
 
