@@ -30944,7 +30944,8 @@
             "enum": [
               "docker_not_running",
               "docker_not_installed",
-              "docker_unsupported"
+              "docker_unsupported",
+              "bundled_image_tools_unavailable"
             ]
           }
         },
@@ -31023,6 +31024,7 @@
             "enum": [
               "approved_image_unavailable",
               "build_failed",
+              "bundled_image_tools_unavailable",
               "copy_failed",
               "docker_not_installed",
               "docker_not_running",

@@ -288,6 +288,25 @@ struct HostedApps: Sendable {
     /// and local storage for the private image backend.
     var hostedFolder: URL { settings.supportFolder.appendingPathComponent("hosted", isDirectory: true) }
 
+    /// The prefixes of the folders a build or a push makes in `hosted/` and
+    /// removes when it ends. A push's folder holds the grant's registry
+    /// credential while it runs.
+    static let scratchPrefixes = ["build-", "crane-config-", "docker-config-"]
+
+    /// Removes the build and push folders a helper that crashed or was
+    /// killed left in `hosted/`, so that no registry credential outlives its
+    /// push. Called at start, before the first request is taken; retained
+    /// images and pending clean-ups are kept. Nothing is followed through a
+    /// link. Answers how many entries were removed.
+    @discardableResult
+    func removeLeftoverScratch() -> Int {
+        guard let support = WorkSnapshot.OpenFolder.openNotLink(settings.supportFolder),
+              let hosted = support.child("hosted"), let names = hosted.names() else { return 0 }
+        let leftovers = names.filter { name in Self.scratchPrefixes.contains { name.hasPrefix($0) } }
+        for name in leftovers { hosted.removeEntry(name) }
+        return leftovers.count
+    }
+
     func build(_ request: HelperRequest) async -> Bool {
         guard let actionID = request.params.actionID, let taskID = request.params.taskID,
               let recorded = request.params.snapshotHash else {
@@ -397,20 +416,33 @@ struct HostedApps: Sendable {
         // The push grant reserves the app's place: it and Start action take
         // the task's turn, so a removal never runs between them.
         try? await withHeartbeat(request, .upload) { await tasks.begin(taskID) }
+        let tool = imageTool
         let granted = await grantAndStart(request, actionID: actionID, taskID: taskID, workspaceID: workspaceID,
-                                          digest: digest)
+                                          digest: digest, tool: tool)
         await tasks.end(taskID)
         guard let hosting, let grant = granted else { return false }
 
         // After Start action every failure is Report deploy failed (FR-180).
+        // The push reads the retained layout, which a rebuild of the task may
+        // replace: it takes the task's turn, so the two never overlap.
+        try? await withHeartbeat(request, .upload) { await tasks.begin(taskID) }
+        let pushing: Result<String, any Error>
         do {
-            let pushed = try await withHeartbeat(request, .upload) {
-                try await imageTool.push(taskID: taskID, digest: digest, grant: grant, configParent: hostedFolder)
-            }
+            pushing = .success(try await withHeartbeat(request, .upload) {
+                try await tool.push(taskID: taskID, digest: digest, grant: grant, configParent: hostedFolder)
+            })
+        } catch {
+            pushing = .failure(error)
+        }
+        await tasks.end(taskID)
+        do {
+            let pushed = try pushing.get()
             guard pushed == digest else {
                 log.warning("the registry reported another digest for task \(taskID.contractString)")
                 return await failed(request, actionID, .pushFailed)
             }
+        } catch HostedImageError.approvedImageUnavailable {
+            return await failed(request, actionID, .approvedImageUnavailable)
         } catch {
             log.warning("the image of task \(taskID.contractString) was not pushed")
             return await failed(request, actionID, .pushFailed)
@@ -468,7 +500,8 @@ struct HostedApps: Sendable {
     /// approved manifest, the push grant and Start action, the heartbeat
     /// covering the first two. The started grant, or nil.
     private func grantAndStart(
-        _ request: HelperRequest, actionID: UUID, taskID: UUID, workspaceID: UUID, digest: String
+        _ request: HelperRequest, actionID: UUID, taskID: UUID, workspaceID: UUID, digest: String,
+        tool: any HostedImageTool
     ) async -> PushGrant? {
         let params = request.params
         if await tasks.wasRemoved(action: actionID) {
@@ -483,6 +516,15 @@ struct HostedApps: Sendable {
         case .refused(let cause):
             log.warning("the approved snapshot of task \(taskID.contractString) gives no manifest: \(cause.rawValue)")
             _ = await stop(request, actionID, cause)
+            return nil
+        }
+        // Only an unchanged snapshot's image is checked (FR-180).
+        do {
+            try await withHeartbeat(request, .upload) { try tool.verifyApprovedImage(taskID: taskID, digest: digest) }
+        } catch HostedImageError.approvedImageUnavailable {
+            _ = await failed(request, actionID, .approvedImageUnavailable)
+            return nil
+        } catch {
             return nil
         }
         guard let hosting else {

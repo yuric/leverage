@@ -1953,7 +1953,7 @@ class StandInDocker(StandInTestCase):
         own = os.path.join(self.tmp, "own-config")
         os.makedirs(own)
         with open(os.path.join(own, "config.json"), "w") as handle:
-            handle.write('{"auths":{}}')
+            handle.write('{"auths":{"standin.registry.example":{"auth":"QVdTOm1hZGVVcA=="}}}')
         env = dict(self.env(), DOCKER_CONFIG=own)
         login = subprocess.run([os.path.join(self.root, "bin", "docker"), "login", "--username", "AWS",
                                 "--password-stdin", "standin.registry.example"], env=env, input="madeUp",
@@ -1968,6 +1968,23 @@ class StandInDocker(StandInTestCase):
         logins = [call for call in calls if call["argv"][0] == "login"]
         self.assertEqual(logins[0]["docker_config"], own)
         self.assertFalse(logins[0]["credential_store"])
+
+    def test_a_login_with_no_auths_entry_would_use_the_default_credential_store(self):
+        # Real Docker picks the platform's default helper (the macOS keychain)
+        # for a configuration with no credsStore, no credHelpers and no auths
+        # entry, so {"auths":{}} is not enough to keep a login in the file.
+        for text, expected in (('{"auths":{}}', True), ('{}', True), ('{"credsStore":"desktop"}', True),
+                               ('{"auths":{"standin.registry.example":{"auth":"QVdTOm1hZGVVcA=="}}}', False)):
+            own = tempfile.mkdtemp(dir=self.tmp)
+            with open(os.path.join(own, "config.json"), "w") as handle:
+                handle.write(text)
+            env = dict(self.env(), DOCKER_CONFIG=own)
+            subprocess.run([os.path.join(self.root, "bin", "docker"), "login", "--username", "AWS",
+                            "--password-stdin", "standin.registry.example"], env=env, input="madeUp",
+                           capture_output=True, text=True, timeout=30)
+            with open(self.state("docker-calls.jsonl")) as handle:
+                logins = [json.loads(line) for line in handle if '"login"' in line]
+            self.assertEqual(logins[-1]["credential_store"], expected, text)
 
     def test_info_names_the_image_store(self):
         result = self.docker("info", "--format", "{{json .DriverStatus}}")

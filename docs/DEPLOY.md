@@ -145,15 +145,22 @@ The hosting service was deployed on 4 December 2026. Its origin, the
 service stack's `ControlUrl` (a Lambda function URL, as there is no
 control host alias yet), is `HostedEndpoints.publicHostingOrigin`
 (`mac/Sources/LeverageKit/HostedEndpoints.swift`), so a public build
-reaches it. Nothing yet puts the receipt keys in a build: the API reads
-them only from `LEVERAGE_HOSTING_KEYS`, which the app's generated `.env`
-does not set, by decision until the verification deployment has a
-recorded pass. With it empty, its default, the server accepts no deploy
-receipt and logs a warning naming the variable when it starts. With the
-origin compiled in and no keys, the API still refuses to add Deploy a
-live app to a task (FR-170): `HostedApps.check_actions!` raises
-`NO_RECEIPT_KEY` when `DeployReceipts.usable_key?` is false. So nothing
-changes for a user of the next beta.
+reaches it. The API reads the receipt keys only from
+`LEVERAGE_HOSTING_KEYS`. A public build compiles in the keys the control
+API's `GET /v1/keys` gave once the verification deployment's checks passed
+(5 December 2026), `HostedEndpoints.publicReceiptKeys`, and the app writes
+them to the server's generated `.env` on every start
+(`ServerFiles.prepare`), so they follow the bundle like the image tag. A
+receipt key rotation that retires a key therefore needs a new build before
+the old key stops signing. A source build leaves the variable to the
+developer.
+The private managed installer, when packaged with its bundled image
+builder and crane, requires the verified public keys and puts them on its
+signed guest media ([packaging and key rotation](../scripts/runtime-prototype/candidate/README.md#package-on-the-development-mac)). With it empty, its default, the server accepts no deploy
+receipt and logs a warning naming the variable when it starts. With no
+usable key the API refuses to add Deploy a live app to a task (FR-170):
+`HostedApps.check_actions!` raises `NO_RECEIPT_KEY` when
+`DeployReceipts.usable_key?` is false.
 
 An API from the same build as the app is the supported pair. A newer
 API refuses an owner's command on Deploy a live app that names neither

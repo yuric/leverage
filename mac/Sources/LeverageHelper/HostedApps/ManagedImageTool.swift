@@ -8,7 +8,11 @@ import Darwin
 import Glibc
 #endif
 
-/// Image storage and transport for the private managed-runtime diagnostic.
+/// Image storage and transport without Docker, for the managed workspace
+/// installer and the private rehearsal build. The signed image builder in
+/// `Contents/Helpers/` builds each reviewed snapshot in its own offline
+/// guest; the helper verifies and retains its OCI layout by task and
+/// digest; crane pushes only a fresh, verified copy of the approved digest.
 struct ManagedImageTool: HostedImageTool {
     private typealias Folder = WorkSnapshot.OpenFolder
     private enum Failure: Error { case unavailable, invalidGrant, invalidImage }
@@ -17,66 +21,68 @@ struct ManagedImageTool: HostedImageTool {
     let supportFolder: URL
     let timings: HostedTimings
 
-    private var buildctl: URL { tools.appendingPathComponent("buildctl") }
+    private var builder: URL {
+        tools.deletingLastPathComponent().appendingPathComponent("Helpers/Leverage Image Builder.app/Contents/MacOS/ImageBuilder")
+    }
     private var crane: URL { tools.appendingPathComponent("crane") }
     private var hosted: URL { supportFolder.appendingPathComponent("hosted", isDirectory: true) }
-    private var workerArguments: [String] {
-        ["--addr", "unix://" + hosted.appendingPathComponent("buildkit.sock").path]
-    }
 
     func unavailable() async -> BuildUnavailableCause? {
-        guard Self.isTool(buildctl), Self.isTool(crane) else { return .dockerNotInstalled }
-        guard let folder = try? existingHosted(), socketPresent(in: folder) else { return .dockerNotRunning }
-        let name = "workers-" + UUID().contractString
-        guard folder.makeFolder(name) != nil else { return .dockerNotRunning }
-        defer { folder.removeEntry(name) }
-        let workspace = hosted.appendingPathComponent(name, isDirectory: true)
-        let result = try? await run(buildctl, workerArguments + ["debug", "workers"],
-                                    in: workspace, limit: timings.dockerCheck)
-        return result?.succeeded == true ? nil : .dockerNotRunning
+        Self.isTool(builder) && Self.isTool(crane) ? nil : .bundledImageToolsUnavailable
     }
 
     func build(snapshot: URL, dockerfile: String, dockerignore: String, taskID: UUID, scratch: URL) async throws -> String {
         let name = scratch.lastPathComponent + "-" + UUID().contractString
-        guard Self.isTool(buildctl), let folder = try existingHosted(),
-              socketPresent(in: folder), let work = folder.makeFolder(name) else { throw Failure.unavailable }
+        guard Self.isTool(builder), let support = Folder.openNotLink(supportFolder),
+              let folder = support.folder("hosted"), let work = folder.makeFolder(name) else { throw Failure.unavailable }
         defer { folder.removeEntry(name) }
 
         let workspace = hosted.appendingPathComponent(name, isDirectory: true)
         let definitions = workspace.appendingPathComponent("definitions", isDirectory: true)
-        let layout = workspace.appendingPathComponent("export", isDirectory: true)
+        let output = workspace.appendingPathComponent("result", isDirectory: true)
         let home = workspace.appendingPathComponent("home", isDirectory: true)
-        guard work.makeFolder("definitions") != nil, work.makeFolder("export") != nil,
-              work.makeFolder("home") != nil else { throw Failure.unavailable }
+        guard work.makeFolder("definitions") != nil, work.makeFolder("home") != nil else { throw Failure.unavailable }
         try Data(dockerfile.utf8).write(to: definitions.appendingPathComponent("Dockerfile"))
         try Data(dockerignore.utf8).write(to: definitions.appendingPathComponent("Dockerfile.dockerignore"))
 
-        // BuildKit parses this one argument as CSV. Quote the destination
-        // even if the support path contains a comma or a double quote.
-        let destination = ("dest=" + layout.path).replacingOccurrences(of: "\"", with: "\"\"")
-        let result = try await run(buildctl, workerArguments + [
-            "build", "--frontend", "dockerfile.v0",
-            "--local", "context=" + snapshot.path,
-            "--local", "dockerfile=" + definitions.path,
-            "--opt", "platform=linux/arm64",
-            "--output", "type=oci,tar=false,\"\(destination)\"",
-            "--metadata-file", workspace.appendingPathComponent("metadata.json").path,
-        ], in: home, limit: timings.buildLimit)
-        guard result.succeeded, let exported = work.child("export"),
+        let result = try await run(builder, [snapshot.path, definitions.path, output.path], in: home, limit: timings.buildLimit)
+        guard result.succeeded, let received = work.child("result"), let exported = received.child("export"),
               let verified = work.makeFolder("verified") else { throw Failure.invalidImage }
-        let digest = try HostedOCILayout.buildDigest(in: work)
+        let digest = try HostedOCILayout.buildDigest(in: received)
         try HostedOCILayout.verify(exported, digest: digest, copyingTo: verified)
         try Task.checkCancellation()
 
         guard let task = folder.folder("images")?.folder(taskID.contractString) else { throw Failure.unavailable }
         if renameat(work.descriptor, "verified", task.descriptor, digest) != 0 {
-            // An identical build can find a complete layout already there.
-            guard (errno == EEXIST || errno == ENOTEMPTY), let existing = task.child(digest) else {
-                throw Failure.invalidImage
+            guard [EEXIST, ENOTEMPTY, ENOTDIR, EISDIR].contains(errno) else { throw Failure.unavailable }
+            if let existing = task.child(digest), (try? HostedOCILayout.verify(existing, digest: digest)) != nil {
+                return digest
             }
-            try HostedOCILayout.verify(existing, digest: digest)
+            // Only this freshly verified output replaces the broken entry under
+            // its own digest. The exchanged entry is cleaned inside our scratch.
+            try Task.checkCancellation()
+            guard work.exchange("verified", with: digest, in: task) else { throw Failure.unavailable }
         }
         return digest
+    }
+
+    private func approvedLayout(taskID: UUID, digest: String) throws -> (hosted: Folder, image: Folder) {
+        guard DockerTool.bareDigest(digest) == digest, let folder = try? existingHosted(),
+              let task = try? existingTask(taskID, in: folder), let image = task.child(digest) else {
+            throw HostedImageError.approvedImageUnavailable
+        }
+        return (folder, image)
+    }
+
+    func verifyApprovedImage(taskID: UUID, digest: String) throws {
+        do {
+            let layout = try approvedLayout(taskID: taskID, digest: digest)
+            try HostedOCILayout.verify(layout.image, digest: digest)
+        } catch {
+            try Task.checkCancellation()
+            throw HostedImageError.approvedImageUnavailable
+        }
+        try Task.checkCancellation()
     }
 
     func push(taskID: UUID, digest: String, grant: PushGrant, configParent: URL) async throws -> String {
@@ -86,9 +92,8 @@ struct ManagedImageTool: HostedImageTool {
               repository[0] == grant.registry, !repository[1].isEmpty,
               repository[1].utf8.allSatisfy(Self.isRepositoryByte)
         else { throw Failure.invalidGrant }
-        guard Self.isTool(crane), configParent == hosted,
-              let folder = try existingHosted(), let source = try existingTask(taskID, in: folder)?.child(digest)
-        else { throw Failure.invalidImage }
+        let (folder, source) = try approvedLayout(taskID: taskID, digest: digest)
+        guard Self.isTool(crane), configParent == hosted else { throw Failure.unavailable }
 
         let name = "crane-config-" + UUID().contractString
         guard let scratch = folder.makeFolder(name) else { throw Failure.unavailable }
@@ -97,7 +102,15 @@ struct ManagedImageTool: HostedImageTool {
         guard let verified = scratch.makeFolder("verified") else { throw Failure.unavailable }
         // Hand crane a fresh private copy. Every blob it reads was copied
         // from a non-link file and checked against the approved manifest.
-        try HostedOCILayout.verify(source, digest: digest, copyingTo: verified)
+        do {
+            try HostedOCILayout.verify(source, digest: digest, copyingTo: verified)
+        } catch {
+            // A failed write to the private upload copy (for example, disk full)
+            // must not invalidate approval for an intact source.
+            try Task.checkCancellation()
+            try verifyApprovedImage(taskID: taskID, digest: digest)
+            throw error
+        }
         try Task.checkCancellation()
 
         let auth = Data((grant.credentials.username + ":" + grant.credentials.password).utf8).base64EncodedString()
@@ -162,12 +175,6 @@ struct ManagedImageTool: HostedImageTool {
     private static func isMissing(_ name: String, in parent: Folder) -> Bool {
         var info = stat()
         return fstatat(parent.descriptor, name, &info, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT
-    }
-
-    private func socketPresent(in folder: Folder) -> Bool {
-        var info = stat()
-        return fstatat(folder.descriptor, "buildkit.sock", &info, AT_SYMLINK_NOFOLLOW) == 0
-            && info.st_mode & S_IFMT == S_IFSOCK && info.st_uid == geteuid()
     }
 
     private static func isTool(_ path: URL) -> Bool {

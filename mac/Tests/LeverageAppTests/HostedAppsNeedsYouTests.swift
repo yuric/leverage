@@ -55,6 +55,22 @@ struct HostedAppsNeedsYouTests {
         #expect(row.buttons.map(\.label) == ["Try again", "Waive"])
     }
 
+    @Test("A build held for missing bundled image tools tells the owner how to restore them")
+    func bundledImageToolsUnavailable() async throws {
+        let (model, _) = await loaded([item(.buildUnavailable, cause: "bundled_image_tools_unavailable")])
+        let row = try #require(model.rows.first)
+        #expect(row.body == "Fix the totals on the invoice page can't go on yet. Reinstall Leverage on this Mac to restore its built-in image tools.")
+        #expect(row.buttons.map(\.label) == ["Try again", "Waive"])
+    }
+
+    @Test("A saved Docker installation hold keeps its instructions and an unknown cause stays readable")
+    func savedBuildCauses() {
+        let docker = NeedsYouWords.body(for: item(.buildUnavailable, cause: "docker_not_installed"), names: NeedsYouNames())
+        #expect(docker.contains("Install Docker Desktop, then open it, to build this app."))
+        let unknown = NeedsYouWords.body(for: item(.buildUnavailable, cause: "unrecognized"), names: NeedsYouNames())
+        #expect(unknown.hasSuffix("This app can't be built on this Mac right now."))
+    }
+
     @Test("Build not possible without the containerd image store: names the Docker setting to turn on")
     func buildUnsupported() async throws {
         let (model, _) = await loaded([item(.buildUnavailable, cause: "docker_unsupported")])

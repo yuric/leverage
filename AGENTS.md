@@ -176,10 +176,15 @@ what only the spike can prove
 ([docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md#gates-before-the-first-hosted-apps-deploy)).
 The hosting service was deployed on 4 December 2026, and public Mac
 builds compile in its control origin. Its verification deployment (step 12
-of its runbook) has not been made and no customer app has been deployed.
-The receipt public keys are not yet in any build: the API reads them only
-from `LEVERAGE_HOSTING_KEYS`, so until they are set the server refuses to
-add a deploy and warns at startup ([Deployment](docs/DEPLOY.md#hosted-apps)).
+of its runbook) was made on 5 December 2026 with two made-up accounts and
+its isolation and placement checks passed; no customer app has been
+deployed. Public Mac builds also compile in the hosting service's receipt
+public keys (`HostedEndpoints.publicReceiptKeys`) and write them to the
+server's `.env` as `LEVERAGE_HOSTING_KEYS`, which the API reads; a build
+without them refuses to add a deploy and warns at startup
+([Deployment](docs/DEPLOY.md#hosted-apps)).
+The private managed installer packaged with its bundled image tools
+supplies the verified public keys to its guest API.
 The Rules tab's Analytics section shows throughput, where task time goes,
 waiting, time per criterion, reviews, rule checks, interruptions, spend,
 figures by agent, outward actions and work in progress for a chosen period
@@ -273,8 +278,10 @@ research, and the following code and checks.
   stand-in provider tools in `mac/Tests/StandIns/` and the provider replies
   they play in `mac/Tests/StandIns/replies/`;
 - The [private helper build](scripts/runtime-prototype/builder/README.md#build-a-task-snapshot-with-the-helper)
-  exercises hosted image builds through an isolated BuildKit worker. CI
-  runs its storage tests alongside the ordinary Mac helper tests.
+  builds reviewed task snapshots with the signed on-demand image builder
+  and pushes the approved digest with crane; the managed installer
+  compiles it in when packaged with both. CI runs its storage tests
+  alongside the ordinary Mac helper tests.
 - `docs/subscription/preview/`: an offline browser preview of the
   subscription flow with sample data and a mock billing module, with its
   own test (`node --test docs/subscription/preview/mock-billing.test.cjs`),

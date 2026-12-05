@@ -231,8 +231,11 @@ fixed, so the roles stack can name them before they exist.
     writer shows the parameter group `leverage-hosting-apps` as `in-sync`;
     reboot the writer once if it shows `pending-reboot`.
 15. Run `infra/hosted-apps/check-guardrails.sh`.
-16. Copy the public keys from the control API's `GET /v1/keys` into the
-    contract, as step 2 of the PRD's [build order](../../docs/hosted-apps/PRD.md#build-order)
+16. Copy the public keys from the control API's `GET /v1/keys` into
+    `HostedEndpoints.publicReceiptKeys`
+    (`mac/Sources/LeverageKit/HostedEndpoints.swift`), which a public
+    build writes to the API's `LEVERAGE_HOSTING_KEYS`, and into the managed
+    installer's pinned `receipt-keys.json`, as step 2 of the PRD's [build order](../../docs/hosted-apps/PRD.md#build-order)
     and [Public keys](../../docs/hosted-apps/hosting-api.md#public-keys)
     say. The Mac never fetches them.
 17. Point the Mac's configuration at the service stack's `ControlUrl`
@@ -1562,7 +1565,9 @@ The router goes on serving live apps throughout.
   account's apps down through the admin API before removing the service.
 - Rotate the receipt key by deploying `leverage-hosting-receipt-key-3`
   with `KeyStatus=next`, adding its ARN to the roles stack, shipping its
-  public key in a release, then updating the service stack to
+  public key in a release (the managed installer packages both public
+  keys, as its [rotation steps](../../scripts/runtime-prototype/candidate/README.md#rotate-a-receipt-key)
+  say), then updating the service stack to
   `CurrentReceiptKey=2`, `NextReceiptKey=3` and the key stacks' labels.
   Keep a retired key enabled until no released Mac build carries it;
   scheduling its deletion needs the break-glass role.

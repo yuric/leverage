@@ -131,6 +131,16 @@ struct WorkSnapshot: Sendable {
             return opened < 0 ? nil : OpenFolder(opened)
         }
 
+        /// Atomically exchange two entries without following links at either name.
+        func exchange(_ name: String, with other: String, in target: OpenFolder) -> Bool {
+            guard WorkSnapshot.isEntryName(name), WorkSnapshot.isEntryName(other) else { return false }
+            #if canImport(Darwin)
+            return renameatx_np(descriptor, name, target.descriptor, other, UInt32(RENAME_SWAP)) == 0
+            #else
+            return Darwinish.renameat2?(descriptor, name, target.descriptor, other, 2 /* RENAME_EXCHANGE */) == 0
+            #endif
+        }
+
         /// Every name in the folder; nil when it cannot be read.
         func names() -> [String]? {
             var names: [String] = []
@@ -365,12 +375,7 @@ struct WorkSnapshot: Sendable {
         /// Swaps two entries without deleting either, including if a
         /// name changes hands during publication.
         func exchange(_ name: String, with other: String) -> Bool {
-            guard WorkSnapshot.isEntryName(name), WorkSnapshot.isEntryName(other) else { return false }
-            #if canImport(Darwin)
-            return renameatx_np(folder.descriptor, name, folder.descriptor, other, UInt32(RENAME_SWAP)) == 0
-            #else
-            return Darwinish.renameat2?(folder.descriptor, name, folder.descriptor, other, 2 /* RENAME_EXCHANGE */) == 0
-            #endif
+            folder.exchange(name, with: other, in: folder)
         }
 
         /// Removes the task's folder itself from the root when it is empty.

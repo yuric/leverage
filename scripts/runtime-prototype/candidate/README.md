@@ -27,8 +27,39 @@ scripts/runtime-prototype/candidate/package.sh \
 
 To include a signed image builder and crane, append the path to the
 same-team `Leverage Image Builder.app` and the pinned crane v0.22.1 Darwin
-arm64 archive. These tools are used by builds of the helper that support
-the managed image builder.
+arm64 archive. The packager then builds the helper with the
+[bundled image builder](../builder/README.md#build-a-task-snapshot-with-the-helper)
+and crane instead of Docker. It also needs the hosting service's public
+receipt keys, so that the guest API can check each deploy receipt.
+Copy them from the hosting service's [`GET /v1/keys`](../../../docs/hosted-apps/hosting-api.md#public-keys)
+into a file in the API's `LEVERAGE_HOSTING_KEYS` format: a JSON object of
+key ID to PEM public key ([Hosted apps](../../../docs/DEPLOY.md#hosted-apps)).
+
+```bash
+export LEVERAGE_HOSTING_RECEIPT_KEYS_FILE=/path/to/receipt-keys.json
+scripts/runtime-prototype/candidate/package.sh \
+  /path/to/base.raw.gz /path/to/postgres.tar /path/to/packages /new/output \
+  "/path/to/Leverage Image Builder.app" /path/to/go-containerregistry_Darwin_arm64.tar.gz
+```
+
+[receipt-keys.py](receipt-keys.py) accepts one or two keys, the current
+and during a rotation the next, named `hosting-p256-N`. Each value must be
+a single uncompressed P-256 public key in PEM. It refuses anything else,
+such as a private key, another curve, a third key, the same key twice or
+text around the key. It writes the accepted keys to the signed guest media
+and prints each key ID with the SHA-256 of its public key. Compare them with
+`GET /v1/keys` before signing. Setting the file without the image builder
+and crane stops the packager.
+
+### Rotate a receipt key
+
+A packaged installer verifies receipts only with the keys on its signed
+media. Follow the hosting service's [rotation steps](../../../infra/hosted-apps/README.md#rollback-and-teardown).
+Once the next key's stack is deployed with `KeyStatus=next`, package a new
+installer with both the current and next public keys. Switch the service's
+signing key only after installed managed workspaces have that build.
+Package without the retired key once the service no longer signs with
+it. Keep it enabled until no supported installer carries it.
 
 ## Open on the staging Mac
 

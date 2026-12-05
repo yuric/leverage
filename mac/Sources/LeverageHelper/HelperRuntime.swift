@@ -111,12 +111,16 @@ final class HelperRuntime: Sendable {
     /// Runs the request loop until `401` or `shutdown()`, and answers the
     /// helper's exit code. First it removes what runs on an API token left
     /// under `<support folder>/runs/`: no run of this helper has started yet
-    /// (FR-069, ADR 0024 item 4). Then it deletes the local credentials of
+    /// (FR-069, ADR 0024 item 4), and the build and push folders a stopped
+    /// helper left under `<support folder>/hosted/`, a push's registry
+    /// credential among them. Then it deletes the local credentials of
     /// its workspace the server does not list, before the loop's first look,
     /// so that no add of this helper saves anything while it does
     /// (`StartupCredentialSweep`).
     func run() async -> Int32 {
         removeLeftoverRunFolders()
+        let scratch = hostedApps.removeLeftoverScratch()
+        if scratch > 0 { log.info("removed \(scratch) leftover hosted build or push folder(s)") }
         _ = await StartupCredentialSweep(api: api, cleanup: cleanup, limit: timings.readLimit, log: log).run()
         let loop = RequestLoop(
             api: api, timings: timings, log: log, running: cleanup.requests,
