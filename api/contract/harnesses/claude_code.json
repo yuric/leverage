@@ -75,7 +75,7 @@
     "can_review": {
       "source": "https://github.com/yuric/leverage/blob/dc0864201c45ff427d83cefb8e729f1ef0d73e4b/scripts/real_harness_facts.sh#L67-L70",
       "evidence": "probe (full environment)",
-      "note": "Observed on 2026-12-05 with Claude Code 2.1.325 under the flags Leverage passes a review (--permission-mode dontAsk --strict-mcp-config --setting-sources user, on the developer login): the review of one present and one missing file gave a verdict that fits the GiveVerdictRequest schema (no server run), failed only the missing file and left the folder unchanged; its shell was denied. One run of scripts/real_harness_facts.sh (#375)."
+      "note": "Observed on 2026-12-05 with Claude Code 2.1.325 under the flags Leverage passes a review (--permission-mode dontAsk --strict-mcp-config --setting-sources user, on the developer login): the review of one present and one missing file gave a verdict that fits the GiveVerdictRequest schema (no server run), failed only the missing file and left the folder unchanged; its shell was denied. One run of an earlier version of scripts/real_harness_facts.sh (#375), made with hooks present on the developer login (a Stop hook can alter a final answer)."
     },
     "can_act": {
       "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/mac/Sources/LeverageRunner/ToolDriver.swift#L4-L12",
