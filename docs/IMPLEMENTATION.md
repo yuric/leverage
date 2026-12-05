@@ -229,6 +229,10 @@ submitted by the approved helper flow. The replacement round preserves
 started and finished actions and asks the owner about each action still
 underway at the passing review.
 
+The Docker-free runtime rehearsal also exercises a helper restart while a
+live-app request is queued. The interrupted request can open its usual owner retry through the
+workspace timer (FR-173, FR-175, FR-180).
+
 - Subscription management covers customer renewal, per-user billing activity,
   revocation and the admin Settings cards. See the
   [subscription changes](admin/subscription-changes.md). Live billing deployment
@@ -268,7 +272,9 @@ underway at the passing review.
   [#317](https://github.com/yuric/leverage/pull/317) is pending. The [separate signed builder](beta-setup/runtime-evaluation.md#separate-signed-static-site-builder-december-3-2026)
   returned a verified static-site archive to the Mac. The repository approval fixture
   pushed both retained masked-build artifacts (44.80 s and 47.89 s)
-  after the builder had stopped.
+  after the builder had stopped. The [on-demand worker](../scripts/runtime-prototype/builder/worker/README.md)
+  built separate static and offline web snapshots supplied after signing.
+  The Mac verified the returned OCI layouts after each guest stopped.
   The owner’s read of #177 and
   [#181](https://github.com/yuric/leverage/pull/181) is pending.
   A [signed diagnostic](beta-setup/runtime-evaluation.md#signed-hosted-workspace-diagnostic-december-3-2026)

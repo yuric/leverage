@@ -8,9 +8,9 @@ if [[ "$#" != 3 || -e "$3" ]]; then
 fi
 : "${LEVERAGE_SIGNING_IDENTITY:?Select a Developer ID Application identity}"
 : "${LEVERAGE_SIGNING_TEAM:?Select the matching Apple signing team}"
-[[ "$LEVERAGE_SIGNING_TEAM" =~ ^[A-Z0-9]{10}$ ]]
-[[ "$(shasum -a 256 < "$1" | cut -d ' ' -f 1)" == 3dc8370d923978d4b610fa7964d1b36ba040eefb43198809ca5bc8ac51777b18 ]]
-[[ "$(shasum -a 256 < "$2" | cut -d ' ' -f 1)" == 46c7d1799250bd8b31266ed718715ab9d3464bad0455d5bfbe48e2eeb92ca965 ]]
+[[ "$LEVERAGE_SIGNING_TEAM" =~ ^[A-Z0-9]{10}$ ]] || { echo "Invalid signing team" >&2; exit 1; }
+[[ "$(shasum -a 256 < "$1" | cut -d ' ' -f 1)" == 3dc8370d923978d4b610fa7964d1b36ba040eefb43198809ca5bc8ac51777b18 ]] || { echo "Ubuntu base checksum mismatch" >&2; exit 1; }
+[[ "$(shasum -a 256 < "$2" | cut -d ' ' -f 1)" == 46c7d1799250bd8b31266ed718715ab9d3464bad0455d5bfbe48e2eeb92ca965 ]] || { echo "BuildKit archive checksum mismatch" >&2; exit 1; }
 source_dir=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$source_dir/../../.." && pwd)
 mkdir "$3"

@@ -829,14 +829,34 @@ module Leverage
       end
     end
 
+    # Recover the last request the helper restart interrupted, including
+    # rows written before this release. Completed and held tasks need no
+    # further lookup on each timer pass.
+    def timeout_candidates(workspace_id)
+      scope = HelperRequest.where(workspace_id: workspace_id)
+      held_tasks = Hold.where(workspace_id: workspace_id, closed_at: nil).select(:task_id)
+      waiting = Task.where(workspace_id: workspace_id, state: WAITS.values.map(&:first)).where.not(id: held_tasks)
+      interrupted = scope.where(kind: WORK_KINDS, state: "failed", result: HelperRequest::INTERRUPTED_RESULT)
+        .where("params->>'task_id' IN (?)", waiting.select("tasks.id::text"))
+        .where(<<~SQL.squish)
+          NOT EXISTS (
+            SELECT 1 FROM helper_requests newer
+            WHERE newer.workspace_id = helper_requests.workspace_id AND newer.kind = helper_requests.kind
+              AND newer.params->>'task_id' = helper_requests.params->>'task_id'
+              AND (newer.requested_at, newer.id) > (helper_requests.requested_at, helper_requests.id)
+          )
+        SQL
+      scope.where(kind: TIMED_KINDS, state: UNFINISHED).or(interrupted)
+    end
+
     # The requests hosted_request_timeout is due on at at, oldest due
-    # first, each as [request, task, action, due_at]: unfinished, with no
+    # first, each as [request, task, action, due_at]: waiting, with no
     # progress for SILENCE seconds, and either for an open deploy whose
     # task is in the state the request waits in and has no open hold, or a
     # set_share or remove_app request, which waits held or not in any
     # state its command is accepted in (change_states; gate 9).
     def due_requests(workspace_id, at, limit:)
-      HelperRequest.where(workspace_id: workspace_id, kind: TIMED_KINDS, state: UNFINISHED)
+      timeout_candidates(workspace_id)
         .where(updated_at: ..(at - SILENCE)).order(:updated_at, :id).filter_map do |request|
           task = Task.find_by(workspace_id: workspace_id, id: request.params["task_id"])
           action = task && Action.find_by(workspace_id: workspace_id, id: request.params["action_id"], task_id: task.id)
@@ -857,7 +877,7 @@ module Leverage
     def time_out(ctx, request, task, action, due_at)
       return time_out_change(ctx, request, due_at) if CHANGE_KINDS.include?(request.kind)
 
-      cause = if request.kind == DEPLOY_APP && helper_running?(task.workspace_id, ctx.at)
+      cause = if request.kind == DEPLOY_APP && UNFINISHED.include?(request.state) && helper_running?(task.workspace_id, ctx.at)
         "hosting_unreachable"
       else
         "no_helper_running"

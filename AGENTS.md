@@ -285,7 +285,8 @@ research, and the following code and checks.
   counts as not meeting the bar until rerun (`EvalFrameTests`,
   `scripts/check_evals.py`, `scripts/eval_rule.sh`);
 - `scripts/runtime-prototype/builder/`: a signed, offline static-site builder
-  rehearsal with a separate local approval and registry check;
+  rehearsal with a separate local approval and registry check, and an on-demand
+  signed image worker under `worker/` that takes a filtered snapshot;
 - `compose.yaml` (the API, the sweep, the daily backup and PostgreSQL in
   Docker containers on the owner's Mac, the one environment in
   [docs/DEPLOY.md](docs/DEPLOY.md)), `compose.test.yaml` (lets Docker pick
@@ -330,7 +331,8 @@ research, and the following code and checks.
   `real_rule_check.sh`, `real_mcp_run.sh` and `real_approval_check.sh`;
 - `.github/workflows/private-workspace.yml` compiles the private guest app
   and tests its runtime composition and retained checkpoint when the Mac or
-  rehearsal sources change;
+  rehearsal sources change, compiles the on-demand image builder and tests its
+  output reader and packager input checks;
 - `.github/workflows/ci.yml`: the API and Swift test suites, the
   migrations-from-zero check, the import check, the home folder check, the image secret
   check, the reply-file check, the capture self-test, the complete-run check of each
