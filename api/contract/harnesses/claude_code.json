@@ -73,19 +73,19 @@
       "note": "No token carries out work (PRD, Open decisions)."
     },
     "can_review": {
-      "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/mac/Sources/LeverageRunner/Harnesses/ClaudeCode/ClaudeCodeTranslation.swift#L32",
-      "evidence": "unverified",
-      "note": "Its read-only mode is offered reviews; a real reviewer run is not yet verified (AGENTS.md, Current state)."
+      "source": "https://github.com/yuric/leverage/blob/dc0864201c45ff427d83cefb8e729f1ef0d73e4b/scripts/real_harness_facts.sh#L67-L70",
+      "evidence": "probe (full environment)",
+      "note": "Observed on 2026-12-05 with Claude Code 2.1.325 under the flags Leverage passes a review (--permission-mode dontAsk --strict-mcp-config --setting-sources user, on the developer login): the review of one present and one missing file gave a verdict that fits the GiveVerdictRequest schema (no server run), failed only the missing file and left the folder unchanged; its shell was denied. One run of scripts/real_harness_facts.sh (#375)."
     },
     "can_act": {
       "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/mac/Sources/LeverageRunner/ToolDriver.swift#L4-L12",
       "evidence": "unverified",
-      "note": "Nothing gates it today: every login's tool is given builds and approved actions."
+      "note": "Nothing gates it today: every login's tool is given builds and approved actions. Not yet settled by a real run: the check's approved action now runs the folder's send command, and that version has not run, because the developer Mac's own hooks make it refuse (#376 names the ways to settle it)."
     },
     "can_run_commands": {
       "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/mac/Sources/LeverageRunner/ToolDriver.swift#L4-L12",
       "evidence": "unverified",
-      "note": "Nothing gates it today: every login's tool is given builds, whose briefing asks for checks to be run."
+      "note": "Nothing gates it today: every login's tool is given builds, whose briefing asks for checks to be run. Observed false on 2026-12-05 (Claude Code 2.1.325, --permission-mode acceptEdits --setting-sources user, no allow-list): the build asked for access and ran nothing. The value stays true only because false would pass Claude logins over for every build with build criteria (api/lib/leverage/candidates.rb); see #376."
     },
     "tool.name": {
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L284",
