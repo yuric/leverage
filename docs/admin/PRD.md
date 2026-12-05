@@ -196,8 +196,16 @@ which own the app records and offer the account service an admin API
    cased or padded email keeps Delete disabled and shows the error" and "the
    exact email enables Delete, and changing it disables it again", which run
    the shipped `public/admin.js` against a minimal stand-in for the page
-   (CI runs it with `node --test`). Not proven: the disabled button in a real
-   browser, and any disabled button without JavaScript, and the browser sign-in form's answer for a locked account, which
+   (CI runs it with `node --test`), and
+   `accounts/test/integration/admin_delete_real_page_test.rb`, which reads the
+   real `/admin` page and the real `/admin.js` the service serves: every Delete
+   dialog's button renders `disabled` with its own account's address in
+   `data-confirm-email`, the served script is the shipped file and compares
+   the typed value with `===` and no trimming or case folding, and the
+   JavaScript-free page rejects an upper-case, padded or truncated address.
+   Not proven: the script running against that real page (the node test uses
+   a stand-in page and the Rails test does not run the script), the disabled
+   button in a real browser, and any disabled button without JavaScript, and the browser sign-in form's answer for a locked account, which
    the tests reach through `UserSession.sign_in` and the native sign-in, not
    the form.)
 6. An admin cannot lock, delete or demote themselves (AD-14).

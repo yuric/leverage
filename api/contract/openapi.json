@@ -25308,6 +25308,15 @@
             ],
             "description": "A set_share request's setting: true for Share on, false for Share off (FR-187)."
           },
+          "share_sequence": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "A set_share request's change sequence: greater than that of every earlier set_share request of the action, so the hosting service, which keeps the last it applied, refuses a Share that arrives after a newer one (FR-187). The request's time in microseconds, or one more than the action's last sequence when that is not smaller. The helper sends it to Set share as share_sequence (hosting-api.md). Absent from a request queued before it was introduced."
+          },
           "catalog_entry": {
             "type": [
               "object",

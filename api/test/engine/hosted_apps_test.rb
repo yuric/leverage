@@ -888,6 +888,31 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
   end
 
+  # D138 (FR-187): two Share changes can reach the hosting service out of
+  # order, so each carries a change sequence, greater than every earlier
+  # Share of the app's action, which the hosting service keeps and holds
+  # later Shares to.
+  test "each Share carries a change sequence greater than the action's earlier Shares (FR-187)" do
+    at(:done)
+    sequences = [ true, false, true ].map do |shared|
+      assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => shared }).completed?
+      share = request("set_share")
+      assert finish(share).completed?
+      share.reload.params.fetch("share_sequence")
+    end
+    assert sequences.all? { |sequence| sequence.is_a?(Integer) && sequence.between?(1, 2**53 - 1) }, sequences.inspect
+    assert_equal sequences.sort, sequences
+    assert_equal sequences.uniq, sequences, "strictly greater"
+
+    # A sequence ahead of the clock, as one given before the clock stepped
+    # back, is still followed by a greater one.
+    ahead = sequences.last + 10**12
+    last = HelperRequest.where(workspace_id: @workspace_id, kind: "set_share").order(:requested_at, :id).last
+    last.update!(params: last.params.merge("share_sequence" => ahead))
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?
+    assert_equal ahead + 1, request("set_share").params.fetch("share_sequence")
+  end
+
   test "a failed Share or Remove app opens App change failed and leaves the app as it was (FR-187)" do
     at(:done)
     assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?

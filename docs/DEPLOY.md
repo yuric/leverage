@@ -191,6 +191,17 @@ The hosting service's first deployment is the release of
 one, and it is never rolled back below it
 ([The first release and rollback](../infra/hosted-apps/README.md#the-first-release-and-rollback)).
 
+Share's change sequence sets a deploy order. The helper sends each Share's
+`share_sequence` to Set share
+([hosting-api.md](hosted-apps/hosting-api.md#set-share)). A hosting
+service from before the field answers `400 invalid_request` to the field
+it does not know, and the helper does not try a `400` again, so every
+Share from such a Mac build would fail. Deploy the hosting service
+release that accepts `share_sequence` before any Mac release that sends
+it, and never roll the service back past that release while such a Mac
+release is out. A Mac build from before the field sends none, and the
+newer service accepts that.
+
 ## Packaging a Mac release
 
 Use a clean checkout and an Apple Silicon build Mac with Xcode and a

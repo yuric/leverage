@@ -7,8 +7,8 @@ module Hosting
   # is live, static, shared, of an active account and not made private by
   # an admin.
   #
-  # Every write of a name entry (Store#update_name) syncs the edge from the
-  # entry as it was and as written. It publishes when the new entry is
+  # Every write of a name entry (Store#update_name, Store#write_share)
+  # syncs the edge from the entry as it was and as written. It publishes when the new entry is
   # publishable, and withdraws only when the old one was, or when an
   # earlier withdrawal of the name failed: a write that cannot have
   # changed the edge, such as a private deploy, or Lock or Make private of

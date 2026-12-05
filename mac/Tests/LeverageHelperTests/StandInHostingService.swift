@@ -98,6 +98,10 @@ final class StandInHostingService: @unchecked Sendable {
             return nil
         }
     }
+    /// The `share_sequence` each Share call sent so far, nil where it sent none.
+    var shareSequences: [JSONValue?] {
+        requests.filter { $0.method == "PUT" && $0.path.hasSuffix("/share") }.map { $0.body?["share_sequence"] }
+    }
     /// How many removals were asked for so far.
     var removalCalls: Int { requests.filter { $0.method == "DELETE" }.count }
     /// Every read of a task's app is answered with this refusal, as a
@@ -466,8 +470,10 @@ struct GatedHostingClient: HostingAPI {
         try await base.readApp(workspaceID: workspaceID, taskID: taskID)
     }
 
-    func setShare(workspaceID: UUID, taskID: UUID, actionID: UUID, shared: Bool) async throws -> HostedApp {
-        try await base.setShare(workspaceID: workspaceID, taskID: taskID, actionID: actionID, shared: shared)
+    func setShare(workspaceID: UUID, taskID: UUID, actionID: UUID, shared: Bool, sequence: Int?) async throws
+        -> HostedApp {
+        try await base.setShare(
+            workspaceID: workspaceID, taskID: taskID, actionID: actionID, shared: shared, sequence: sequence)
     }
 
     func removeApp(workspaceID: UUID, taskID: UUID, actionID: UUID, grantID: String?) async throws -> HostedRemoval {

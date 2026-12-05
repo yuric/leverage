@@ -1851,12 +1851,24 @@ Version 1 is done when every line below is shown to hold.
 
 - [ ] A task added through the form reaches Done through a builder seat and a reviewer seat that the app started from the owner's connected logins, with no manual database change and no terminal.
 - [ ] Every command in that run that has a row in the lifecycle table wrote the events the table names for it, plus only the rule check, job, hold, Needs you, `credential.switched` and `action.lease_granted` events this PRD requires alongside them, and the replay test passes on its log.
-  (Proven for a run whose task the stand-in end-to-end test adds through the
-  owner's API calls, not through the form, with the shipped rules off:
+  (Partly proven. Not yet for a task added through the form: the form's
+  code, `AddTaskModel.save()` in `mac/Sources/LeverageApp/AddTask/`, is in
+  the macOS app target, which the Linux `e2e` lane does not build, so no
+  end-to-end run calls it. Both runs below send the two commands that code
+  sends, `add_task` then `complete_contract`, through the owner client.
+  With the shipped rules off:
   `mac/Tests/LeverageEndToEndTests/EndToEndTests.swift` "a builder and a
   reviewer the helper started take a task to Done through one failed review",
   with `scripts/e2e_core_loop.sh` running `leverage:verify_log` over its
-  database; `api/test/engine/log_audit_test.rb` "an event the command's
+  database. With the shipped rules installed and on:
+  `mac/Tests/LeverageEndToEndTests/RuleChecksEndToEndTests.swift` "a task
+  goes from the form to Done with the shipped rules on and an orchestrator
+  checking it", with `scripts/e2e_rule_checks.sh` running
+  `leverage:verify_log` over its database. What the form sends is tested
+  against a stand-in owner interface:
+  `mac/Tests/LeverageAppTests/AddTaskModelTests.swift` "Save task sends Add
+  task and then Complete contract, each with its own key".
+  `api/test/engine/log_audit_test.rb` "an event the command's
   row does not allow is found" and "a command that wrote fewer events than
   its row names is found"; `api/test/integration/core_loop_test.rb` "trace 09
   runs over HTTP through the three interfaces, and its log replays and passes
@@ -1957,8 +1969,10 @@ Version 1 is done when every line below is shown to hold.
   `HandoffRecoveryTimesTests` shows the refusal), which
   `api/test/engine/recovery_time_test.rb` "DEFAULT_CEILING_SECONDS is the bar
   only while the workspace has no ceiling" shows appears only while the
-  workspace has no ceiling; the script does not compare the reported ceiling
-  with 600 seconds.
+  workspace has no ceiling, and requires the table to show the owner's
+  ceiling, `bar 600 s` (`HandoffRecoveryTimesTests`; `HandoffCeilingListTests`
+  checks that the script's list of the eight matches the tests that set the
+  ceiling).
   `mac/Tests/LeverageAppTests/HandoffCaptureRenderTests.swift` "the task's
   Activity tells the interruption and the return in plain language, from the
   run's log" renders each run's captured task page with the app's

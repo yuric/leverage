@@ -271,7 +271,24 @@ module Leverage
 
     def queue_share(ctx, task, action, shared)
       queue(ctx, SET_SHARE, { "task_id" => task.id, "action_id" => action.id, "workspace_id" => task.workspace_id,
-                              "shared" => shared })
+                              "shared" => shared, "share_sequence" => share_sequence(ctx, task, action) })
+    end
+
+    # FR-187: the change sequence of a new Share of the action's app, which
+    # the hosting service keeps and holds later Shares to, so an older
+    # Share that arrives after a newer one never lands. The request's time
+    # in microseconds, or one more than the largest sequence of the
+    # action's set_share requests in this database when that is not
+    # smaller. Read under the workspace lock, it is greater than every
+    # sequence this database has given the action, also when the clock
+    # stepped back. Sequences given after a backup that was then restored
+    # are not in this database: a new one passes them only once the clock
+    # has passed them, which holds when they were their requests' times. A
+    # microsecond count stays below 2^53, so the JSON number is exact.
+    def share_sequence(ctx, task, action)
+      last = requests(task, SET_SHARE).where("params->>'action_id' = ?", action.id)
+        .maximum(Arel.sql("(params->>'share_sequence')::bigint"))
+      [ (ctx.at.to_r * 1_000_000).to_i, last.to_i + 1 ].max
     end
 
     # The catalog entry a build or deploy names, or nil for a task not from
