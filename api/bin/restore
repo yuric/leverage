@@ -15,20 +15,39 @@
 # Over a database whose events table holds a row it changes nothing unless
 # --replace is given. For runtime migration or rollback, --stage-runtime
 # requires a new database name and the exact applied migration versions.
+# With --source-checkpoint, PostgreSQL refuses all connections to the
+# verified destination until --enable-handoff receives the source commit.
 # It exits non-zero if any step fails.
 require_relative "../config/environment"
 
-USAGE = "Usage: bin/restore <dump file> [--replace | --stage-runtime]".freeze
+USAGE = "Usage: bin/restore <dump file> [--replace | --stage-runtime [--source-checkpoint FILE --stage-receipt FILE]] " \
+        "| --target-profile | --enable-handoff FILE".freeze
 args = ARGV.dup
-replace = !args.delete("--replace").nil?
-stage_runtime = !args.delete("--stage-runtime").nil?
-if args.size != 1 || args.first.start_with?("-") || (replace && stage_runtime)
-  warn USAGE
-  exit 2
-end
-
 begin
-  target = Leverage::Backup.restore(args.first, replace: replace, stage_runtime: stage_runtime)
+  if args == [ "--target-profile" ]
+    puts JSON.generate(Leverage::RuntimeHandoff.profile(Leverage::Backup::Target.current))
+    exit
+  elsif args.size == 2 && args.first == "--enable-handoff"
+    Leverage::RuntimeHandoff.new(args.last, Leverage::Backup::Target.current, phase: "handed-off").enable!
+    puts "Enabled the verified destination."
+    exit
+  end
+  replace = !args.delete("--replace").nil?
+  stage_runtime = !args.delete("--stage-runtime").nil?
+  options = {}
+  %w[--source-checkpoint --stage-receipt].each do |flag|
+    next unless (index = args.index(flag))
+
+    args.delete_at(index)
+    value = args.delete_at(index)
+    abort USAGE unless stage_runtime && value && !value.start_with?("-")
+    options[flag.delete_prefix("--").tr("-", "_").to_sym] = value
+  end
+  if args.size != 1 || args.first.start_with?("-") || (replace && stage_runtime) || options.size == 1
+    warn USAGE
+    exit 2
+  end
+  target = Leverage::Backup.restore(args.first, replace: replace, stage_runtime: stage_runtime, **options)
   puts "Restored #{target.database} from #{args.first}; the log passes the replay test."
 rescue Leverage::Backup::Failed => error
   warn "The restore did not finish: #{error.message}"

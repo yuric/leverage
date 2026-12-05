@@ -256,8 +256,15 @@ workspace timer (FR-173, FR-175, FR-180).
   and audited the original 16 events. The [same-schema migration rehearsal](../scripts/runtime-prototype/README.md#rehearse-a-synthetic-docker-cutover)
   restored a synthetic workspace with two saved tasks and verified a third
   task written through the target API. Rollback reopened the original
-  volume before target writes. Public packaging and installed-beta cutover
-  remain open. A [production static-site push](beta-setup/runtime-evaluation.md#production-static-site-push-december-4-2026)
+  volume before target writes. The [installed beta source
+  command](DEPLOY.md#preparing-an-installed-beta-workspace-for-a-candidate-runtime)
+  prepares a fenced archive and allows cancellation before handoff. The
+  candidate blocks database connections until its build and cluster
+  receive the source acknowledgement for that staged database. A [signed beta.6 to beta.7
+  upgrade](beta-setup/runtime-evaluation.md#installed-beta-source-handoff-december-4-2026)
+  retained 18 events before handoff and recovered a new comment on a
+  separate Compose volume. Public target enablement and post-write recovery
+  integration remain open. A [production static-site push](beta-setup/runtime-evaluation.md#production-static-site-push-december-4-2026)
   used a separate Mac client to verify the approved manifest in ECR.
   Shipping-helper integration and hosting-side refusal checks remain open. A separate offline web-app
   build passed its health and artifact checks. The owner’s read of

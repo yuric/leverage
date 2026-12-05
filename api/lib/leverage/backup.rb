@@ -1,4 +1,5 @@
 require "digest"
+require_relative "runtime_handoff"
 require "open3"
 require "pg"
 
@@ -260,13 +261,24 @@ module Leverage
     # step fails; returns the target restored. workspace_id limits the
     # replay test to one workspace (tests); the maintainer's restore checks
     # them all.
-    def restore(file, replace: false, stage_runtime: false, target: nil, workspace_id: nil, spawner: SPAWN)
+    def restore(file, replace: false, stage_runtime: false, source_checkpoint: nil, stage_receipt: nil, target: nil, workspace_id: nil, spawner: SPAWN)
       target ||= Target.current
       raise Failed, "There is no dump at #{file}." unless File.file?(file) && File.readable?(file)
 
+      if source_checkpoint || stage_receipt
+        raise Refused, "Runtime handoff needs a checkpoint, receipt path and --stage-runtime." unless source_checkpoint && stage_receipt && stage_runtime
+
+        handoff = RuntimeHandoff.new(source_checkpoint, target, phase: "fenced")
+        handoff.verify_archive!(file)
+      end
       if stage_runtime
         raise Refused, "--stage-runtime cannot replace a database." if replace
-        raise Refused, "The destination database #{target.database} already exists." if database_exists?(target)
+        if database_exists?(target)
+          raise Refused, "The destination database #{target.database} already exists." unless handoff
+
+          handoff.write_receipt!(stage_receipt)
+          return target
+        end
       elsif holds_events?(target) && !replace
         raise Refused, "The database #{target.database} holds events. Nothing was changed. " \
                        "To replace it with the dump, run bin/restore again with --replace."
@@ -274,11 +286,13 @@ module Leverage
 
       tool!(target, spawner, "pg_restore", "--list", file)
       staging = staging_target(target)
-      restore_into(staging, file, workspace_id, spawner, stage_runtime: stage_runtime)
+      restore_into(staging, file, workspace_id, spawner, stage_runtime: stage_runtime, watermarks: handoff&.watermarks)
       if stage_runtime
         # Publish only by renaming. A destination created during replay wins
         # the race and the verified staging database remains recoverable.
+        handoff&.hold!(staging)
         rename_database(target, from: staging.database, stage_runtime: true)
+        handoff&.write_receipt!(stage_receipt)
       else
         replace_with(target, staging, spawner)
       end
@@ -303,7 +317,7 @@ module Leverage
     # already current, and does nothing once the migration has run. On any
     # failure or graceful interruption, discard the unfinished copy we
     # created. Leave the destination untouched.
-    def restore_into(staging, file, workspace_id, spawner, stage_runtime: false)
+    def restore_into(staging, file, workspace_id, spawner, stage_runtime: false, watermarks: nil)
       tool!(staging, spawner, "createdb", *staging.connection_args, "--maintenance-db=#{MAINTENANCE_DATABASE}",
         staging.database)
       created = true
@@ -313,6 +327,14 @@ module Leverage
       connected_to(staging) do
         load_tasks
         migrate!(same_schema: stage_runtime)
+        if watermarks
+          actual = ActiveRecord::Base.lease_connection.select_all(<<~SQL).to_a
+            SELECT workspaces.id, count(events.seq) AS count, coalesce(max(events.seq), 0) AS last
+            FROM workspaces LEFT JOIN events ON events.workspace_id = workspaces.id
+            GROUP BY workspaces.id ORDER BY workspaces.id
+          SQL
+          raise Refused, "The restored workspace watermarks differ from the frozen source." unless actual == watermarks
+        end
         end_bearer_tokens!
         BackupRun.delete_all if stage_runtime # The new runtime has its own backup folder.
         DbGrants.apply(ActiveRecord::Base.lease_connection)
