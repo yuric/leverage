@@ -361,9 +361,10 @@ research, and the following code and checks.
   tests the accounts and hosting services unless `ci_code_changed.py`
   finds the change only touches documentation that code does not read.
   Each push to `main` and each manual CI run adds the API tests and
-  RuboCop, migrations from zero, Swift build and tests, app bundles,
-  private guest workspace composition, Linux lanes and script self-tests,
-  end-to-end runs with stand-ins, restore drill and made-up provider check.
+  RuboCop, the native runtime's API start in the API image, migrations
+  from zero, Swift build and tests, app bundles, private guest workspace
+  composition, Linux lanes and script self-tests, end-to-end runs with
+  stand-ins, restore drill and made-up provider check.
   Each main push gets its own CI and Docs runs;
   `.github/workflows/docs.yml`: the Markdown, link, PRD, rules, changelog
   fragment and title checks, the provider and harness ID and provider host checks, and the comparison of the PRD's

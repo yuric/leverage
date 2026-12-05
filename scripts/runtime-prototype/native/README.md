@@ -153,3 +153,12 @@ for test in test_runtime test_upgrade test_import; do
     "scripts/runtime-prototype/native/$test.rb"
 done
 ```
+
+`test_serve.rb` starts the API as the runtime does, Puma on the listener
+the runtime reserved, and asks `/v1/health`. It needs the Rails app and its
+gems, so CI runs it in the API image, from the repository root:
+
+```sh
+docker compose run --rm -e LEVERAGE_NATIVE_TEST_API=/rails \
+  -v "$PWD/scripts/runtime-prototype/native:/native:ro" api ruby /native/test_serve.rb
+```

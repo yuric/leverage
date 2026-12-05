@@ -219,22 +219,7 @@ class NativeWorkspace
     rails(@owner_env, "runner", "Leverage::Backup.prepare_public_upgrade!(folder: ENV.fetch('BACKUP_DIR')); Leverage::Backup.require_public_schema!")
     rails(@owner_env, "db:prepare", "leverage:install_shipped_rules", "leverage:install_imaginarium_project", "leverage:install_default_views")
     mark_populated if populated?
-    endpoint = "tcp://127.0.0.1:#{@port}"
-    env = @role_env.merge("PUMA_INHERIT_0" => "3:#{endpoint}", "PIDFILE" => File.join(@sock, "api.pid"))
-    # Puma adopts the listener reserved above. An ordinary open/close probe
-    # could publish a different process that claimed the port before startup.
-    @services << start(env, [@ruby, "-rbundler/setup", "-e", "load Gem.bin_path('puma', 'puma')", "--",
-      "--no-config", "--bind", endpoint, "--threads", "64:64", File.join(@api, "config.ru")], 3 => @listener)
-    @listener.close
-    wait_until do
-      http = Net::HTTP.new("127.0.0.1", @port, nil)
-      http.open_timeout = 1
-      http.read_timeout = 2
-      response = http.get("/v1/health")
-      response.code == "200" && JSON.parse(response.body)["status"] == "ok"
-    rescue IOError, SystemCallError, Net::ReadTimeout, JSON::ParserError
-      false
-    end
+    serve_api
     @services << start(@role_env, [@ruby, File.join(@api, "bin/sweep")])
     @services << start(@owner_env.reject { |k, _| k == "LEVERAGE_API_DB_PASSWORD" }, [@ruby, File.join(@api, "bin/backup")])
     alive!
@@ -247,6 +232,26 @@ class NativeWorkspace
     loop { sleep 0.3; alive! }
   ensure
     stop
+  end
+
+  # Puma adopts the listener reserved in run, as file descriptor 3. An
+  # ordinary open/close probe could publish a different process that
+  # claimed the port before startup. Returns once /v1/health answers.
+  def serve_api
+    endpoint = "tcp://127.0.0.1:#{@port}"
+    env = @role_env.merge("PUMA_INHERIT_0" => "3:#{endpoint}", "PIDFILE" => File.join(@sock, "api.pid"))
+    @services << start(env, [@ruby, "-rbundler/setup", "-e", "load Gem.bin_path('puma', 'puma')", "--",
+      "--no-config", "--bind", endpoint, "--threads", "64:64", File.join(@api, "config.ru")], { 3 => @listener })
+    @listener.close
+    wait_until do
+      http = Net::HTTP.new("127.0.0.1", @port, nil)
+      http.open_timeout = 1
+      http.read_timeout = 2
+      response = http.get("/v1/health")
+      response.code == "200" && JSON.parse(response.body)["status"] == "ok"
+    rescue IOError, SystemCallError, Net::ReadTimeout, JSON::ParserError
+      false
+    end
   end
 
   def url(role, password)
