@@ -31,6 +31,10 @@ module Billing
     # under a minute and a half.
     IN_FLIGHT = 5.minutes
 
+    # The longest a Checkout Session stays open: Stripe's default expiry,
+    # which CheckoutRequest.place! keeps, and its upper bound.
+    SESSION_LIFETIME = 24.hours
+
     # Another Checkout call of the same owner changed the state between
     # this call's steps, or under each of the STEPS steps. The later
     # choice stands: this call undoes nothing of it. Everything written is
@@ -134,6 +138,24 @@ module Billing
       def unsettled?(user)
         environments = [true, Billing.livemode?].uniq
         [CheckoutAttempt.where(status: "open"), CheckoutRequest].any? { |rows| rows.exists?(user_id: user.id, livemode: environments) }
+      end
+
+      # While the service runs live: when the owner's last sandbox session
+      # that may still be paid closes, or nil when none may. The live key
+      # cannot expire a sandbox session, and no sandbox webhook reaches a
+      # live service, so its rows stay open here. Stripe ends the session
+      # itself by its expiry: an attempt's, or SESSION_LIFETIME after the
+      # row, which an earlier release wrote without it, was recorded. A
+      # request's session was asked for at most IN_FLIGHT after the
+      # request was made or last claimed.
+      def sandbox_open_until(user)
+        return unless Billing.livemode?
+
+        attempts = CheckoutAttempt.where(user_id: user.id, livemode: false, status: "open").pluck(:expires_at, :created_at)
+          .map { |expires_at, created_at| expires_at || created_at + SESSION_LIFETIME }
+        requests = CheckoutRequest.where(user_id: user.id, livemode: false).pluck(:updated_at)
+          .map { |updated_at| updated_at + IN_FLIGHT + SESSION_LIFETIME }
+        (attempts + requests).select(&:future?).max
       end
 
       private

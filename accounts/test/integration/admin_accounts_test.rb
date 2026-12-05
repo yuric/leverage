@@ -232,4 +232,16 @@ class AdminAccountsTest < ActionDispatch::IntegrationTest
     assert_select "[role=status]", "Stripe didn't answer, so the account was not deleted. Try again in a few minutes."
     assert User.exists?(@ada.id)
   end
+
+  test "a live service refuses admin deletion while a sandbox Checkout may still be paid, and keeps its row" do
+    sign_in(@admin)
+    attempt = CheckoutAttempt.create!(user: @ada, livemode: false, plan: "plus", stripe_session_id: "cs_test_1", expires_at: 1.hour.from_now)
+    ENV["STRIPE_SECRET_KEY"] = "sk_" + "live_" + SecureRandom.alphanumeric(24)
+    admin_delete @path, typed_email: @ada.email_address
+    assert_response :service_unavailable
+    assert_select "[role=status]", /Ada has a sandbox Stripe checkout that the live key can't close/
+    assert User.exists?(@ada.id)
+    assert CheckoutAttempt.exists?(attempt.id)
+    assert_not_requested :any, /stripe\.com/
+  end
 end

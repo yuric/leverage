@@ -35,6 +35,13 @@ class AccountDeletionsController < ApplicationController
       response.set_header("Retry-After", "60")
       return refuse(User::BILLING_UNAVAILABLE, "billing_unavailable", :service_unavailable)
     end
+    # The Mac shows its own message for billing_unavailable, as the PRD
+    # asks of a checkout Stripe could not close.
+    if outcome == :checkout_elsewhere
+      until_closed = Billing::Checkout.sandbox_open_until(user_session.user)
+      response.set_header("Retry-After", [until_closed.to_i - Time.current.to_i, 60].max.to_s)
+      return refuse(User::CHECKOUT_ELSEWHERE, "billing_unavailable", :service_unavailable)
+    end
 
     # The log names no account: the deleted address is not kept for auditing.
     Rails.logger.info("Account deleted on request of its owner")
