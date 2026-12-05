@@ -7,7 +7,7 @@ calls with its AWS roles, the calls the hosting service makes to the
 account service, and the events the hosting service sends an app.
 
 It implements the requirements HA-8, HA-9, HA-12 to HA-14, HA-17 to HA-19
-and HA-23 to HA-26 of the [Hosted apps PRD](PRD.md#requirements) and
+and HA-23 to HA-26 and HA-28 of the [Hosted apps PRD](PRD.md#requirements) and
 FR-177, FR-178, FR-182 to FR-185 and FR-187 of the
 [main PRD](../PRD.md#hosted-apps), with the design of
 [ADR 0030](../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md).
@@ -175,6 +175,10 @@ The Mac calls answer with this object wherever they say `app`.
   - `removed`: nothing of it is left but its name, which is never given out
     again (HA-26).
 - `shared` is true while Share is on (HA-14).
+- `name` and `address` are the app's current name: a rename
+  ([Rename a task's app](#rename-a-tasks-app),
+  [Rename an app](#rename-an-app)) changes them, and the receipt keeps the
+  address it was signed with.
 - `admin_private` is true from an admin's
   [Make private](#make-an-app-private) until an admin
   [allows Share again](#allow-share-again), for the app made private and
@@ -685,6 +689,87 @@ from 1 to 2^53 − 1 (and not `null`) is refused `400 invalid_request`.
 Idempotency: sets the value; setting the value the app already has
 changes nothing and answers `200`, as does repeating a sequenced Share.
 
+### Rename a task's app
+
+`PUT /v1/workspaces/{workspace_id}/tasks/{task_id}/app/name`
+
+Renames a live app (HA-28): the owner's Rename app. The new name is the
+prefix the owner typed, a hyphen and four random characters of `[a-z0-9]`
+that the hosting service draws, as a new app's name is made (HA-26), so it
+is never a reserved name and never a name any app had.
+
+Request:
+
+```json
+{
+  "action_id": "00000000-0000-4000-8000-000000000301",
+  "prefix": "birthday-sam",
+  "rename_sequence": 1764583200000000
+}
+```
+
+- `prefix` matches `^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$`, holds no
+  `--` and neither `leverage` nor `ageoflever`; anything else is refused
+  `400 invalid_name`.
+- `rename_sequence` is required: the change sequence the Leverage API gave
+  this rename, from the same sequence space as Share's `share_sequence`, a
+  whole number from 1 to 2^53 − 1 (FR-187). The service keeps the last one
+  it applied on the app. A rename whose sequence is not greater than it
+  changes nothing and answers `200` with the app as it is, so a retry
+  never draws a second name and an older rename that arrives after a newer
+  one never lands. Anything else than such a number is refused
+  `400 invalid_request`.
+
+Response `200 OK`: `{"app": <the app object>}`, with the new `name` and
+`address`.
+
+One transaction writes the new name entry, a copy of the old one, only if
+no entry has that name; retires the old entry; and changes the app, only
+while each is as the call read it. A Share, a Make private, a Lock, a
+deploy's switch or a withdrawal that lands first refuses it, and the
+rename is made again from the app as it then is, three times in all, and
+then answered `503 unavailable` with `Retry-After: 1`. A drawn name that
+is taken is drawn again.
+
+- **The old name is retired.** Its entry keeps its app and account and
+  gets the state `renamed`, with `renamed_to`, `renamed_at` and
+  `renamed_by` (`owner` or `admin`). It is never given out again. The
+  router answers it `404`, as a host that names no app, whatever the app
+  is now, shared or made private by an admin: at once for a web app,
+  whose route the router reads before every call, and within 60 seconds
+  for a static site ([The router](#the-router)). It does not redirect.
+  [Find an app by host](#find-an-app-by-host) answers it `404`, so the
+  gate never resolves it.
+- **What carries over.** Share, its last `share_sequence`, an admin's flag,
+  the account's state, the gate generation, the route and the figures,
+  which are kept by `app_id`. Gate cookies do not: each names one host, so
+  the owner passes the gate again at the new address.
+- **Earlier names.** The app keeps each name it left, with when and by
+  whom, and counts its renames: at most 20 in its lifetime.
+- **The edge.** A shared static site is published under the new name and
+  withdrawn from the old one ([The edge](#the-edge)). A publish that
+  fails is logged and the site stays on the router. A withdrawal that
+  fails answers `500`, with the rename made and the old entry marked; the
+  retry, with the same `rename_sequence`, withdraws it, and so does the
+  hourly mend.
+- **Every other writer of a name entry** (Share, a deploy's switch, a
+  Waive's restore or withdrawal, Make private, Allow Share again, Set an
+  account's state, Tear an account down) writes an entry only while it
+  is not `renamed` and the app still has its name, or lists the account's
+  names from its apps' records, so none leaves its change on a name the
+  app left.
+
+Refusals, besides the session's: `404 not_found` when the task has no app;
+`409 binding_mismatch`; `409 app_removed`; `409 app_not_live` while the
+app is `reserved`; `409 app_busy` while a deploy of the app is queued or
+running; `409 rename_limit_reached` after 20 renames; `409 admin_private`
+while an admin's Make private holds for the app or its account; `403
+account_locked` and `403 account_deleted` for the account's state, also
+when it changes while the rename runs.
+
+The hosting service logs `app_renamed` with the app, the old and new
+names and who renamed it.
+
 ### Remove app
 
 `POST /v1/workspaces/{workspace_id}/tasks/{task_id}/app/remove`
@@ -1007,6 +1092,7 @@ another allowed role is refused `403 forbidden`.
 | Find an app by host | web |
 | Make an app private | web |
 | Allow Share again | web |
+| Rename an app | web |
 | Take an app down | web |
 | Set an account's state | worker |
 | Tear an account down | worker |
@@ -1104,6 +1190,7 @@ Response `200 OK` (FR-093, AD-7). Figures are as of the last hourly fold;
   "account_id": "3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18",
   "name": "pocket-to-do-7k2q",
   "address": "https://pocket-to-do-7k2q.apps.example",
+  "previous_names": [],
   "state": "live",
   "stack": "web_app",
   "shared": false,
@@ -1135,6 +1222,9 @@ Response `200 OK` (FR-093, AD-7). Figures are as of the last hourly fold;
 ```
 
 `views_per_day` has 14 entries, the oldest first, ending today (UTC).
+`previous_names` lists the names the app has left (HA-28), the oldest
+first, each as `{"name", "address", "renamed_at", "renamed_by"}`, with
+`renamed_by` `owner` or `admin`.
 Unknown `app_id`: `404 not_found`. A `removed` app answers `404` too: its
 figures went with it (HA-20). The one exception is a `removed` app that
 an admin made private and has not yet allowed: it still holds its account
@@ -1186,7 +1276,18 @@ Response `200 OK`:
 ```
 
 A host that names no app that is `reserved` or `live` answers `404
-not_found`.
+not_found`, a name an app has left (HA-28) among them.
+
+For the admin page's search alone, `?include_retired=true` also finds a
+name an app has left, so a report that names an old link still finds the
+app; the gate never sends it:
+
+```json
+{ "app_id": "k7q2m4xpa3bd", "account_id": "3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18", "host": "pocket-to-do-7k2q.apps.example", "state": "renamed", "current_host": "birthday-sam-4x7m.apps.example" }
+```
+
+`include_retired` is `true` or `1`, or `false` or `0`, which are as if it
+were absent; any other value is refused `400 invalid_request`.
 
 ### Make an app private
 
@@ -1201,6 +1302,10 @@ set, the owner's [Set share](#set-share) with `shared: true` is refused
 `409 admin_private` for every app of the account, so taking the app down
 and deploying it again as a new app does not get around it. The app
 object and the admin reads show `admin_private` true for each of them.
+The app and its name entry are written in one transaction, only while the
+app still has the name read, so a rename that lands in between makes the
+call read the app again and flag the name it now has (HA-28); after three
+tries it answers `503 unavailable` with `Retry-After: 1`.
 
 What is guaranteed: the app's own flag always refuses its own Share. The
 account's hold is weaker. Allow share on another app of the account keeps
@@ -1228,11 +1333,39 @@ account's hold once no app of the account, a `removed` one included,
 still carries its own flag: each app an admin made private is allowed on
 its own. While the hold remains, the owner's Share stays refused for
 every app of the account. Share itself stays off until the owner turns it
-on. Response `200 OK`:
+on. The flag is cleared as Make private sets it, in one transaction on the
+name the app has now (HA-28). Response `200 OK`:
 `{"app_id": "...", "admin_private": false, "account_held": false}`, where
 `account_held` is true while another app's flag keeps the account held.
 Idempotent. Unknown `app_id`, or a `removed` one that no longer carries
 the flag: `404 not_found`.
+
+### Rename an app
+
+`POST /admin/v1/apps/{app_id}/rename`
+
+An admin's rename of a live app (HA-28, AD-19), made as
+[Rename a task's app](#rename-a-tasks-app) makes the owner's, with
+`renamed_by` `admin`. An admin's Make private does not refuse it, and the
+new name keeps the flag.
+
+```json
+{ "prefix": "birthday-sam", "rename_id": "6b1f0e2a-3c4d-4e5f-8a9b-0c1d2e3f4a5b" }
+```
+
+`rename_id` is the account service's ID of this rename, a UUID in lower
+case: the app keeps its last admin rename's, and a call with the same one
+answers the app as it is, so a repeated submission never draws a second
+name.
+
+Response `200 OK`:
+`{"app_id": "...", "name": "birthday-sam-4x7m", "address": "https://birthday-sam-4x7m.apps.example", "previous_name": "pocket-to-do-7k2q"}`.
+
+Refusals: `400 invalid_name` for the prefix; `404 not_found` for an
+unknown or `removed` app; `409 app_removed` while it is `removing`;
+`409 app_not_live`; `409 app_busy`; `409 rename_limit_reached`;
+`403 account_locked` and `403 account_deleted` for the account's state;
+`503 unavailable` with `Retry-After: 1` when the app kept changing.
 
 ### Take an app down
 
@@ -1263,6 +1396,9 @@ Delivers Lock and Unlock (FR-184, HA-23).
   or Unlock never undoes a newer one.
 - `disabled` also turns Share off on every app of the account and raises
   each app's gate generation (FR-098); `active` leaves the apps private.
+- The state is written to the name each app of the account has now, listed
+  from the names' index and from the apps' records, which a rename just
+  before cannot hide, and never to a name an app has left (HA-28).
   The router refuses every request to a disabled account's apps within 60
   seconds, whatever cookie it carries, and the hosting service refuses
   push grants and deploys.
@@ -1286,8 +1422,9 @@ the body.
 
 Delivers the teardown request of an account deletion (FR-185, HA-24).
 Before it answers, the hosting service durably marks the account
-`tearing_down`, in the account record and in every name table entry of its
-apps: from then on every push grant and deploy is refused, a running
+`tearing_down`, in the account record and in the name table entry each of
+its apps has now, listed as for Set an account's state (a name an app has
+left is not written): from then on every push grant and deploy is refused, a running
 deploy stops at its next step, and the router answers its apps' hosts
 `404`. Then, each step safe to repeat, it removes each app's route,
 function, database and login, images and repository, and files, and its
@@ -1503,7 +1640,7 @@ app's answer, in its headers and in its `cookies` list.
 
 | Case | Answer |
 | --- | --- |
-| A host that names no app, or an app `reserved`, `removing` or `removed` | `404`, a plain page |
+| A host that names no app, or an app `reserved`, `removing` or `removed`, or a name an app has left (HA-28) | `404`, a plain page |
 | An account `disabled` | `403`, a page saying the app is not available |
 | An account `tearing_down` or `torn_down` | `404` |
 | A `GET` or `HEAD` page visit the app has not answered within 5 seconds | `503` with `Retry-After: 5`, the "Waking up" HTML page, which reloads itself (HA-17) |
@@ -1603,6 +1740,7 @@ ending in `/`.
 | Status | Code | Meaning |
 | --- | --- | --- |
 | 400 | `invalid_request` | The body is not JSON, has an unknown or missing field, or a value of the wrong shape |
+| 400 | `invalid_name` | A rename's prefix is not one HA-28 allows |
 | 401 | `session_invalid` | The bearer is not a live hosting token of the account service |
 | 401 | `unauthenticated` | An admin API call with no usable IAM identity, or an account service call that fails the identity check |
 | 401 | `gate_required` | A non-page request to a private app without a valid gate cookie |
@@ -1621,9 +1759,11 @@ ending in `/`.
 | 409 | `grant_superseded` | A newer grant for the app was issued, or a Waive revoked the grant before its deploy |
 | 409 | `digest_mismatch` | The digest differs from the grant's |
 | 409 | `image_not_found` | The app's repository has no image with the grant's digest |
-| 409 | `app_not_live` | Share on an app not `live` |
+| 409 | `app_not_live` | Share or a rename of an app not `live` |
 | 409 | `app_removed` | The app was taken down |
-| 409 | `admin_private` | Share on while an admin's Make private holds |
+| 409 | `admin_private` | Share on, or the owner's rename, while an admin's Make private holds |
+| 409 | `app_busy` | A rename while a deploy of the app is queued or running (HA-28) |
+| 409 | `rename_limit_reached` | A rename of an app renamed 20 times (HA-28) |
 | 413 | `too_large` | The request body is over 16 KiB |
 | 429 | `rate_limited` | Too many calls from this address; retry after `Retry-After` seconds |
 | 500 | `internal` | An error in the hosting service; the message is hidden |
