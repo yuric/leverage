@@ -186,8 +186,14 @@ struct LiveAppCardTests {
     @Test("a failure after the start names the step and the reason in plain words (HA-16)")
     func failureWords() {
         let words = DeployFailureCause.allCases.map { card(Fixtures.deployFailed($0))?.headline ?? "" }
+        #if LEVERAGE_PUBLIC_RELEASE
+        let unavailable = "Couldn't upload it to Leverage: the approved build is missing or damaged on this Mac, "
+            + "or was made with Docker by an earlier Leverage."
+        #else
+        let unavailable = "Couldn't upload it to Leverage: the approved build is missing or damaged on this Mac."
+        #endif
         #expect(words == [
-            "Couldn't upload it to Leverage: the approved build is missing or damaged on this Mac.",
+            unavailable,
             "Couldn't upload it to Leverage: the upload didn't finish.",
             "Couldn't put it online: the app didn't answer its health check within 2 minutes.",
             "Couldn't put it online: Leverage's hosting couldn't be reached.",
