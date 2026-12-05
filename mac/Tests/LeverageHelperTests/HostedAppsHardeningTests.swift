@@ -268,6 +268,25 @@ struct HostedDockerLoginTests {
         #expect(!FileManager.default.fileExists(atPath: own.path))
     }
 
+    @Test("a push's configuration holds the grant's login and names no credential store, so Docker never picks the keychain")
+    func privateConfigHoldsTheLogin() throws {
+        let folder = try TemporaryFolder(prefix: "push-config")
+        let config = folder.url.appendingPathComponent("docker-config-test", isDirectory: true)
+        let credentials = RegistryCredentials(username: "AWS", password: "made-up-password")
+        try DockerTool.makePrivateConfig(config, registry: "standin.registry.example", credentials: credentials)
+        let file = config.appendingPathComponent("config.json")
+        let written = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        // Only auths: with no credsStore, no credHelpers and no entry under
+        // auths, the Docker CLI would use the platform's default helper.
+        #expect(Set(written.keys) == ["auths"])
+        let auths = try #require(written["auths"] as? [String: [String: String]])
+        #expect(auths == ["standin.registry.example": ["auth": Data("AWS:made-up-password".utf8).base64EncodedString()]])
+        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        #expect(mode == 0o600)
+        let folderMode = try FileManager.default.attributesOfItem(atPath: config.path)[.posixPermissions] as? Int
+        #expect(folderMode == 0o700)
+    }
+
     @Test("two pushes of the same app's image never reuse a tag: the repository's tags are immutable")
     func uniqueTags() async throws {
         let hosted = try HostedRig()

@@ -361,10 +361,11 @@ As GitHub showed on 2026-12-02:
   guard gap: service control policies never bind the management account,
   so it runs no Hosted apps workload. The hosting service was
   deployed on 4 December 2026 and its origin is now
-  `HostedEndpoints.publicHostingOrigin`. Deploys still cannot succeed:
-  its receipt public keys are not in the API's `LEVERAGE_HOSTING_KEYS`
-  ([Deployment](DEPLOY.md#hosted-apps)), and the verification deployment
-  has not been made. Building an app needs Docker
+  `HostedEndpoints.publicHostingOrigin`. The verification deployment
+  was made on 5 December 2026 and its isolation and placement checks
+  passed; public builds now compile in its receipt public keys and pass
+  them to the API as `LEVERAGE_HOSTING_KEYS`
+  ([Deployment](DEPLOY.md#hosted-apps)). Building an app needs Docker
   Desktop's containerd image store, the only store that keeps the
   manifest digest the owner approves through the push; without it the
   build is reported `docker_unsupported`. That branch merges before
