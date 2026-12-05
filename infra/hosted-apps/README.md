@@ -1554,7 +1554,9 @@ The router goes on serving live apps throughout.
   account's apps down through the admin API before removing the service.
 - Rotate the receipt key by deploying `leverage-hosting-receipt-key-3`
   with `KeyStatus=next`, adding its ARN to the roles stack, shipping its
-  public key in a release, then updating the service stack to
+  public key in a release (the managed installer packages both public
+  keys, as its [rotation steps](../../scripts/runtime-prototype/candidate/README.md#rotate-a-receipt-key)
+  say), then updating the service stack to
   `CurrentReceiptKey=2`, `NextReceiptKey=3` and the key stacks' labels.
   Keep a retired key enabled until no released Mac build carries it;
   scheduling its deletion needs the break-glass role.

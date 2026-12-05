@@ -78,7 +78,12 @@ done
 phase api
 grep -qxF '127.0.0.2 accounts.ageoflever.com' /etc/hosts || echo '127.0.0.2 accounts.ageoflever.com' >>/etc/hosts
 permit=type=bind,src=/run/leverage-release,dst=/run/leverage-release,options=rbind:ro
-unit api --env-file "$state/api.env" --mount "$permit" "$api" api
+# The packager copies only verified public receipt keys onto the signed media.
+hosting_env=()
+if [[ -f receipt-keys.json ]]; then
+  hosting_env=(--env "LEVERAGE_HOSTING_KEYS=$(cat receipt-keys.json)")
+fi
+unit api --env-file "$state/api.env" "${hosting_env[@]}" --mount "$permit" "$api" api
 for ((i=0; i<90; i++)); do
   if curl -fsS --max-time 1 http://127.0.0.1:3000/v1/health >/run/health.json; then break; fi
   sleep 1

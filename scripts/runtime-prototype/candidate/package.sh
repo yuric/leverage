@@ -8,6 +8,10 @@ if [[ ( $# != 4 && $# != 6 ) || -e "$4" ]]; then
   exit 2
 fi
 : "${LEVERAGE_SIGNING_IDENTITY:?Select a Developer ID Application identity}"
+if [[ $# == 4 && -n "${LEVERAGE_HOSTING_RECEIPT_KEYS_FILE:-}" ]]; then
+  echo "Hosting receipt keys are packaged only with the bundled image builder and crane" >&2
+  exit 2
+fi
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 proto="$root/scripts/runtime-prototype"
 verify_hash() {
@@ -34,6 +38,10 @@ verify_hash "$media/postgres.tar" a2a2ec8c8e0742ec6329023dc4640923b0515a4cd25408
 if [[ $# == 6 ]]; then
   cp "$6" "$out/crane.tgz"
   verify_hash "$out/crane.tgz" 2231fc8df8806d20d680ff1225db44e095a55dd6ac1ae8eced4faf4b278b78fb
+  # A helper that builds and pushes needs the API to check the hosting
+  # service's signed receipts. Only the verified public key set is copied.
+  : "${LEVERAGE_HOSTING_RECEIPT_KEYS_FILE:?Set the file of verified public hosting receipt keys}"
+  python3 -I "$proto/candidate/receipt-keys.py" "$LEVERAGE_HOSTING_RECEIPT_KEYS_FILE" "$media/receipt-keys.json"
 fi
 while read -r digest filename; do
   cp "$3/$filename" "$media/packages/$filename"
@@ -88,6 +96,11 @@ Path(sys.argv[2]).write_text(json.dumps({
 PY
 unset LEVERAGE_ONLY LEVERAGE_PUBLIC_RELEASE
 build=(swift build --package-path "$root/mac" --scratch-path "$out/swift" -c release --arch arm64 -Xswiftc -DLEVERAGE_MANAGED_CANDIDATE)
+if [[ $# == 6 ]]; then
+  # The helper builds with the bundled image builder and pushes with crane,
+  # never Docker, and reports a missing tool as bundled_image_tools_unavailable.
+  build+=(-Xswiftc -DLEVERAGE_MANAGED_IMAGE_REHEARSAL)
+fi
 bin=$("${build[@]}" --show-bin-path)
 for product in LeverageApp LeverageHelper LeverageRunner LeverageMCP; do
   "${build[@]}" --product "$product"
@@ -136,6 +149,7 @@ codesign --verify --deep --strict -R="$req" "$app"
 codesign --display --entitlements - --xml "$guest" 2>/dev/null |
   python3 -Ic 'import plistlib, sys; sys.exit(plistlib.loads(sys.stdin.buffer.read()) != {"com.apple.security.virtualization": True})'
 dmg="$out/Leverage-managed-candidate.dmg"
+ln -s /Applications "$stage/Applications"
 hdiutil create -quiet -format UDZO -volname 'Leverage Managed Candidate' -srcfolder "$stage" "$dmg"
 sign --identifier local.leverage.managed-candidate.dmg "$dmg"
 codesign --verify --strict -R="$req" "$dmg"
