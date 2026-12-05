@@ -118,6 +118,23 @@ struct SubscriptionModelTests {
         }
     }
 
+    @Test("one account's plan, card summary and notes are never shown to another account on the same Mac")
+    func planCardAndNotesStayWithTheirAccount() {
+        var kept = SubscriptionSnapshot(
+            .active(plan: .pro, renewsOn: Self.day("2027-02-15")),
+            paymentMethod: SubscriptionPaymentMethod(kind: .card, brand: "visa", last4: "4242", expMonth: 12, expYear: 2030))
+        kept.localNotes = Self.noted(Self.declined).localNotes
+        let store = FakeSubscriptionStore(stored: kept)
+        let (mine, _) = makeModel(store: store)
+        #expect(mine.currentPlan == .pro)
+        #expect(mine.paymentMethod?.last4 == "4242")
+        #expect(mine.snapshot.localNotes.count == 1)
+        let (theirs, _) = makeModel(store: store, account: Self.otherOwner)
+        #expect(theirs.currentPlan == nil)
+        #expect(theirs.paymentMethod == nil)
+        #expect(theirs.snapshot.localNotes.isEmpty)
+    }
+
     @Test("another account's answer is kept for it alone and leaves the first account's notes")
     func otherAccountWrites() async {
         let store = FakeSubscriptionStore(stored: Self.noted(Self.declined))

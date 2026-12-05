@@ -263,6 +263,19 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     assert_equal({ "status" => "none" }, response.parsed_body.fetch("subscription"))
   end
 
+  test "an admin's native session is an ordinary owner of its own subscription and no one else's" do
+    subscribe
+    admin = User.create!(email_address: "operator@example.test", password: "example secure passphrase", verified_at: Time.current, role: "admin")
+    token = UserSession.issue(admin, "native")
+    get "/subscription", headers: auth(token)
+    assert_response :success
+    assert_equal({ "status" => "none" }, response.parsed_body.fetch("subscription"))
+    get "/admin", headers: { "Authorization" => "Bearer #{token}" }
+    assert_response :not_acceptable
+    get "/subscription", headers: auth
+    assert_equal ["active", "plus"], response.parsed_body.fetch("subscription").values_at("status", "plan")
+  end
+
   test "an unverified account, a revoked or browser session and no credential are refused" do
     unverified = User.create!(email_address: "unverified@example.test", password: "example secure passphrase")
     browser = UserSession.issue(@user, "browser")
