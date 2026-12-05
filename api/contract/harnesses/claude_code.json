@@ -73,7 +73,7 @@
       "note": "No token carries out work (PRD, Open decisions)."
     },
     "can_review": {
-      "source": "https://github.com/yuric/leverage/blob/dc0864201c45ff427d83cefb8e729f1ef0d73e4b/scripts/real_harness_facts.sh#L67-L70",
+      "source": "https://github.com/yuric/leverage/blob/4a01c1870460e7d6506da1da1aedacc7ce026002/scripts/real_harness_facts.sh#L96-L99",
       "evidence": "probe (full environment)",
       "note": "Observed on 2026-12-05 with Claude Code 2.1.325 under the flags Leverage passes a review (--permission-mode dontAsk --strict-mcp-config --setting-sources user, on the developer login): the review of one present and one missing file gave a verdict that fits the GiveVerdictRequest schema (no server run), failed only the missing file and left the folder unchanged; its shell was denied. One run of an earlier version of scripts/real_harness_facts.sh (#375), made with hooks present on the developer login (a Stop hook can alter a final answer)."
     },
