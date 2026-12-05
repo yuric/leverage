@@ -160,7 +160,9 @@ def main():
     shutil.copy2(HERE / "runtime.rb", res / "runtime.rb")
     run("xcrun", "clang", "-target", "arm64-apple-macos14.0", "-O2", "-Wall", "-Werror", HERE / "launcher.c",
         "-o", child / "Contents/MacOS/NativeWorkspace")
-    for directory in ("ruby", "gems"):
+    # PostgreSQL comes signed without a secure timestamp, which notarization
+    # requires; it is checked and re-signed with the rest of the runtime.
+    for directory in ("ruby", "gems", "postgres"):
         for binary in runtime_code(res / directory):
             meta = run("xcrun", "vtool", "-arch", "arm64", "-show-build", binary)
             floor = re.search(r"\bminos (\S+)", meta)
@@ -175,6 +177,12 @@ def main():
             p.chmod(0o755 if p.is_dir() or p.stat().st_mode & 0o100 else 0o644)
     sign(child)
     run("codesign", "--verify", "--strict", "--deep", child)
+    # Notarization refuses code without the hardened runtime or a secure timestamp.
+    for binary in [*runtime_code(child), app / "Contents/MacOS/crane",
+                   app / "Contents/Helpers/Leverage Image Builder.app/Contents/MacOS/ImageBuilder"]:
+        details = subprocess.run(["codesign", "-dvvv", binary], capture_output=True, text=True).stderr
+        if not re.search(r"^Timestamp=", details, re.MULTILINE) or "(runtime)" not in details:
+            raise ValueError(f"{binary} lacks the hardened runtime or a secure timestamp")
     print(f"{child}: build {build}", flush=True)
 
 
