@@ -114,6 +114,16 @@ struct RuleChecksWorld {
         return AddedTask(task: task, addKey: addKey, contractKey: contract.key, contract: contract.outcome)
     }
 
+    /// Save task through the Add task form's own code
+    /// (`OwnerClient.addTaskThroughForm`), with the details carrying the
+    /// test's first marker word, as `addTask` sends them.
+    func addTaskThroughForm(title: String) async throws -> AddedTask {
+        let saved = try await owner.addTaskThroughForm(
+            title: title, details: "The run's details name \(markers[0]).",
+            criteria: ["criterion-1.txt exists."], folder: work)
+        return AddedTask(task: saved.task, addKey: saved.addKey, contractKey: saved.contractKey, contract: saved.contract)
+    }
+
     /// Complete contract on `task` with a new key.
     func completeContract(
         _ task: UUID, title: String, details: String,

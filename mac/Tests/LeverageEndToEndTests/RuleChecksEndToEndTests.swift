@@ -47,7 +47,9 @@ struct ShippedRulesEndToEndTests {
             let criteria = try await world.shippedRule(acceptanceCriteria).rule.id
             let details = try await world.shippedRule(specificDetails).rule.id
 
-            let added = try await world.addTask(title: "Form to Done \(world.markers[0])")
+            // Added through the Add task form's own code (ContractDraft and
+            // AddTaskSave, which AddTaskModel.save() calls).
+            let added = try await world.addTaskThroughForm(title: "Form to Done \(world.markers[0])")
             #expect(added.contract.outcome == .pending, "Complete contract waits for the model check")
             let task = added.task
             _ = try await world.waitForDone(task)

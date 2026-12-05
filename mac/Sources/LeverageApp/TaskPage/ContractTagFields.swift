@@ -1,38 +1,6 @@
 import LeverageKit
 import SwiftUI
 
-struct TagDraft: Identifiable, Equatable, Sendable {
-    let id: UUID
-    var input: ContractTag
-    let title: String?
-    let statement: String?
-
-    init(kind: TagKind, statement: String) {
-        id = UUID()
-        input = ContractTag(kind: kind, statement: statement)
-        title = nil
-        self.statement = statement
-    }
-
-    init(kind: TagKind, taskID: UUID, title: String) {
-        id = UUID()
-        input = ContractTag(kind: kind, targetTaskID: taskID)
-        self.title = title
-        statement = nil
-    }
-
-    init(_ entry: OwnerTaskTag) {
-        id = entry.id
-        input = ContractTag(keeping: entry.tag)
-        title = entry.relatedTask?.title
-        statement = entry.tag.statement
-    }
-
-    static func allowsBlocked(_ state: TaskState) -> Bool {
-        [.ideas, .backlog, .ready, .working].contains(state)
-    }
-}
-
 struct ContractTagFields: View {
     @Binding var tags: [TagDraft]
     let api: any OwnerAPI

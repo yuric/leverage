@@ -520,7 +520,10 @@ units that do not run on the owner's Mac.
   `Redaction`; `ProviderCatalog` (with the model each tool names as its
   default, where it names one); `EnvironmentKeys`; and the protocols the
   app's screens depend on (`AppRuntime`, with `Notifying`,
-  `InboxCursorStoring` and `SetupProgressStoring`). `Detection/` holds the
+  `InboxCursorStoring` and `SetupProgressStoring`); and the contract form's
+  values and what Save task sends (`ContractDraft` and `AddTaskSave`), which
+  the app's `AddTaskModel` and the end-to-end runs both call, so that those
+  runs add their task through the form's own code. `Detection/` holds the
   `Detector` protocol, its rules' reply files, the `RunEvidence` of a
   failed run (a tool run's `ToolRunRecord`, or a failed provider request's
   `HTTPReplyRecord`: the status, the allowed response headers and two

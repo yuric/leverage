@@ -1851,12 +1851,11 @@ Version 1 is done when every line below is shown to hold.
 
 - [ ] A task added through the form reaches Done through a builder seat and a reviewer seat that the app started from the owner's connected logins, with no manual database change and no terminal.
 - [ ] Every command in that run that has a row in the lifecycle table wrote the events the table names for it, plus only the rule check, job, hold, Needs you, `credential.switched` and `action.lease_granted` events this PRD requires alongside them, and the replay test passes on its log.
-  (Partly proven. Not yet for a task added through the form: the form's
-  code, `AddTaskModel.save()` in `mac/Sources/LeverageApp/AddTask/`, is in
-  the macOS app target, which the Linux `e2e` lane does not build, so no
-  end-to-end run calls it. Both runs below send the two commands that code
-  sends, `add_task` then `complete_contract`, through the owner client.
-  With the shipped rules off:
+  (Partly proven. Both runs below add their task through the form's own
+  code: `ContractDraft` folds the typed fields into the two commands and
+  `AddTaskSave` sends `add_task` then `complete_contract`, each with its
+  own key. Both live in `mac/Sources/LeverageKit/ContractDraft.swift`, and
+  `AddTaskModel.save()` in the app calls them. With the shipped rules off:
   `mac/Tests/LeverageEndToEndTests/EndToEndTests.swift` "a builder and a
   reviewer the helper started take a task to Done through one failed review",
   with `scripts/e2e_core_loop.sh` running `leverage:verify_log` over its
@@ -1864,15 +1863,17 @@ Version 1 is done when every line below is shown to hold.
   `mac/Tests/LeverageEndToEndTests/RuleChecksEndToEndTests.swift` "a task
   goes from the form to Done with the shipped rules on and an orchestrator
   checking it", with `scripts/e2e_rule_checks.sh` running
-  `leverage:verify_log` over its database. What the form sends is tested
-  against a stand-in owner interface:
-  `mac/Tests/LeverageAppTests/AddTaskModelTests.swift` "Save task sends Add
-  task and then Complete contract, each with its own key".
+  `leverage:verify_log` over its database. What the form sends is tested in
+  `mac/Tests/LeverageKitTests/AddTaskSaveTests.swift` and, through the app's
+  model, in `mac/Tests/LeverageAppTests/AddTaskModelTests.swift` "Save task
+  sends Add task and then Complete contract, each with its own key".
   `api/test/engine/log_audit_test.rb` "an event the command's
   row does not allow is found" and "a command that wrote fewer events than
   its row names is found"; `api/test/integration/core_loop_test.rb` "trace 09
   runs over HTTP through the three interfaces, and its log replays and passes
-  the audit".)
+  the audit". Not yet: in both runs the builder's and reviewer's logins and
+  tools are stand-ins, not the owner's connected logins, and the window's
+  sheet and `AddTaskModel` itself run only in the app's unit tests.)
 - [x] The task page shows steps that sum to the task's lifetime to within one second.
   (Proven: `api/test/interfaces/task_page_test.rb` "the steps are the task's
   step rows in order, they touch end to end, the open one is measured to
