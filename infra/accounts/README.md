@@ -38,8 +38,8 @@ installation, inspect replacements before updating any stateful resource.
    so the Debian package layer is fetched again and a cached one cannot
    carry old versions; CI's test builds keep their cache. Push to the
    dedicated ECR repository and record its immutable digest. Run `dpkg-query -W`
-   in the image with the package names listed in the
-   [Dockerfile](../../accounts/Dockerfile) to check the installed versions.
+   in the image for the packages in the `base` stage's `--only-upgrade` list
+   in the [Dockerfile](../../accounts/Dockerfile) to check the installed versions.
    Inspect scan findings for the ARM64 manifest and compare them with Debian's
    security tracker and the enabled Debian security repository. Follow the
    [security policy](../../SECURITY.md#reporting-a-vulnerability) for any
