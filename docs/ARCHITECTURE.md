@@ -812,7 +812,8 @@ units that do not run on the owner's Mac.
   push grants, deploys with their signed receipts, Share and Remove app
   for the Mac helper; the router with the gate, waking and static sites;
   the admin API, account states and teardowns for the account service;
-  and the scheduled warm invoke, figures, database guard and visitor salt.
+  and the scheduled warm invoke, daily database wake, figures, database
+  guard and visitor salt.
   Its HTTP interface is [hosting-api.md](hosted-apps/hosting-api.md). It
   is Ruby with no framework, run as Lambda functions from one code unit;
   it shares no code, table or contract file with the API or the account

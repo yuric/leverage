@@ -20,7 +20,7 @@ class HandlersTest < Minitest::Test
   end
 
   def forget
-    %i[@deps @guard_deps].each do |name|
+    %i[@deps @guard_deps @wake_deps].each do |name|
       Hosting::Handlers.instance_variable_set(name, nil) if Hosting::Handlers.instance_variable_defined?(name)
     end
   end
@@ -37,6 +37,17 @@ class HandlersTest < Minitest::Test
     forget
     assert_equal 0, Hosting::Handlers.guard_deps.database.resume_wait
     assert_equal Hosting::AwsAdapters::DataApi::RESUME_WAIT, Hosting::Handlers.deps.database.resume_wait
+  end
+
+  # The daily wake waits for a resume longer than one after a deeper
+  # sleep has been seen to take (its function's timeout is longer still,
+  # test_templates.py), and leaves the default and the guard's waits as
+  # they were.
+  def test_the_daily_wake_waits_longer_than_a_deep_resume
+    assert_equal Hosting::Jobs::WAKE_WAIT, Hosting::Handlers.wake_deps.database.resume_wait
+    assert_operator Hosting::Jobs::WAKE_WAIT, :>, 113
+    assert_equal Hosting::AwsAdapters::DataApi::RESUME_WAIT, Hosting::Handlers.deps.database.resume_wait
+    assert_equal 0, Hosting::Handlers.guard_deps.database.resume_wait
   end
 
   # A statement repeated for a resuming cluster gets a client that gives up

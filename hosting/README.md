@@ -19,7 +19,7 @@ resources are the templates in [infra/hosted-apps](../infra/hosted-apps/README.m
 | `lib/hosting/deployer.rb`, `app_database.rb` | The deploy worker's steps and each app's database and login |
 | `lib/hosting/site_unpacker.rb`, `layer_reader.rb` | The site unpacker: a static site's files copied from its image's layers, streamed, within the site's caps |
 | `lib/hosting/remover.rb` | Taking an app, one deploy or an account down |
-| `lib/hosting/jobs.rb` | The warm invoke, the figures and the edge's reconciliation, the database guard, the visitor salt and the budget's stop |
+| `lib/hosting/jobs.rb` | The warm invoke, the daily wake of the database, the figures and the edge's reconciliation, the database guard, the visitor salt and the budget's stop |
 | `lib/hosting/jcs.rb`, `receipt.rb`, `scram.rb` | RFC 8785 canonical JSON, the signed receipt and the database verifier |
 | `lib/hosting/store.rb` | The DynamoDB items, over a key-value adapter |
 | `lib/hosting/aws/` | The adapters: the only code that calls AWS |

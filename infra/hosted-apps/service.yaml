@@ -176,6 +176,9 @@ Resources:
   DatabaseGuardLogs:
     Type: AWS::Logs::LogGroup
     Properties: {LogGroupName: /aws/lambda/leverage-hosting-database-guard, RetentionInDays: 30}
+  WakeDatabaseLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: /aws/lambda/leverage-hosting-wake-database, RetentionInDays: 30}
   RotateSaltLogs:
     Type: AWS::Logs::LogGroup
     Properties: {LogGroupName: /aws/lambda/leverage-hosting-rotate-salt, RetentionInDays: 30}
@@ -552,6 +555,30 @@ Resources:
           CLUSTER_ARN: !ImportValue LeverageHostingClusterArn
           CLUSTER_ID: !ImportValue LeverageHostingClusterId
           CLUSTER_SECRET_ARN: !ImportValue LeverageHostingClusterSecret
+  # ADR 0030, Waking and warm invokes: the cluster is woken once a day, so
+  # a pause lasts less than a day and never reaches the deeper sleep, whose
+  # resume took 75 to 113 seconds. The 180 seconds outlast the job's
+  # 150-second wait for a resume (jobs.rb, WAKE_WAIT).
+  WakeDatabase:
+    Type: AWS::Lambda::Function
+    DependsOn: WakeDatabaseLogs
+    Properties:
+      FunctionName: leverage-hosting-wake-database
+      Description: Connects to the shared cluster once a day so it never sleeps a whole day.
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-jobs'
+      Runtime: !Ref Runtime
+      Architectures: [arm64]
+      Handler: handlers.Hosting::Handlers.wake_database
+      Code:
+        S3Bucket: !Ref ArtifactBucket
+        S3Key: !Ref ArtifactKey
+        S3ObjectVersion: !If [PinArtifactVersion, !Ref ArtifactObjectVersion, !Ref 'AWS::NoValue']
+      MemorySize: 256
+      Timeout: 180
+      Environment:
+        Variables:
+          CLUSTER_ARN: !ImportValue LeverageHostingClusterArn
+          CLUSTER_SECRET_ARN: !ImportValue LeverageHostingClusterSecret
   RotateSalt:
     Type: AWS::Lambda::Function
     DependsOn: RotateSaltLogs
@@ -657,6 +684,16 @@ Resources:
         Arn: !GetAtt DatabaseGuard.Arn
         RoleArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-schedule-database-guard'
         RetryPolicy: {MaximumRetryAttempts: 0}
+  WakeDatabaseSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: leverage-hosting-wake-database
+      ScheduleExpression: cron(0 4 * * ? *)
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow: {Mode: 'OFF'}
+      Target:
+        Arn: !GetAtt WakeDatabase.Arn
+        RoleArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-schedule-wake-database'
   RotateSaltSchedule:
     Type: AWS::Scheduler::Schedule
     Properties:

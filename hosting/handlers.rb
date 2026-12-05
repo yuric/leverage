@@ -82,6 +82,12 @@ module Hosting
       { "ended" => Jobs.new(guard_deps).database_guard }
     end
 
+    # Once a day, so the shared cluster never sleeps a day (ADR 0030,
+    # Waking and warm invokes).
+    def wake_database(event:, context:)
+      { "seconds" => Jobs.new(wake_deps).wake_database }
+    end
+
     def rotate_salt(event:, context:)
       Jobs.new(deps).rotate_salt
       nil
@@ -103,6 +109,13 @@ module Hosting
     # was built first, never decide its wait.
     def guard_deps
       @guard_deps ||= deps.dup.tap { |guard| guard.database = data_api(resume_wait: 0) }
+    end
+
+    # The daily wake waits for a resume longer than one after a deeper
+    # sleep has taken (Jobs::WAKE_WAIT), inside its function's timeout. Its
+    # own memo, as the guard's.
+    def wake_deps
+      @wake_deps ||= deps.dup.tap { |wake| wake.database = data_api(resume_wait: Jobs::WAKE_WAIT) }
     end
 
     # A statement repeated for a resuming cluster is given only what is

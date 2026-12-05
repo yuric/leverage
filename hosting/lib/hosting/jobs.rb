@@ -1,7 +1,8 @@
 module Hosting
-  # The scheduled jobs: the weekly warm invoke, the hourly figures, the
-  # minute's database guard and the weekly visitor salt (ADR 0030, Waking
-  # and warm invokes, Database and Figures; HA-12, HA-17, HA-20).
+  # The scheduled jobs: the weekly warm invoke, the daily wake of the
+  # database, the hourly figures, the minute's database guard and the
+  # weekly visitor salt (ADR 0030, Waking and warm invokes, Database and
+  # Figures; HA-12, HA-17, HA-20).
   class Jobs
     SALT_DAYS = 8
     # The hourly figures read back at most this many UTC dates before
@@ -48,6 +49,31 @@ module Hosting
     def initialize(deps)
       @deps = deps
       @store = deps.store
+    end
+
+    # The daily wake's wait for a resume (Handlers.wake_deps): longer than
+    # the longest resume seen, 113 seconds after about 30 hours paused (5
+    # December 2026), and inside its function's 180-second timeout
+    # (service.yaml, WakeDatabase).
+    WAKE_WAIT = 150
+
+    # ADR 0030, Waking and warm invokes: a cluster paused more than 24
+    # hours can fall into a deeper sleep, and the spike's wake after one
+    # missed the 30-second bar (about 75 seconds after 24.1 hours, 3
+    # December 2026), so the hosting service connects to the cluster once a
+    # day. A pause then lasts less than a day. One statement, sent whether
+    # the cluster is awake or not, waited for and timed; nothing is
+    # recorded, so the guard does not take it for app code (guard_path),
+    # and the cluster pauses again after its idle time. A statement that
+    # never answered raises, which the function's Errors alarm counts.
+    # Returns the seconds it took, which the log line keeps as a measure
+    # of the resume.
+    def wake_database
+      started = @deps.now
+      @deps.database.execute("SELECT 1")
+      seconds = (@deps.now - started).round(1)
+      @deps.log.call({ "event" => "database_wake", "seconds" => seconds })
+      seconds
     end
 
     # Every live app with a function, once a week, without waiting: the

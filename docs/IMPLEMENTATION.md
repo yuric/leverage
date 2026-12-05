@@ -542,6 +542,12 @@ customer while one is open:
 PR #212 records measurements of the pause, among them one that exceeded
 the checklist's 10-minute bound, so checklist item 3 is not met by them.
 
+The wake after more than 24 hours missed the bar (about 75 seconds after
+24.1 hours paused in the spike, 113 seconds after about 30 hours on the
+deployed service). ADR 0030's fallback for that case, a connection to the cluster
+once a day, is built (`leverage-hosting-wake-database`), so no pause lasts
+a day; whether every wake is then under 30 seconds is not measured.
+
 A disposable deployment, with no customer's app, can collect that evidence.
 It also shows what the hosting service's tests only assume of AWS: the
 admin API's caller identity from a function URL

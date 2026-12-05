@@ -945,6 +945,8 @@ class FailureAlarmsTest(unittest.TestCase):
         "budget_stop": "not a failure; leverage-hosting-budget-stopped alarms on the stop",
         "edge_reconciled": "not a failure: the hourly repair's changes",
         "database_guard": "not a failure: the minute guard's path, whether it runs (jobs.rb, guard_path)",
+        "database_wake": "not a failure: the daily wake's seconds to an answer (jobs.rb, wake_database); a wake "
+                         "that never answered raises, which leverage-hosting-wake-database-errors counts",
         "web_places_reconciled": "not a failure: the hourly mend's changes to the web app places' count",
         "web_place_mend_skipped": "the figures invocation then logs web_places_reconcile_failed, which is alarmed, "
                                   "and fails (jobs.rb, reconcile_web_places)",
@@ -2236,6 +2238,37 @@ class UnpackerTimeoutTest(unittest.TestCase):
         self.assertGreaterEqual(patience, unpacker + margin)
         self.assertLess(patience, self.timeout("Teardown"))
         self.assertLess(patience, self.timeout("Deploy"))
+
+
+class DailyWakeTest(unittest.TestCase):
+    """ADR 0030, Waking and warm invokes: the cluster is woken once a day,
+    so a pause never lasts a day, and the function outlasts the job's wait
+    for a resume (hosting/lib/hosting/jobs.rb, WAKE_WAIT)."""
+
+    def setUp(self):
+        self.service = (HERE / "service.yaml").read_text()
+
+    def test_the_wake_runs_every_day(self):
+        schedule = "\n".join(resource_block(self.service, "WakeDatabaseSchedule"))
+        self.assertIn("ScheduleExpression: cron(0 4 * * ? *)", schedule)
+        self.assertIn("Arn: !GetAtt WakeDatabase.Arn", schedule)
+        self.assertIn("role/leverage-hosting-schedule-wake-database", schedule)
+
+    def test_the_function_outlasts_the_wait(self):
+        jobs = (HERE.parent.parent / "hosting" / "lib" / "hosting" / "jobs.rb").read_text()
+        wait = int(re.search(r"^\s+WAKE_WAIT = (\d+)$", jobs, re.MULTILINE).group(1))
+        function = resource_block(self.service, "WakeDatabase")
+        [timeout] = [int(line.split(":")[1]) for line in function if line.startswith("      Timeout: ")]
+        self.assertGreater(wait, 113, "longer than the longest resume seen")
+        self.assertGreater(timeout, wait)
+        self.assertIn("      Handler: handlers.Hosting::Handlers.wake_database", function)
+
+    def test_only_its_schedule_may_invoke_it(self):
+        roles = (HERE / "roles.yaml").read_text()
+        role = "\n".join(resource_block(roles, "WakeDatabaseScheduleRole"))
+        self.assertIn("function:leverage-hosting-wake-database'", role)
+        self.assertIn("Principal: {Service: scheduler.amazonaws.com}", role)
+        self.assertIn("log-group:/aws/lambda/leverage-hosting-wake-database:log-stream:*", roles)
 
 
 class SpendAlertsReachEmailAndSmsTest(unittest.TestCase):

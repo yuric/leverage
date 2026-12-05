@@ -535,6 +535,7 @@ still `removing`, and the next run goes on.
 | CloudFront's wait for the router | `OriginReadTimeout` | 45 s | HA-13: 45 s | — |
 | "Waking up" reloads, `Retry-After` | `Router#page`, `RETRY_AFTER` | 5 s | The hosting API: 5 s | — |
 | An app's function | `Deployer::TIMEOUT` | 60 s | HA-13: 60 s | An invocation the router left ran 15.7 s (item 11) |
+| The daily wake's statement while the cluster resumes | `Jobs::WAKE_WAIT`, `WakeDatabase` in `service.yaml` | 150 s; the function 180 s | ADR 0030, Waking and warm invokes: longer than the longest resume seen | About 75 s after 24.1 hours paused, 113 s after about 30 hours (3 and 5 December 2026) |
 | Each Data API statement while the cluster resumes: deploy worker, removal and teardown, figures | `DataApi::RESUME_WAIT` | 60 s per statement; none for the minute's guard | No requirement states a figure; ADR 0030, Waking and warm invokes, cites AWS's resume of about 15 s, and 30 s or more after a day asleep | The resume took 14.2 to 15.2 s (item 1) |
 | A new app function leaving Pending | `Functions::WAIT_ATTEMPTS` × `WAIT_SECONDS` | 300 s | None | 220.9 s for the first function in the network, 7.8 s for the next (item 8) |
 | Each step of a function update | The same | 300 s | None | 5.8 s and 8.0 s (item 8) |
@@ -662,6 +663,20 @@ request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
   missing or empty) it answers every call that needs a token `503
   unavailable`, not `401 session_invalid`, so a missing setting never
   signs a Mac out.
+- The daily wake (`leverage-hosting-wake-database`, 04:00 UTC) sends
+  one Data API statement, `SELECT 1`, whether the cluster is awake or
+  not, and waits up to 150 seconds for the answer, so that no pause lasts
+  a day: after more than 24 hours paused the cluster can fall into a
+  deeper sleep, whose resume took 75 to 113 seconds (ADR 0030, Waking and
+  warm invokes). It logs `{"event":"database_wake","seconds":…}`, the
+  time to the answer, which measures each day's resume; a wake that never
+  answered fails the invocation, which
+  `leverage-hosting-wake-database-errors` counts, and the next pause may
+  then reach the deeper sleep. It records nothing, so the database guard
+  does not take it for app code, and the cluster pauses again after its
+  idle time. That pause, about 13 minutes after the wake on the deployed
+  service, ends at the next wake, minutes short of a day; whether AWS's
+  deeper sleep begins exactly at 24 hours is not known.
 - The database guard runs each minute, the schedule's finest rate, and
   returns at once while the cluster is asleep. Awake, it first decides,
   without a statement, whether an app may be using the cluster, because
@@ -768,7 +783,7 @@ neither list holds.
   failed.
 - `database_close_step_failed`: a best-effort step of closing a full
   database, which HA-12 does not count on.
-- `budget_stop` and `edge_reconciled`: not failures.
+- `budget_stop`, `edge_reconciled` and `database_wake`: not failures.
 - `deploy_duplicate_worker`: not a failure; a second delivery of the
   deploy worker found the first one holding the deploy and stopped.
 - `deploy_switch_found`: not a failure; a switch whose answer was lost
@@ -786,7 +801,8 @@ site unpacker from Lambda's side: the unpacker never runs, so its
 `function_failed` and logs `site_unpack_failed` with `reason`
 `throttled`. Every hosting function
 has an `Errors` alarm, `leverage-hosting-<function>-errors` for the
-admin, site unpacker, warm, figures, database guard and salt functions.
+admin, site unpacker, warm, daily wake, figures, database guard and
+salt functions.
 `leverage-hosting-database-guard-silent` fires when the guard, which runs
 each minute with no retry, ran fewer than 3 times in 5 minutes twice
 running. No alarm sees a guard that runs but leaves the cluster alone
