@@ -34,12 +34,18 @@ open.
 
 On December 4 the private signed candidate and stock beta.7 each
 completed one matched run on the shared 96 GiB M3 Ultra. The first-launch
-budget runs from opening the app in Finder to the interactive board.
-The managed candidate overran that baseline by **29.483 s cold** and
-**8.393 s on warm reopen**. Cold open to the form alone took 29.473 s
-longer in the matched run and 65.373 s longer in a separate run. The
-beta started with Docker Desktop and Engine running and images present.
-Desktop start and loading missing images are outside these timings.
+budget runs from opening the app to the interactive board. Both runs were
+LaunchServices opens, not a Finder open of a quarantined download:
+quarantine and Gatekeeper were unrecorded, the candidate was not
+notarized, and the Mac was not restarted. The managed candidate overran
+that baseline by **29.483 s cold** and **8.393 s on warm reopen**. Cold
+open to the form alone took 29.473 s longer in the matched run. A separate
+candidate run reached the form in 76.915 s, which is 65.373 s longer than
+the beta's matched 11.542 s. The beta was not rerun, and whether that
+candidate run had a fresh support folder is unrecorded. The candidate's
+cold time includes first-run base expansion. The beta started with Docker
+Desktop and Engine running and images present. Desktop start and loading
+missing images are outside these timings.
 
 | Cost | Stock beta.7 | Docker services and shared host measurements | Private candidate |
 | --- | --- | --- | --- |
@@ -55,23 +61,34 @@ Desktop start and loading missing images are outside these timings.
 
 For a user with Desktop, the candidate adds 786.28 MiB to the app
 download and 824.99 MiB to the installed app. For a user starting
-without Docker the candidate installer is 239.26 MiB larger than the two
-beta installers combined. Additional beta image downloads reduce that
+without Docker the candidate installer is 239.26 MiB larger than the beta
+and Docker Desktop installers combined. Additional beta image downloads reduce that
 difference. Its installed app uses 1.30 GiB less than those two bundles
-before either workspace starts. First-run total disk and all-process memory and CPU
-differences remain undetermined. The shared Docker VM also served 39–42
+before either workspace starts. Counting its closed support folder, the
+candidate's app and data (3,128,452 KiB) exceed an upper-bound estimate of
+the beta's share (about 908,980 KiB, with both images counted at twice their
+logical size) by roughly 2.1 GiB or more for a user who already has
+Desktop. Total first-run disk and all-process memory and CPU
+differences remain undetermined. The only memory data are summed RSS on
+the 96 GiB Mac. The shared Docker VM also served 39–42
 unrelated containers and its RSS includes the beta's working sets.
 [Exact builds, samples and inclusion boundaries](../beta-setup/runtime-evaluation.md#signed-beta7-and-managed-candidate-december-4-2026)
 
 A separate signed native installer (481,780,129 bytes) opened its
 hosted sign-in form in 9.980 s on the same Mac. Entering credentials
 through reaching the interactive board took 5.256 s. The clocks were
-separate, so its cold open-to-board time is unknown. Warm reopen to the
-board with the saved task visible took 6.678 s, 1.721 s longer than the
-beta's board-only endpoint. Its installed app used 664,304 KiB,
-444,500 KiB more than the beta app. The board run has no sustained idle
-or peak memory and CPU samples. The native workspace still needs the
-Linux builder for live apps.
+separate, so its cold open-to-board time is unknown, at least 15.236 s
+plus an untimed gap. It is Developer ID signed and was not notarized.
+Warm reopen to the board with the saved task visible took 6.678 s. That
+endpoint waits for the saved task and includes a PostgreSQL restart,
+while the beta's services stayed up, so it is not matched with the
+beta's 4.957 s board-only endpoint. Its installed app used 664,304 KiB,
+444,500 KiB more than the beta app. The test created a task, which
+survived Quit and reopen. The task was not completed, so the stand-in
+task gate remains open. The board run has no sustained idle or peak
+memory and CPU samples. The native workspace still needs the Linux
+builder for live apps, and no live-app build was run on this native
+build.
 [Native build and timing endpoints](../beta-setup/runtime-evaluation.md#signed-native-workspace-with-hosted-sign-in)
 
 The earlier diagnostic runs below used different endpoints.
@@ -99,8 +116,8 @@ its open disposable guest disk and excluded other VMs. Summed RSS can
 count shared pages twice. These values, the beta's container working
 sets and whole-machine idle have different accounting boundaries.
 
-The table describes the earlier component builds and identifies the
-subsequent migration rehearsal separately.
+The table describes the earlier component builds. Some cells cite the
+December 4 builds, and the migration rehearsal is identified separately.
 
 | Option | Measured size | First launch | Peak | Idle | Runtimes and updates | Workspace / live-app rehearsal |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -217,7 +234,25 @@ after rollback. [Migration cases and evidence](../beta-setup/runtime-evaluation.
 **Evaluation acceptance.** The ADR compares measured costs and records
 which options passed both workspace and live-app rehearsals. If none
 passes, return the measured trade-offs to the owner. A guided Docker
-download is an interim option only.
+download is an interim option only. Measure the exact beta and each
+candidate on the same idle Mac, including Docker Desktop VM overhead,
+peak and steady memory and CPU, installed size and disk growth, with the
+same endpoints. The peak and idle budgets are not yet established.
+The December 4 results are one matched run on a shared 96 GiB Mac and do
+not set them.
+
+**Rehearsal status.** The app-managed Linux VM passed both rehearsals.
+The workspace rehearsal covers sign-in, the board and a task that survived
+quit and reopen. The live-app rehearsal covers a Docker-absent build and a
+digest-bound push: on an installed private signed candidate (build
+`d325c28b`, not the December 4 matched build), the owner's approval, a push grant and registry manifest bound to the approved digest, against
+a loopback registry and stand-in hosting with no production deployment,
+on a Mac that still had Docker installed but denied to the app. The native
+Ruby and PostgreSQL bundle passed the workspace rehearsal (sign-in, the
+board and a task that survived quit and reopen, with no Docker socket or
+VM disk open). It has no live-app build rehearsal of its own and would
+use the same Linux builder. Neither option has passed the Docker-free
+release acceptance below.
 
 **Docker-free release acceptance.** On a supported Mac without Docker, open the public build,
 sign in, open the board, complete a stand-in task, quit and relaunch with
@@ -229,11 +264,10 @@ digest is refused on the disposable rehearsal target. Include this result in the
 Time a quarantined, notarized download opened from Finder on clean Apple Silicon Macs
 with macOS 14.x and macOS 26.5.1 (25F80). Record the exact 14.x build.
 The owner retained support for 8 GB M1 Macs and waived the physical
-8 GB M1 release check on December 4. Memory use on that hardware is
-unverified. Compare cold open from a restarted Mac, warm reopen and
-shutdown with all backend startup costs included. Keep the board open
-during the live-app build and record
-memory pressure, swap and compression on the test machine.
+8 GB M1 release check on December 4. 8 GB M1 behavior (memory, swap,
+launch and build) is unmeasured. Keep the board open during the live-app
+build and record memory pressure, swap and compression on the test
+machine.
 
 Verify Docker Desktop, its CLI, engines, contexts and sockets are absent
 on a fresh machine. Use the [Docker call-site inventory](../beta-setup/runtime-evaluation.md#docker-call-site-inventory)
