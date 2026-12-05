@@ -1,4 +1,4 @@
-#if LEVERAGE_NATIVE_CANDIDATE && os(macOS)
+#if LEVERAGE_PUBLIC_RELEASE && os(macOS)
 import Darwin
 import Foundation
 
@@ -47,13 +47,13 @@ protocol BetaImportBackend {
     var identity: ImportIdentity { get }
     func preflight(schema: String) throws
     func freeze(to archive: URL) throws -> [ImportWatermark]
-    func stageHostFiles(_ selection: InstalledBetaImport, generation: String, expected: [ImportWatermark]) throws
     func retire(expected: [ImportWatermark]) throws
     func checkRetired() throws
 }
 
-/// Compatible with scripts/beta_runtime_cutover.py and bin/restore. The
-/// caller owns the source's AppLock for the entire operation.
+/// Compatible with scripts/beta_runtime_cutover.py and bin/restore. The app
+/// holds the shared support folder's AppLock for the entire operation, so
+/// the beta app cannot open meanwhile.
 struct InstalledBetaJournal {
     let selection: InstalledBetaImport
     let backend: any BetaImportBackend
@@ -118,7 +118,7 @@ struct InstalledBetaJournal {
         try refuse(target.version == 1 && target == target.profile && ImportDestination.isDigest(target.schema)
                    && !target.system_identifier.isEmpty && target.system_identifier.allSatisfy(\.isNumber)
                    && target.database == "leverage_production" && !target.build.isEmpty,
-                   "The candidate returned an invalid database profile.")
+                   "The native workspace returned an invalid database profile.")
         var state = try load()
         try refuse(state?.phase != "cancelling", "Finish restoring the original beta before importing again.")
         if !InstalledBetaImport.regular(held) {
@@ -145,7 +145,6 @@ struct InstalledBetaJournal {
             fresh.sha256 = try InstalledBetaImport.digest(partial)
             let generation = (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
             fresh.generation = generation
-            try backend.stageHostFiles(selection, generation: generation, expected: fresh.workspaces ?? [])
             guard rename(partial.path, archive.path) == 0 else { throw POSIXError(.EIO) }
             try save(&fresh, "exported")
             try Task.checkCancellation()
@@ -181,8 +180,6 @@ struct InstalledBetaJournal {
         if state.phase == "handed-off" {
             try refuse(state.destination == receipt, "The source handed off to another restore.")
         } else {
-            guard let generation = state.generation else { throw ImportFailure("The export generation is missing.") }
-            try InstalledBetaHostFiles(selection, generation: generation).verifyBeforeHandoff()
             state.destination = receipt
             try save(&state, "handed-off")
         }

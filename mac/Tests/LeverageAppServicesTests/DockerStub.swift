@@ -1,4 +1,4 @@
-#if LEVERAGE_NATIVE_CANDIDATE && os(macOS)
+#if LEVERAGE_PUBLIC_RELEASE && os(macOS)
 import CryptoKit
 import Foundation
 @testable import LeverageAppServices
@@ -22,7 +22,7 @@ struct DockerStub {
             "containers": ["api", "sweep", "backup", "db"],
             "marks": [["id": "8b2975f8-4ac6-4fde-9088-a0191959d3ea", "count": 16, "last": 16]],
             "migrations": "20261201000000\n20261204120000",
-            "held_deploys": "0", "logins": [], "snapshots": [], "fail": [], "hang": [],
+            "held_deploys": "0", "fail": [], "hang": [],
         ])
     }
 
@@ -128,14 +128,12 @@ struct DockerStub {
                 step("schema"); print(state["migrations"])
             elif "kind='deploy'" in query and "count(*)" in query:
                 step("deploys"); print(state["held_deploys"])
-            elif "credentials" in query:
-                step("logins"); print(json.dumps(state["logins"]))
-            elif "reviews r" in query:
-                step("snapshots"); print(json.dumps(state["snapshots"]))
             else:
                 sys.exit(3)
         elif args[0] == "stop":
             step("stop-db" if "id-db" in args else "stop")
+            if state.get("deploy_on_stop"):
+                state["held_deploys"] = "1"; save()
         elif args[0] == "rm":
             step("rm-db" if "id-db" in args else "rm")
             state["containers"] = [c for c in state["containers"] if "id-" + c not in args]; save()

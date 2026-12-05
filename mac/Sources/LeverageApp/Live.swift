@@ -169,7 +169,7 @@ enum Live {
         let server = ManagedGuestServer(support: support, executable: settings.bundleURL.appendingPathComponent(
             "Contents/Helpers/Leverage Native Workspace.app/Contents/MacOS/NativeWorkspace"), buildID: settings.buildID,
             log: log, betaImport: BetaImportPrompts(
-                legacySupport: SupportFolder(environment: [:], home: home).url, home: home,
+                home: home,
                 choose: BetaImportFlow.choose, resume: BetaImportFlow.resume, report: BetaImportFlow.report))
         #elseif LEVERAGE_MANAGED_CANDIDATE
         let server = ManagedGuestServer(support: support, executable: settings.bundleURL.appendingPathComponent(

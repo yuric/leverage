@@ -1,4 +1,4 @@
-#if LEVERAGE_NATIVE_CANDIDATE && os(macOS)
+#if LEVERAGE_PUBLIC_RELEASE && os(macOS)
 import Darwin
 import Foundation
 
@@ -29,6 +29,8 @@ extension InstalledBetaImport {
         switch step {
         case "stage":
             "This Mac could not verify its copy of the beta workspace (replay, audit or event counts). Details are in logs/native-workspace.log. Quit and reopen Leverage to try again, or choose Reopen Beta then to go back to the beta."
+        case "populated":
+            "This Mac's workspace already holds data, so the beta workspace was not moved and nothing was changed. The beta app still opens it. Quit and reopen Leverage to use this Mac's workspace."
         case "enable":
             "This Mac could not open the moved workspace. Details are in logs/native-workspace.log. Quit and reopen Leverage to try again."
         default:
@@ -58,8 +60,6 @@ extension InstalledBetaImport {
     /// and the beta's engine and volume are no longer needed.
     func complete(buildID: String, docker: URL?, home: URL, runtimeRunning: @Sendable () -> Bool) async throws {
         if Self.regular(enabledProof) { return }
-        let lock = try lockSource()
-        defer { lock.release() }
         let file = work.appendingPathComponent("state.json")
         if Self.regular(file) {
             let saved = try checked(ImportCheckpoint.self, at: file)
@@ -95,8 +95,6 @@ extension InstalledBetaImport {
     /// handed the source. The runtime must not be running. A staged import
     /// is parked whole, with its database, and a new import gets a new cluster.
     func cancelBeforeWrites(docker: URL?, home: URL, support: URL, workspace: URL) throws {
-        let lock = try lockSource()
-        defer { lock.release() }
         var runtimeLock: Int32 = -1
         defer { if runtimeLock >= 0 { close(runtimeLock) } }
         if Self.folder(workspace) {
@@ -120,8 +118,9 @@ extension InstalledBetaImport {
         try Self.finishParking(support: support, workspace: workspace)
     }
 
-    /// Moves an abandoned import, its database cluster included, to
-    /// `abandoned-<id>`. Nothing is deleted.
+    /// Moves an abandoned import to `abandoned-<id>`, with the native
+    /// cluster it staged into unless that workspace already held data.
+    /// Nothing is deleted.
     static func finishParking(support: URL, workspace: URL) throws {
         let marker = support.appendingPathComponent("park-import")
         guard regular(marker) else { return }
@@ -130,7 +129,8 @@ extension InstalledBetaImport {
         let archive = support.appendingPathComponent("abandoned-" + id)
         let fm = FileManager.default
         try fm.createDirectory(at: archive, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        for name in [workspace.lastPathComponent, directoryName] {
+        let staged = regular(workspace.appendingPathComponent(populatedMarker)) ? [] : [workspace.lastPathComponent]
+        for name in staged + [directoryName] {
             let src = support.appendingPathComponent(name)
             if fm.fileExists(atPath: src.path) {
                 try fm.moveItem(at: src, to: archive.appendingPathComponent(name))

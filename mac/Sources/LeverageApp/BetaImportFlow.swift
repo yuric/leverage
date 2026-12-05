@@ -1,21 +1,13 @@
-#if LEVERAGE_NATIVE_CANDIDATE && canImport(LeverageAppServices)
+#if LEVERAGE_PUBLIC_RELEASE && canImport(LeverageAppServices)
 import AppKit
 
 /// The dialogs ManagedGuestServer shows while it imports a Docker beta workspace.
 @MainActor
 enum BetaImportFlow {
-    static func choose(_ standard: URL) throws -> URL? {
-        switch ask(.openBeta, .chooseBetaBody, [.chooseBeta, .freshWorkspace, .cancel]) {
-        case 0:
-            let panel = NSOpenPanel()
-            panel.canChooseDirectories = true
-            panel.canChooseFiles = false
-            panel.allowsMultipleSelection = false
-            panel.directoryURL = standard
-            panel.prompt = BetaImportCopy.importWorkspace.text
-            guard panel.runModal() == .OK, let url = panel.url else { throw CocoaError(.userCancelled) }
-            return url
-        case 1: return nil
+    static func choose() throws -> Bool {
+        switch ask(.openBeta, .chooseBetaBody, [.importWorkspace, .freshWorkspace, .cancel]) {
+        case 0: return true
+        case 1: return false
         default: throw CocoaError(.userCancelled)
         }
     }

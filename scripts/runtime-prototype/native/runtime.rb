@@ -48,8 +48,10 @@ module NativeRuntime
   # runtime answers in reply/ through bin/restore's runtime handoff
   # (api/lib/leverage/runtime_handoff.rb). Every step can be repeated after
   # an interruption. Runs before the API, sweep or backup can open the
-  # database. A failed step is named in reply/failed for the app.
-  def import_beta(folder, restore:, wait:)
+  # database. A failed step is named in reply/failed for the app. Before
+  # anything is exported, clear drops a native database nobody has used and
+  # returns false over one that holds data, which the import never replaces.
+  def import_beta(folder, restore:, wait:, clear:)
     return unless File.directory?(folder)
 
     input = File.join(folder, "input")
@@ -62,6 +64,10 @@ module NativeRuntime
     FileUtils.rm_f(File.join(reply, "failed"))
     step = "profile"
     unless File.file?(proof)
+      unless File.file?(fenced) || clear.call
+        step = "populated"
+        raise "the native workspace already holds data"
+      end
       publish(File.join(reply, "target.json")) do |path|
         restore.call("--target-profile", out: path)
         # Only the profile's JSON line; a logger may also write to stdout.
@@ -206,10 +212,11 @@ class NativeWorkspace
     server = start(@base.slice("LANG", "TZ"), [File.join(@pg, "postgres"), "-D", @data, "-h", "", "-k", @sock, "-p", "5432"])
     @services << server
     wait_until { File.socket?(File.join(@sock, ".s.PGSQL.5432")) && system(File.join(@pg, "pg_isready"), "-q", "-h", @sock, "-p", "5432", out: File::NULL, err: File::NULL) }
-    NativeRuntime.import_beta(File.join(@support, "runtime-import"), wait: -> { sleep 0.3; alive! },
+    NativeRuntime.import_beta(File.join(@support, "runtime-import"), wait: -> { sleep 0.3; alive! }, clear: -> { clear_unused_database },
       restore: ->(*args, out: @log) { once(@owner_env, [@ruby, File.join(@api, "bin/restore"), *args], out: out, seconds: 6 * 3600) })
     rails(@owner_env, "runner", "Leverage::Backup.prepare_public_upgrade!(folder: ENV.fetch('BACKUP_DIR')); Leverage::Backup.require_public_schema!")
     rails(@owner_env, "db:prepare", "leverage:install_shipped_rules", "leverage:install_imaginarium_project", "leverage:install_default_views")
+    mark_populated if populated?
     endpoint = "tcp://127.0.0.1:#{@port}"
     env = @role_env.merge("PUMA_INHERIT_0" => "3:#{endpoint}", "PIDFILE" => File.join(@sock, "api.pid"))
     # Puma adopts the listener reserved above. An ordinary open/close probe
@@ -240,8 +247,45 @@ class NativeWorkspace
     stop
   end
 
-  def url(role, password)
-    "postgresql://#{role}:#{password}@localhost/leverage_production?" + URI.encode_www_form(host: @sock, port: 5432)
+  def url(role, password, database = "leverage_production")
+    "postgresql://#{role}:#{password}@localhost/#{database}?" + URI.encode_www_form(host: @sock, port: 5432)
+  end
+
+  # A connectable leverage_production with no workspace and no events was
+  # only prepared, never used. A held (unconnectable) one is a staged import
+  # that bin/restore resumes.
+  def clear_unused_database
+    return true unless query("postgres", "SELECT datallowconn FROM pg_database WHERE datname = 'leverage_production'") == "t"
+    if populated?
+      mark_populated
+      return false
+    end
+
+    query("postgres", "DROP DATABASE leverage_production")
+    true
+  end
+
+  # The app offers to move the Docker beta only while this marker is absent.
+  def mark_populated
+    marker = File.join(@state, "populated")
+    NativeRuntime.publish(marker) { |path| File.write(path, "") } unless File.file?(marker)
+  end
+
+  def populated?
+    return false unless query("postgres", "SELECT 1 FROM pg_database WHERE datname = 'leverage_production' AND datallowconn") == "1"
+
+    tables = query("leverage_production", "SELECT string_agg(relname, ' ') FROM pg_class " \
+      "WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p') AND relname IN ('workspaces', 'events')").split
+    tables.any? { |table| query("leverage_production", "SELECT EXISTS (SELECT 1 FROM public.#{table})") == "t" }
+  end
+
+  def query(database, sql)
+    output = File.join(@sock, "query-#{SecureRandom.hex(8)}")
+    once(@base.slice("LANG", "TZ"), [File.join(@pg, "psql"), "-X", "-A", "-t", "-q", "-v", "ON_ERROR_STOP=1",
+      "-d", url("leverage", @secrets.fetch("owner"), database), "-c", sql], out: output)
+    File.read(output).strip
+  ensure
+    File.unlink(output) if output && File.exist?(output)
   end
 
   def provision

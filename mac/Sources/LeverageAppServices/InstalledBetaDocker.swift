@@ -1,4 +1,4 @@
-#if LEVERAGE_NATIVE_CANDIDATE && os(macOS)
+#if LEVERAGE_PUBLIC_RELEASE && os(macOS)
 import CryptoKit
 import Foundation
 
@@ -234,31 +234,12 @@ struct InstalledBetaDocker: BetaImportBackend {
         _ = try cli.run(["exec", db, "sh", "-ec", #"exec pg_dump --format=custom --no-owner --no-privileges -U "$POSTGRES_USER" leverage_production"#],
                         step: "export the beta's database", to: archive, timeout: 3600,
                         hint: "Check that this Mac has free disk space for a copy of the workspace, then choose Try again.")
+        try refuseDeploysHeldInDocker(db)
         guard try containers() == ["db": db], try marks(db) == before,
               (try archive.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > 0 else {
             throw ImportFailure("The beta database changed while exporting.")
         }
         return before
-    }
-
-    func stageHostFiles(_ selection: InstalledBetaImport, generation: String, expected: [ImportWatermark]) throws {
-        guard let db = try containers()["db"], try containers() == ["db": db], try marks(db) == expected else {
-            throw ImportFailure("The beta workspace changed before its Mac files could be copied.")
-        }
-        let logins = try sql("SELECT coalesce(json_agg(row_to_json(c)), '[]') FROM (SELECT id, workspace_id FROM credentials WHERE kind='login' ORDER BY id) c", db: db)
-        // The current round's review snapshot of each task with a deploy not yet built.
-        let snapshots = try sql("""
-            SELECT coalesce(json_agg(row_to_json(p)), '[]') FROM
-              (SELECT DISTINCT r.task_id, r.snapshot_hash FROM reviews r
-               JOIN tasks t ON t.id=r.task_id AND t.workspace_id=r.workspace_id AND t.round=r.round
-               WHERE r.snapshot_hash IS NOT NULL AND EXISTS (
-                 SELECT 1 FROM actions a WHERE a.task_id=t.id AND a.kind='deploy' AND a.state IN ('contracted','awaiting_build'))
-               ORDER BY r.task_id) p
-            """, db: db)
-        try InstalledBetaHostFiles(selection, generation: generation)
-            .stage(logins: JSONDecoder().decode([BetaLogin].self, from: Data(logins.utf8)),
-                   snapshots: JSONDecoder().decode([BetaSnapshot].self, from: Data(snapshots.utf8)))
-        guard try containers() == ["db": db], try marks(db) == expected else { throw ImportFailure("The beta changed during the Mac files export.") }
     }
 
     func retire(expected: [ImportWatermark]) throws {

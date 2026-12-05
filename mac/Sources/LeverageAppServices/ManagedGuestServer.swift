@@ -3,25 +3,22 @@ import Darwin
 import Foundation
 import LeverageKit
 
-#if LEVERAGE_NATIVE_CANDIDATE
-/// How the native candidate asks the owner about a Docker beta workspace.
+#if LEVERAGE_PUBLIC_RELEASE
+/// How the public app asks the owner about a Docker beta workspace.
 public struct BetaImportPrompts: Sendable {
-    /// The Docker beta's standard support folder.
-    public let legacySupport: URL
     public let home: URL
     /// Where `docker` is looked for; the app's standard folders unless a test names others.
     public let dockerFolders: [URL]
-    /// Returns the chosen beta folder, or nil for a new workspace.
-    public let choose: @MainActor @Sendable (URL) throws -> URL?
+    /// True to move the beta workspace in this support folder, false for a new workspace.
+    public let choose: @MainActor @Sendable () throws -> Bool
     /// True to resume an unfinished import, false to reopen the beta.
     public let resume: @MainActor @Sendable () throws -> Bool
     /// Shows why the import stopped (for example, Docker is not running).
     public let report: @MainActor @Sendable (String) -> Void
 
-    public init(legacySupport: URL, home: URL, choose: @escaping @MainActor @Sendable (URL) throws -> URL?,
+    public init(home: URL, choose: @escaping @MainActor @Sendable () throws -> Bool,
                 resume: @escaping @MainActor @Sendable () throws -> Bool, report: @escaping @MainActor @Sendable (String) -> Void,
                 dockerFolders: [URL]? = nil) {
-        self.legacySupport = legacySupport
         self.home = home
         self.dockerFolders = dockerFolders ?? DockerLocator.applicationFolders(home: home)
         self.choose = choose
@@ -46,7 +43,7 @@ public actor ManagedGuestServer: ServerSupervising {
     private var current: ServerState = .notStarted
     private var starting: Task<ServerState, Never>?
     private var stopping: Task<Void, Never>?
-    #if LEVERAGE_NATIVE_CANDIDATE
+    #if LEVERAGE_PUBLIC_RELEASE
     private let betaImport: BetaImportPrompts?
     #endif
 
@@ -63,12 +60,12 @@ public actor ManagedGuestServer: ServerSupervising {
         self.executable = executable
         self.buildID = buildID
         self.log = log
-        #if LEVERAGE_NATIVE_CANDIDATE
+        #if LEVERAGE_PUBLIC_RELEASE
         betaImport = nil
         #endif
     }
 
-    #if LEVERAGE_NATIVE_CANDIDATE
+    #if LEVERAGE_PUBLIC_RELEASE
     /// The native runtime's workspace. Before a new one starts, offers to
     /// import a Docker beta workspace.
     public init(support: URL, executable: URL, buildID: String, log: Log, betaImport: BetaImportPrompts) {
@@ -109,7 +106,7 @@ public actor ManagedGuestServer: ServerSupervising {
             let disk = support.appendingPathComponent(workspaceDirectoryName, isDirectory: true)
             let control = support.appendingPathComponent("boot-" + UUID().uuidString, isDirectory: true)
             let permit = support.appendingPathComponent("server/release-status", isDirectory: true)
-            #if LEVERAGE_NATIVE_CANDIDATE
+            #if LEVERAGE_PUBLIC_RELEASE
             let migration = try await chooseImport(disk: disk)
             #endif
             let reopen = fm.fileExists(atPath: disk.path)
@@ -133,7 +130,7 @@ public actor ManagedGuestServer: ServerSupervising {
             vm.environment = ["PATH": "/usr/bin:/bin"]
             try vm.run()
             boot = (vm, control)
-            #if LEVERAGE_NATIVE_CANDIDATE
+            #if LEVERAGE_PUBLIC_RELEASE
             if let migration, let betaImport {
                 try await migration.complete(buildID: buildID, docker: Self.docker(betaImport),
                                              home: betaImport.home, runtimeRunning: { vm.isRunning })
@@ -158,11 +155,10 @@ public actor ManagedGuestServer: ServerSupervising {
             log.error("The managed workspace could not start: \(error)")
             await stopGuest()
             current = .failed(reason: "The workspace could not start.")
-            #if LEVERAGE_NATIVE_CANDIDATE
+            #if LEVERAGE_PUBLIC_RELEASE
             if let betaImport, !(error is CancellationError), (error as? CocoaError)?.code != .userCancelled {
                 let reason: String? = switch error {
                 case let failure as ImportFailure: failure.localizedDescription
-                case AppLockError.heldByAnotherCopy: "Quit the beta Leverage app, then try again to import its workspace."
                 default: nil
                 }
                 if let reason { await betaImport.report(reason) }
@@ -172,7 +168,7 @@ public actor ManagedGuestServer: ServerSupervising {
         }
     }
 
-    #if LEVERAGE_NATIVE_CANDIDATE
+    #if LEVERAGE_PUBLIC_RELEASE
     private static func docker(_ prompts: BetaImportPrompts) -> URL? {
         DockerLocator(folders: prompts.dockerFolders).locate()
     }
@@ -183,18 +179,29 @@ public actor ManagedGuestServer: ServerSupervising {
     private func chooseImport(disk: URL) async throws -> InstalledBetaImport? {
         guard let betaImport else { return nil }
         try InstalledBetaImport.finishParking(support: support, workspace: disk)
-        let compose = betaImport.legacySupport.appendingPathComponent("server/compose.yaml")
         guard let migration = try InstalledBetaImport.existing(support: support) else {
-            guard !FileManager.default.fileExists(atPath: disk.path), InstalledBetaImport.regular(compose),
-                  let source = try await betaImport.choose(betaImport.legacySupport) else { return nil }
-            return try InstalledBetaImport.select(source: source, support: support, workspace: disk)
+            guard InstalledBetaImport.offerable(support: support, workspace: disk) else { return nil }
+            guard try await betaImport.choose() else {
+                try InstalledBetaImport.decline(support: support)
+                return nil
+            }
+            return try InstalledBetaImport.select(support: support)
         }
-        if !InstalledBetaImport.regular(migration.enabledProof), try await !betaImport.resume() {
+        guard !InstalledBetaImport.regular(migration.enabledProof) else { return migration }
+        // The runtime refused to import over a workspace with data before
+        // anything was exported; the record is parked without asking.
+        if InstalledBetaImport.regular(disk.appendingPathComponent(InstalledBetaImport.populatedMarker)),
+           !InstalledBetaImport.regular(migration.input.appendingPathComponent("fenced.json")) {
+            try migration.cancelBeforeWrites(docker: Self.docker(betaImport), home: betaImport.home,
+                                             support: support, workspace: disk)
+            return nil
+        }
+        guard try await betaImport.resume() else {
             try migration.cancelBeforeWrites(docker: Self.docker(betaImport), home: betaImport.home,
                                              support: support, workspace: disk)
             throw ImportFailure("The beta workspace is ready to reopen. Open the beta app to use it. The unfinished import was kept in this Mac's support folder.")
         }
-        if !InstalledBetaImport.regular(migration.enabledProof) { try migration.prepareForRuntimeStart() }
+        try migration.prepareForRuntimeStart()
         return migration
     }
     #endif

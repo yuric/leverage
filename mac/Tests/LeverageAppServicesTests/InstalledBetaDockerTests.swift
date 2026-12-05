@@ -1,4 +1,4 @@
-#if LEVERAGE_NATIVE_CANDIDATE && os(macOS)
+#if LEVERAGE_PUBLIC_RELEASE && os(macOS)
 import Foundation
 import Testing
 @testable import LeverageAppServices
@@ -9,12 +9,13 @@ import Testing
 @Suite("Installed beta import through Docker")
 struct InstalledBetaDockerTests {
     struct Beta {
-        let root, beta, support: URL
+        /// The beta and the native workspace share this support folder.
+        let root, support: URL
         let stub: DockerStub
         let selection: InstalledBetaImport
         static let settings = Data("POSTGRES_PASSWORD=fixture\n".utf8)
         var workspace: URL { support.appendingPathComponent("native") }
-        var env: URL { beta.appendingPathComponent("server/.env") }
+        var env: URL { support.appendingPathComponent("server/.env") }
         var state: URL { selection.work.appendingPathComponent("state.json") }
         var target: ImportDestination {
             ImportDestination(version: 1, schema: stub.schema, system_identifier: "7", database: "leverage_production", build: "build-1")
@@ -23,14 +24,12 @@ struct InstalledBetaDockerTests {
         init() throws {
             let fm = FileManager.default
             root = try InstalledBetaImport.physical(fm.temporaryDirectory).appendingPathComponent(UUID().uuidString)
-            beta = root.appendingPathComponent("leverage")
-            support = root.appendingPathComponent("candidate")
-            try fm.createDirectory(at: beta.appendingPathComponent("server"), withIntermediateDirectories: true)
-            try fm.createDirectory(at: support, withIntermediateDirectories: true)
-            try Data("services: {}".utf8).write(to: beta.appendingPathComponent("server/compose.yaml"))
-            try Self.settings.write(to: beta.appendingPathComponent("server/.env"))
-            stub = try DockerStub(folder: root.appendingPathComponent("bin"), server: beta.appendingPathComponent("server"))
-            selection = try InstalledBetaImport.select(source: beta, support: support, workspace: support.appendingPathComponent("native"))
+            support = root.appendingPathComponent("leverage")
+            try fm.createDirectory(at: support.appendingPathComponent("server"), withIntermediateDirectories: true)
+            try Data("services: {}".utf8).write(to: support.appendingPathComponent("server/compose.yaml"))
+            try Self.settings.write(to: support.appendingPathComponent("server/.env"))
+            stub = try DockerStub(folder: root.appendingPathComponent("bin"), server: support.appendingPathComponent("server"))
+            selection = try InstalledBetaImport.select(support: support)
         }
 
         func remove() { try? FileManager.default.removeItem(at: root) }
@@ -40,12 +39,7 @@ struct InstalledBetaDockerTests {
                 source: selection.source, project: nil, docker: stub.program, home: root))
         }
 
-        /// Prepare as the app does, holding the beta's own lock.
-        func prepare() throws -> ImportCheckpoint {
-            let lock = try selection.lockSource()
-            defer { lock.release() }
-            return try journal().prepare(target)
-        }
+        func prepare() throws -> ImportCheckpoint { try journal().prepare(target) }
 
         var envIsInPlace: Bool { (try? Data(contentsOf: env)) == Self.settings }
         var phase: String? {
@@ -75,21 +69,17 @@ struct InstalledBetaDockerTests {
         }
     }
 
-    @Test("A whole import fences the beta, hands off to the runtime's receipt and moves login settings and pending snapshots")
+    @Test("A whole import fences the beta and hands off to the runtime's receipt; logins' settings and snapshots stay in place")
     func wholeImport() async throws {
         let beta = try Beta()
         defer { beta.remove() }
         let fm = FileManager.default
-        let login = UUID(), workspace = UUID(), task = UUID(), hash = String(repeating: "d", count: 64)
-        let settings = beta.beta.appendingPathComponent("accounts/" + login.uuidString.lowercased())
-        try fm.createDirectory(at: settings, withIntermediateDirectories: true)
-        try Data("token-free settings".utf8).write(to: settings.appendingPathComponent("settings.json"))
-        let snapshot = beta.beta.appendingPathComponent("snapshots/\(task.uuidString.lowercased())/\(hash)")
-        try fm.createDirectory(at: snapshot, withIntermediateDirectories: true)
-        try Data("<h1>reviewed</h1>".utf8).write(to: snapshot.appendingPathComponent("index.html"))
-        try fm.createSymbolicLink(atPath: snapshot.appendingPathComponent("outside").path, withDestinationPath: "/etc/hosts")
-        try beta.stub.set("logins", [["id": login.uuidString.lowercased(), "workspace_id": workspace.uuidString.lowercased()]])
-        try beta.stub.set("snapshots", [["task_id": task.uuidString.lowercased(), "snapshot_hash": hash]])
+        let settings = beta.support.appendingPathComponent("accounts/" + UUID().uuidString.lowercased() + "/settings.json")
+        let snapshot = beta.support.appendingPathComponent("snapshots/" + UUID().uuidString.lowercased() + "/index.html")
+        for file in [settings, snapshot] {
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(file.lastPathComponent.utf8).write(to: file)
+        }
 
         let runtime = beta.runtime()
         try await beta.selection.complete(buildID: "build-1", docker: beta.stub.program, home: beta.root, runtimeRunning: { true })
@@ -100,16 +90,13 @@ struct InstalledBetaDockerTests {
         #expect(InstalledBetaImport.folder(beta.env))
         #expect(try fm.contentsOfDirectory(atPath: beta.env.path).isEmpty)
         #expect(try Data(contentsOf: beta.selection.work.appendingPathComponent("original.env")) == Beta.settings)
-        #expect(InstalledBetaImport.regular(beta.beta.appendingPathComponent("server/" + InstalledBetaImport.movedNotice)))
+        #expect(InstalledBetaImport.regular(beta.support.appendingPathComponent("server/" + InstalledBetaImport.movedNotice)))
         #expect(beta.stub.containers.isEmpty)
         let calls = beta.stub.calls
         #expect(try #require(calls.firstIndex(of: "stop")) < (try #require(calls.firstIndex(of: "verify_log"))))
         #expect(try #require(calls.firstIndex(of: "verify_log")) < (try #require(calls.firstIndex(of: "pg_dump"))))
-        let installed = beta.support.appendingPathComponent("accounts/" + login.uuidString.lowercased() + "/settings.json")
-        #expect(try Data(contentsOf: installed) == Data("token-free settings".utf8))
-        let moved = beta.support.appendingPathComponent("snapshots/\(task.uuidString.lowercased())/\(hash)")
-        #expect(try Data(contentsOf: moved.appendingPathComponent("index.html")) == Data("<h1>reviewed</h1>".utf8))
-        #expect(try fm.destinationOfSymbolicLink(atPath: moved.appendingPathComponent("outside").path) == "/etc/hosts")
+        for file in [settings, snapshot] { #expect(try Data(contentsOf: file) == Data(file.lastPathComponent.utf8)) }
+        #expect(!calls.contains("logins") && !calls.contains("snapshots"))
         // A later start needs neither Docker nor the beta's engine.
         try await beta.selection.complete(buildID: "build-1", docker: nil, home: beta.root, runtimeRunning: { true })
         #expect(throws: ImportFailure.self) {
@@ -143,6 +130,23 @@ struct InstalledBetaDockerTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: beta.support.path).contains { $0.hasPrefix("abandoned-") })
     }
 
+    @Test("Reopen Beta parks an unused native workspace with the import, never one that holds data")
+    func reopenKeepsPopulatedWorkspace() throws {
+        let fm = FileManager.default
+        for populated in [false, true] {
+            let beta = try Beta()
+            defer { beta.remove() }
+            try fm.createDirectory(at: beta.workspace, withIntermediateDirectories: true)
+            if populated { try Data().write(to: beta.workspace.appendingPathComponent(InstalledBetaImport.populatedMarker)) }
+            try beta.selection.cancelBeforeWrites(docker: nil, home: beta.root, support: beta.support, workspace: beta.workspace)
+            #expect(beta.envIsInPlace)
+            #expect(fm.fileExists(atPath: beta.workspace.path) == populated)
+            let parked = try #require(try fm.contentsOfDirectory(atPath: beta.support.path).first { $0.hasPrefix("abandoned-") })
+            let kept = try fm.contentsOfDirectory(atPath: beta.support.appendingPathComponent(parked).path).sorted()
+            #expect(kept == (populated ? ["runtime-import"] : ["native", "runtime-import"]))
+        }
+    }
+
     @Test("A full disk during the export keeps no partial archive and leaves the beta as it was")
     func exportFails() throws {
         let beta = try Beta()
@@ -172,6 +176,17 @@ struct InstalledBetaDockerTests {
         #expect(beta.envIsInPlace)
     }
 
+    @Test("A deploy requested while the beta's writers stop is refused before the export and the fence")
+    func deployDuringFreeze() throws {
+        let beta = try Beta()
+        defer { beta.remove() }
+        try beta.stub.set("deploy_on_stop", true)
+        #expect { try beta.prepare() } throws: { ($0 as? ImportFailure)?.errorDescription?.contains("waiting for approval") == true }
+        #expect(beta.stub.calls.contains("stop"))
+        #expect(!beta.stub.calls.contains("pg_dump"))
+        #expect(beta.envIsInPlace)
+    }
+
     @Test("A crash after the beta's settings are parked resumes; only restoring them needs Docker")
     func crashBetweenPhases() throws {
         let beta = try Beta()
@@ -187,9 +202,7 @@ struct InstalledBetaDockerTests {
         try beta.stub.set("fail", [String]())
         #expect(try beta.prepare().phase == "fenced")
         #expect(beta.stub.containers.isEmpty)
-        let lock = try beta.selection.lockSource()
         try beta.journal().cancel()
-        lock.release()
         #expect(beta.envIsInPlace)
         #expect(beta.phase == "cancelled")
     }
@@ -244,7 +257,7 @@ struct InstalledBetaDockerTests {
         let beta = try Beta()
         defer { beta.remove() }
         let link = beta.root.appendingPathComponent("link")
-        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: beta.beta)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: beta.support)
         try beta.stub.set("label_dir", link.appendingPathComponent("server").path)
         try FileManager.default.createDirectory(at: beta.selection.work, withIntermediateDirectories: true)
         try Data("partial".utf8).write(to: beta.selection.work.appendingPathComponent(UUID().uuidString))

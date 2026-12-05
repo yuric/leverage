@@ -1508,8 +1508,8 @@ A lost handoff or enablement response can be retried with the same
 receipt or checkpoint. Once enabled, start the destination services.
 After handoff, recover using a fresh export of the target with its
 writers stopped and a verified reverse restore on a separate compatible
-volume. Preserve all original volumes. The native candidate performs
-this handoff from the app; see
+volume. Preserve all original volumes. The public app performs this
+handoff in place; see
 [its README](../scripts/runtime-prototype/native/README.md#moving-a-docker-beta-workspace).
 No app performs the reverse restore yet.
 

@@ -1,4 +1,4 @@
-#if LEVERAGE_NATIVE_CANDIDATE && os(macOS)
+#if LEVERAGE_PUBLIC_RELEASE && os(macOS)
 import CryptoKit
 import Darwin
 import Foundation
@@ -8,58 +8,63 @@ struct ImportFailure: LocalizedError {
     init(_ message: String) { errorDescription = message }
 }
 
-/// A Docker beta workspace chosen for import into the native runtime. The
-/// app fences and exports the beta (InstalledBetaJournal); the native
-/// runtime restores it through bin/restore's runtime handoff. Only `input`
-/// and `reply` pass between them. The beta's passwords and checkpoint stay
-/// in its own support folder.
+/// The Docker beta's workspace, moved into the native runtime in place. The
+/// public app and the beta share one support folder, and the app's own
+/// AppLock already keeps the beta app closed. The app fences and exports
+/// the beta (InstalledBetaJournal); the native runtime restores it through
+/// bin/restore's runtime handoff. Only `input` and `reply` pass between
+/// them. Logins' settings (`accounts`) and review snapshots (`snapshots`)
+/// are already where the native workspace reads them.
 struct InstalledBetaImport: Sendable {
     static let directoryName = "runtime-import"
+    /// Written by runtime.rb in the workspace once it holds data.
+    static let populatedMarker = "populated"
+    static let declinedMarker = "beta-import-declined"
+    /// The shared support folder: the beta's source and the import's home.
     let source: URL
-    let directory: URL
+    var directory: URL { source.appendingPathComponent(Self.directoryName) }
     var input: URL { directory.appendingPathComponent("input") }
     var reply: URL { directory.appendingPathComponent("reply") }
     var work: URL { source.appendingPathComponent("runtime-cutover") }
     var enabledProof: URL { input.appendingPathComponent("handed-off.json") }
 
-    /// Records the choice before the runtime first creates `workspace`.
-    static func select(source rawSource: URL, support: URL, workspace: URL) throws -> Self {
-        let source = try physical(rawSource)
+    init(support: URL) { source = support }
+
+    /// Offered while the beta's Compose workspace is still in place (its
+    /// `.env` not yet fenced) and the native workspace holds no data.
+    static func offerable(support: URL, workspace: URL) -> Bool {
+        regular(support.appendingPathComponent("server/compose.yaml")) && regular(support.appendingPathComponent("server/.env"))
+            && !FileManager.default.fileExists(atPath: workspace.appendingPathComponent(populatedMarker).path)
+            && !FileManager.default.fileExists(atPath: support.appendingPathComponent(declinedMarker).path)
+            && !FileManager.default.fileExists(atPath: support.appendingPathComponent(directoryName).path)
+    }
+
+    /// The owner chose a new workspace; the beta is not offered again.
+    static func decline(support: URL) throws {
+        try save(Data(), to: support.appendingPathComponent(declinedMarker))
+    }
+
+    static func select(support rawSupport: URL) throws -> Self {
+        let support = try physical(rawSupport)
         let fm = FileManager.default
-        guard regular(source.appendingPathComponent("server/compose.yaml")),
-              !fm.fileExists(atPath: workspace.path) else {
-            throw ImportFailure("Choose a beta workspace before this Mac starts a new workspace.")
-        }
-        let directory = support.appendingPathComponent(directoryName)
         let temporary = support.appendingPathComponent("select-" + UUID().uuidString)
         try fm.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? fm.removeItem(at: temporary) }
-        let draft = Self(source: source, directory: temporary)
-        for url in [draft.input, draft.reply] {
-            try fm.createDirectory(at: url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        for name in ["input", "reply"] {
+            try fm.createDirectory(at: temporary.appendingPathComponent(name), withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         }
-        try save(Data(source.path.utf8), to: temporary.appendingPathComponent("source"))
-        guard renamex_np(temporary.path, directory.path, UInt32(RENAME_EXCL)) == 0 else { throw POSIXError(.EEXIST) }
+        guard renamex_np(temporary.path, support.appendingPathComponent(directoryName).path, UInt32(RENAME_EXCL)) == 0 else { throw POSIXError(.EEXIST) }
         try sync(support)
-        return Self(source: source, directory: directory)
+        return Self(support: support)
     }
 
-    static func existing(support: URL) throws -> Self? {
-        let directory = support.appendingPathComponent(directoryName)
+    static func existing(support rawSupport: URL) throws -> Self? {
+        let directory = rawSupport.appendingPathComponent(directoryName)
         guard FileManager.default.fileExists(atPath: directory.path) else { return nil }
-        guard folder(directory), folder(directory.appendingPathComponent("input")), folder(directory.appendingPathComponent("reply")),
-              regular(directory.appendingPathComponent("source")) else { throw ImportFailure("The selected workspace record is incomplete.") }
-        let path = try String(contentsOf: directory.appendingPathComponent("source"), encoding: .utf8)
-        guard path.hasPrefix("/") else { throw ImportFailure("The selected workspace record is incomplete.") }
-        return Self(source: URL(fileURLWithPath: path, isDirectory: true), directory: directory)
-    }
-
-    /// The beta app's own lock: the beta cannot open while it is held.
-    func lockSource() throws -> AppLock {
-        guard Self.folder(source), Self.folder(source.appendingPathComponent("server")) else {
-            throw ImportFailure("The selected beta workspace is unavailable.")
+        guard folder(directory), folder(directory.appendingPathComponent("input")), folder(directory.appendingPathComponent("reply")) else {
+            throw ImportFailure("The beta import record is incomplete.")
         }
-        return try AppLock(supportFolder: source, requireRegularFile: true)
+        return Self(support: try physical(rawSupport))
     }
 
     /// With an archive, gives the runtime the frozen dump and its fenced
@@ -76,10 +81,7 @@ struct InstalledBetaImport: Sendable {
             try Self.save(state, to: input.appendingPathComponent("fenced.json"), mode: 0o400)
         } else {
             let proof = try JSONDecoder().decode(ImportCheckpoint.self, from: state)
-            guard proof.phase == "handed-off", let generation = proof.generation else {
-                throw ImportFailure("The beta workspace has no completed export.")
-            }
-            try InstalledBetaHostFiles(self, generation: generation).install()
+            guard proof.phase == "handed-off" else { throw ImportFailure("The beta workspace has no completed export.") }
             try markMoved()
             try Self.save(state, to: enabledProof, mode: 0o400)
         }
@@ -93,8 +95,9 @@ struct InstalledBetaImport: Sendable {
         let notice = source.appendingPathComponent("server").appendingPathComponent(Self.movedNotice)
         guard !Self.regular(notice) else { return }
         try Self.save(Data("""
-            This Leverage workspace moved to Leverage Native Candidate. The beta app no longer opens it.
-            Its database volume, backups and the parked settings in runtime-cutover are kept for recovery.
+            This Leverage workspace moved into the Leverage app's native workspace (../native).
+            The beta app no longer opens it. Its database volume, backups and the parked settings
+            in ../runtime-cutover are kept for recovery.
             Do not give the database a new password or put a new .env here: that would reopen an
             outdated copy beside the moved workspace. To go back, see "Preparing an installed beta
             workspace for a candidate runtime" in docs/DEPLOY.md.
