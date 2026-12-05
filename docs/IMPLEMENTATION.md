@@ -1663,6 +1663,21 @@ nearest-rank percentiles; the per-command rows are not kept.
   came from seats all ticking at once, not the engine. The 27 to 35 ms
   tail (12 holds over 30 ms of 3582) was not traced.
 
+### Directing agents reads at 10,000 tasks
+
+`api/test/performance/directing_reads.rb` (FR-124, FR-146, FR-149), 100
+in-process HTTP requests each, 50 agents, 10,000 tasks, seed 146, in the
+`api` container on an Apple M3 Ultra Mac, 2026-12-05, commit 0a0a7044. The
+95th percentile in milliseconds, two consecutive runs. Other agents' compose
+projects were running on the Mac, with a load average of 76 at the start of
+the first run and 30 at the start of the second.
+
+| Read | Run 1 | Run 2 |
+| --- | ---: | ---: |
+| `get_agent_floor` | 47.27 | 86.31 |
+| `search_workspace` | 12.92 | 13.75 |
+| `get_board` (full board, no bar) | 1488.76 | 1061.01 |
+
 ### Recovery times in the Handoff milestone's runs
 
 Seconds from each interrupted run of `scripts/e2e_handoff.sh` to getting
