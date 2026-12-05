@@ -84,8 +84,10 @@ During cold open to the board, the candidate reached 2,815.9 MiB RSS and
 181.5% CPU. Its 8 GiB sparse disk grew from 0.637 GiB first observed
 allocated to 1.967 GiB after Quit. The beta PostgreSQL data directory
 occupied 70,432 KiB at the board. Both builds wrote a daily backup.
-Building the static-site fixture while the candidate board stayed open
-took 54.07 s through local OCI layout verification. Across 81 samples,
+Building the `web_app` fixture while the candidate board stayed open took
+54.07 s through local OCI layout verification. The arm64 image runs
+`node /leverage/events.mjs` with the Lambda Web Adapter. Its manifest
+digest was `sha256:e42a1ddfe6bbeded40912ce559811d212c2ee1ad4c24cd977f586f25edecdfc0`. Across 81 samples,
 the app, worker and both VMs together reached 4.608 GiB RSS. The bundle
 included the 569.52 MiB workspace and 390.10 MiB on-demand builder.
 Both launchers require Apple's virtualization entitlement.
