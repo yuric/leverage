@@ -9,6 +9,19 @@ import CryptoKit
 
 @testable import LeverageHelper
 
+#if canImport(CryptoKit)
+func expectValidHostingReceipt(_ receipt: DeployReceipt) throws {
+    let canonical = StandInHostingService.canonical([
+        "key_id": receipt.keyID, "grant_id": receipt.grantID, "address": receipt.address,
+        "image_digest": receipt.imageDigest, "action_id": receipt.actionID, "task_id": receipt.taskID,
+        "workspace_id": receipt.workspaceID, "signed_at": receipt.signedAt,
+    ])
+    let signature = try P256.Signing.ECDSASignature(
+        derRepresentation: try #require(Data(base64Encoded: receipt.signature)))
+    #expect(StandInHostingService.receiptKey.publicKey.isValidSignature(signature, for: canonical))
+}
+#endif
+
 extension HostedRig {
     /// The files of the build context the stand-in docker kept for the
     /// task's image, after the ignore file.
@@ -221,7 +234,7 @@ struct HostedDockerLoginTests {
     func concurrentPushes() async throws {
         let hosted = try HostedRig()
         let (_, digest) = try await hosted.snapshotAndBuild()
-        let docker = hosted.hosted.docker
+        let docker = hosted.hosted.imageTool
         func grant(_ name: String) -> PushGrant {
             PushGrant(
                 grantID: "grant_" + String(repeating: name, count: 26), imageDigest: digest, newApp: false,
@@ -303,15 +316,7 @@ struct HostedReceiptTests {
         #expect(sent.receipt.imageDigest == digest && sent.receipt.keyID == StandInHostingService.receiptKeyID)
 
         #if canImport(CryptoKit)
-        let receipt = sent.receipt
-        let canonical = StandInHostingService.canonical([
-            "key_id": receipt.keyID, "grant_id": receipt.grantID, "address": receipt.address,
-            "image_digest": receipt.imageDigest, "action_id": receipt.actionID, "task_id": receipt.taskID,
-            "workspace_id": receipt.workspaceID, "signed_at": receipt.signedAt,
-        ])
-        let signature = try P256.Signing.ECDSASignature(
-            derRepresentation: try #require(Data(base64Encoded: receipt.signature)))
-        #expect(StandInHostingService.receiptKey.publicKey.isValidSignature(signature, for: canonical))
+        try expectValidHostingReceipt(sent.receipt)
         #endif
     }
 

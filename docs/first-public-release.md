@@ -5,6 +5,16 @@ Product requirements · November 29, 2026 · Implementation in progress
 The [beta setup requirements](beta-setup/PRD.md) revise the first-launch
 and signup journeys below for the next onboarding release.
 
+## Verify frozen review references before the next beta
+
+Before tagging a beta containing the frozen review reference change, run
+one static-site review and one web-app review through the shipped runner
+with a real provider. Use a read-only snapshot the helper took of each
+task. Check that the reviewer can read the submitted files, that claim
+and briefing refresh both name that snapshot, and that the workspace
+records the verdict. Record runner and provider versions. If the provider
+needs to write, resolve its scratch-directory behavior before release.
+
 ## Beta download and public signup
 
 The website offers the Mac installer when an individually tagged beta has been

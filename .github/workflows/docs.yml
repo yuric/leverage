@@ -36,7 +36,9 @@ jobs:
         with:
           globs: "**/*.md"
       - name: Check the beta setup checklist against its PRD
-        run: npm exec --yes --package=markdown-it@15.0.3 -- node docs/beta-setup/render.cjs --check
+        run: |
+          npm exec --yes --package=markdown-it@15.0.3 -- node docs/beta-setup/render.cjs --check
+          npm exec --yes --package=markdown-it@15.0.3 -- node --test docs/beta-setup/render.test.cjs
 
   internal-links:
     name: Internal links

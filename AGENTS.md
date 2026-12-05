@@ -272,6 +272,9 @@ research, and the following code and checks.
   LeverageAppServices and the Mac app LeverageApp, with Swift Testing tests,
   stand-in provider tools in `mac/Tests/StandIns/` and the provider replies
   they play in `mac/Tests/StandIns/replies/`;
+- The [private helper build](scripts/runtime-prototype/builder/README.md#build-a-task-snapshot-with-the-helper)
+  exercises hosted image builds through an isolated BuildKit worker. CI
+  runs its storage tests alongside the ordinary Mac helper tests.
 - `docs/subscription/preview/`: an offline browser preview of the
   subscription flow with sample data and a mock billing module, with its
   own test (`node --test docs/subscription/preview/mock-billing.test.cjs`),
