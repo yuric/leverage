@@ -103,15 +103,56 @@ Hosting-side refusal checks remain open.
 
 ## Build a task snapshot with the helper
 
-The private helper uses the ordinary snapshot, review, owner approval and
-deploy requests. It can build a static site from the submitted task folder
-through a BuildKit Unix socket. A normal Mac build uses its usual backend.
-The rehearsal build command on the Apple Silicon development Mac is:
+The private helper starts the [signed on-demand worker](worker/README.md)
+when it receives a build request. The child takes the reviewed snapshot,
+the generated definitions and a new result path. After the child exits,
+the helper verifies the OCI layout, retains it by task and digest, and
+reports that digest through the ordinary workspace API. Owner approval
+precedes the grant. The pusher receives the grant and verified layout.
+
+Build the private helper with its existing compile-time option. A public
+release helper continues to select the shipping backend. The
+[managed installer packager](../candidate/README.md#package-on-the-development-mac)
+sets the same option when it bundles the builder and crane, and that
+helper never uses Docker. If either tool is missing or cannot run, the
+build holds with `bundled_image_tools_unavailable`, and the Live app card
+and Needs you ask the owner to reinstall Leverage. A retained layout that
+no longer verifies is replaced by the next verified build of the same
+digest. A helper that stopped during a build or push leaves its folder,
+and a push's registry credential, in `hosted/`. The next helper removes
+those folders when it starts, before it takes a request.
 
 ```bash
 LEVERAGE_ONLY=helper swift build --package-path mac -c release \
   --product LeverageHelper -Xswiftc -DLEVERAGE_MANAGED_IMAGE_REHEARSAL
 ```
+
+Put the helper and the pinned Darwin ARM64 crane 0.22.1 executable under
+`Contents/MacOS/`. The signed child belongs at
+`Contents/Helpers/Leverage Image Builder.app`. The [worker packager](worker/README.md#package-and-run)
+checks its Linux ARM64 tools and bases. The table below records the
+crane archive hash. Sign the nested code before signing the enclosing
+bundle.
+
+The macOS signed-child integration test verifies the staged Developer ID
+signature, architecture and deployment target, snapshots a task, builds
+its image and rechecks the retained layout. The adjacent stand-in test
+drives a private build through the approved deploy request and verifies
+the crane target, P-256 receipt and cleanup.
+
+```bash
+LEVERAGE_TEST_PATIENCE=3 \
+LEVERAGE_TEST_IMAGE_BUILDER="/path/to/Leverage Image Builder.app" \
+LEVERAGE_ONLY=helper python3 -I scripts/swift_test_complete.py \
+  --package-path mac --no-parallel -Xswiftc -DLEVERAGE_MANAGED_IMAGE_REHEARSAL \
+  --filter 'ManagedHostedImageTests|ManagedImageStorageTests'
+```
+
+### Reproduce the earlier operator-run worker
+
+The [production task rehearsal](../../../docs/beta-setup/runtime-evaluation.md#a-tasks-own-files-in-the-private-helper-december-4-2026)
+used the socket-backed helper from [PR #319](https://github.com/yuric/leverage/pull/319).
+The following staging procedure applies to that revision.
 
 Stage the helper beside the extracted Darwin ARM64 `buildctl` and
 `crane` executables in a private directory. Verify the upstream

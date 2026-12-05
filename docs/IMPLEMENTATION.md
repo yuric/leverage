@@ -292,6 +292,9 @@ workspace timer (FR-173, FR-175, FR-180).
   used an operator-run Lima worker from a beta.6 Compose workspace. It
   built a submitted static site, pushed the approved manifest and verified
   the live files and signed receipt. Beta.7 still requires Docker.
+  The [managed installer](../scripts/runtime-prototype/candidate/README.md#package-on-the-development-mac),
+  packaged with the signed image builder and crane, builds and pushes
+  through them without Docker and carries the verified public receipt keys.
   Installed migration and recovery, the shipped helper, hosting-side
   refusal checks and clean macOS 14.x and 26.5.1 release checks,
   including a physical 8 GB M1, remain open. A separate offline web-app

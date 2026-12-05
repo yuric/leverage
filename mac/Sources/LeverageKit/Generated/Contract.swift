@@ -533,6 +533,7 @@ public enum BuildUnavailableCause: String, Codable, CaseIterable, Sendable {
     case dockerNotInstalled = "docker_not_installed"
     case dockerUnsupported = "docker_unsupported"
     case noHelperRunning = "no_helper_running"
+    case bundledImageToolsUnavailable = "bundled_image_tools_unavailable"
 }
 
 /// registry.json `lists.caller_kinds`.

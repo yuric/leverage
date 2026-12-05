@@ -448,6 +448,7 @@ enum LiveAppWords {
     static func buildUnavailable(_ cause: BuildUnavailableCause?) -> String {
         switch cause {
         case .dockerNotRunning?: LiveAppCopy.buildDockerNotRunning.text
+        case .bundledImageToolsUnavailable?: LiveAppCopy.buildBundledToolsUnavailable.text
         case .dockerNotInstalled?: LiveAppCopy.buildDockerNotInstalled.text
         case .dockerUnsupported?: LiveAppCopy.buildDockerUnsupported.text
         case .noHelperRunning?: LiveAppCopy.buildNoHelper.text

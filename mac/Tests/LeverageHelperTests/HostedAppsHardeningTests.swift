@@ -885,3 +885,41 @@ struct HostedSnapshotScopeTests {
         #expect(!hosted.localImages().isEmpty)
     }
 }
+
+@Suite("Hosted apps scratch left by a stopped helper")
+struct HostedScratchSweepTests {
+    @Test("the helper removes build and push folders left in hosted/ when it starts, keeping images and clean-ups")
+    func leftoverScratchRemovedAtStart() async throws {
+        let hosted = try HostedRig()
+        let folder = hosted.hosted.hostedFolder
+        let outside = hosted.rig.support.appendingPathComponent("outside")
+        try write("kept", to: outside.appendingPathComponent("kept.txt"))
+        // A push killed mid-way leaves its registry credential behind.
+        try write(#"{"auths":{"registry":{"auth":"secret"}}}"#,
+                  to: folder.appendingPathComponent("crane-config-\(UUID().contractString)/config.json"))
+        try write("{}", to: folder.appendingPathComponent("docker-config-\(UUID().contractString)/config.json"))
+        try write("FROM scratch", to: folder.appendingPathComponent("build-\(UUID().contractString)-x/definitions/Dockerfile"))
+        try FileManager.default.createSymbolicLink(
+            at: folder.appendingPathComponent("build-link"), withDestinationURL: outside)
+        try write("image", to: folder.appendingPathComponent("images/\(hosted.task.contractString)/retained"))
+        try write("note", to: folder.appendingPathComponent("clean-up/pending"))
+        let log = CapturedLog()
+        let runtime = HelperRuntime(
+            api: hosted.rig.api, settings: hosted.rig.settings, timings: fastTimings, log: log.log,
+            hosting: .some(hosted.service.client()), hostedTimings: fastHosted)
+
+        let running = Task { await runtime.run() }
+        let swept = try await eventually {
+            Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)) == ["images", "clean-up"]
+        }
+        await runtime.shutdown()
+        _ = await running.value
+
+        #expect(swept)
+        #expect(log.text.contains("removed 4 leftover hosted build or push folder(s)"))
+        #expect(try String(contentsOf: outside.appendingPathComponent("kept.txt"), encoding: .utf8) == "kept")
+        #expect(FileManager.default.fileExists(
+            atPath: folder.appendingPathComponent("images/\(hosted.task.contractString)/retained").path))
+        #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("clean-up/pending").path))
+    }
+}

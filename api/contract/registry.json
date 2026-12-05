@@ -907,7 +907,7 @@
       "gemini"
     ],
     "snapshot_failure_causes": ["no_helper_running", "work_reference_not_a_folder", "copy_failed"],
-    "build_unavailable_causes": ["docker_not_running", "docker_not_installed", "docker_unsupported", "no_helper_running"],
+    "build_unavailable_causes": ["docker_not_running", "docker_not_installed", "docker_unsupported", "no_helper_running", "bundled_image_tools_unavailable"],
     "deploy_stop_causes": ["manifest_invalid", "build_failed", "snapshot_changed", "push_grant_refused"],
     "deploy_failure_causes": ["approved_image_unavailable", "push_failed", "health_check_failed", "hosting_unreachable", "receipt_invalid", "no_helper_running"]
   }

@@ -402,6 +402,15 @@ class HostedAppsContractTest < Minitest::Test
     assert validator("ReportBuildUnavailableRequest").valid?({ "helper_request_id" => "00000000-0000-4000-8000-000000000001", "cause" => "docker_unsupported" })
   end
 
+  def test_missing_bundled_image_tools_can_be_reported_and_shown_to_the_owner
+    cause = "bundled_image_tools_unavailable"
+    report = { "helper_request_id" => "00000000-0000-4000-8000-000000000001", "cause" => cause }
+    assert validator("ReportBuildUnavailableRequest").valid?(report)
+    assert_includes schemas.dig("LiveApp", "properties", "cause", "enum"), cause
+    item = Leverage::Contract.needs_you.fetch("items").find { |entry| entry["item"] == "build_unavailable" }
+    assert_includes item.dig("facts", "properties", "cause", "enum"), cause
+  end
+
   # N6: the reports name their request and a hosted hold is never doubled.
   def test_the_reports_name_their_request
     { "report_snapshot_failed" => "snapshot_failed", "report_build_unavailable" => "build_unavailable",

@@ -611,7 +611,7 @@ enum NeedsYouWords {
     private static func hostedBody(for item: InboxItem, task: String) -> String {
         let cause = item.facts["cause"]?.stringValue
         let reason: String
-        let then: NeedsYouCopy
+        let then: NeedsYouCopy?
         switch item.kind {
         case .snapshotFailed:
             reason = LiveAppWords.snapshotFailure(cause.flatMap(SnapshotFailureCause.init(rawValue:)))
@@ -620,18 +620,19 @@ enum NeedsYouWords {
             let unavailable = cause.flatMap(BuildUnavailableCause.init(rawValue:))
             reason = LiveAppWords.buildUnavailable(unavailable)
             switch unavailable {
+            case .bundledImageToolsUnavailable?, nil: then = nil
             // The server's timer: the Mac app was closed or its helper stopped (FR-175).
             case .noHelperRunning?: then = .buildUnavailableNoHelperBody
             // Docker answers but keeps images outside its containerd image store.
             case .dockerUnsupported?: then = .buildUnavailableSettingBody
-            default: then = .buildUnavailableBody
+            case .dockerNotRunning?, .dockerNotInstalled?: then = .buildUnavailableBody
             }
         default:
             let failure = cause.flatMap(DeployFailureCause.init(rawValue:))
             reason = LiveAppWords.failure(step: LiveAppCard.step(for: failure), cause: failure)
             then = failure == .approvedImageUnavailable ? .approvedImageReworkBody : .deployFailedBody
         }
-        return [NeedsYouCopy.hostedCannotGoOn.filled(["task": task]), reason, then.text].joined(separator: " ")
+        return [NeedsYouCopy.hostedCannotGoOn.filled(["task": task]), reason, then?.text].compactMap { $0 }.joined(separator: " ")
     }
 
     /// Which change the helper could not make, from the item's facts, and

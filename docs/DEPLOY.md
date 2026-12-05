@@ -145,10 +145,12 @@ The hosting service was deployed on 4 December 2026. Its origin, the
 service stack's `ControlUrl` (a Lambda function URL, as there is no
 control host alias yet), is `HostedEndpoints.publicHostingOrigin`
 (`mac/Sources/LeverageKit/HostedEndpoints.swift`), so a public build
-reaches it. Nothing yet puts the receipt keys in a build: the API reads
-them only from `LEVERAGE_HOSTING_KEYS`, which the app's generated `.env`
-does not set, by decision until the verification deployment has a
-recorded pass. With it empty, its default, the server accepts no deploy
+reaches it. The API reads the receipt keys only from
+`LEVERAGE_HOSTING_KEYS`. The public build's generated `.env` does not set
+them, by decision until the verification deployment has a recorded pass.
+The private managed installer, when packaged with its bundled image
+builder and crane, requires the verified public keys and puts them on its
+signed guest media ([packaging and key rotation](../scripts/runtime-prototype/candidate/README.md#package-on-the-development-mac)). With it empty, its default, the server accepts no deploy
 receipt and logs a warning naming the variable when it starts. With the
 origin compiled in and no keys, the API still refuses to add Deploy a
 live app to a task (FR-170): `HostedApps.check_actions!` raises

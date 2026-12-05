@@ -21,7 +21,7 @@ enum LiveAppCopy: OwnerFacingCopy {
     case failPush, failHealthCheck, failHostingUnreachable, failReceipt, failNoHelper, failApprovedImageUnavailable
 
     // Build not possible: what to start.
-    case buildDockerNotRunning, buildDockerNotInstalled, buildDockerUnsupported, buildNoHelper, buildUnknown
+    case buildDockerNotRunning, buildDockerNotInstalled, buildDockerUnsupported, buildNoHelper, buildBundledToolsUnavailable, buildUnknown
 
     // The other states.
     case waitingForReview, waitingForApproval, checkingBeforeApproval, digestLabel
@@ -84,6 +84,7 @@ enum LiveAppCopy: OwnerFacingCopy {
         case .failApprovedImageUnavailable: "the approved build is missing or damaged on this Mac"
 
         case .buildDockerNotRunning: "Open Docker to build this app."
+        case .buildBundledToolsUnavailable: "Reinstall Leverage on this Mac to restore its built-in image tools."
         case .buildDockerNotInstalled: "Install Docker Desktop, then open it, to build this app."
         case .buildDockerUnsupported:
             "Docker needs the containerd image store. Turn it on in Docker Desktop's settings."
