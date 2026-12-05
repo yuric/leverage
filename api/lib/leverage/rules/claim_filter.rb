@@ -78,7 +78,7 @@ module Leverage
         return [] if reviews.empty?
 
         provider = Providers.run_review_provider(seat)
-        allowed = reviews.map(&:last).uniq.to_h { |task_id| [ task_id, ProviderRule.allowed?(task_id, provider) ] }
+        allowed = ProviderRule.allowed_by_task(reviews.map(&:last).uniq, provider)
         reviews.reject { |_, task_id| allowed.fetch(task_id) }.map(&:first)
       end
 
