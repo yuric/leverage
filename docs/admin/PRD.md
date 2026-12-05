@@ -191,23 +191,31 @@ which own the app records and offer the account service an admin API
    `disabled` for the JavaScript-enabled form, and the JavaScript-free
    confirmation page shows an enabled button (the same test requires it),
    its exact match being enforced on submission, as the typed-email test
-   above shows; and `accounts/test/javascript/admin_confirm_email_test.mjs`
+   above shows; `accounts/test/javascript/admin_confirm_email_test.mjs`
    "Delete is disabled before anything is typed", "a partial, differently
-   cased or padded email keeps Delete disabled and shows the error" and "the
-   exact email enables Delete, and changing it disables it again", which run
-   the shipped `public/admin.js` against a minimal stand-in for the page
-   (CI runs it with `node --test`), and
+   cased or padded email keeps Delete disabled and shows the error", "the
+   exact email enables Delete, and changing it disables it again", "the
+   Delete page renders an enabled button, which the script disables until
+   the exact email" and "after a refused submission the page keeps Delete
+   disabled and the error shown until the exact email", which run the
+   shipped `public/admin.js` under `node --test` (CI runs it) against the
+   real users page, Delete page and refused-submission page, parsed into
+   stand-in DOM objects by `accounts/test/javascript/support/html_page.mjs`,
+   with no dependency; and
    `accounts/test/integration/admin_delete_real_page_test.rb`, which reads the
    real `/admin` page and the real `/admin.js` the service serves: every Delete
    dialog's button renders `disabled` with its own account's address in
    `data-confirm-email`, the served script is the shipped file and compares
-   the typed value with `===` and no trimming or case folding, and the
-   JavaScript-free page rejects an upper-case, padded or truncated address.
-   Not proven: the script running against that real page (the node test uses
-   a stand-in page and the Rails test does not run the script), the disabled
-   button in a real browser, and any disabled button without JavaScript, and the browser sign-in form's answer for a locked account, which
-   the tests reach through `UserSession.sign_in` and the native sign-in, not
-   the form.)
+   the typed value with `===` and no trimming or case folding, the
+   JavaScript-free page rejects an upper-case, padded or truncated address,
+   and "the copies of the users and Delete pages in test/javascript/pages
+   are what the service renders" fails when the node test's copies in
+   `accounts/test/javascript/pages/` drift from the rendered pages.
+   Not proven: the disabled button in a real browser (the node test's DOM
+   is a stand-in that models only what `admin.js` touches), any disabled
+   button without JavaScript, and the browser sign-in form's answer for a
+   locked account, which the tests reach through `UserSession.sign_in` and
+   the native sign-in, not the form.)
 6. An admin cannot lock, delete or demote themselves (AD-14).
    (Proven: `accounts/test/integration/admin_accounts_test.rb` "own password
    change signs the operator out and self lock demotion and delete are

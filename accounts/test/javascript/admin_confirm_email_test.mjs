@@ -1,121 +1,175 @@
 // The Delete confirmation's typed-email guard (AD-13, "Done when" 5): the
-// button stays disabled until the exact email is typed. Loads the shipped
-// public/admin.js against a minimal DOM stub; no dependency.
+// button stays disabled until the exact email is typed. Runs the shipped
+// public/admin.js against the real pages the accounts service renders,
+// copied into pages/ and kept equal to the service's output by
+// test/integration/admin_delete_real_page_test.rb. The page is built by
+// support/html_page.mjs; no dependency.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import vm from "node:vm";
+import { loadPage, parseHTML, type } from "./support/html_page.mjs";
 
-const source = fs.readFileSync(new URL("../../public/admin.js", import.meta.url), "utf8");
+const script = fs.readFileSync(new URL("../../public/admin.js", import.meta.url), "utf8");
+const page = (name) => fs.readFileSync(new URL(`./pages/${name}`, import.meta.url), "utf8");
 
-function makeForm(email) {
-  const listeners = {};
-  const field = {
-    value: "",
-    attrs: {},
-    addEventListener(type, handler) { listeners[type] = handler; },
-    setAttribute(name, value) { this.attrs[name] = value; },
+const USERS = page("admin_users.html");
+const CONFIRM = page("admin_confirm_delete.html");
+const MISMATCH = page("admin_confirm_delete_mismatch.html");
+
+// The made-up accounts the Rails test renders; the operator's own row has
+// no Delete dialog.
+const ADA = "ada@example.test";
+const GRACE = "grace+hopper@example.test";
+
+function guard(form) {
+  return {
+    form,
+    email: form.dataset.confirmEmail,
+    field: form.elements.typed_email,
+    button: form.querySelector("[data-confirm-submit]"),
+    error: form.querySelector("[data-email-error]"),
   };
-  const button = { disabled: false };
-  const error = { hidden: true };
-  const form = {
-    dataset: { confirmEmail: email },
-    elements: { typed_email: field },
-    querySelector(selector) {
-      return { "[data-confirm-submit]": button, "[data-email-error]": error }[selector];
-    },
-  };
-  const type = (value) => { field.value = value; listeners.input(); };
-  return { form, field, button, error, type };
 }
 
-// The users page renders one Delete dialog per eligible row, so load several.
-function loadAll(...emails) {
-  const forms = emails.map(makeForm);
-  const pageshow = [];
-  const document = {
-    // The user list has no Settings form or invalid plan field.
-    querySelector() { return null; },
-    querySelectorAll: (selector) =>
-      (selector === "form[data-confirm-email]" ? forms.map((f) => f.form) : []),
-  };
-  const window = {
-    addEventListener(type, handler) { if (type === "pageshow") pageshow.push(handler); },
-  };
-  vm.runInNewContext(source, { document, window, navigator: {} });
-  return { forms, showPage: () => pageshow.forEach((handler) => handler()) };
+function load(html) {
+  const { document, showPage } = loadPage(html, script);
+  const guards = document.querySelectorAll("form[data-confirm-email]").map(guard);
+  return { document, showPage, guards, byEmail: (email) => guards.find((g) => g.email === email) };
 }
 
-function load(email) {
-  const { forms, showPage } = loadAll(email);
-  return { ...forms[0], showPage };
+function assertState({ button, error, field }, { disabled, shown }, label) {
+  assert.equal(button.disabled, disabled, `${label}: button disabled`);
+  assert.equal(error.hidden, !shown, `${label}: error shown`);
+  assert.equal(field.getAttribute("aria-invalid"), String(shown), `${label}: aria-invalid`);
 }
+
+const nearMisses = (email) => [
+  email.toUpperCase(),
+  email[0].toUpperCase() + email.slice(1),
+  ` ${email}`,
+  `${email} `,
+  `${email}\n`,
+  email.slice(0, -1),
+  email.slice(1),
+  `${email}.`,
+];
+
+test("the users page renders a Delete dialog for each other account, its button disabled", () => {
+  const rendered = parseHTML(USERS);
+  const forms = rendered.querySelectorAll("dialog form[data-confirm-email]");
+  assert.deepEqual(forms.map((f) => f.dataset.confirmEmail).sort(), [ADA, GRACE]);
+  for (const form of forms) {
+    assert.equal(form.querySelector("[data-confirm-submit]").disabled, true);
+    assert.equal(form.querySelector("[data-email-error]").hidden, true);
+  }
+});
 
 test("Delete is disabled before anything is typed", () => {
-  const { button, error } = load("ada@example.com");
-  assert.equal(button.disabled, true);
-  assert.equal(error.hidden, true);
+  const { guards } = load(USERS);
+  assert.equal(guards.length, 2);
+  for (const g of guards) {
+    assert.equal(g.field.value, "", g.email);
+    assertState(g, { disabled: true, shown: false }, g.email);
+  }
 });
 
 test("a partial, differently cased or padded email keeps Delete disabled and shows the error", () => {
-  const { button, error, field, type } = load("ada@example.com");
-  for (const wrong of ["ada@example.co", "Ada@example.com", "ada@example.com ", "ADA@EXAMPLE.COM"]) {
-    type(wrong);
-    assert.equal(button.disabled, true, wrong);
-    assert.equal(error.hidden, false, wrong);
-    assert.equal(field.attrs["aria-invalid"], "true", wrong);
+  const { guards } = load(USERS);
+  for (const g of guards) {
+    for (const wrong of nearMisses(g.email)) {
+      type(g.field, wrong);
+      assertState(g, { disabled: true, shown: true }, `${g.email} typed as ${JSON.stringify(wrong)}`);
+    }
   }
 });
 
 test("the exact email enables Delete, and changing it disables it again", () => {
-  const { button, error, field, type } = load("ada@example.com");
-  type("ada@example.com");
-  assert.equal(button.disabled, false);
-  assert.equal(error.hidden, true);
-  assert.equal(field.attrs["aria-invalid"], "false");
-  type("ada@example.com.");
-  assert.equal(button.disabled, true);
+  const { guards } = load(USERS);
+  for (const g of guards) {
+    type(g.field, g.email);
+    assertState(g, { disabled: false, shown: false }, `${g.email} exact`);
+    for (const changed of [`${g.email}.`, g.email.slice(0, -1), g.email.toUpperCase()]) {
+      type(g.field, changed);
+      assertState(g, { disabled: true, shown: true }, `${g.email} changed to ${JSON.stringify(changed)}`);
+      type(g.field, g.email);
+      assertState(g, { disabled: false, shown: false }, `${g.email} retyped`);
+    }
+  }
 });
 
 test("clearing the field disables Delete without an error", () => {
-  const { button, error, type } = load("ada@example.com");
-  type("ada@example.com");
-  type("");
-  assert.equal(button.disabled, true);
-  assert.equal(error.hidden, true);
-});
-
-test("clearing a mismatched value hides the error and clears aria-invalid", () => {
-  const { button, error, field, type } = load("ada@example.com");
-  type("ada@example.co");
-  assert.equal(error.hidden, false);
-  assert.equal(field.attrs["aria-invalid"], "true");
-  type("");
-  assert.equal(button.disabled, true);
-  assert.equal(error.hidden, true);
-  assert.equal(field.attrs["aria-invalid"], "false");
+  const { byEmail } = load(USERS);
+  const g = byEmail(ADA);
+  type(g.field, ADA);
+  type(g.field, "");
+  assertState(g, { disabled: true, shown: false }, "cleared after the exact email");
+  type(g.field, ADA.slice(0, -1));
+  type(g.field, "");
+  assertState(g, { disabled: true, shown: false }, "cleared after a near miss");
 });
 
 test("every row's form is bound: typing one account's email enables only its button", () => {
-  const { forms: [first, second] } = loadAll("ada@example.com", "grace@example.com");
-  second.type("grace@example.com");
-  assert.equal(second.button.disabled, false);
-  assert.equal(first.button.disabled, true);
-  first.type("grace@example.com");
-  assert.equal(first.button.disabled, true, "another account's email does not confirm this one");
-  assert.equal(first.error.hidden, false);
-  first.type("ada@example.com");
-  assert.equal(first.button.disabled, false);
+  const { byEmail } = load(USERS);
+  const ada = byEmail(ADA);
+  const grace = byEmail(GRACE);
+  type(grace.field, GRACE);
+  assert.equal(grace.button.disabled, false);
+  assert.equal(ada.button.disabled, true);
+  type(ada.field, GRACE);
+  assertState(ada, { disabled: true, shown: true }, "another account's email does not confirm this one");
+  type(ada.field, ADA);
+  assert.equal(ada.button.disabled, false);
+});
+
+test("the script leaves the Lock confirmations alone and binds the dialog links", () => {
+  const { document } = load(USERS);
+  const lockForms = document.querySelectorAll("dialog form").filter((f) => f.getAttribute("action").endsWith("/lock"));
+  assert.equal(lockForms.length, 2);
+  for (const form of lockForms) {
+    assert.equal(form.querySelector("[data-confirm-submit]").disabled, false);
+  }
+  // The dialog block runs before the guard; it completed on the real page.
+  const links = document.querySelectorAll("a[data-dialog]");
+  assert.equal(links.length, 4);
+  for (const link of links) assert.equal(link.getAttribute("aria-haspopup"), "dialog");
 });
 
 test("restoring the page from history recalculates without an input event", () => {
-  const { button, error, field, showPage } = load("ada@example.com");
-  field.value = "ada@example.com"; // the browser restores the field silently
+  const { byEmail, showPage } = load(USERS);
+  const g = byEmail(ADA);
+  g.field.value = ADA; // the browser restores the field silently
   showPage();
-  assert.equal(button.disabled, false);
-  field.value = "ada@example.co";
+  assertState(g, { disabled: false, shown: false }, "restored exact");
+  g.field.value = ADA.slice(0, -1);
   showPage();
-  assert.equal(button.disabled, true);
-  assert.equal(error.hidden, false);
-  assert.equal(field.attrs["aria-invalid"], "true");
+  assertState(g, { disabled: true, shown: true }, "restored near miss");
+});
+
+test("the Delete page renders an enabled button, which the script disables until the exact email", () => {
+  const rendered = parseHTML(CONFIRM).querySelector("form[data-confirm-email]");
+  assert.equal(rendered.querySelector("[data-confirm-submit]").disabled, false, "enabled without JavaScript");
+
+  const { guards } = load(CONFIRM);
+  assert.equal(guards.length, 1);
+  const [g] = guards;
+  assert.equal(g.email, ADA);
+  assertState(g, { disabled: true, shown: false }, "after the script loads");
+  for (const wrong of nearMisses(ADA)) {
+    type(g.field, wrong);
+    assertState(g, { disabled: true, shown: true }, JSON.stringify(wrong));
+  }
+  type(g.field, ADA);
+  assertState(g, { disabled: false, shown: false }, "exact");
+  type(g.field, `${ADA} `);
+  assertState(g, { disabled: true, shown: true }, "changed");
+});
+
+test("after a refused submission the page keeps Delete disabled and the error shown until the exact email", () => {
+  const rendered = parseHTML(MISMATCH).querySelector("form[data-confirm-email]");
+  assert.equal(rendered.elements.typed_email.value, ADA.toUpperCase());
+
+  const [g] = load(MISMATCH).guards;
+  assertState(g, { disabled: true, shown: true }, "the refused value");
+  type(g.field, ADA);
+  assertState(g, { disabled: false, shown: false }, "exact");
 });

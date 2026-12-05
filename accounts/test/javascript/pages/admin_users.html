@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en" class="admin-document">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Users · Leverage Admin</title>
+  <meta name="csrf-param" content="authenticity_token" />
+<meta name="csrf-token" content="TOKEN" />
+  <link rel="icon" href="/leverage.png" type="image/png">
+  <link rel="stylesheet" href="/account.css">
+  <link rel="stylesheet" href="/admin.css">
+  <script src="/admin.js" defer></script>
+</head>
+<body class="admin">
+  <header class="admin-header">
+    <div class="admin-toolbar">
+      <a class="admin-brand" href="/admin">
+        <img src="/leverage.png" width="38" height="38" alt="">
+        <span>Leverage</span>
+        <span class="admin-context">Admin</span>
+</a>      <nav class="admin-nav" aria-label="Admin navigation">
+        <a aria-current="page" href="/admin/users">Users</a>
+        <a href="/admin/apps">Apps</a>
+        <a href="/admin/plans">Plans</a>
+        <a href="/admin/settings">Settings</a>
+      </nav>
+    </div>
+  </header>
+  <main class="admin-main">
+    
+<div class="users-heading">
+  <div>
+    <h1>Users</h1>
+    <p class="account-count tabular">3 accounts · 0 locked</p>
+  </div>
+  <form class="search-form" action="/admin/users" accept-charset="UTF-8" method="get">
+    <label class="visually-hidden" for="q">Search name or email</label>
+    <div class="search-fields">
+      <input value="" placeholder="Search name or email" autocomplete="off" type="search" name="q" id="q" />
+      <input type="submit" name="commit" value="Search" class="button-primary" data-disable-with="Search" />
+    </div>
+</form></div>
+
+  <table class="users-table" aria-label="Accounts" role="table">
+    <thead role="rowgroup">
+      <tr role="row">
+        <th scope="col" role="columnheader">Account</th>
+        <th scope="col" role="columnheader">Role</th>
+        <th scope="col" role="columnheader">Plan</th>
+        <th scope="col" role="columnheader">Live apps</th>
+        <th scope="col" role="columnheader">Last sign-in</th>
+        <th scope="col" role="columnheader">Sign-ins</th>
+        <th scope="col" role="columnheader">Actions</th>
+      </tr>
+    </thead>
+    <tbody role="rowgroup">
+        <tr class="" role="row">
+          <td class="account-cell" role="cell">
+            <div class="account-identity">
+              <span class="avatar" aria-hidden="true">
+    G
+</span>
+
+              <div class="identity-text">
+                <span class="account-name">grace+hopper@example.test</span>
+                
+              </div>
+            </div>
+          </td>
+          <td class="role-cell" role="cell">
+            <form class="row-form" action="/admin/users/00000000-0000-4000-8000-000000000003" accept-charset="UTF-8" method="post"><input type="hidden" name="_method" value="patch" /><input type="hidden" name="authenticity_token" value="TOKEN" />
+              <input type="hidden" name="return_to" value="list" />
+              <label for="role-00000000-0000-4000-8000-000000000003" class="visually-hidden">Role for grace+hopper@example.test</label>
+              <select id="role-00000000-0000-4000-8000-000000000003" name="user[role]"><option selected="selected" value="user">User</option>
+<option value="admin">Admin</option></select>
+                <button name="button" type="submit" class="button-plain" aria-label="Save role for grace+hopper@example.test">Save</button>
+</form>          </td>
+          <td class="plan-cell" role="cell"><form class="row-form" action="/admin/users/00000000-0000-4000-8000-000000000003/change_plan" accept-charset="UTF-8" method="post"><input type="hidden" name="authenticity_token" value="TOKEN" />
+  <label for="plan-00000000-0000-4000-8000-000000000003" class="visually-hidden">Plan for grace+hopper@example.test</label>
+  <select id="plan-00000000-0000-4000-8000-000000000003" required="required" disabled="disabled" name="plan"><option value="" label=" "></option>
+<option selected="selected" value="">No subscription</option></select>
+</form></td>
+          <td class="live-apps tabular" role="cell">—</td>
+          <td class="last-sign-in tabular" role="cell">Never</td>
+          <td class="sign-in-count tabular" role="cell">0</td>
+          <td class="actions-cell" role="cell"><div class="account-actions">
+    <a class="button" aria-label="Edit grace+hopper@example.test" href="/admin/users/00000000-0000-4000-8000-000000000003/edit">Edit</a>
+    <a class="button" aria-label="Apps of grace+hopper@example.test" data-apps-url="/admin/users/00000000-0000-4000-8000-000000000003/apps" href="/admin/users/00000000-0000-4000-8000-000000000003#apps">Apps</a>
+      <a class="button" aria-label="Lock grace+hopper@example.test" data-dialog="lock-00000000-0000-4000-8000-000000000003" href="/admin/users/00000000-0000-4000-8000-000000000003/lock?return_to=list">Lock</a>
+    <a class="button button-danger" aria-label="Delete grace+hopper@example.test" data-dialog="delete-00000000-0000-4000-8000-000000000003" href="/admin/users/00000000-0000-4000-8000-000000000003/confirm_delete?return_to=list">Delete</a>
+</div>
+</td>
+        </tr>
+        <tr class="" role="row">
+          <td class="account-cell" role="cell">
+            <div class="account-identity">
+              <span class="avatar" aria-hidden="true">
+    A
+</span>
+
+              <div class="identity-text">
+                <span class="account-name">ada@example.test</span>
+                
+              </div>
+            </div>
+          </td>
+          <td class="role-cell" role="cell">
+            <form class="row-form" action="/admin/users/00000000-0000-4000-8000-000000000002" accept-charset="UTF-8" method="post"><input type="hidden" name="_method" value="patch" /><input type="hidden" name="authenticity_token" value="TOKEN" />
+              <input type="hidden" name="return_to" value="list" />
+              <label for="role-00000000-0000-4000-8000-000000000002" class="visually-hidden">Role for ada@example.test</label>
+              <select id="role-00000000-0000-4000-8000-000000000002" name="user[role]"><option selected="selected" value="user">User</option>
+<option value="admin">Admin</option></select>
+                <button name="button" type="submit" class="button-plain" aria-label="Save role for ada@example.test">Save</button>
+</form>          </td>
+          <td class="plan-cell" role="cell"><form class="row-form" action="/admin/users/00000000-0000-4000-8000-000000000002/change_plan" accept-charset="UTF-8" method="post"><input type="hidden" name="authenticity_token" value="TOKEN" />
+  <label for="plan-00000000-0000-4000-8000-000000000002" class="visually-hidden">Plan for ada@example.test</label>
+  <select id="plan-00000000-0000-4000-8000-000000000002" required="required" disabled="disabled" name="plan"><option value="" label=" "></option>
+<option selected="selected" value="">No subscription</option></select>
+</form></td>
+          <td class="live-apps tabular" role="cell">—</td>
+          <td class="last-sign-in tabular" role="cell">Never</td>
+          <td class="sign-in-count tabular" role="cell">0</td>
+          <td class="actions-cell" role="cell"><div class="account-actions">
+    <a class="button" aria-label="Edit ada@example.test" href="/admin/users/00000000-0000-4000-8000-000000000002/edit">Edit</a>
+    <a class="button" aria-label="Apps of ada@example.test" data-apps-url="/admin/users/00000000-0000-4000-8000-000000000002/apps" href="/admin/users/00000000-0000-4000-8000-000000000002#apps">Apps</a>
+      <a class="button" aria-label="Lock ada@example.test" data-dialog="lock-00000000-0000-4000-8000-000000000002" href="/admin/users/00000000-0000-4000-8000-000000000002/lock?return_to=list">Lock</a>
+    <a class="button button-danger" aria-label="Delete ada@example.test" data-dialog="delete-00000000-0000-4000-8000-000000000002" href="/admin/users/00000000-0000-4000-8000-000000000002/confirm_delete?return_to=list">Delete</a>
+</div>
+</td>
+        </tr>
+        <tr class="" role="row">
+          <td class="account-cell" role="cell">
+            <div class="account-identity">
+              <span class="avatar" aria-hidden="true">
+    O
+</span>
+
+              <div class="identity-text">
+                <span class="account-name">operator@example.test</span>
+                
+              </div>
+            </div>
+          </td>
+          <td class="role-cell" role="cell">
+            <form class="row-form" action="/admin/users/00000000-0000-4000-8000-000000000001" accept-charset="UTF-8" method="post"><input type="hidden" name="_method" value="patch" /><input type="hidden" name="authenticity_token" value="TOKEN" />
+              <input type="hidden" name="return_to" value="list" />
+              <label for="role-00000000-0000-4000-8000-000000000001" class="visually-hidden">Role for operator@example.test</label>
+              <select id="role-00000000-0000-4000-8000-000000000001" disabled="disabled" name="user[role]"><option selected="selected" value="admin">Admin</option></select>
+</form>          </td>
+          <td class="plan-cell" role="cell"><form class="row-form" action="/admin/users/00000000-0000-4000-8000-000000000001/change_plan" accept-charset="UTF-8" method="post"><input type="hidden" name="authenticity_token" value="TOKEN" />
+  <label for="plan-00000000-0000-4000-8000-000000000001" class="visually-hidden">Plan for operator@example.test</label>
+  <select id="plan-00000000-0000-4000-8000-000000000001" required="required" disabled="disabled" name="plan"><option value="" label=" "></option>
+<option selected="selected" value="">No subscription</option></select>
+</form></td>
+          <td class="live-apps tabular" role="cell">—</td>
+          <td class="last-sign-in tabular" role="cell"><time datetime="2026-01-02T09:30:00Z">Jan 2, 2026, 09:30 UTC</time></td>
+          <td class="sign-in-count tabular" role="cell">1</td>
+          <td class="actions-cell" role="cell"><div class="account-actions">
+    <a class="button" aria-label="Edit operator@example.test" href="/admin/users/00000000-0000-4000-8000-000000000001/edit">Edit</a>
+    <a class="button" aria-label="Apps of operator@example.test" data-apps-url="/admin/users/00000000-0000-4000-8000-000000000001/apps" href="/admin/users/00000000-0000-4000-8000-000000000001#apps">Apps</a>
+    <button name="button" type="button" disabled="disabled" class="button" aria-label="Lock operator@example.test">Lock</button>
+    <button name="button" type="button" disabled="disabled" class="button button-danger" aria-label="Delete operator@example.test">Delete</button>
+</div>
+</td>
+        </tr>
+    </tbody>
+  </table>
+
+  <nav class="pagination tabular" aria-label="Users pagination">
+    <span role="status">1–3 of 3</span>
+  </nav>
+
+      <dialog id="lock-00000000-0000-4000-8000-000000000003" aria-labelledby="lock-title-00000000-0000-4000-8000-000000000003">
+    <h2 id="lock-title-00000000-0000-4000-8000-000000000003">Lock grace+hopper@example.test’s account?</h2>
+  <p>Lock signs this account out everywhere and prevents sign-in until you unlock it. Its apps turn private and can’t be opened; Unlock leaves them private.</p>
+  <p>Subscription renewal continues. To stop renewal, choose End at period end in <a href="/admin/users/00000000-0000-4000-8000-000000000003#plan">Plan</a>.</p>
+<form class="confirmation-form" action="/admin/users/00000000-0000-4000-8000-000000000003/lock" accept-charset="UTF-8" method="post"><input type="hidden" name="_method" value="patch" /><input type="hidden" name="authenticity_token" value="TOKEN" />
+  <input type="hidden" name="return_to" value="list" />
+    <input type="hidden" name="confirmed" value="1" />
+  <div class="form-actions">
+      <button class="button" type="button" data-dialog-cancel autofocus>Cancel</button>
+    <button name="button" type="submit" class="button-primary" data-confirm-submit="true">Lock account</button>
+  </div>
+</form>
+  </dialog>
+<dialog id="delete-00000000-0000-4000-8000-000000000003" aria-labelledby="delete-title-00000000-0000-4000-8000-000000000003">
+  <h2 id="delete-title-00000000-0000-4000-8000-000000000003">Delete grace+hopper@example.test?</h2>
+  <p>Deleting this account signs it out everywhere and takes down its apps. The deletion is permanent.</p>
+  <div class="copy-email">
+    <input type="text" value="grace+hopper@example.test" readonly data-email aria-label="Account email">
+    <button class="button" type="button" data-copy-email hidden>Copy</button>
+    <span role="status" data-copy-status></span>
+  </div>
+<form class="confirmation-form" data-confirm-email="grace+hopper@example.test" action="/admin/users/00000000-0000-4000-8000-000000000003" accept-charset="UTF-8" method="post"><input type="hidden" name="_method" value="delete" /><input type="hidden" name="authenticity_token" value="TOKEN" />
+  <input type="hidden" name="return_to" value="list" />
+    <label for="typed-email-00000000-0000-4000-8000-000000000003">Type the email to confirm</label>
+    <input id="typed-email-00000000-0000-4000-8000-000000000003" required="required" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="typed-email-error-00000000-0000-4000-8000-000000000003" type="text" name="typed_email" />
+    <p id="typed-email-error-00000000-0000-4000-8000-000000000003" class="field-error" role="status" data-email-error hidden>The email must match exactly.</p>
+  <div class="form-actions">
+      <button class="button" type="button" data-dialog-cancel autofocus>Cancel</button>
+    <button name="button" type="submit" class="button-destructive" disabled="disabled" data-confirm-submit="true">Delete account</button>
+  </div>
+</form>
+</dialog>
+
+      <dialog id="lock-00000000-0000-4000-8000-000000000002" aria-labelledby="lock-title-00000000-0000-4000-8000-000000000002">
+    <h2 id="lock-title-00000000-0000-4000-8000-000000000002">Lock ada@example.test’s account?</h2>
+  <p>Lock signs this account out everywhere and prevents sign-in until you unlock it. Its apps turn private and can’t be opened; Unlock leaves them private.</p>
+  <p>Subscription renewal continues. To stop renewal, choose End at period end in <a href="/admin/users/00000000-0000-4000-8000-000000000002#plan">Plan</a>.</p>
+<form class="confirmation-form" action="/admin/users/00000000-0000-4000-8000-000000000002/lock" accept-charset="UTF-8" method="post"><input type="hidden" name="_method" value="patch" /><input type="hidden" name="authenticity_token" value="TOKEN" />
+  <input type="hidden" name="return_to" value="list" />
+    <input type="hidden" name="confirmed" value="1" />
+  <div class="form-actions">
+      <button class="button" type="button" data-dialog-cancel autofocus>Cancel</button>
+    <button name="button" type="submit" class="button-primary" data-confirm-submit="true">Lock account</button>
+  </div>
+</form>
+  </dialog>
+<dialog id="delete-00000000-0000-4000-8000-000000000002" aria-labelledby="delete-title-00000000-0000-4000-8000-000000000002">
+  <h2 id="delete-title-00000000-0000-4000-8000-000000000002">Delete ada@example.test?</h2>
+  <p>Deleting this account signs it out everywhere and takes down its apps. The deletion is permanent.</p>
+  <div class="copy-email">
+    <input type="text" value="ada@example.test" readonly data-email aria-label="Account email">
+    <button class="button" type="button" data-copy-email hidden>Copy</button>
+    <span role="status" data-copy-status></span>
+  </div>
+<form class="confirmation-form" data-confirm-email="ada@example.test" action="/admin/users/00000000-0000-4000-8000-000000000002" accept-charset="UTF-8" method="post"><input type="hidden" name="_method" value="delete" /><input type="hidden" name="authenticity_token" value="TOKEN" />
+  <input type="hidden" name="return_to" value="list" />
+    <label for="typed-email-00000000-0000-4000-8000-000000000002">Type the email to confirm</label>
+    <input id="typed-email-00000000-0000-4000-8000-000000000002" required="required" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="typed-email-error-00000000-0000-4000-8000-000000000002" type="text" name="typed_email" />
+    <p id="typed-email-error-00000000-0000-4000-8000-000000000002" class="field-error" role="status" data-email-error hidden>The email must match exactly.</p>
+  <div class="form-actions">
+      <button class="button" type="button" data-dialog-cancel autofocus>Cancel</button>
+    <button name="button" type="submit" class="button-destructive" disabled="disabled" data-confirm-submit="true">Delete account</button>
+  </div>
+</form>
+</dialog>
+
+    
+
+  </main>
+</body>
+</html>
