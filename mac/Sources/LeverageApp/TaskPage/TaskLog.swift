@@ -7,6 +7,8 @@ struct LogEntry: Identifiable, Equatable, Sendable {
     let seq: Int
     let at: Date
     let text: String
+    /// The run an interruption event ended, when the task page has it (FR-204).
+    var run: TaskRun? = nil
 }
 
 /// Plain event sentences shared by the task page and Activity, in log order.
@@ -14,7 +16,8 @@ struct LogEntry: Identifiable, Equatable, Sendable {
 enum TaskLog {
     static func entries(
         events: [EventRecord], names: [LogName], criteria: [Criterion], recoveryTimes: [RecoveryTime] = [],
-        accounts: [UUID: String] = [:], ruleChecks: [RuleCheckRow] = [], clock: ResetClock = .system
+        accounts: [UUID: String] = [:], ruleChecks: [RuleCheckRow] = [], clock: ResetClock = .system,
+        runs: [TaskRun] = []
     ) -> [LogEntry] {
         let seats = Dictionary(
             names.filter { $0.kind == .seat }.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
@@ -30,8 +33,13 @@ enum TaskLog {
             ruleNames: Dictionary(ruleChecks.map { ($0.ruleID, $0.ruleName) }, uniquingKeysWith: { first, _ in first }),
             checks: Dictionary(ruleChecks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
             jobKinds: jobKinds(ordered))
+        let interrupted = Dictionary(
+            runs.compactMap { run in run.interruptionEventID.map { ($0, run) } }, uniquingKeysWith: { first, _ in first })
         return ordered.map { event in
-            LogEntry(id: event.id, seq: event.seq, at: event.at, text: sentence(for: event, in: context))
+            let ended = event.type == .credentialLimitReached || event.type == .credentialSignedOut
+            return LogEntry(
+                id: event.id, seq: event.seq, at: event.at, text: sentence(for: event, in: context),
+                run: ended ? interrupted[event.id] : nil)
         }
     }
 

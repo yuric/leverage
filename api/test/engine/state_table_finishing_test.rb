@@ -198,7 +198,11 @@ class StateTableFinishingTest < ActiveSupport::TestCase
     when "grant_action_lease"
       finishing("approved", holder: false)
     when "start_action"
-      finishing("approved")
+      return finishing("approved") unless kase.guard.include?("carried_action_start")
+
+      task = finishing("started")
+      task.update!(round: task.round + 1)
+      task
     when "report_action_done"
       finishing(*(kase.guard.include?("last_open_action") ? %w[started] : %w[started approved]))
     else

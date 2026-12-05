@@ -752,6 +752,7 @@ def claude(argv):
             return refused
         text = answer(prompt, os.getcwd())
         print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": text,
+                          "session_id": "standin-session",
                           "usage": {"input_tokens": 120, "output_tokens": 30}}))
         return 0
     print(f"claude stand-in: unknown arguments {argv}", file=sys.stderr)

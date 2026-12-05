@@ -66,10 +66,8 @@ struct WorkSnapshot: Sendable {
         var entries: Int
         var bytes: Int64
 
-        static let standard = Limits(entries: 100_000, bytes: 1 << 30)
+        static let standard = Limits(entries: SnapshotArchive.maximumEntries, bytes: SnapshotArchive.maximumBytes)
     }
-
-    static let archiveVersion = "leverage-snapshot-v1"
 
     let supportFolder: URL
     var limits: Limits = .standard
@@ -474,28 +472,19 @@ struct WorkSnapshot: Sendable {
     /// The canonical archive's SHA-256 of the opened folder, everything
     /// under it read relative to its descriptor and never through a link.
     static func hash(_ folder: OpenFolder) throws(Failure) -> String {
-        var hasher = SHA256Hasher()
-        hasher.update(Data(archiveVersion.utf8 + [0]))
+        var archive = SnapshotArchive()
         for (entry, content) in try walk(folder, all: false, hashing: true) {
             switch entry.kind {
             case .folder:
-                hasher.update(record(["D", entry.path]))
+                archive.append(path: entry.path, entry: .directory)
             case .file(let executable):
-                hasher.update(record(["F", entry.path, executable ? "x" : "-", content ?? ""]))
+                guard let content else { throw .copyFailed }
+                archive.append(path: entry.path, entry: .file(executable: executable, digest: content))
             case .link(let target):
-                hasher.update(record(["L", entry.path, target]))
+                archive.append(path: entry.path, entry: .link(target: target))
             }
         }
-        return hasher.finalizeHex()
-    }
-
-    private static func record(_ fields: [String]) -> Data {
-        var data = Data()
-        for field in fields {
-            data.append(contentsOf: field.utf8)
-            data.append(0)
-        }
-        return data
+        return archive.digest
     }
 
     struct Entry: Equatable {

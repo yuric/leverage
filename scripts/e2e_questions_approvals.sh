@@ -144,7 +144,8 @@ for test in "${tests[@]}"; do
   U exec -T backup ls -l /backups >"$folder/backups.txt"
   # Real tokens stay in memory. The scan checks their common prefixes
   # and Bearer shapes, plus the literals of the made-up owner and tools.
-  scan=(python3 -I scripts/secret_scan.py --replies "$replies" --credentials-dump "$folder/dump.sql"
+  # A run transcript may keep what a tool showed (FR-200, ADR 0036).
+  scan=(python3 -I scripts/secret_scan.py --replies "$replies" --transcripts --credentials-dump "$folder/dump.sql"
     --literal "made-up-e2e-owner-password"
     --literal "standin.owner@example.invalid"
     --literal "Stand-in Example Org")

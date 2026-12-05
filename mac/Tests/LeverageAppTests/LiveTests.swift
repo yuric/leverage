@@ -28,7 +28,7 @@ struct LiveTests {
         let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
         let environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory"]
         let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
-        #if LEVERAGE_PUBLIC_RELEASE || LEVERAGE_GUEST_REHEARSAL
+        #if LEVERAGE_PUBLIC_RELEASE || LEVERAGE_GUEST_REHEARSAL || LEVERAGE_MANAGED_CANDIDATE
         #expect(runtime.hostedAccount != nil)
         #expect(runtime.releaseGate != nil)
         #else
@@ -45,7 +45,11 @@ struct LiveTests {
         let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
         let environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory",
                            "LEVERAGE_PRIVATE_REHEARSAL_INPUTS": folder.url.path, "LEVERAGE_PRIVATE_AX_REQUIRED": "1"]
-        #if LEVERAGE_GUEST_REHEARSAL
+        #if LEVERAGE_MANAGED_CANDIDATE
+        let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
+        #expect(String(reflecting: type(of: runtime.server)) == "LeverageAppServices.ManagedGuestServer")
+        #expect(!FileManager.default.fileExists(atPath: folder.path("app.lock").path))
+        #elseif LEVERAGE_GUEST_REHEARSAL
         let ordinaryLock = folder.path("app.lock")
         let original = Data("existing ordinary workspace lock".utf8)
         try original.write(to: ordinaryLock)
@@ -85,6 +89,63 @@ struct LiveTests {
     }
     #endif
 
+    #if LEVERAGE_MANAGED_CANDIDATE && canImport(LeverageAppServices)
+    @Test("an installed candidate refuses a support-folder link to a beta workspace")
+    func candidateRejectsBetaLink() throws {
+        let folder = try TemporaryFolder(prefix: "managed candidate")
+        defer { folder.remove() }
+        let ordinary = folder.path("Library/Application Support/leverage")
+        try FileManager.default.createDirectory(at: ordinary, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let link = folder.path("Library/Application Support/Leverage Managed Candidate")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: ordinary)
+        let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
+        #expect(throws: (any Error).self) { try Live.make(settings: settings, environment: [:], home: folder.url) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: ordinary.path).isEmpty)
+    }
+
+    @Test("the staging permit belongs to this build and expires in the guest as well as the Mac")
+    @MainActor func installedPermit() async throws {
+        let folder = try TemporaryFolder(prefix: "managed permit")
+        defer { folder.remove() }
+        let manifest = folder.path("manifest")
+        let cache = folder.path("cache")
+        let expiry = Int(Date().timeIntervalSince1970) + 600
+        func write(_ end: Int, build: String) throws {
+            let record: [String: Any] = ["format": 1, "revision": 1, "minimum_safe_sequence": 1,
+                "staging_expires_at": end, "builds": [["id":build,"version":"candidate","sequence":1,"status":"candidate"]]]
+            try JSONSerialization.data(withJSONObject: record).write(to: manifest)
+        }
+        let gate = ReleaseGate(stagedBuildID: releaseID, folder: cache, manifest: manifest)
+        try write(expiry, build: UUID().uuidString.lowercased())
+        #expect(await gate.check(offlineDeadline: { nil }) == .unavailable)
+        try FileManager.default.removeItem(at: cache)
+        try write(expiry, build: releaseID)
+        #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
+        #expect(gate.deadline == Date(timeIntervalSince1970: Double(expiry)))
+        try write(0, build: releaseID)
+        #expect(await gate.check(offlineDeadline: { .distantFuture }) == .unavailable)
+        let data = try Data(contentsOf: cache.appendingPathComponent("status.json"))
+        let record = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(record["permit_until"] as? Double == 0)
+    }
+
+    @Test("a Finder launch always uses the candidate workspace and hosted access")
+    @MainActor func installedCandidate() async throws {
+        let folder = try TemporaryFolder(prefix: "managed candidate")
+        defer { folder.remove() }
+        let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
+        let ordinary = folder.path("Library/Application Support/leverage")
+        let runtime = try Live.make(settings: settings, environment: [EnvironmentKeys.supportDir: ordinary.path], home: folder.url)
+        #expect(runtime.hostedAccount != nil)
+        #expect(runtime.releaseGate != nil)
+        #expect(String(reflecting: type(of: runtime.server)) == "LeverageAppServices.ManagedGuestServer")
+        #expect(!FileManager.default.fileExists(atPath: ordinary.path))
+        #expect(throws: LiveError.heldByAnotherCopy(processID: getpid())) {
+            try Live.make(settings: settings, environment: [:], home: folder.url)
+        }
+    }
+    #endif
+
     /// A subscription file as a public build leaves it: a failed payment and
     /// an owner's note, which stay on this Mac (FR-023).
     @MainActor private func savedSubscription(in folder: URL) throws -> (file: URL, snapshot: SubscriptionSnapshot) {
@@ -107,7 +168,7 @@ struct LiveTests {
         return (file, list)
     }
 
-    #if !LEVERAGE_PUBLIC_RELEASE
+    #if !LEVERAGE_PUBLIC_RELEASE && !LEVERAGE_MANAGED_CANDIDATE
     @Test("a build with no subscription service shows no subscription, whatever file a public build left")
     @MainActor func noServiceShowsNoSubscription() throws {
         guard Live.servicesAreBuilt else { return }
@@ -168,12 +229,14 @@ struct LiveTests {
         guard Live.servicesAreBuilt else { return }
         let folder = try TemporaryFolder(prefix: "leverage-live")
         defer { folder.remove() }
-        let (_, saved) = try savedSubscription(in: folder.url)
+        let support = stateFile(folder, "")
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let (_, saved) = try savedSubscription(in: support)
         let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
         let environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory"]
         let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
         #expect(runtime.subscriptionStore.load(account: FakeSubscriptionStore.account) == saved)
-        let (_, plans) = try savedPlans(in: folder.url)
+        let (_, plans) = try savedPlans(in: support)
         #expect(runtime.subscriptionPlansStore.load() == plans)
     }
     #endif
@@ -194,7 +257,7 @@ struct LiveTests {
         #expect(after.state == .active(plan: .plus, renewsOn: SubscriptionModelTests.day("2027-02-15")))
     }
 
-    #if LEVERAGE_PUBLIC_RELEASE
+    #if LEVERAGE_PUBLIC_RELEASE || LEVERAGE_MANAGED_CANDIDATE
     @Test("the compiled release refuses missing or mismatched bundle identity")
     func compiledBundleIdentity() throws {
         guard Live.servicesAreBuilt else { return }
@@ -262,7 +325,9 @@ struct LiveTests {
     }
 
     private func stateFile(_ folder: TemporaryFolder, _ name: String) -> URL {
-        #if LEVERAGE_GUEST_REHEARSAL
+        #if LEVERAGE_MANAGED_CANDIDATE
+        return folder.path("Library/Application Support/Leverage Managed Candidate").appendingPathComponent(name)
+        #elseif LEVERAGE_GUEST_REHEARSAL
         return folder.path("private-workspace-rehearsal").appendingPathComponent(name)
         #else
         return folder.path(name)

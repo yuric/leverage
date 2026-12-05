@@ -64,7 +64,7 @@ module Leverage
             "review" => self.class.summary(@review),
             "lease" => { "seat_id" => @seat.id, "lease_due_at" => @review.lease_due_at.utc.iso8601(6) },
             "briefing" => Briefing.for(@task, seat: @seat, review: @review),
-            "work_reference" => @task.work_reference,
+            "work_reference" => Briefing.work_reference(@task, review: @review),
             "credential_id" => credential&.id,
             "model" => model
           }

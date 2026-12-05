@@ -37,6 +37,8 @@ module Leverage
     def initialize(workspace_id, items)
       @workspace_id = workspace_id
       @tasks = lookup(Task, items.filter_map { |i| i.about_id if i.about_kind == "task" })
+      recovering = items.filter_map { |i| i.about_id if i.kind == "deploy_failed" && i.facts["cause"] == HostedApps::IMAGE_UNAVAILABLE }
+      @blocked_rework = HostedApps.image_rework_blockers(workspace_id, recovering).distinct.pluck(:task_id).to_set
       @projects = lookup(Project, @tasks.values.map(&:project_id) + items.filter_map { |i| i.about_id if i.about_kind == "project" })
       @questions = lookup(Question, items.map { |i| i.facts["question_id"] })
       @access = AccessRequest.where(workspace_id: workspace_id, hold_id: items.filter_map { |i| i.hold_id if i.kind == "access_request" })
@@ -230,6 +232,9 @@ module Leverage
       if choice == "offer_again"
         agent = @agents[@tasks[item.about_id]&.builder_seat_id]
         return agent && agent.enabled && !agent.removed_at && Roles.roles_acting_as("builder").include?(agent.role)
+      end
+      if choice == "return_for_rework" && item.kind == "deploy_failed"
+        return item.facts["cause"] == HostedApps::IMAGE_UNAVAILABLE && !@blocked_rework.include?(item.about_id)
       end
       return !item.facts["any_action_started"] && !@action_started[item.about_id] if choice == "return_for_rework"
 

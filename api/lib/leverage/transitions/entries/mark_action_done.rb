@@ -12,7 +12,9 @@ module Leverage
             @action.reload
             @task.reload
           end
-          @hold = Holds.open_holds(@task).find { |hold| hold.reason == "action_unconfirmed" }
+          @hold = Holds.open_holds(@task).find do |hold|
+            hold.reason == "action_unconfirmed" && (hold.action_id.nil? || hold.action_id == @action.id)
+          end
         end
 
         def refusals(_ctx)

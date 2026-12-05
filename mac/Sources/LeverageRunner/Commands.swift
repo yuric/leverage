@@ -118,6 +118,14 @@ struct FlowContext: Sendable {
     /// of its own, outside the work root: the system's temporary folder
     /// (FR-131, FR-139).
     var isolatedRoot: URL = FileManager.default.temporaryDirectory
+    /// The transcript of each run this runner makes on a task (FR-200).
+    var transcripts = TranscriptBook()
+    /// What a transcript never holds: the seat's token and a run's API
+    /// token (FR-200).
+    var redaction: TranscriptRedaction = .none
+    /// Where a builder's earlier runs' transcripts get a new folder of their
+    /// own, outside the work folder: the system's temporary folder (FR-201).
+    var transcriptRoot: URL = FileManager.default.temporaryDirectory
 
     /// What decides where a tool may be run.
     var places: WorkFolder.Places {

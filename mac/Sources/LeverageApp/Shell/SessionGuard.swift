@@ -144,6 +144,10 @@ struct SessionGuard: OwnerAPI {
 
     func task(id: UUID) async throws -> TaskPage { try await guarded { try await base.task(id: id) } }
 
+    func taskRunTranscript(taskID: UUID, runID: UUID) async throws -> TaskRunTranscript {
+        try await guarded { try await base.taskRunTranscript(taskID: taskID, runID: runID) }
+    }
+
     func seats() async throws -> SeatsList { try await guarded { try await base.seats() } }
     func agentFloor(since: Date) async throws -> AgentFloor {
         try await guarded { try await base.agentFloor(since: since) }

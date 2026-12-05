@@ -44,6 +44,9 @@ module Leverage
       # event of the event's task: the sweep reads that time before it
       # waits for the lock, and a command may write on the task meanwhile
       # (effective times never go backwards within a task, L120, L220).
+      # Every event then passes TaskRuns.on_event, which records a claim's,
+      # a fresh lease's or an interruption's run (FR-199); it writes no
+      # event.
       def emit(type, **fields)
         fields = { cause_id: @cause_id }.merge(fields) if @cause_id
         fields = fields.merge(effective_at: not_before_task(fields)) unless effective_at == at || fields.key?(:effective_at)
@@ -52,6 +55,7 @@ module Leverage
           SolutionJobs.on_item(self, event, fields[:subject], fields[:task])
         end
         TaskTags.on_done(self, event) if type == "task.done"
+        TaskRuns.on_event(self, event)
         event
       end
 

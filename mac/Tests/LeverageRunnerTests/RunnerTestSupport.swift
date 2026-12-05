@@ -19,15 +19,18 @@ enum Fixture {
         Criterion(id: id, taskID: taskID, position: position, text: text, kind: kind, state: state)
     }
 
-    static func briefing(hash: String, criteria: [Criterion], roleFile: String = "You build what the contract asks.", tags: [BriefingTag] = [])
-        -> Briefing {
+    static func briefing(
+        hash: String, criteria: [Criterion], roleFile: String = "You build what the contract asks.",
+        tags: [BriefingTag] = [], previousRuns: [TaskRun] = []
+    ) -> Briefing {
         Briefing(
             hash: hash,
             versions: BriefingVersions(roleFileVersion: "0.0.0", contractVersion: 1),
             roleFile: roleFile,
             contract: BriefingContract(
                 contractVersion: 1, title: "Update the pricing page",
-                details: "Use the figures in the price list.", criteria: criteria), tags: tags)
+                details: "Use the figures in the price list.", criteria: criteria), tags: tags,
+            previousRuns: previousRuns)
     }
 
     static func task(_ id: UUID, workReference: String?) -> TaskSummary {
@@ -35,12 +38,15 @@ enum Fixture {
                     state: .working, holderSeatID: seatID, builderSeatID: seatID, workReference: workReference)
     }
 
-    static func claim(_ taskID: UUID, criteria: [Criterion], workReference: String?, hash: String = "hash-0", tags: [BriefingTag] = [])
-        -> TaskClaim {
+    static func claim(
+        _ taskID: UUID, criteria: [Criterion], workReference: String?, hash: String = "hash-0",
+        tags: [BriefingTag] = [], previousRuns: [TaskRun] = []
+    ) -> TaskClaim {
         TaskClaim(
             task: task(taskID, workReference: workReference),
             lease: Lease(seatID: seatID, leaseDueAt: Date().addingTimeInterval(3600)),
-            briefing: briefing(hash: hash, criteria: criteria, tags: tags), workReference: workReference,
+            briefing: briefing(hash: hash, criteria: criteria, tags: tags, previousRuns: previousRuns),
+            workReference: workReference,
             credentialID: UUID(), model: nil)
     }
 
@@ -114,12 +120,17 @@ final class ScriptedDriver: ToolDriver, @unchecked Sendable {
         /// The run's own time limit, if the caller set one.
         let timeLimitSeconds: Int?
         let seatModel: Bool
+        /// The folders outside its own the run may read (FR-201).
+        var readableFolders: [URL] = []
     }
 
     private let lock = NSLock()
     private var recorded: [Run] = []
     private var cancelled = 0
     private let respond: @Sendable (ToolRunRequest) async -> Step
+    /// The translation that reads a failed run's output for its transcript;
+    /// with none, a failed run's output reads as nothing.
+    var reader: (any HarnessTranslation)?
 
     init(_ respond: @escaping @Sendable (String, ToolPurpose) -> Step) {
         self.respond = { respond($0.prompt, $0.purpose) }
@@ -151,6 +162,16 @@ final class ScriptedDriver: ToolDriver, @unchecked Sendable {
         return run.reported
     }
 
+    func transcript(of run: ToolRun) -> HarnessTranscript? {
+        switch run {
+        case .answered(let answer): return answer.transcript
+        case .failed(_, .process(let record)?):
+            return lock.withLock { reader }.map { $0.transcript(standardOutput: record.standardOutput, outputFile: nil) }
+                ?? .unreadable
+        case .failed: return nil
+        }
+    }
+
     var runs: [Run] { lock.withLock { recorded } }
     var cancelledRuns: Int { lock.withLock { cancelled } }
 
@@ -158,13 +179,17 @@ final class ScriptedDriver: ToolDriver, @unchecked Sendable {
         lock.withLock {
             recorded.append(Run(
                 prompt: request.prompt, folder: request.folder, purpose: request.purpose,
-                timeLimitSeconds: request.timeLimitSeconds, seatModel: request.seatModel))
+                timeLimitSeconds: request.timeLimitSeconds, seatModel: request.seatModel,
+                readableFolders: request.readableFolders))
         }
+        // A scripted tool's output is its answer: one agent entry.
+        func shown(_ text: String) -> HarnessTranscript { HarnessTranscript(entries: [.init(.agent, text)]) }
         switch await respond(request) {
         case .answer(let text, let tokens):
-            return .answered(ToolAnswer(text: text, usage: RunUsage(outputTokens: tokens)))
+            return .answered(ToolAnswer(text: text, usage: RunUsage(outputTokens: tokens), transcript: shown(text)))
         case .answerSpending(let text, let tokens, let spend):
-            return .answered(ToolAnswer(text: text, usage: RunUsage(outputTokens: tokens), spend: spend))
+            return .answered(ToolAnswer(
+                text: text, usage: RunUsage(outputTokens: tokens), spend: spend, transcript: shown(text)))
         case .fail(let failure):
             return .failed(failure, nil)
         case .failRun(let failure, let record):
@@ -214,12 +239,37 @@ struct Harness {
 
     func loop(
         _ role: SeatRole, driver: any ToolDriver, timing: RunnerTiming = .fast(), interruption: Interruption? = nil,
-        continuing: WorkToContinue? = nil, log: Log = Log(component: "runner-test", write: { _ in })
+        continuing: WorkToContinue? = nil, redaction: TranscriptRedaction = .none,
+        log: Log = Log(component: "runner-test", write: { _ in })
     ) -> RunnerLoop {
         RunnerLoop(
             role: role, api: api, driver: driver, workRoot: workRoot, home: folder.url.path,
             supportFolder: folder.path("support").path, timing: timing,
-            interruption: interruption, continuing: continuing, isolatedRoot: isolatedRoot, log: log)
+            interruption: interruption, continuing: continuing, isolatedRoot: isolatedRoot,
+            redaction: redaction, transcriptRoot: transcriptRoot, log: log)
+    }
+
+    /// Where a builder's earlier runs' transcripts get their folder: the
+    /// test's own folder, outside every work folder.
+    var transcriptRoot: URL { folder.path("transcripts") }
+
+    /// Every `record_transcript` the runner sent, in order, with its key.
+    func transcriptBatches() throws -> [(key: String?, request: RecordTranscriptRequest)] {
+        try calls(.recordTranscript).map { call in
+            let body = try #require(call.body)
+            let request = try LeverageJSON.decoder().decode(
+                RecordTranscriptRequest.self, from: JSONEncoder().encode(body))
+            return (call.key?.value, request)
+        }
+    }
+
+    /// Every transcript entry the runner sent, once each, by position.
+    func transcriptEntries() throws -> [TranscriptEntry] {
+        var seen: [Int: TranscriptEntry] = [:]
+        for batch in try transcriptBatches() {
+            for entry in batch.request.entries { seen[entry.position] = entry }
+        }
+        return seen.keys.sorted().compactMap { seen[$0] }
     }
 
     /// `GET /v1/next` answers `items` in order and then stops the loop.
@@ -232,7 +282,14 @@ struct Harness {
     }
 
     /// The operations called, in order.
-    var operations: [ContractOperation] { api.calls.map(\.operation) }
+    /// The operations called, in order, apart from the run transcript's
+    /// (FR-200, FR-201), which a builder sends around each tool run and
+    /// `TranscriptFlowTests` checks on their own.
+    var operations: [ContractOperation] {
+        api.calls.map(\.operation).filter { !Self.transcriptOperations.contains($0) }
+    }
+
+    static let transcriptOperations: Set<ContractOperation> = [.recordTranscript, .getTaskRuns, .getTaskRunTranscript]
 
     func calls(_ operation: ContractOperation) -> [FakeCall] {
         api.calls.filter { $0.operation == operation }

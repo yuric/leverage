@@ -40,6 +40,8 @@ public protocol OwnerAPI: Sendable {
     func board() async throws -> Board
     /// `get_task`.
     func task(id: UUID) async throws -> TaskPage
+    /// `get_owner_task_run_transcript`: one run's transcript, in order.
+    func taskRunTranscript(taskID: UUID, runID: UUID) async throws -> TaskRunTranscript
     /// `list_seats`.
     func seats() async throws -> SeatsList
     /// `get_agent_floor` with midnight in the Mac's current time zone.

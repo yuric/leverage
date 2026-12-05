@@ -14,7 +14,7 @@ import Foundation
 public enum HostedEndpoints {
     /// True in a public build.
     public static let isPublicRelease: Bool = {
-        #if LEVERAGE_PUBLIC_RELEASE
+        #if LEVERAGE_PUBLIC_RELEASE || LEVERAGE_MANAGED_CANDIDATE
         return true
         #else
         return false

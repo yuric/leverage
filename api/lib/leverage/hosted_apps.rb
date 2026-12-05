@@ -18,6 +18,7 @@ module Leverage
     DEPLOY_APP = "deploy_app".freeze
     SET_SHARE = "set_share".freeze
     REMOVE_APP = "remove_app".freeze
+    IMAGE_UNAVAILABLE = "approved_image_unavailable".freeze
     # The requests the helper answers through its own hosted calls.
     WORK_KINDS = [ SNAPSHOT, BUILD, DEPLOY_APP ].freeze
     # The owner's changes to an app, answered through report_request_result.
@@ -101,6 +102,10 @@ module Leverage
     def contract_refusal(task, inputs)
       deploy = Array(inputs).any? { |input| input.is_a?(Hash) && input["kind"] == DEPLOY }
       action = Actions.for_task(task).find_by(kind: DEPLOY)
+      if changes_started_action?(task, inputs)
+        return Transitions::Refusal.new(code: "invalid_state",
+          reason: "Keep the kind, description and position of actions already started or finished in this task.")
+      end
       if deploy
         return if action || !bound_before?(task)
 
@@ -109,6 +114,25 @@ module Leverage
       return unless action && (reserved_place?(task, action) || teardown_pending?(task, action))
 
       Transitions::Refusal.new(code: "invalid_state", reason: DEPLOY_STILL_BOUND)
+    end
+
+    # A replacement contract keeps actions whose outward effect may already
+    # have happened. Actions.create_for retains their rows by position.
+    def changes_started_action?(task, inputs)
+      actions = Actions.for_task(task).where.not(kind: DEPLOY)
+      stopped = Actions.stopped_after_start(task.workspace_id, task.id).select(:id)
+      actions.where(state: %w[started done]).or(actions.where(id: stopped)).any? do |action|
+        input = Array(inputs)[action.position - 1]
+        !input.is_a?(Hash) || input["kind"] != action.kind || input["description"] != action.description
+      end
+    end
+
+    # Image recovery cannot answer an owner decision on work another
+    # action may have performed, even if its approval has been overturned.
+    def image_rework_blockers(workspace_id, task_ids)
+      holds = Hold.where(workspace_id: workspace_id, task_id: task_ids, closed_at: nil)
+      stopped_ids = Actions.stopped_after_start(workspace_id, task_ids).select(:id)
+      holds.where(reason: "action_unconfirmed").or(holds.where(reason: "action_stopped", action_id: stopped_ids))
     end
 
     # Whether the hosting service is known to hold a binding of the task:
@@ -309,6 +333,12 @@ module Leverage
     # The grants the action's earlier starts recorded, before its last.
     def earlier_grants(action) = starts(action).to_a[0...-1].map { |event| event.payload["grant_id"] }.compact
 
+    def replacing_image?(hold)
+      return false unless hold
+
+      InboxItem.where(hold_id: hold.id, kind: "deploy_failed", state: "open").where("facts->>'cause' = ?", IMAGE_UNAVAILABLE).exists?
+    end
+
     # FR-178: the receipt check, as the receipt_check guard: receipt_valid,
     # receipt_stale, receipt_invalid, or deploy_not_open for a receipt that
     # names an action that is not a Deploy a live app, or one waived,
@@ -317,6 +347,7 @@ module Leverage
       return "deploy_not_open" unless open_for_receipt?(action)
 
       receipt = receipt.to_h.transform_keys(&:to_s)
+      return "receipt_stale" if starts(action).where.not(round: task.round).where("payload->>'grant_id' = ?", receipt["grant_id"]).exists?
       return "receipt_stale" if earlier_grants(action).include?(receipt["grant_id"]) && receipt["grant_id"] != action.grant_id
 
       receipt_valid?(action, task, receipt) ? "receipt_valid" : "receipt_invalid"
@@ -351,7 +382,8 @@ module Leverage
     # deploy, its grant) until a removal since its last start is recorded.
     def unrecorded_app?(action)
       return false unless deploy?(action) && action.state == "started" && action.grant_id.present? && !live_app?(action)
-      return false unless Actions.holds_for(action, "deploy_failed").any?
+      hold = Actions.holds_for(action, "deploy_failed").first
+      return false unless hold && !replacing_image?(hold)
 
       last = starts(action).last
       removed = Event.where(workspace_id: action.workspace_id, subject_id: action.id, type: "app.removed").maximum(:seq)
@@ -544,16 +576,14 @@ module Leverage
       (scopes.uniq - queued).each { |scope| queue_removal(ctx, task, action, **scope) }
     end
 
-    # The removal a deploy that ends now needs, or nil. A started one: only
-    # what that deploy created, by its grant. One that never started but
-    # whose deploy_app request the helper took up, in any round, may have
-    # been granted a push, which holds the app's place on the hosting
-    # service before any start is recorded (hosting-api.md, push grants):
-    # the whole app, which has never been live. Return for rework keeps the
-    # action, and with it that place, for its next approval.
+    # A recorded Start limits teardown to its grant, including after a
+    # replacement round begins. Without a recorded Start, a picked-up
+    # request may still hold the app's reservation.
     def teardown_of(task, action)
-      return unless deploy?(action)
-      return { scope: "deploy", grant_id: action.grant_id } if action.state == "started"
+      return if !deploy?(action) || ENDED.include?(action.state)
+      # Start action records this grant. It still owns the teardown after
+      # rework has returned the action to contracted (FR-180).
+      return { scope: "deploy", grant_id: action.grant_id } if action.grant_id.present?
 
       { scope: "app" } if reserved_place?(task, action)
     end

@@ -68,7 +68,9 @@ extension BuilderFlow {
 
 extension FlowContext {
     func releaseBlocked(_ taskID: UUID) async throws -> BuilderFlow.Step {
-        switch try await command("release_task", { try await api.releaseTask(taskID: taskID, reason: .blocked, key: $0) }) {
+        switch try await handingOver(taskID, {
+            try await command("release_task", { try await api.releaseTask(taskID: taskID, reason: .blocked, key: $0) })
+        }) {
         case .completed: return .end(.released)
         case .refused(.invalidState): return .restart(acknowledge: true)
         case .refused(let code): return try await builderStep(refused: code, taskID: taskID)

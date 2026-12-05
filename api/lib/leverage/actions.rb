@@ -155,8 +155,11 @@ module Leverage
       event
     end
 
-    def withdraw_open(ctx, task)
-      eligible(for_task(task), "action.withdrawn").each do |action|
+    def withdraw_open(ctx, task, replacement_id: nil)
+      stopped = stopped_after_start(task.workspace_id, task.id).select(:id)
+      eligible(for_task(task), "action.withdrawn").where.not(id: stopped).each do |action|
+        next if action.state == "started" && action.id != replacement_id
+
         move(ctx, action, "action.withdrawn", task: task,
           fields: { approved_by_kind: nil, approved_by_id: nil, approval_job_id: nil })
         withdraw_checks(ctx, action, task)
@@ -192,8 +195,15 @@ module Leverage
         .where.not(state: RESOLVED).exists?
     end
 
+    # Overturn changes an action to stopped even if it has already begun.
+    # Its start remains binding across review rounds until the owner settles it.
+    def stopped_after_start(workspace_id, task_ids)
+      starts = Event.where(workspace_id: workspace_id, task_id: task_ids, type: "action.started").select(:subject_id)
+      Action.where(workspace_id: workspace_id, task_id: task_ids, state: "stopped", id: starts).where.not(kind: HostedApps::DEPLOY)
+    end
+
     def any_started?(task)
-      for_task(task).where(state: %w[started done]).exists? ||
+      for_task(task).where(state: %w[started done]).exists? || stopped_after_start(task.workspace_id, task.id).exists? ||
         Event.where(workspace_id: task.workspace_id, task_id: task.id, round: task.round,
           type: %w[action.started action.reported_done action.marked_done]).exists?
     end

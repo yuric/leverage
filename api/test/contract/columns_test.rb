@@ -18,7 +18,9 @@ class ColumnsTest < Minitest::Test
     "WorkspaceSettings" => %w[workspaces],
     "ChangeWorkspaceSettingsRequest" => %w[workspaces],
     "SaveRuleRequest" => %w[rule_versions],
-    "AddRuleRequest" => %w[rule_versions]
+    "AddRuleRequest" => %w[rule_versions],
+    # FR-200: a transcript entry is a task_run_entries row.
+    "TranscriptEntry" => %w[task_run_entries]
   }.freeze
 
   # Fields that are not a column, each with the column or fact it stands
@@ -64,7 +66,11 @@ class ColumnsTest < Minitest::Test
     # A step's length, closed_at (or the read's as_of for the open one)
     # less opened_at (milestone 4 plan section 2.3), and its part inside the
     # task's Time in Ideas (rule 7).
-    "TaskStep" => %w[seconds ideas_seconds]
+    "TaskStep" => %w[seconds ideas_seconds],
+    # A run's count of task_run_entries rows, and the path that reads its
+    # transcript for the caller, made from the task's and the run's ids
+    # (FR-201, FR-202).
+    "TaskRun" => %w[entry_count transcript_path]
   }.freeze
 
   # A trace's rules rows carry the rule's columns, its current version's

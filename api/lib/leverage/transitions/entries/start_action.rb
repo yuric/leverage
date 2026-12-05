@@ -64,12 +64,21 @@ module Leverage
 
         def builder_refusals(_ctx)
           codes = Eligibility.task_refusals(@task, @seat)
-          codes << (HostedApps.deploy?(@action) ? "forbidden" : state_refusal(@task.state, [ "not_deploy_action" ]))
+          codes << (HostedApps.deploy?(@action) ? "forbidden" : state_refusal(@task.state, [ "not_deploy_action", builder_start_guard ]))
           codes << "invalid_state" unless Actions.allows?(@action, command)
           codes << "on_hold" if Eligibility.on_hold?(@task)
           codes << { missing: "briefing_not_acknowledged", changed: "briefing_changed" }[
             Briefing.acknowledgement(@task, seat: @seat)]
           codes.compact
+        end
+
+        def builder_start_guard
+          if @action.state == "started" && Event.where(workspace_id: @task.workspace_id, task_id: @task.id,
+            type: "action.started", subject_id: @action.id).where("round < ?", @task.round).exists?
+            return "carried_action_start"
+          end
+
+          "ordinary_action_start"
         end
 
         def helper_refusals

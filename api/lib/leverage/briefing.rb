@@ -14,8 +14,9 @@ module Leverage
   # order: only a change to a part of this task's briefing changes it, so
   # saving, switching or removing a rule in it does, and nothing else
   # about rules does. General work instructions, the work reference,
-  # review notes, answered questions, the builder's question ids and task
-  # comments are outside it.
+  # review notes, answered questions, the builder's question ids, task
+  # comments and a builder's Previous runs (TaskRuns, FR-201) are outside
+  # it.
   #
   # The answer's rules carry each rule's version id, key, name and text: a
   # model rule's instruction, or an app rule's sentence (Rules::Sentences,
@@ -58,6 +59,7 @@ module Leverage
       work_rules = Roles.work_rules(seat.role, review ? "reviewer" : "builder")
       {
         "hash" => parts_hash(task, seat, review, brief_version),
+        **(review&.snapshot_hash ? { "review_snapshot_hash" => review.snapshot_hash } : {}),
         **(review ? {} : builder_requests(task, seat)),
         "versions" => {
           "rule_version_ids" => rules.map { |rule| rule.fetch("rule_version_id") },
@@ -72,7 +74,8 @@ module Leverage
         "contract" => contract(task),
         "answers" => answers(task),
         "tags" => Reads::TaskTags.new(task.workspace_id, [ task ]).briefing(task),
-        "comments" => Comments.for_task(task)
+        "comments" => Comments.for_task(task),
+        **(review ? {} : { "previous_runs" => TaskRuns.previous_for(task, seat, :seat) })
       }
     end
 
@@ -87,11 +90,13 @@ module Leverage
     def response(subject, positional_seat = nil, seat: positional_seat, review: nil)
       task, review = task_and_review(subject, review)
       notes = review ? [] : review_notes(task)
-      # A reviewer of a task with Deploy a live app reads the work snapshot
-      # (FR-173).
-      reference = review&.snapshot_path || task.work_reference
-      { "briefing" => self.for(task, seat: seat, review: review), "work_reference" => reference,
+      { "briefing" => self.for(task, seat: seat, review: review), "work_reference" => work_reference(task, review: review),
         "review_notes" => notes }
+    end
+
+    # A reviewer of a task with Deploy a live app reads the work snapshot (FR-173).
+    def work_reference(task, review: nil)
+      review&.snapshot_path || task.work_reference
     end
 
     # The notes of the task's failed reviews, oldest round first. A review
