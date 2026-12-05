@@ -130,8 +130,9 @@ struct InstalledBetaImportTests {
         try original.write(to: env)
         let selected = try InstalledBetaImport.select(support: support)
         let host = InstalledBetaJournal(selection: selected, backend: FixtureBeta())
-        let target = ImportDestination(version: 1, schema: String(repeating: "b", count: 64),
-                                       system_identifier: "32", database: "leverage_production", build: "candidate")
+        let target = ImportDestination(version: 1, schema: ImportDestination.schema(of: ["20261201000000"]),
+                                       system_identifier: "32", database: "leverage_production", build: "candidate",
+                                       migrations: ["20261201000000"])
         let frozen = try host.prepare(target)
         #expect(frozen.phase == "fenced")
         #expect(InstalledBetaImport.folder(env))
@@ -184,7 +185,7 @@ struct InstalledBetaImportTests {
 private final class FixtureBeta: BetaImportBackend {
     let project = "fixture"
     let identity = ImportIdentity(engine: "engine", volume: "fixture_db-data", created: "1")
-    func preflight(schema: String) throws {}
+    func preflight(migrations: [String]) throws {}
     func freeze(to archive: URL) throws -> [ImportWatermark] {
         try Data("fixture archive".utf8).write(to: archive)
         return [ImportWatermark(id: UUID().uuidString, count: 1, last: 1)]

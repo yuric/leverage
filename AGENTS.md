@@ -211,8 +211,9 @@ research, and the following code and checks.
   the owner's, the agents' and the helper's calls through one transition
   function (`api/lib/leverage/transitions.rb`), which asks the rules engine
   (`api/lib/leverage/rules/`), runs a timer sweep (`api/bin/sweep`) and a
-  daily backup (`api/bin/backup`, with `api/bin/restore` and its same-schema
-  `--stage-runtime` mode for an unused destination); `bin/rails
+  daily backup (`api/bin/backup`, with `api/bin/restore` and its
+  `--stage-runtime` mode for an unused destination, which migrates an
+  earlier build's dump forward and never back); `bin/rails
   leverage:verify_log` replays a workspace's log against its tables,
   `bin/rails leverage:recovery_times` prints each interrupted run's
   recovery time, `bin/rails leverage:rule_timing` each rule's runs and

@@ -18,7 +18,8 @@ struct InstalledBetaDockerTests {
         var env: URL { support.appendingPathComponent("server/.env") }
         var state: URL { selection.work.appendingPathComponent("state.json") }
         var target: ImportDestination {
-            ImportDestination(version: 1, schema: stub.schema, system_identifier: "7", database: "leverage_production", build: "build-1")
+            ImportDestination(version: 1, schema: stub.schema, system_identifier: "7", database: "leverage_production", build: "build-1",
+                              migrations: DockerStub.candidate)
         }
 
         init() throws {
@@ -225,6 +226,48 @@ struct InstalledBetaDockerTests {
         #expect { try beta.prepare() } throws: { ($0 as? ImportFailure)?.errorDescription?.contains("waiting for approval") == true }
         #expect(beta.stub.calls.contains("stop"))
         #expect(!beta.stub.calls.contains("pg_dump"))
+        #expect(beta.envIsInPlace)
+    }
+
+    @Test("A beta with the earliest of the destination's migrations is moved; the native workspace runs the rest")
+    func earlierBetaSchema() throws {
+        let beta = try Beta()
+        defer { beta.remove() }
+        // As v0.1.0-beta.8 lacks the newest migration of the build that moves it.
+        try beta.stub.set("migrations", DockerStub.candidate.dropLast().joined(separator: "\n"))
+        #expect(try beta.prepare().phase == "fenced")
+        #expect(beta.stub.calls.contains("pg_dump"))
+    }
+
+    @Test("A beta newer than this Leverage, or with a migration it does not have, is refused before anything stops")
+    func unknownBetaSchema() throws {
+        for (applied, reason) in [(DockerStub.candidate + ["20261205000000"], InstalledBetaDocker.newerBeta),
+                                  (["20261201000000", "20261202000000"], InstalledBetaDocker.unknownSchema),
+                                  (Array(DockerStub.candidate.dropFirst()), InstalledBetaDocker.unknownSchema),
+                                  ([], InstalledBetaDocker.unknownSchema)] {
+            let beta = try Beta()
+            defer { beta.remove() }
+            try beta.stub.set("migrations", applied.joined(separator: "\n"))
+            #expect { try beta.prepare() } throws: { ($0 as? ImportFailure)?.errorDescription == reason }
+            #expect(beta.stub.calls.contains("schema"))
+            #expect(!beta.stub.calls.contains("stop"))
+            #expect(beta.envIsInPlace)
+            #expect(!FileManager.default.fileExists(atPath: beta.selection.work.path))
+        }
+    }
+
+    @Test("A destination profile without its migrations, or whose migrations are not its schema, is refused")
+    func profileMigrations() throws {
+        let beta = try Beta()
+        defer { beta.remove() }
+        for migrations in [nil, Array(DockerStub.candidate.dropLast())] {
+            var target = beta.target
+            target.migrations = migrations
+            #expect { try beta.journal().prepare(target) } throws: {
+                ($0 as? ImportFailure)?.errorDescription == "The native workspace returned an invalid database profile."
+            }
+        }
+        #expect(!beta.stub.calls.contains("schema"))
         #expect(beta.envIsInPlace)
     }
 

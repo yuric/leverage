@@ -268,8 +268,8 @@ private struct ImportHarness {
         folder = try TemporaryFolder(prefix: "native beta import")
         program = folder.path("workspace")
         self.build = build
-        let profile = #"{"version":1,"schema":"\#(String(repeating: "a", count: 64))","system_identifier":"7","#
-            + #""database":"leverage_production","build":"\#(build)"}"#
+        let profile = #"{"version":1,"schema":"\#(ImportDestination.schema(of: ["20261201000000"]))","#
+            + #""migrations":["20261201000000"],"system_identifier":"7","database":"leverage_production","build":"\#(build)"}"#
         try """
             #!/bin/sh
             mkdir -p "$1"

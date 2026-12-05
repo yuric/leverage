@@ -6,16 +6,19 @@ module Leverage
   # A verified restore stays closed at PostgreSQL itself. Its source can
   # cancel until it durably names this exact cluster, database and build.
   class RuntimeHandoff
-    def self.schema
-      versions = ActiveRecord::Base.connection_pool.migration_context.migrations.map(&:version).sort
-      Digest::SHA256.hexdigest(versions.join("\n") + "\n")
-    end
+    # This version's migrations, oldest first. A source checks, before it
+    # stops, that its own are these or the earliest of them: staging runs
+    # the rest (Backup.migrate!).
+    def self.migrations = ActiveRecord::Base.connection_pool.migration_context.migrations.map(&:version).sort.map(&:to_s)
+
+    def self.schema(versions = migrations) = Digest::SHA256.hexdigest(versions.join("\n") + "\n")
 
     def self.profile(target)
       system = Backup.with_pg(target, Backup::MAINTENANCE_DATABASE) do |pg|
         pg.exec("SELECT system_identifier FROM pg_control_system()").getvalue(0, 0)
       end
-      { "version" => 1, "schema" => schema, "system_identifier" => system,
+      versions = migrations
+      { "version" => 1, "schema" => schema(versions), "migrations" => versions, "system_identifier" => system,
         "database" => target.database, "build" => ReleasePermit::BUILD || "development" }
     end
 
@@ -29,7 +32,7 @@ module Leverage
         raise Backup::Refused, "The source fence has no matching #{phase} checkpoint."
       end
       @profile = self.class.profile(target)
-      raise Backup::Refused, "The candidate requires the same schema." unless @source.dig("target", "schema") == @profile["schema"]
+      raise Backup::Refused, "The destination's migrations changed after its profile." unless @source.dig("target", "schema") == @profile["schema"]
       raise Backup::Refused, "The source selected another destination." unless @source["target"] == @profile
 
       @watermarks = @source["workspaces"]

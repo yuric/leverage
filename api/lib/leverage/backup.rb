@@ -39,7 +39,8 @@ module Leverage
   # roles their rights again
   # (db:grants: a dump of one database holds no role) and runs
   # leverage:verify_log there. Runtime staging requires an unused destination
-  # and matching migrations, clears backup history and publishes by rename.
+  # and a dump whose migrations are this version's or the earliest of them,
+  # clears backup history and publishes by rename.
   # For an ordinary restore, only then is the database dropped and the
   # staging database renamed to its name, so a dump that cannot be
   # restored leaves the database as it was. One path, whatever was there
@@ -326,7 +327,8 @@ module Leverage
       pg_restore!(staging, spawner, file, "post-data")
       connected_to(staging) do
         load_tasks
-        migrate!(same_schema: stage_runtime)
+        # The restored copy is compared with the frozen source before any
+        # migration changes it.
         if watermarks
           actual = ActiveRecord::Base.lease_connection.select_all(<<~SQL).to_a
             SELECT workspaces.id, count(events.seq) AS count, coalesce(max(events.seq), 0) AS last
@@ -335,6 +337,7 @@ module Leverage
           SQL
           raise Refused, "The restored workspace watermarks differ from the frozen source." unless actual == watermarks
         end
+        migrate!(earliest_only: stage_runtime)
         end_bearer_tokens!
         BackupRun.delete_all if stage_runtime # The new runtime has its own backup folder.
         DbGrants.apply(ActiveRecord::Base.lease_connection)
@@ -531,24 +534,29 @@ module Leverage
     # test reads the columns it expects. Nothing to run when the dump is of
     # this version. A dump that names a migration this version does not
     # have was made by a later one, whose log this code cannot vouch for
-    # and whose schema no migration here takes back: it is refused. No
+    # and whose schema no migration here takes back: it is refused. A
+    # runtime stage (earliest_only) also refuses a dump that lacks one of
+    # this version's migrations older than its own newest: it runs only the
+    # migrations that follow all of the dump's, as an upgrade does. No
     # schema file is written.
-    def migrate!(same_schema: false)
+    def migrate!(earliest_only: false)
       pool = ActiveRecord::Base.connection_pool
       context = ActiveRecord::MigrationContext.new(Rails.application.paths["db/migrate"].existent,
         pool.schema_migration, pool.internal_metadata)
       applied = context.get_all_versions
       known = context.migrations.map(&:version)
-      if same_schema && applied.sort != known.sort
-        raise Refused, "Runtime migration and rollback require the same schema as the dump."
-      end
       unknown = applied - known
       unless unknown.empty?
         raise Failed, "the dump was made by a later version of Leverage than this one (it names the " \
                       "migration #{unknown.max}, which this version does not have). Restore it with that version."
       end
+      missing = known.sort.first(applied.size) - applied
+      if earliest_only && missing.any?
+        raise Refused, "A runtime stage runs only the migrations that follow all of the dump's, " \
+                       "and the dump lacks the migration #{missing.min}."
+      end
 
-      context.migrate unless same_schema
+      context.migrate
       ActiveRecord::Base.descendants.each(&:reset_column_information)
     end
 

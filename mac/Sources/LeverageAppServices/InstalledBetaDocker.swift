@@ -1,11 +1,12 @@
 #if LEVERAGE_PUBLIC_RELEASE && os(macOS)
-import CryptoKit
 import Foundation
 
 /// Only the original beta uses Docker, and only while it is exported. The
 /// native runtime and every later reopen use the bundled PostgreSQL.
 struct InstalledBetaDocker: BetaImportBackend {
     static let engineDown = "Docker Desktop is not running or not answering. Open Docker Desktop, wait until it says it is running, then choose Try again. The beta workspace was not changed."
+    static let newerBeta = "This beta is newer than this version of Leverage, so its workspace was not moved. Install the latest Leverage and open it to try again, or choose Reopen Beta or Start New Workspace then to leave the beta as it was."
+    static let unknownSchema = "This beta's database has changes this version of Leverage does not recognize, so its workspace was not moved. Quit and reopen Leverage, then choose Reopen Beta or Start New Workspace to leave the beta as it was."
 
     private struct CLI {
         let docker: URL
@@ -200,7 +201,9 @@ struct InstalledBetaDocker: BetaImportBackend {
         }
     }
 
-    func preflight(schema: String) throws {
+    /// The native workspace runs the destination's migrations that follow
+    /// all of the beta's, as an upgrade does, and never takes one back.
+    func preflight(migrations: [String]) throws {
         guard let db = try containers()["db"] else { throw ImportFailure("Open the installed beta once, quit it, then try again.") }
         _ = try cli.run(["compose", "version"], step: "run Docker Compose")
         let images = try cli.run(compose + ["config", "--images"], step: "read the beta's Compose file").split(separator: "\n").map(String.init)
@@ -210,9 +213,11 @@ struct InstalledBetaDocker: BetaImportBackend {
         _ = try marks(db)
         // Checked again once the writers stop; this one spares a needless stop.
         try refuseDeploysHeldInDocker(db)
-        let applied = try sql("SELECT version FROM schema_migrations ORDER BY version", db: db) + "\n"
-        let hash = SHA256.hash(data: Data(applied.utf8)).map { String(format: "%02x", $0) }.joined()
-        guard hash == schema else { throw ImportFailure("Upgrade the installed beta to the matching schema, quit it, then try again.") }
+        let applied = try sql("SELECT version FROM schema_migrations ORDER BY version", db: db)
+            .split(separator: "\n").map(String.init)
+        guard !applied.isEmpty, migrations.starts(with: applied) else {
+            throw ImportFailure(applied.starts(with: migrations) ? Self.newerBeta : Self.unknownSchema)
+        }
     }
 
     private func remove(_ ids: [String], grace: Int) throws {

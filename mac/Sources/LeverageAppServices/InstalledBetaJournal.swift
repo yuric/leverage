@@ -1,4 +1,5 @@
 #if LEVERAGE_PUBLIC_RELEASE && os(macOS)
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -14,6 +15,8 @@ struct ImportWatermark: Codable, Equatable {
 struct ImportDestination: Codable, Equatable {
     let version: Int
     var schema, system_identifier, database, build: String
+    /// The destination's migrations, oldest first, whose digest is `schema`.
+    var migrations: [String]?
     var generation, sha256, stage_id: String?
     var profile: Self {
         var value = self
@@ -26,6 +29,11 @@ struct ImportDestination: Codable, Equatable {
     static func isDigest(_ value: String?) -> Bool {
         guard let value else { return false }
         return value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    /// The digest of a list of migrations, as api/lib/leverage/runtime_handoff.rb makes it.
+    static func schema(of migrations: [String]) -> String {
+        SHA256.hash(data: Data((migrations.joined(separator: "\n") + "\n").utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }
 
@@ -45,7 +53,8 @@ struct ImportCheckpoint: Codable {
 protocol BetaImportBackend {
     var project: String { get }
     var identity: ImportIdentity { get }
-    func preflight(schema: String) throws
+    /// Refuses a beta whose migrations are not the destination's or the earliest of them.
+    func preflight(migrations: [String]) throws
     func freeze(to archive: URL) throws -> [ImportWatermark]
     func retire(expected: [ImportWatermark]) throws
     func checkRetired() throws
@@ -116,6 +125,7 @@ struct InstalledBetaJournal {
 
     func prepare(_ target: ImportDestination) throws -> ImportCheckpoint {
         try refuse(target.version == 1 && target == target.profile && ImportDestination.isDigest(target.schema)
+                   && target.migrations.map(ImportDestination.schema(of:)) == target.schema
                    && !target.system_identifier.isEmpty && target.system_identifier.allSatisfy(\.isNumber)
                    && target.database == "leverage_production" && !target.build.isEmpty,
                    "The native workspace returned an invalid database profile.")
@@ -124,7 +134,7 @@ struct InstalledBetaJournal {
         if !InstalledBetaImport.regular(held) {
             try refuse(!fm.fileExists(atPath: held.path) && state?.phase != "handed-off" && state?.phase != "fenced",
                        "The source's durable fence is missing.")
-            try backend.preflight(schema: target.schema)
+            try backend.preflight(migrations: target.migrations ?? [])
             try fm.createDirectory(at: work, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try InstalledBetaImport.sync(selection.source)
             var fresh = ImportCheckpoint(version: 1, support: selection.source.path, project: backend.project,

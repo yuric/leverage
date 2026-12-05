@@ -196,14 +196,14 @@ class BackupRestoreTest < CommittingTestCase
   # A dump of the worker's database as an earlier version of Leverage
   # would have made it: restored beside it, changed there by the
   # statement, and dumped again with the backup's own flags.
-  def dump_changed_by(path, statement)
-    earlier = "#{@scratch}_earlier"
+  def dump_changed_by(path, statement, name: "earlier")
+    earlier = "#{@scratch}_#{name}"
     out, status = Open3.capture2e(tool_env, "createdb", *tool_args, "--maintenance-db=postgres", earlier)
     assert status.success?, out
     out, status = Open3.capture2e(tool_env, "pg_restore", *B::RESTORE_FLAGS, *tool_args, "--dbname", earlier, path)
     assert status.success?, out
     psql!(earlier, statement)
-    changed = File.join(@folder, "leverage-earlier.dump")
+    changed = File.join(@folder, "leverage-#{name}.dump")
     out, status = Open3.capture2e(tool_env, "pg_dump", *B::DUMP_FLAGS, *tool_args, "--dbname", earlier, "--file", changed)
     assert status.success?, out
     changed
@@ -426,7 +426,11 @@ class BackupRestoreTest < CommittingTestCase
     end
   end
 
-  test "runtime staging requires the exact migration set and an unused destination" do
+  # A runtime stage never takes a migration back, and runs only the
+  # migrations that come after all of the dump's: a dump made by a later
+  # version, one naming a migration this version does not have, or one
+  # missing an earlier migration is refused before anything is staged.
+  test "runtime staging refuses a later, foreign or incomplete migration set and needs an unused destination" do
     source = "#{@scratch}_source"
     create_database_from_schema(source)
     walk, file = on_database(source) do
@@ -434,14 +438,19 @@ class BackupRestoreTest < CommittingTestCase
       BackupRun.create!(file_name: "leverage-20261201T000000000Z.dump", ran_at: Time.current, bytes: 1)
       [ walk, File.join(@folder, B.run!(folder: @folder, keep: 14).file_name) ]
     end
-    older = dump_changed_by(file, "DELETE FROM schema_migrations WHERE version = (SELECT max(version) FROM schema_migrations)")
     options = { target: target(@scratch), workspace_id: walk.workspace_id, stage_runtime: true }
 
-    _out, err, status = bin_restore(@scratch, older, "--stage-runtime")
-    refute status.success?
-    assert_match(/same schema/, err)
-    refute database_exists?(@scratch)
-    assert_equal [ "#{@scratch}_earlier", source ].sort, restoring_databases.sort
+    { "newer" => [ "INSERT INTO schema_migrations (version) VALUES ('29991231235959')", /later version.*29991231235959/ ],
+      "foreign" => [ "INSERT INTO schema_migrations (version) VALUES ('20261202999999')", /20261202999999, which this version does not have/ ],
+      "incomplete" => [ "DELETE FROM schema_migrations WHERE version = '#{STEP_REPAIR_MIGRATION}'", /lacks the migration #{STEP_REPAIR_MIGRATION}/ ]
+    }.each do |name, (statement, message)|
+      changed = dump_changed_by(file, statement, name: name)
+      _out, err, status = bin_restore(@scratch, changed, "--stage-runtime")
+      refute status.success?, name
+      assert_match message, err
+      refute database_exists?(@scratch)
+      assert_empty restoring_databases.grep(/#{B::STAGING}/), "#{name}: no staging database is left behind"
+    end
 
     error = assert_raises(B::Refused) { B.restore(file, **options, replace: true) }
     assert_match(/cannot replace/, error.message)
@@ -456,6 +465,80 @@ class BackupRestoreTest < CommittingTestCase
     error = assert_raises(B::Refused) { B.restore(file, **options) }
     assert_match(/already exists/, error.message)
     on_database(@scratch) { assert_empty Leverage::Replay.diff(walk.workspace_id) }
+  end
+
+  # v0.1.0-beta.8, the last Docker beta, has exactly the migrations before
+  # this one, the same files as here: 43, up to AllowFailedMentionAttemptEnding.
+  CREATE_TASK_RUNS_MIGRATION = "20261204120000".freeze
+
+  # A database made by this version's migrations up to and including
+  # version, as an install of that release made it.
+  def create_database_migrated_to(name, version)
+    out, status = Open3.capture2e(tool_env, "createdb", *tool_args, "--maintenance-db=postgres", name)
+    assert status.success?, out
+    on_database(name) do
+      pool = ActiveRecord::Base.connection_pool
+      context = ActiveRecord::MigrationContext.new(Rails.application.paths["db/migrate"].existent,
+        pool.schema_migration, pool.internal_metadata)
+      ActiveRecord::Migration.suppress_messages { context.migrate(version.to_i) }
+    end
+  ensure
+    ActiveRecord::Base.descendants.each(&:reset_column_information)
+  end
+
+  # The public app's import of a beta.8 workspace (bin/restore as
+  # scripts/runtime-prototype/native/runtime.rb runs it): the staged copy
+  # runs the migrations beta.8 lacks, passes the replay test and stays
+  # closed until the beta hands off. The beta's own database is left as it
+  # was.
+  test "a beta.8 workspace, at every migration before CreateTaskRuns, imports through the runtime handoff and is migrated" do
+    known = ActiveRecord::Base.connection_pool.migration_context.migrations.map { |migration| migration.version.to_s }.sort
+    beta8 = known.take_while { |version| version < CREATE_TASK_RUNS_MIGRATION }
+    assert_equal [ 43, FAILED_MENTION_ENDING_MIGRATION ], [ beta8.size, beta8.last ]
+    assert_equal CREATE_TASK_RUNS_MIGRATION, known[43], "the first migration beta.8 lacks"
+    source = "#{@scratch}_beta8"
+    create_database_migrated_to(source, beta8.last)
+    ids, marks, walked, file = on_database(source) do
+      assert_equal beta8, migration_versions.sort
+      refute ActiveRecord::Base.lease_connection.table_exists?(:task_runs)
+      ids = [ 722, 723 ].map { |seed| Walk.new(seed: seed).run.workspace_id }.sort
+      marks = ids.map { |id| { "id" => id, "count" => Event.where(workspace_id: id).count, "last" => Event.where(workspace_id: id).maximum(:seq) } }
+      [ ids, marks, ids.to_h { |id| [ id, events_of(id) ] }, File.join(@folder, B.run!(folder: @folder, keep: 14).file_name) ]
+    end
+    ActiveRecord::Base.descendants.each(&:reset_column_information)
+    checkpoint = File.join(@folder, "fenced.json")
+    receipt = File.join(@folder, "receipt.json")
+
+    profile_json, err, status = bin_restore(@scratch, "--target-profile")
+    assert status.success?, err
+    profile = JSON.parse(profile_json)
+    assert_equal known, profile.fetch("migrations"), "the app checks the beta's migrations against these before it stops the beta"
+    assert_equal Digest::SHA256.hexdigest(known.join("\n") + "\n"), profile.fetch("schema")
+    proof = { version: 1, phase: "fenced", generation: SecureRandom.hex(32), target: profile,
+              sha256: Digest::SHA256.file(file).hexdigest, workspaces: marks }
+    File.write(checkpoint, JSON.generate(proof))
+    out, err, status = bin_restore(@scratch, file, "--stage-runtime", "--source-checkpoint", checkpoint, "--stage-receipt", receipt)
+    assert status.success?, err
+    ids.each { |id| assert_match(/workspace #{id}: #{walked.fetch(id).size} events, replay ok, audit ok/, out) }
+    assert_raises(PG::ConnectionBad) { PG.connect(host: config[:host], port: config[:port], user: config[:username],
+      password: config[:password], dbname: @scratch) }
+    File.write(checkpoint, JSON.generate(proof.merge(phase: "handed-off", destination: JSON.parse(File.read(receipt)))))
+    _out, err, status = bin_restore(@scratch, "--enable-handoff", checkpoint)
+    assert status.success?, err
+
+    on_database(@scratch) do
+      assert_equal known, migration_versions.sort, "the staged copy ran every migration beta.8 lacks"
+      assert ActiveRecord::Base.lease_connection.table_exists?(:task_runs)
+      assert privilege?("task_runs", "SELECT"), "the grants follow the migrations"
+      ids.each do |id|
+        assert_equal without_xact_id(walked.fetch(id)), without_xact_id(events_of(id))
+        assert_empty Leverage::Replay.diff(id)
+        assert_empty Leverage::LogAudit.call(id)
+      end
+    end
+    on_database(source) { assert_equal beta8, migration_versions.sort, "the beta's database is left as it was" }
+  ensure
+    ActiveRecord::Base.descendants.each(&:reset_column_information)
   end
 
   test "installed cutover verifies the archive and all frozen workspace watermarks before publishing" do
@@ -484,7 +567,7 @@ class BackupRestoreTest < CommittingTestCase
     assert_match(/Usage:/, err)
     [ [ { sha256: "0" * 64 }, /archive digest/ ],
       [ { phase: "exported" }, /source fence/ ],
-      [ { target: proof[:target].merge("schema" => "0" * 64) }, /same schema/ ],
+      [ { target: proof[:target].merge("schema" => "0" * 64) }, /migrations changed/ ],
       [ { target: proof[:target].merge("build" => "another-build") }, /another destination/ ],
       [ { workspaces: [] }, /watermarks/ ],
       [ { workspaces: marks.drop(1) }, /watermarks/ ],

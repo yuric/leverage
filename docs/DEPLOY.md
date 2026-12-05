@@ -1399,7 +1399,10 @@ migration set. Set the backup service's `DATABASE_URL` to its connection
 in this new cluster, with the destination database name as the URL path.
 The standard production name is `leverage_production`. Verify that name
 is unused before running `bin/restore /backups/<file> --stage-runtime`.
-The command validates a temporary copy and publishes it by rename.
+The command validates a temporary copy and publishes it by rename. It
+runs there the migrations a dump of an earlier build lacks, and refuses
+a dump that names a migration the build does not have or lacks one of
+its earlier migrations.
 If another database takes the name, inspect both copies and keep the
 runtime stopped. On success check the event sequence and run
 `bin/rails leverage:verify_log` using the opening runtime's configuration.
@@ -1450,9 +1453,10 @@ output as `target.json` on the Mac.
 bin/restore --target-profile
 ```
 
-The profile names the cluster, database, build and required migration
-fingerprint. Use the original support folder and Compose project. The
-standard installation uses the values below.
+The profile names the cluster, database and build, and the build's
+migrations with their fingerprint, which this procedure requires the
+source to match. Use the original support folder and Compose project.
+The standard installation uses the values below.
 
 ```bash
 support="$HOME/Library/Application Support/leverage"

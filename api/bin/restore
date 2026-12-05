@@ -13,8 +13,10 @@
 #   docker compose up -d
 #
 # Over a database whose events table holds a row it changes nothing unless
-# --replace is given. For runtime migration or rollback, --stage-runtime
-# requires a new database name and the exact applied migration versions.
+# --replace is given. For a runtime move, --stage-runtime requires a new
+# database name and a dump whose migrations are this version's or the
+# earliest of them; it runs the rest before the replay test, and never
+# takes one back.
 # With --source-checkpoint, PostgreSQL refuses all connections to the
 # verified destination until --enable-handoff receives the source commit.
 # It exits non-zero if any step fails.

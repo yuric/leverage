@@ -1,5 +1,4 @@
 #if LEVERAGE_PUBLIC_RELEASE && os(macOS)
-import CryptoKit
 import Foundation
 @testable import LeverageAppServices
 
@@ -21,15 +20,16 @@ struct DockerStub {
             "server": try InstalledBetaImport.physical(server).path,
             "containers": ["api", "sweep", "backup", "db"],
             "marks": [["id": "8b2975f8-4ac6-4fde-9088-a0191959d3ea", "count": 16, "last": 16]],
-            "migrations": "20261201000000\n20261204120000",
+            "migrations": Self.candidate.joined(separator: "\n"),
             "held_deploys": "0", "fail": [], "hang": [],
         ])
     }
 
-    /// The SHA-256 the candidate's profile names for the stub's migrations.
-    var schema: String {
-        SHA256.hash(data: Data("20261201000000\n20261204120000\n".utf8)).map { String(format: "%02x", $0) }.joined()
-    }
+    /// The candidate's migrations, which the beta has too unless a test sets
+    /// its own (`set("migrations", …)`, one version per line).
+    static let candidate = ["20261201000000", "20261204120000"]
+    /// The SHA-256 the candidate's profile names for them.
+    var schema: String { ImportDestination.schema(of: Self.candidate) }
 
     func read() throws -> [String: Any] {
         try JSONSerialization.jsonObject(with: Data(contentsOf: stateFile)) as! [String: Any]

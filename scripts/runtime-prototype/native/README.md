@@ -46,10 +46,13 @@ database first (step 1). **Start New Workspace** writes
 (`accounts`), review snapshots (`snapshots`) and `backups` are already
 where the native workspace reads them and are not copied.
 
-The beta must have the same applied migrations as the app's API, contain
-a populated workspace and have no live app requested, approved or
-deploying (checked before and again after its writers stop). Those images
-exist only in the beta's Docker engine. Its Compose services keep running
+The beta's applied migrations must be the app's API's or the earliest of
+them, as v0.1.0-beta.8's are: the runtime runs the rest in its staging
+copy (step 3). A beta newer than the app, or with a migration the app does
+not have, is refused before anything stops. The beta must also contain a
+populated workspace and have no live app requested, approved or deploying
+(checked before and again after its writers stop). Those images exist
+only in the beta's Docker engine. Its Compose services keep running
 after the beta app quits; keep Docker Desktop running for the export. If
 Docker is stopped or missing, or a step fails, the import stops with an
 alert naming the step; fix it and reopen Leverage to try again. Quitting
@@ -66,17 +69,18 @@ or backup start:
    the workspace populated if it has either. Then it writes its profile to
    `runtime-import/reply/target.json`. The app waits for this answer
    before it needs Docker.
-2. The app checks the beta's engine, volume, containers and schema. It
-   stops the beta's API, sweep and backup and runs replay and audit. It
-   dumps the database, records each workspace's watermarks and parks the
-   beta's `server/.env` in `runtime-cutover`, leaving an empty folder in
-   its place. Then it removes the database container. The volume and
-   existing backups stay. It copies the dump and checkpoint to
-   `runtime-import/input`.
+2. The app checks the beta's engine, volume, containers and migrations
+   against the profile's. It stops the beta's API, sweep and backup and
+   runs replay and audit. It dumps the database, records each workspace's
+   watermarks and parks the beta's `server/.env` in `runtime-cutover`,
+   leaving an empty folder in its place. Then it removes the database
+   container. The volume and existing backups stay. It copies the dump and
+   checkpoint to `runtime-import/input`.
 3. The runtime restores into a staging database, checks the digest and
-   watermarks, replays and audits it, and publishes it closed to every
-   connection with `reply/receipt.json`. Staging clears the copy's backup
-   history, so the native backup never prunes the beta's dumps.
+   watermarks, runs the migrations the beta lacks, replays and audits it,
+   and publishes it closed to every connection with `reply/receipt.json`.
+   Staging clears the copy's backup history, so the native backup never
+   prunes the beta's dumps.
 4. The app records the handoff in the beta's checkpoint, leaves
    `server/MOVED-TO-NATIVE.txt` beside the fenced `.env` and writes
    `input/handed-off.json`.
@@ -95,9 +99,11 @@ published its profile (step 1 cleared the database) and nothing has marked
 it populated; any other `native/` stays where it is. Nothing is deleted.
 After step 4, only the native workspace runs the sweep and backup, and the
 beta app reports a missing database password. Do not give it a new one. A
-return to the beta needs the reverse restore in docs/DEPLOY.md. The owner
-signs in again, and agents reconnect because the restore ends every bearer
-token.
+return to the beta needs the reverse restore in docs/DEPLOY.md, which an
+older beta cannot make from a workspace the import migrated. The export
+taken at the fence stays in `runtime-cutover/source.dump`, and the beta's
+volume as it was. The owner signs in again, and agents reconnect because
+the restore ends every bearer token.
 
 ## Build on Apple Silicon
 
