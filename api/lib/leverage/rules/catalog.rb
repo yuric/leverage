@@ -12,7 +12,53 @@ module Leverage
       # A rule and the version a request uses.
       Entry = Data.define(:rule, :version)
 
+      # Where caching keeps what enabled answered, per workspace, in this
+      # thread or fiber only; nil outside a block.
+      CACHE = :leverage_rules_catalog_enabled
+
+      # Statements that change no table, of which only a ROLLBACK (to a
+      # savepoint or not) can change what enabled would read.
+      READS = /\A\s*(?:SELECT|SAVEPOINT|RELEASE|BEGIN|COMMIT|SET|SHOW)\b/i
+      ROLLBACK = /\A\s*ROLLBACK\b/i
+      RULE_TABLES = /\brule(?:s|_versions)\b/i
+
       module_function
+
+      # Keeps what enabled answers for the life of the block: Transitions
+      # holds the workspace lock for a whole command, and the rules engine
+      # asks for the enabled rules several times in one (issue #369). What
+      # is kept is per workspace and per thread or fiber
+      # (ActiveSupport::IsolatedExecutionState), and goes when the block
+      # ends, also when it raises. Every statement the block's thread sends
+      # that writes rules or rule_versions, through RuleRecords or not, and
+      # every rollback, drops all of it, so the next read sees the
+      # transaction as it is. (A custom rule's place in the order comes from
+      # its rule.created event, which RuleRecords writes after the rule rows
+      # with no read between.) A block inside a block keeps the outer one's.
+      #
+      # Returns the block's value.
+      def caching
+        return yield if caching?
+
+        begin
+          ActiveSupport::IsolatedExecutionState[CACHE] = {}
+          ActiveSupport::Notifications.subscribed(->(*, payload) { forget(payload[:sql]) }, "sql.active_record") { yield }
+        ensure
+          ActiveSupport::IsolatedExecutionState.delete(CACHE)
+        end
+      end
+
+      # Whether this thread or fiber is inside caching.
+      def caching? = !ActiveSupport::IsolatedExecutionState[CACHE].nil?
+
+      # Drops what caching keeps when sql may have changed the rules. A
+      # statement of another thread finds that thread's cache, or none.
+      def forget(sql)
+        cache = ActiveSupport::IsolatedExecutionState[CACHE]
+        return if cache.blank?
+
+        cache.clear if sql.match?(ROLLBACK) || (!sql.match?(READS) && sql.match?(RULE_TABLES))
+      end
 
       # The set a request at hook freezes.
       #
@@ -25,11 +71,20 @@ module Leverage
       end
 
       # Every enabled, not removed rule of the workspace with its current
-      # version, whatever its hook, in the fixed order.
+      # version, whatever its hook, in the fixed order. Inside caching, read
+      # once per workspace until a rule is written; the Array is frozen and
+      # its rules are read-only, as every caller shares them.
       #
       # Returns an Array of Entry.
       def enabled(workspace_id)
-        rules = Rule.where(workspace_id: workspace_id, enabled: true, removed_at: nil).to_a
+        cache = ActiveSupport::IsolatedExecutionState[CACHE]
+        return read_enabled(workspace_id) unless cache
+
+        cache[workspace_id] ||= read_enabled(workspace_id).each { |entry| entry.rule.readonly! }.freeze
+      end
+
+      def read_enabled(workspace_id)
+        rules =Rule.where(workspace_id: workspace_id, enabled: true, removed_at: nil).to_a
         versions = RuleVersion.where(rule_id: rules.map(&:id)).index_by { |version| [ version.rule_id, version.version ] }
         ordered(rules.filter_map do |rule|
           version = versions[[ rule.id, rule.current_version ]]
@@ -102,7 +157,7 @@ module Leverage
         end
       end
 
-      private_class_method :ordered
+      private_class_method :read_enabled, :ordered
     end
   end
 end
