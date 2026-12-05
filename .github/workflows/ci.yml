@@ -473,6 +473,11 @@ jobs:
       # folder of its own, to run the runner's driver against them.
       - name: Self-test of the developer check with a real tool
         run: python3 -I scripts/test_real_provider_run.py
+      # Stand-in tools only, in a build folder of its own: a build, an
+      # approved action and a review through the runner's driver, judged by
+      # the files they leave.
+      - name: Self-test of the harness facts check
+        run: python3 -I scripts/test_real_harness_facts.py
       - name: Self-test of the speed report
         run: python3 -I scripts/test_speed_report.py
       - name: Self-test of the made-up provider check

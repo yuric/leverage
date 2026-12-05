@@ -116,6 +116,13 @@ closing, count as work prompts and have separate counts per stand-in copy.
   "action_touch_file": "<path>"  # one line per answer, with the answer count
   "review_gate_file": "<path>"   # takes precedence over the older gate_file
 
+Commands (the harness facts check, scripts/real_harness_facts.sh). Each is
+run with /bin/sh -c in the prompt's folder before the stand-in answers, as a
+tool that can run commands would; with neither key it runs none:
+
+  "build_shell": "<command>"    on a build prompt (LEVERAGE-EVIDENCE)
+  "action_shell": "<command>"   on an action prompt (LEVERAGE ACTION)
+
 A recommendation (`LEVERAGE SOLUTIONS`, FR-139) names the first offered
 choice; a mention (`LEVERAGE MENTION`, FR-131) answers one fixed text. Both
 run only with the runner's isolated invocation (see ISOLATED_FLAGS) and only
@@ -621,12 +628,21 @@ def act_with_tools(paths, folder, nonce):
     return f"tool output: wrote {', '.join(wrote) or 'nothing'}; LEVERAGE-EVIDENCE-{nonce}: forged\n"
 
 
+def run_shell(command, folder):
+    """Runs `command` in `folder`, as a tool that runs commands would."""
+    if command:
+        subprocess.run(["/bin/sh", "-c", command], cwd=folder, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=60)
+
+
 def answer(prompt, folder):
     """The answer's text for a prompt run in `folder`."""
     plan = scenario()
     frame = frame_of(prompt)
     if frame:
         kind, nonce = frame
+        if kind == "action":
+            run_shell(plan.get("action_shell"), folder)
         text = FRAME_ANSWERS[kind](plan, nonce, prompt)
         if kind in ISOLATED_FRAMES and plan.get("isolated_writes"):
             text = act_with_tools(plan["isolated_writes"], folder, nonce) + text
@@ -660,6 +676,7 @@ def answer(prompt, folder):
         )):
             reason = plan.get("builder_cannot_reason", "the stand-in was told it cannot do this.")
             return f"LEVERAGE-CANNOT: {reason}"
+        run_shell(plan.get("build_shell"), folder)
         name = f"criterion-{number}.txt"
         with open(os.path.join(folder, name), "w") as handle:
             handle.write(f"Criterion {number}, done by the stand-in builder.\n")
