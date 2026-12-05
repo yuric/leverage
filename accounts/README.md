@@ -241,7 +241,8 @@ confirmation. The last verified, unlocked admin receives 403 with code
 `last_admin`. The service returns 409 with code `subscription_running`
 while Stripe would still bill the subscription, or 503 with code
 `billing_unavailable` and a Retry-After header when an open Checkout Session
-could not be expired in Stripe. These refusals preserve the account. Only
+could not be expired in Stripe, or when a live service keeps a sandbox
+Checkout that may still be paid. These refusals preserve the account. Only
 a wrong password uses the failure allowance. The browser form shows the
 same refusals.
 
@@ -504,7 +505,13 @@ A Checkout is a row of `checkout_requests`, and then a row of
   claimed, longer than a create can run, and is kept until then.
 - An account is not deleted while it has an open attempt or a request,
   in the service's Stripe environment or in live mode: the deletion
-  answers `billing_unavailable`, which the owner can try again.
+  answers `billing_unavailable`, which the owner can try again. A live
+  service cannot expire a sandbox session, so a sandbox attempt or
+  request also stops the deletion while its session may still be paid:
+  until the attempt's expiry (24 hours after the row for one without
+  it), or 24 hours and five minutes after the request was made or last
+  claimed. The rows are kept until then, and the deletion answers
+  `billing_unavailable` with a message and a Retry-After that say so.
 - `bin/rails accounts:close_checkout_requests` closes every request as a
   deletion does, with its owner's open session, and fails while one is
   left. It is run before a release that reads no request is started

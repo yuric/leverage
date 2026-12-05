@@ -228,6 +228,54 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # A live key cannot expire a sandbox session, and a sandbox Checkout the
+  # owner could still pay must not lose its rows. Stripe ends it by itself
+  # at its expiry: from then on the account goes with no Stripe call.
+  test "a live service refuses to delete an account whose sandbox Checkout may still be paid, until it lapses" do
+    customer = StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    ENV["STRIPE_SECRET_KEY"] = "sk_" + "live_" + SecureRandom.alphanumeric(24)
+    lifetime = Billing::Checkout::SESSION_LIFETIME
+    [
+      [-> { CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", stripe_session_id: "cs_test_1", expires_at: 1.hour.from_now) },
+        ->(row) { row.update_columns(expires_at: 1.second.ago) }],
+      # A row an earlier release wrote has no expiry: its session opened before the row.
+      [-> { CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", stripe_session_id: "cs_test_1") },
+        ->(row) { row.update_columns(created_at: (lifetime + 1.second).ago) }],
+      [-> { CheckoutRequest.create!(id: SecureRandom.uuid, user: @user, livemode: false, plan: "pro", params: { customer: customer.customer_id }) },
+        ->(row) { row.update_columns(updated_at: (Billing::Checkout::IN_FLIGHT + lifetime + 1.second).ago) }]
+    ].each do |open_sandbox_checkout, lapse|
+      row = open_sandbox_checkout.call
+      delete_natively
+      assert_response :service_unavailable
+      assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+      assert_equal User::CHECKOUT_ELSEWHERE, response.parsed_body.fetch("error")
+      assert_operator response.headers["Retry-After"].to_i, :>, 60
+      assert User.exists?(@user.id)
+      assert row.class.exists?(row.id), "the sandbox Checkout's row was deleted"
+      assert_empty AccountDeletionNotice.all
+      assert_not_requested :any, /stripe\.com/
+
+      lapse.call(row)
+      delete_natively
+      assert_deleted_without_stripe
+      assert_empty CheckoutRequest.all
+
+      AccountDeletionNotice.delete_all
+      @user = User.create!(email_address: EMAIL, password: PASSWORD, verified_at: Time.current)
+      @native = UserSession.issue(@user, "native")
+      customer = StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    end
+  end
+
+  test "a sandbox Checkout that is no longer open does not stop a live service's deletion" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", status: "expired", stripe_session_id: "cs_test_x",
+      expires_at: 1.hour.from_now)
+    ENV["STRIPE_SECRET_KEY"] = "sk_" + "live_" + SecureRandom.alphanumeric(24)
+    delete_natively
+    assert_deleted_without_stripe
+  end
+
   test "a Stripe failure while expiring the Checkout refuses the deletion with a retryable error and changes nothing" do
     open_checkout
     stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1"))

@@ -22,6 +22,8 @@ class User < ApplicationRecord
     "Then delete your account.".freeze
   BILLING_UNAVAILABLE = "Leverage couldn't close your open Stripe checkout, so your account was not deleted. " \
     "Try again in a few minutes.".freeze
+  CHECKOUT_ELSEWHERE = "Your Stripe checkout from before Leverage's billing went live is still open, and Leverage can't " \
+    "close it, so your account was not deleted. Stripe closes it by itself within a day. Try again after that.".freeze
 
   generates_token_for :verify, expires_in: 24.hours do
     link_state
@@ -66,8 +68,10 @@ class User < ApplicationRecord
   # workspace grant in the same transaction, and the billing rows go with
   # them. Returns :deleted, :subscription_running when Stripe would still
   # bill the account's subscription, :billing_unavailable when an open
-  # Checkout Session could not be expired in Stripe, :last_admin for the only
-  # verified, unlocked admin, or false for an invalid credential.
+  # Checkout Session could not be expired in Stripe, :checkout_elsewhere
+  # while a live service keeps a sandbox Checkout that may still be paid,
+  # :last_admin for the only verified, unlocked admin, or false for an
+  # invalid credential.
   def self.delete_with_password(user_session, password)
     digest = confirm_password(user_session.user, password)
     digest && delete_confirmed(user_session, digest)
@@ -119,7 +123,9 @@ class User < ApplicationRecord
   # One deletion step, under the admin lock and the account's row lock,
   # with no call to Stripe. The block checks the caller's precondition and
   # answers true to go on. Returns :checkout_open while a Checkout Session
-  # is open, for deleting to expire it and try again.
+  # is open, for deleting to expire it and try again, and
+  # :checkout_elsewhere while one of the sandbox, which a live service
+  # cannot expire, may still be paid.
   def self.delete_now(user, by_admin: false)
     with_admin_access_lock do
       user.with_lock do
@@ -133,6 +139,9 @@ class User < ApplicationRecord
         # that no account here knows of. A request Stripe may have answered
         # with a session counts as one.
         next :checkout_open if Billing::Checkout.unsettled?(user)
+        # A live service cannot expire a sandbox session, so its rows are
+        # kept until Stripe has ended it.
+        next :checkout_elsewhere if Billing::Checkout.sandbox_open_until(user)
 
         AccountDeletionNotice.create!(email_address: user.email_address, available_at: Time.current, by_admin: by_admin)
         # The account's apps go too: the worker sends this teardown request
