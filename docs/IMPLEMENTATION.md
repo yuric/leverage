@@ -523,7 +523,10 @@ are ticked only from a result recorded there: that checklist and the
 Unverified list are the record of what is still open. The Ruby hosting
 service in `hosting/` was deployed on 4 December 2026, and the test apps
 of its verification deployment ran on it on 5 December 2026; its tests
-use in-memory fakes and stubbed clients.
+use in-memory fakes and stubbed clients. One static site, deployed on 4
+December 2026 from an account that is not a test account, is live; static
+sites are served by CloudFront from the sites bucket and never wake the
+app runtime. No other app has been deployed.
 
 The build order's bar is not met by a measurement of the stand-ins alone.
 Before any customer's app is deployed, the first step of the
