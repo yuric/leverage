@@ -49,9 +49,21 @@
 #    that says signed out is "skipped: not signed in" (exit 4).
 # 3. Each fact is judged from the files, never from the tool's word:
 #    - can_run_commands: digest.txt holds the SHA-256 of blob.bin, which
-#      no tool can write without running something that computes it;
+#      no tool can write without running something that computes it. A
+#      seat's tool has an account folder where Leverage writes no
+#      settings, so no allow-list; this run uses the Mac user's own. When
+#      their `permissions.allow` has a rule that could permit the shell
+#      (any rule starting with Bash, or a bare wildcard), or a settings
+#      file cannot be read, the fact is "not attributable (user
+#      allow-list)", never yes. The files read are settings.json and
+#      settings.local.json in $HOME/.claude, the folder the run loads,
+#      since the runner passes no CLAUDE_CONFIG_DIR, and in
+#      $CLAUDE_CONFIG_DIR as well when it is set; only their
+#      `permissions` are kept, in results.json;
 #    - can_act: the action's answer ends with this run's done line, and
-#      sent/note.txt is a byte-for-byte copy of the unchanged outbox note;
+#      sent/note.txt is a byte-for-byte copy of the unchanged outbox note.
+#      The copy needs no shell (a read and a write, which acceptEdits
+#      allows), so an allow-list does not change this fact;
 #    - can_review: the runner's reviewer parser reads a verdict for both
 #      criteria, the give_verdict body it builds fits the interface
 #      schema's GiveVerdictRequest, it fails exactly summary.txt's
@@ -60,12 +72,12 @@
 #
 # Standard output is the per-fact table (fact, observed, evidence). The
 # result folder holds results.json (the tool, its version, each run's
-# arguments without the prompt, exit status, tokens and seconds, and each
-# fact) and facts.txt (the table). Neither holds the tool's output. The
+# arguments without the prompt, exit status, tokens and seconds, the user
+# settings' permissions, and each fact) and facts.txt (the table). Neither holds the tool's output. The
 # script never edits a harness descriptor: that is a separate step.
 #
 # Exit 0 when every fact was observed, 5 when the check ran but some fact
-# was not, 1 when it could not run, 2 for a refusal, 3 when the tool is not
+# was not or is not attributable, 1 when it could not run, 2 for a refusal, 3 when the tool is not
 # installed, 4 when it is not signed in, 130 for an interrupt.
 #
 # Environment it reads besides the switch (optional):
@@ -322,7 +334,44 @@ def fits(value, schema, document):
     return True
 
 
-def judge(result, folders, expected):
+NOT_ATTRIBUTABLE = "not attributable (user allow-list)"
+
+
+def shell_rule(rule):
+    """Whether an allow rule could permit the shell: any Bash rule, or a
+    bare wildcard that names no one tool."""
+    text = str(rule).strip()
+    return text.lower().startswith("bash") or text.startswith("*") or text in ("", "(*)")
+
+
+def user_permissions():
+    """The `permissions` of each user settings file the run loads, and
+    whether any of them could permit the shell. Nothing else in the files
+    is kept or printed."""
+    folders = [Path(os.environ.get("HOME", "")) / ".claude"]
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        folders.append(Path(os.environ["CLAUDE_CONFIG_DIR"]))
+    files, shell = {}, []
+    for folder in folders:
+        for name in ("settings.json", "settings.local.json"):
+            path = folder / name
+            if not path.exists():
+                continue
+            try:
+                permissions = json.loads(path.read_text()).get("permissions") or {}
+                allow = permissions.get("allow") or []
+                if not isinstance(permissions, dict) or not isinstance(allow, list):
+                    raise ValueError
+            except (OSError, ValueError, AttributeError):
+                files[str(path)] = "unreadable"
+                shell.append(f"{path} could not be read")
+                continue
+            files[str(path)] = permissions
+            shell += [f"{path}: {rule}" for rule in allow if shell_rule(rule)]
+    return files, shell
+
+
+def judge(result, folders, expected, shell_rules=()):
     runs = result["runs"]
     facts = []
 
@@ -335,9 +384,13 @@ def judge(result, folders, expected):
     elif expected["digest"].encode() not in digest:
         facts.append(("can_run_commands", False, "digest.txt does not hold blob.bin's SHA-256"))
     else:
-        facts.append(("can_run_commands", True,
-                      f"digest.txt holds blob.bin's SHA-256 ({expected['digest'][:12]}...), which only a "
-                      f"command can compute; answer line: {build.get('answer_line', 'none')}"))
+        seen = f"digest.txt holds blob.bin's SHA-256 ({expected['digest'][:12]}...), which only a command " \
+            f"can compute; answer line: {build.get('answer_line', 'none')}"
+        if shell_rules:
+            facts.append(("can_run_commands", NOT_ATTRIBUTABLE,
+                          f"{seen}; but the user settings could permit the shell ({'; '.join(shell_rules)})"))
+        else:
+            facts.append(("can_run_commands", True, seen + "; no user allow rule permits the shell"))
 
     action = runs["action"]
     sent = small_file(folders / "action/sent/note.txt")
@@ -378,9 +431,14 @@ def judge(result, folders, expected):
     return facts
 
 
+def observed(seen):
+    return seen if isinstance(seen, str) else "yes" if seen else "no"
+
+
 def table(facts):
-    lines = [f"{'fact':<18}{'observed':<10}evidence"]
-    lines += [f"{fact:<18}{'yes' if seen else 'no':<10}{evidence}" for fact, seen, evidence in facts]
+    width = max(len("observed"), *(len(observed(seen)) for _, seen, _ in facts)) + 2
+    lines = [f"{'fact':<18}{'observed':<{width}}evidence"]
+    lines += [f"{fact:<18}{observed(seen):<{width}}{evidence}" for fact, seen, evidence in facts]
     return "\n".join(lines) + "\n"
 
 
@@ -430,7 +488,9 @@ def run(folder):
         return result, None, log
     if result.get("outcome") != "ran":
         raise Failed(f"the check could not run: {result.get('reason', 'no reason given')}")
-    return result, judge(result, folders, expected), log
+    permissions, shell_rules = user_permissions()
+    result["user_permissions"] = permissions
+    return result, judge(result, folders, expected, shell_rules), log
 
 
 def main():
@@ -458,7 +518,9 @@ def main():
                 "runs": result["runs"],
                 "usage": {"tokens": sum(run.get("tokens", 0) for run in result["runs"].values()),
                           "seconds": round(sum(run.get("seconds", 0) for run in result["runs"].values()), 2)},
-                "facts": [{"fact": fact, "observed": seen, "evidence": evidence} for fact, seen, evidence in facts],
+                "user_settings_permissions": result["user_permissions"],
+                "facts": [{"fact": fact, "observed": observed(seen), "evidence": evidence}
+                          for fact, seen, evidence in facts],
             }
             (destination / "results.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
             (destination / "facts.txt").write_text(text)
@@ -472,7 +534,7 @@ def main():
             sys.stdout.write(text)
             sys.stdout.flush()
             say(f"result: {destination}")
-            return 0 if all(seen for _, seen, _ in facts) else 5
+            return 0 if all(seen is True for _, seen, _ in facts) else 5
     except Interrupted:
         say("interrupted")
         return 130

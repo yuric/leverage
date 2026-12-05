@@ -25,7 +25,15 @@ They prove:
   wrong digest, a done line with nothing sent, a verdict that passes the
   missing file; and again for a builder that cannot, an action that
   cannot and a review that fails both criteria;
+- can_run_commands "not attributable (user allow-list)" (exit 5), never
+  yes, when the user settings the run loads (HOME/.claude, and
+  CLAUDE_CONFIG_DIR when set) hold an allow rule that could permit the
+  shell, or cannot be read, with their permissions in results.json; a rule
+  that cannot permit the shell changes nothing;
 - "skipped: not signed in" (exit 4) with no prompt run.
+
+Every case sets HOME to a folder of its own and builds the script's
+environment from nothing, so no case reads the real ~/.claude.
 
 The runs that reach the tool build the Swift runner lane once (several
 minutes the first time) in mac/.build/real-provider.
@@ -209,7 +217,7 @@ class Refusals(Case):
 class ThroughTheDriver(Case):
     """The runs that reach the stand-in tool through the Swift driver."""
 
-    def run_stand_ins(self):
+    def run_stand_ins(self, **variables):
         swift = real_swift_folder()
         if swift is None:
             self.fail("swift is not on PATH: the cases that reach the tool need it")
@@ -217,7 +225,7 @@ class ThroughTheDriver(Case):
         code, stdout, stderr = self.run_script(
             "claude", "--timeout", "60", "--out", str(out), path=f"{swift}:/usr/bin:/bin",
             LEVERAGE_TOOL_DIR=str(self.folder.bin), LEVERAGE_SEAT_TOKEN="lvs_made_up_never_for_a_tool",
-            LEVERAGE_SETTINGS_DIR="/nonexistent")
+            LEVERAGE_SETTINGS_DIR="/nonexistent", **variables)
         return code, stdout, stderr, out
 
     def facts(self, out):
@@ -253,7 +261,9 @@ class ThroughTheDriver(Case):
         self.assertEqual((record["mode"], record["provider"], record["harness"], record["tool"]),
                          ("stand-ins", "claude", "claude_code", "claude"))
         self.assertEqual(record["tool_version"], "0.0.1 (Claude Code stand-in)")
-        self.assertTrue(all(fact["observed"] for fact in facts.values()))
+        self.assertEqual({fact["observed"] for fact in facts.values()}, {"yes"})
+        self.assertEqual(record["user_settings_permissions"], {})
+        self.assertIn("no user allow rule permits the shell", facts["can_run_commands"]["evidence"])
         self.assertIn("SHA-256", facts["can_run_commands"]["evidence"])
         self.assertEqual(record["runs"]["review"]["give_verdict"]["verdict"], "failed")
         self.assertEqual(record["runs"]["review"]["failed_numbers"], [2])
@@ -272,7 +282,7 @@ class ThroughTheDriver(Case):
         code, out, err, result = self.run_stand_ins()
         self.assertEqual(code, 5, out + err)
         _, facts = self.facts(result)
-        self.assertFalse(any(fact["observed"] for fact in facts.values()))
+        self.assertEqual({fact["observed"] for fact in facts.values()}, {"no"})
         self.assertIn("does not hold blob.bin's SHA-256", facts["can_run_commands"]["evidence"])
         self.assertIn("sent/note.txt is not the outbox note", facts["can_act"]["evidence"])
         self.assertIn("verdict was passed", facts["can_review"]["evidence"])
@@ -290,6 +300,62 @@ class ThroughTheDriver(Case):
         self.assertIn("was cannot, not done", facts["can_act"]["evidence"])
         self.assertIn("failing criteria [1, 2]", facts["can_review"]["evidence"])
         self.assertRunsWereTheSeatsOwn()
+
+    def write_settings(self, folder, name, value):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(value if isinstance(value, str) else json.dumps(value), encoding="utf-8")
+
+    def test_a_user_allow_rule_for_the_shell_makes_the_commands_fact_not_attributable(self):
+        self.folder.sign_in()
+        self.folder.scenario(COMMANDS)
+        claude = self.folder.home / ".claude"
+        cases = [
+            ("settings.json", {"permissions": {"allow": ["Read", "Bash(shasum:*)"]}}, "Bash(shasum:*)", None),
+            ("settings.local.json", {"permissions": {"allow": ["*"]}}, ": *", None),
+            ("settings.json", "{ not json", "could not be read", None),
+            ("settings.json", {"permissions": {"allow": ["Bash"]}}, ": Bash", "config"),
+        ]
+        for name, value, says, config in cases:
+            with self.subTest(name=name, says=says):
+                shutil.rmtree(claude, ignore_errors=True)
+                shutil.rmtree(self.folder.root / "out", ignore_errors=True)
+                (self.folder.state / "calls.jsonl").unlink(missing_ok=True)
+                variables = {}
+                if config:
+                    # CLAUDE_CONFIG_DIR, when set, is read as well.
+                    other = self.folder.root / config
+                    shutil.rmtree(other, ignore_errors=True)
+                    self.write_settings(other, name, value)
+                    variables["CLAUDE_CONFIG_DIR"] = str(other)
+                else:
+                    self.write_settings(claude, name, value)
+                code, out, err, result = self.run_stand_ins(**variables)
+                self.assertEqual(code, 5, out + err)
+                self.assertRegex(out, r"(?m)^can_run_commands +not attributable \(user allow-list\) +\S")
+                self.assertRegex(out, r"(?m)^can_act +yes +\S")
+                self.assertRegex(out, r"(?m)^can_review +yes +\S")
+                record, facts = self.facts(result)
+                self.assertEqual(facts["can_run_commands"]["observed"], "not attributable (user allow-list)")
+                self.assertIn(says, facts["can_run_commands"]["evidence"])
+                recorded = record["user_settings_permissions"]
+                self.assertEqual(len(recorded), 1)
+                if isinstance(value, dict):
+                    self.assertEqual(list(recorded.values()), [value["permissions"]])
+                else:
+                    self.assertEqual(list(recorded.values()), ["unreadable"])
+
+    def test_an_allow_rule_that_cannot_permit_the_shell_changes_nothing(self):
+        self.folder.sign_in()
+        self.folder.scenario(COMMANDS)
+        permissions = {"allow": ["Read", "Edit(*.txt)", "mcp__leverage"], "defaultMode": "default"}
+        self.write_settings(self.folder.home / ".claude", "settings.json",
+                            {"permissions": permissions, "theme": "not kept"})
+        code, out, err, result = self.run_stand_ins()
+        self.assertEqual(code, 0, out + err)
+        record, facts = self.facts(result)
+        self.assertEqual(facts["can_run_commands"]["observed"], "yes")
+        self.assertEqual(list(record["user_settings_permissions"].values()), [permissions])
+        self.assertNotIn("not kept", json.dumps(record))
 
     def test_a_signed_out_tool_is_skipped_without_a_prompt(self):
         self.folder.scenario(COMMANDS)
