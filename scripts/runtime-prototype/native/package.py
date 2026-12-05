@@ -56,6 +56,31 @@ def plist(bundle, app_info, identifier, name, program):
     (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
 
 
+# Compilers, cached archives, extension object files and debug symbols are
+# build inputs. Notarization refuses the object files and the DWARF files in
+# .dSYM bundles as unsigned code, and the runtime never loads them.
+BUILD_INPUTS = shutil.ignore_patterns("*.o", "*.a", "*.dSYM", "*.gem", "mkmf.log", "gem_make.out")
+
+
+def mach_o(tree):
+    """Every regular Mach-O file under tree, with its file type (None for a universal file)."""
+    for file in tree.rglob("*"):
+        if file.is_file() and not file.is_symlink():
+            with file.open("rb") as stream:
+                header = stream.read(16)
+            if header[:4] in (bytes.fromhex("cffaedfe"), bytes.fromhex("cefaedfe")):
+                yield file, struct.unpack("<I", header[12:16])[0]
+            elif header[:4] in (bytes.fromhex("cafebabe"), bytes.fromhex("cafebabf")):
+                yield file, None
+
+
+def unsigned_code(tree):
+    """The Mach-O files under tree that runtime_code would leave unsigned."""
+    for file, kind in mach_o(tree):
+        if kind not in (None, 2, 6, 8):
+            yield file
+
+
 def runtime_code(tree):
     for file in tree.rglob("*"):
         if file.is_symlink():
@@ -63,14 +88,9 @@ def runtime_code(tree):
                 file.resolve(strict=True).relative_to(tree.resolve())
             except (ValueError, FileNotFoundError) as error:
                 raise ValueError(f"Invalid runtime link {file}") from error
-        if file.is_file() and not file.is_symlink():
-            with file.open("rb") as stream:
-                header = stream.read(16)
-            if header[:4] in (bytes.fromhex("cffaedfe"), bytes.fromhex("cefaedfe")):
-                if struct.unpack("<I", header[12:16])[0] in (2, 6, 8):
-                    yield file
-            elif header[:4] in (bytes.fromhex("cafebabe"), bytes.fromhex("cafebabf")):
-                yield file
+    for file, kind in mach_o(tree):
+        if kind in (None, 2, 6, 8):
+            yield file
 
 
 def main():
@@ -119,11 +139,9 @@ def main():
     for name, sha in (("krb5-NOTICE", "d37fcb886de2ad1c602f61c99c6893bcbd9a1949f54d9a6bb40d191204eb605e"),
                       ("postgresql18-COPYRIGHT", "3d6af92ff8a4c2cdf69afb1cf44edea727922f5cd0cf8b5f72b11cdecac8fdfd")):
         checked_copy(args.notices / name, notices / name, sha)
-    shutil.copytree(args.ruby, res / "ruby", symlinks=True)
-    # Compilers, cached archives and extension object files are build inputs.
     # Preserve installed gem metadata, notices and runtime extensions.
-    shutil.copytree(args.gems, res / "gems", symlinks=True,
-                    ignore=shutil.ignore_patterns("*.o", "*.a", "*.gem", "mkmf.log", "gem_make.out"))
+    shutil.copytree(args.ruby, res / "ruby", symlinks=True, ignore=BUILD_INPUTS)
+    shutil.copytree(args.gems, res / "gems", symlinks=True, ignore=BUILD_INPUTS)
     api = res / "api"
     api.mkdir()
     for name in ("app", "bin", "config", "contract", "db", "lib", "public", "Gemfile", "Gemfile.lock", "Rakefile", "config.ru", ".ruby-version"):
@@ -179,6 +197,9 @@ def main():
     for p in child.rglob("*"):
         if not p.is_symlink():
             p.chmod(0o755 if p.is_dir() or p.stat().st_mode & 0o100 else 0o644)
+    stray = sorted(str(p.relative_to(child)) for p in unsigned_code(child))
+    if stray:
+        raise ValueError("Unsigned Mach-O files in the native workspace: " + ", ".join(stray[:10]))
     sign(child)
     run("codesign", "--verify", "--strict", "--deep", child)
     # Notarization refuses code without the hardened runtime or a secure timestamp.
