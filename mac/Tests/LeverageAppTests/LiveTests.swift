@@ -79,7 +79,14 @@ struct LiveTests {
         #expect(!FileManager.default.fileExists(atPath: folder.path("private-workspace-rehearsal").path))
         ordinary = nil
         let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
+        #if LEVERAGE_PUBLIC_RELEASE
+        // The public build runs the signed native workspace, never Docker,
+        // in the ordinary support folder.
+        #expect(String(reflecting: type(of: runtime.server)) == "LeverageAppServices.ManagedGuestServer")
+        #expect(FileManager.default.fileExists(atPath: folder.path("app.lock").path))
+        #else
         #expect(String(reflecting: type(of: runtime.server)) == "LeverageAppServices.ServerSupervisor")
+        #endif
         #if LEVERAGE_PUBLIC_RELEASE
         #expect(runtime.releaseGate != nil)
         #expect(runtime.hostedAccount != nil)
