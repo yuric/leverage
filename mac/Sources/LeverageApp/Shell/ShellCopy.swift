@@ -117,7 +117,7 @@ enum ShellCopy: OwnerFacingCopy {
 
         case .startingTitle: "Starting Leverage"
         case .startingBody:
-            #if LEVERAGE_MANAGED_CANDIDATE
+            #if LEVERAGE_MANAGED_CANDIDATE || LEVERAGE_PUBLIC_RELEASE
             "Preparing your workspace on this Mac. The first launch can take a few minutes."
             #else
             "Getting the server ready on this Mac. This takes a few seconds."
@@ -148,8 +148,8 @@ enum ShellCopy: OwnerFacingCopy {
         case .newerSchemaBody: "This build cannot open the database on this Mac. Install a compatible release from Finder. Your workspace has been preserved."
         case .serverFailedTitle: "Leverage could not start"
         case .serverFailedBody:
-            #if LEVERAGE_NATIVE_CANDIDATE
-            "The workspace could not start. Try again. Details are in logs/native-workspace.log in the Leverage Native Candidate support folder."
+            #if LEVERAGE_PUBLIC_RELEASE
+            "The workspace could not start. Try again. Details are in logs/native-workspace.log in Leverage's support folder."
             #elseif LEVERAGE_MANAGED_CANDIDATE
             "The workspace could not start. Try again. Details are in logs/app.log in the Leverage Managed Candidate support folder."
             #else
@@ -162,7 +162,12 @@ enum ShellCopy: OwnerFacingCopy {
         case .servicesUnavailableBody:
             "Leverage keeps its files in its support folder on this Mac and could not use it. Check that the folder can be written, then quit and open Leverage again. The reason is in logs/app.log in that folder when it can be written."
         case .cannotReachTitle: "Can't reach Leverage on this Mac"
-        case .cannotReachBody: "The server did not answer. Check that Docker Desktop is running, then try again."
+        case .cannotReachBody:
+            #if LEVERAGE_MANAGED_CANDIDATE || LEVERAGE_PUBLIC_RELEASE
+            "The workspace did not answer. Try again."
+            #else
+            "The server did not answer. Check that Docker Desktop is running, then try again."
+            #endif
 
         case .refusalLeaseExpired: "The agent stopped responding, so the task went back to waiting."
         case .refusalTaskCancelled: "That task was cancelled."

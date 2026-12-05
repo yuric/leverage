@@ -217,7 +217,14 @@ struct AppModelLaunchTests {
         #expect(!ShellCopy.servicesUnavailableBody.text.contains("Docker"))
         #expect(!ShellCopy.servicesUnavailableTitle.text.isEmpty)
         #expect(ShellCopy.servicesUnavailableBody.text.contains("logs/app.log"))
+        #if LEVERAGE_PUBLIC_RELEASE
+        // The public build runs no Docker: its screens never send the owner there.
+        #expect(ShellCopy.serverFailedBody.text.contains("logs/native-workspace.log"))
+        #expect(!ShellCopy.serverFailedBody.text.contains("Docker"))
+        #expect(!ShellCopy.cannotReachBody.text.contains("Docker"))
+        #else
         #expect(ShellCopy.serverFailedBody.text.contains("logs/app.log"))
+        #endif
         // The database is safe in Docker; the screen sends the owner to the recovery, not to Docker Desktop.
         #expect(ShellCopy.databasePasswordsMissingBody.text.contains("DEPLOY.md"))
         #expect(!ShellCopy.databasePasswordsMissingBody.text.contains("Docker Desktop"))

@@ -2,9 +2,10 @@
 """Write a CycloneDX 1.5 software bill of materials for the Mac installer.
 
 The SBOM lists what the disk image ships or is built from, as pinned in the
-repository: the gems of api/Gemfile.lock that Bundler installs in the API
-image the app bundles, which scripts/build_app.sh builds for linux/arm64 on
-the Debian (glibc) Ruby image (from the locked gems in DEPENDENCIES, of
+repository: the gems of api/Gemfile.lock that Bundler installs in the
+linux/arm64 API image on the Debian (glibc) Ruby image (the public release
+now ships the native workspace instead, which this SBOM does not yet
+describe; see docs/DEPLOY.md) (from the locked gems in DEPENDENCIES, of
 each gem the aarch64-linux-gnu variant, else the aarch64-linux one, else
 the source gem, and the gems that variant depends on); the container
 images that api/Dockerfile's FROM lines and compose.yaml's services (their

@@ -303,18 +303,21 @@ research, and the following code and checks.
   rehearsal with a separate local approval and registry check, and an on-demand
   signed image worker under `worker/` that takes a filtered snapshot;
 - `compose.yaml` (the API, the sweep, the daily backup and PostgreSQL in
-  Docker containers on the owner's Mac, the one environment in
-  [docs/DEPLOY.md](docs/DEPLOY.md)), `compose.test.yaml` (lets Docker pick
+  Docker containers on the owner's Mac, for source builds and development;
+  the public app runs them natively, see [docs/DEPLOY.md](docs/DEPLOY.md)),
+  `compose.test.yaml` (lets Docker pick
   the API's port in automated runs) and `.env.example`, whose three
   secrets are empty: `scripts/make_env.py` makes `.env` from it;
-- [`scripts/runtime-prototype/native/`](scripts/runtime-prototype/native/README.md): a private Finder install with native Ruby, Rails and PostgreSQL for a new workspace;
+- [`scripts/runtime-prototype/native/`](scripts/runtime-prototype/native/README.md): the public app's native workspace (Ruby, Rails and PostgreSQL, no Docker), built by `build-ruby.sh` and added to the release by `package.py`;
 - [`scripts/runtime-prototype/candidate/`](scripts/runtime-prototype/candidate/README.md): a signed staging app that opens a managed workspace guest from Finder;
 - `scripts/runtime-prototype/hosted/`: a private signed Mac app rehearsal
   for hosted sign-in and Task board on a guest workspace;
 - `scripts/`: besides the checks below, `build_app.sh` (builds
-  `dist/Leverage.app`), `build_mac_release.sh` (packages the Apple Silicon
-  installer and checks its access settings), `deploy_mac_beta.py` (runs
-  signing, CAIO verification and live beta promotion), `source_revision.py`
+  `dist/Leverage.app`; with `--native-release`, the public app with the
+  native workspace and no Docker image), `build_mac_release.sh` (packages
+  the Apple Silicon installer and checks its access settings),
+  `deploy_mac_beta.py` (runs signing, CAIO verification, which requires
+  Docker to be absent on CAIO, and live beta promotion), `source_revision.py`
   (identifies clean mainline builds), `sparkle_appcast.py` (signs and checks
   the final installer and its per-tag feed), `verify_public_mac_download.sh`
   (compares the public download with the rehearsed disk image), `smoke_app.sh`,

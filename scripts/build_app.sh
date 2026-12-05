@@ -4,9 +4,15 @@
 #
 #   scripts/build_app.sh                 # everything, in this Mac's Docker too
 #   scripts/build_app.sh --no-image      # the bundle only, for the image built last
+#   scripts/build_app.sh --native-release DIR --signing-identity ID  # the public release
 #
-# 1. Unless --no-image: builds the API image in this Mac's Docker. The
-#    development build also pulls the pinned PostgreSQL image for this Mac.
+# A source build runs its server in Docker. The public release runs it
+# natively and needs no Docker on the owner's Mac or on the build Mac: it
+# skips step 1 and the compose file, and adds the signed native workspace
+# and the live-app image tools (scripts/runtime-prototype/native/package.py).
+#
+# 1. Unless --no-image or --native-release: builds the API image in this
+#    Mac's Docker and pulls the pinned PostgreSQL image for this Mac.
 # 2. Builds the app, helper, runner and MCP server in release mode.
 # 3. Assembles dist/Leverage.app: the four programs in Contents/MacOS; in
 #    Contents/Resources the icon and the compose file scripts/app_compose.py
@@ -27,7 +33,11 @@
 #   --no-image            skip step 1, and name the image the last build of
 #                         this checkout made, when api/ is unchanged since;
 #                         otherwise stop, unless API_IMAGE_TAG names one
-#   --bundle-image        build both the app and its API image from a clean Git checkout
+#   --native-release DIR  build the public release from a clean Git checkout,
+#                         with the native workspace's inputs in DIR: ruby/,
+#                         gems/ and notices/ (from build-ruby.sh), postgres.dmg,
+#                         image-tools.app and receipt-keys.json (see
+#                         scripts/runtime-prototype/native/README.md)
 #   --output-dir DIR      write Leverage.app in DIR (default: dist)
 #   --signing-identity ID use this Developer ID Application signing identity
 #   --scratch-path DIR    Swift's build folder (default: mac/.build)
@@ -35,7 +45,8 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 image=1
-bundle_image=0
+release=0
+native_inputs=
 identity=
 output_dir="$root/dist"
 scratch=()
@@ -47,7 +58,9 @@ built_image="$root/dist/.api-image.json"
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-image) image=0 ;;
-    --bundle-image) bundle_image=1 ;;
+    --native-release)
+      [ $# -ge 2 ] && [ -n "$2" ] || { echo "build_app: --native-release needs the native inputs folder" >&2; exit 2; }
+      release=1; image=0; native_inputs=$(cd -- "$2" && pwd); shift ;;
     --output-dir)
       [ $# -ge 2 ] && [ -n "$2" ] || { echo "build_app: --output-dir needs a folder" >&2; exit 2; }
       output_dir=$2; shift ;;
@@ -73,9 +86,9 @@ source_revision=
 if [ -n "$commit" ]; then
   source_revision=$(python3 -I "$root/scripts/source_revision.py" "$root" "$commit" 2>/dev/null || true)
 fi
-if [ "$bundle_image" = 1 ]; then
-  [ "$image" = 1 ] || { echo "build_app: --bundle-image requires building the image" >&2; exit 2; }
-  [ "$(uname -m)" = arm64 ] || { echo "build_app: bundled images require an Apple Silicon Mac" >&2; exit 2; }
+if [ "$release" = 1 ]; then
+  [ -n "$identity" ] || { echo "build_app: --native-release requires --signing-identity" >&2; exit 2; }
+  [ "$(uname -m)" = arm64 ] || { echo "build_app: the public release requires an Apple Silicon Mac" >&2; exit 2; }
   commit=$(git -C "$root" rev-parse --verify HEAD)
   changes=$(git -C "$root" status --porcelain --untracked-files=all)
   [ -z "$changes" ] || { echo "build_app: use a clean checkout of the release commit" >&2; exit 1; }
@@ -84,7 +97,7 @@ if [ "$bundle_image" = 1 ]; then
   tag="release-$build_id-arm64"
   source="$work/source"
   mkdir "$source"
-  git -C "$root" archive "$commit" api compose.yaml mac scripts/app_compose.py | tar -xf - -C "$source"
+  git -C "$root" archive "$commit" api mac scripts/runtime-prototype/native | tar -xf - -C "$source"
   arch=(--arch arm64)
   LEVERAGE_PUBLIC_RELEASE=1
 fi
@@ -125,16 +138,12 @@ if [ "$image" = 1 ]; then
   [ "$(printf '%s\n' "$postgres" | grep -c .)" = 1 ] \
     || { echo "build_app: compose.yaml does not pin exactly one postgres image by digest" >&2; exit 1; }
   say "building the API image leverage-api:$tag"
-  if [ "$bundle_image" = 1 ]; then
-    docker build --platform linux/arm64 --build-arg LEVERAGE_SIGN_IN_MODE=hosted --build-arg "LEVERAGE_RELEASE_BUILD=$build_id" --load --tag "leverage-api:$tag" "$source/api"
-  else
-    docker build --tag "leverage-api:$tag" "$source/api"
-    if [ "$record_image" = 1 ]; then
-      python3 -I "$root/scripts/source_revision.py" --record-image "$built_image" "$tag" "$root" "$commit"
-    fi
-    say "pulling $postgres"
-    docker pull "$postgres"
+  docker build --tag "leverage-api:$tag" "$source/api"
+  if [ "$record_image" = 1 ]; then
+    python3 -I "$root/scripts/source_revision.py" --record-image "$built_image" "$tag" "$root" "$commit"
   fi
+  say "pulling $postgres"
+  docker pull "$postgres"
 fi
 
 # 2. The four programs, in release mode, with every lane of the package.
@@ -186,7 +195,7 @@ if [ "$public_release" = 1 ]; then
   set_plist_bool SUAutomaticallyUpdate false
   set_plist_bool SUVerifyUpdateBeforeExtraction true
   set_plist_bool SURequireSignedFeed true
-  if [ "$bundle_image" = 1 ]; then
+  if [ "$release" = 1 ]; then
     generate_keys="$build_root/artifacts/sparkle/Sparkle/bin/generate_keys"
     [ -x "$generate_keys" ] \
       || { echo 'build_app: pinned Sparkle generate_keys tool is missing' >&2; exit 1; }
@@ -202,17 +211,17 @@ if [ "$public_release" = 1 ]; then
 fi
 printf 'APPL????' > "$contents/PkgInfo"
 
-compose_args=()
-if [ "$bundle_image" = 1 ]; then compose_args=(--public-release); fi
-python3 -I "$source/scripts/app_compose.py" --input "$source/compose.yaml" --output "$contents/Resources/compose.yaml" \
-  ${compose_args[@]+"${compose_args[@]}"}
-if [ "$bundle_image" = 1 ]; then
+if [ "$release" = 1 ]; then
+  # The tag stays in Info.plist as the release's identity; no image exists.
   plutil -insert LeverageBuildID -string "$build_id" "$contents/Info.plist"
   plutil -insert LeverageSourceCommit -string "$commit" "$contents/Info.plist"
-  say "bundling the API image leverage-api:$tag"
-  [ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "leverage-api:$tag")" = linux/arm64 ] \
-    || { echo 'build_app: expected a linux/arm64 API image' >&2; exit 1; }
-  docker image save "leverage-api:$tag" | gzip -1n > "$contents/Resources/leverage-api.tar.gz"
+  say "adding the native workspace and the image tools"
+  python3 -I "$source/scripts/runtime-prototype/native/package.py" --app "$app" \
+    --ruby "$native_inputs/ruby" --gems "$native_inputs/gems" --notices "$native_inputs/notices" \
+    --pg "$native_inputs/postgres.dmg" --image-tools "$native_inputs/image-tools.app" \
+    --receipt-keys "$native_inputs/receipt-keys.json" --signing-identity "$identity"
+else
+  python3 -I "$source/scripts/app_compose.py" --input "$source/compose.yaml" --output "$contents/Resources/compose.yaml"
 fi
 
 iconset="$work/AppIcon.iconset"
@@ -263,7 +272,7 @@ if [ "$public_release" = 1 ]; then
   codesign --verify --deep --strict "$contents/Frameworks/Sparkle.framework"
   [ -s "$contents/Resources/Sparkle-LICENSE.txt" ] \
     || { echo 'build_app: Sparkle license was not copied into the app bundle' >&2; exit 1; }
-  if [ "$bundle_image" = 1 ]; then
+  if [ "$release" = 1 ]; then
     [ "$(plutil -extract SUPublicEDKey raw -o - "$contents/Info.plist")" = "$public_key" ]
     [ "$(plutil -extract SUEnableAutomaticChecks raw -o - "$contents/Info.plist")" = false ]
     [ "$(plutil -extract SUAllowsAutomaticUpdates raw -o - "$contents/Info.plist")" = false ]
@@ -278,4 +287,8 @@ if [ -n "$identity" ]; then
     END { if (!signed) { print "build_app: expected a Developer ID Application signature" > "/dev/stderr"; exit 1 } }
   '
 fi
-say "done: $app (version $version, image leverage-api:$tag$([ "$image" = 1 ] || printf ', image not built'))"
+if [ "$release" = 1 ]; then
+  say "done: $app (version $version, build $build_id, native workspace)"
+else
+  say "done: $app (version $version, image leverage-api:$tag$([ "$image" = 1 ] || printf ', image not built'))"
+fi

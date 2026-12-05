@@ -58,7 +58,7 @@ class MacBetaReleaseTest(unittest.TestCase):
                  receipt=None, record=None, channel=None, state=None, say=None, fails=None,
                  drop_feed_after=None, replace_receipt_after=None, channel_after=None, withdraw_after=None,
                  remove_dmg=False, existing_sbom=None, changed_after_rehearsal=False,
-                 sbom_on_release=None, sbom_upload=None, sbom_checkpoint=None, drop_sbom_after=None):
+                 sbom_on_release=None, sbom_upload=None, sbom_checkpoint=None, drop_sbom_after=None, docker_receipt=None):
         """Run deploy() on fixtures. `receipt` and `record` are a public receipt and a
         completion record left by an earlier run; `channel` is what the release channel's
         status command prints; `state` reuses a release state folder across runs.
@@ -146,7 +146,8 @@ class MacBetaReleaseTest(unittest.TestCase):
                     Path(args[2]).write_bytes(b"swapped after rehearsal")
                 return json.dumps(dict(host="Caio", stage="hosted-sign-in", gatekeeper="accepted", notarization="stapled",
                                        build_id=BUILD, source_commit=SHA, sha256=DIGEST, macos="26", chip="Apple M4",
-                                       docker_desktop="4.99", docker_engine="29", verified_at="2026-11-30T12:00:00Z"))
+                                       verified_at="2026-11-30T12:00:00Z",
+                                       **(docker_receipt or dict(docker="absent", docker_checked=["/Applications/Docker.app", "dockerd"]))))
             if args[:2] == ("scripts/verify_mac_rehearsal.sh", "public"):
                 run(*args)
                 urls = ["https://ageoflever.com/download/mac", "https://www.ageoflever.com/download/mac",
@@ -421,6 +422,12 @@ class MacBetaReleaseTest(unittest.TestCase):
                     events = self.exercise(existing_sbom=existing, **fault)
                     self.assertNotIn("sbom", events)
                     self.assertEqual(None if existing is None else b"an earlier release", self.record)
+
+    def test_a_receipt_that_records_docker_versions_instead_of_absence_is_refused(self):
+        say = []
+        events = self.exercise(docker_receipt=dict(docker_engine="29", docker_desktop="4.99"), fails=True, say=say)
+        self.assertIn("CAIO did not prove Docker is absent.", say[0])
+        self.assertNotIn("publish", events)
 
     def test_a_disk_image_changed_after_its_rehearsal_gets_no_record(self):
         events = self.exercise(changed_after_rehearsal=True)
