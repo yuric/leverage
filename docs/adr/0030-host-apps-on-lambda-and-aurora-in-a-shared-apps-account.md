@@ -428,8 +428,8 @@ in ECR ([ECR pricing][ecr-price]).
 
 ## Consequences
 
-The cost of 1,000 idle apps, and of a month with 10 of them in use, which
-is above $50 and the owner's to confirm, is priced in
+The cost of 1,000 idle apps, and of a month with 10 of them in use,
+measured against the owner's $800 a month bar (HA-21), is priced in
 [answer 10 of the PRD](../hosted-apps/PRD.md#proposed-answers). The apps
 account's Lambda concurrency quota must be raised to about 2,200 before
 1,000 apps. One busy app slows the others' database; 168 apps at 5
