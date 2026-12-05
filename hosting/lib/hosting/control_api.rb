@@ -44,7 +44,7 @@ module Hosting
 
     private
 
-    APP_PATH = %r{\A/v1/workspaces/([^/]+)/tasks/([^/]+)/app(/share|/remove)?\z}
+    APP_PATH = %r{\A/v1/workspaces/([^/]+)/tasks/([^/]+)/app(/share|/remove|/name)?\z}
 
     def route(request)
       method, path = request.method, request.path
@@ -345,7 +345,7 @@ module Hosting
       account_for!(request, read: true)
     end
 
-    # --- A task's app: read, Share, Remove app -----------------------------
+    # --- A task's app: read, Share, rename, Remove app ---------------------
 
     def app_call(request, method, workspace_id, task_id, suffix)
       raise Error.new(404, "not_found") unless Check::UUID.match?(workspace_id) && Check::UUID.match?(task_id)
@@ -361,6 +361,14 @@ module Hosting
         sequence = fields["share_sequence"].nil? ? nil : Check.sequence(fields, "share_sequence")
         app = bound_app!(account_id, workspace_id, task_id, Check.uuid(fields, "action_id"))
         set_share(app, Check.boolean(fields, "shared"), sequence)
+      when ["PUT", "/name"]
+        fields = Http.body!(request, %w[action_id prefix rename_sequence])
+        account_id = account_for!(request)
+        sequence = Check.sequence(fields, "rename_sequence")
+        prefix = Check.rename_prefix(fields["prefix"])
+        app = bound_app!(account_id, workspace_id, task_id, Check.uuid(fields, "action_id"))
+        app = Renaming.new(@deps).owner(app, prefix, sequence)
+        Http.json(200, { "app" => view(app) })
       when ["POST", "/remove"]
         fields = Http.body!(request, %w[action_id grant_id])
         account_id = account_for_read!(request)

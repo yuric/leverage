@@ -51,5 +51,18 @@ module Hosting
       end
       raise ArgumentError, "only reserved names drawn"
     end
+
+    # The prefix an owner or an admin types to rename an app (HA-28): the
+    # short name's form, with no two hyphens together (so no label reads as
+    # an IDNA "xn--" one) and no word of Leverage's own, which would pass
+    # an app off as the service. Leverage adds the hyphen and the four
+    # random characters (app_name), so a renamed app's name, like a new
+    # one's, never equals a reserved name.
+    OWN_WORDS = %w[leverage ageoflever].freeze
+
+    def rename_prefix?(prefix)
+      prefix.is_a?(String) && SHORT_NAME.match?(prefix) && !prefix.include?("--") &&
+        OWN_WORDS.none? { |word| prefix.include?(word) }
+    end
   end
 end

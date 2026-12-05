@@ -1016,6 +1016,103 @@ module Hosting
       entry
     end
 
+    # --- Renaming (HA-28) ---------------------------------------------------
+
+    # A name entry an app has left: it keeps its app and account, says
+    # which name the app took (RENAMED_TO), when and by whom, and is never
+    # given out again or answered (the router and the gate take it for no
+    # app).
+    RENAMED = "renamed".freeze
+    RENAMED_TO = "renamed_to".freeze
+    # The app's earlier names, oldest first, each with when and by whom it
+    # was left ("owner" or "admin"), and how many renames it has had: at
+    # most RENAME_LIMIT in its lifetime.
+    PREVIOUS_NAMES = "previous_names".freeze
+    RENAMES = "renames".freeze
+    RENAME_LIMIT = 20
+    # The last owner's rename applied (its change sequence, which the
+    # Leverage API gives from Share's sequence space) and the last admin's
+    # (the account service's ID of the rename), for retries.
+    RENAME_SEQUENCE = "rename_sequence".freeze
+    RENAME_ID = "rename_id".freeze
+    # The attributes of a name entry that its writers set. A rename copies
+    # the entry to its new name only while each is still as read, so a
+    # Share, a Make private, a Lock, a switch or a withdrawal that lands
+    # first refuses it, and it is made again from the entry as it then is.
+    ENTRY_FIELDS = (%w[app_id account_id account_state state stack kind target shared share_sequence admin_private
+                       gate_generation] + [EdgeSites::STALE]).freeze
+    # The account states in which no app is renamed.
+    NOT_RENAMED_IN = %w[disabled tearing_down torn_down].freeze
+
+    # Renames a live app (HA-28) in one transaction: the new name entry, a
+    # copy of the entry as read, written only if no entry has that name;
+    # the old entry retired (RENAMED), only while it is still as read; the
+    # app's name, earlier names and renames, only while the app still has
+    # the old name, is live with the same newest grant, is under the rename
+    # limit and, with sequence, has applied no newer owner's rename; its
+    # newest grant's deploy, as read, has ended (or none was started); and
+    # the account is active. owner: the owner's rename, which an admin's
+    # Make private of the app or hold of its account refuses.
+    #
+    # Returns the app as renamed, :busy while a deploy of the app is
+    # queued or running, or raises ConditionFailed (with the failed
+    # writes: 0 is the new name taken) or Busy, with nothing written. The
+    # edge is synced afterwards from both entries: the new name is
+    # published if it may be (a failure is logged and the site stays on
+    # the router), and the old one withdrawn, which fails the call if it
+    # fails, with the entry marked, so the retry withdraws it
+    # (resync_rename).
+    def rename!(app, entry, new_name, by:, owner:, sequence: nil, rename_id: nil)
+      grant_id = app["latest_grant_id"]
+      grant = grant_id && grant(grant_id)
+      deploy_id = grant && grant["deploy_id"]
+      deploy = deploy_id && deploy(deploy_id)
+      return :busy if deploy && UNFINISHED.include?(settle_deploy(deploy)["state"])
+
+      old_name = app["name"]
+      at = Time3339.format(@clock.call)
+      fresh = entry.reject { |attr, _| [EdgeSites::STALE, "name"].include?(attr) }.merge("name" => new_name)
+      retire = { "state" => RENAMED, "shared" => false, RENAMED_TO => new_name, "renamed_at" => at, "renamed_by" => by }
+      app_set = { "name" => new_name,
+                  PREVIOUS_NAMES => (app[PREVIOUS_NAMES] || []) + [{ "name" => old_name, "renamed_at" => at, "renamed_by" => by }] }
+      app_condition = { exists: true, below: { RENAMES => RENAME_LIMIT },
+                        equals: { "format" => FORMAT, "name" => old_name, "state" => "live", "latest_grant_id" => grant_id } }
+      if sequence
+        app_set[RENAME_SEQUENCE] = sequence
+        app_condition[:below][RENAME_SEQUENCE] = sequence
+      end
+      app_set[RENAME_ID] = rename_id if rename_id
+      app_condition[:not_in] = { "admin_private" => [true] } if owner
+      writes = [
+        { put: :names, item: fresh, condition: { absent: true } },
+        { update: :names, key: { "name" => old_name }, set: retire,
+          condition: { exists: true, equals: ENTRY_FIELDS.to_h { |attr| [attr, entry[attr]] } } },
+        { update: :records, key: app_key(app["app_id"]), set: app_set, add: { RENAMES => 1 }, condition: app_condition },
+        { check: :records, key: account_key(app["account_id"]), condition: { not_in: { "state" => NOT_RENAMED_IN } } }
+      ]
+      writes << { check: :records, key: grant_key(grant_id), condition: { exists: true, equals: { "deploy_id" => deploy_id } } } if grant_id
+      writes << { check: :records, key: deploy_key(deploy_id), condition: { exists: true, not_in: { "state" => UNFINISHED } } } if deploy_id
+      writes << { check: :records, key: account_key(app["account_id"]), condition: unheld(app["account_id"]).last } if owner
+      @kv.write_all(writes)
+      @log.call({ "event" => "app_renamed", "app_id" => app["app_id"], "from" => old_name, "to" => new_name, "by" => by })
+      if @edge
+        sync_edge(new_name, nil, fresh)
+        sync_edge(old_name, entry, Store.applied(entry, set: retire, add: {}))
+      end
+      app(app["app_id"])
+    end
+
+    # A rename's retry, or a sequenced rename older than the last one
+    # applied: the edge is made to match the app's name and the name it
+    # last left, as their writes would, so a withdrawal that failed is made
+    # now (rename!).
+    def resync_rename(app)
+      return unless @edge
+      left = (app[PREVIOUS_NAMES] || []).last
+      resync_edge(left["name"]) if left
+      resync_edge(app["name"])
+    end
+
     # The switch of a deploy (Deployer#step_switch): the route, the app's
     # live fields and the deploy's switched mark, in one transaction, only
     # while the name is the app's and not removed, the app is not being

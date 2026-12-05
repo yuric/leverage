@@ -59,7 +59,7 @@ module Hosting
         read_app(Regexp.last_match(1))
       when %r{\A/admin/v1/hosts/([^/]+)\z}
         allow!(role, WEB, method, "GET")
-        find_host(Regexp.last_match(1))
+        find_host(Regexp.last_match(1), include_retired: include_retired?(request))
       when %r{\A/admin/v1/apps/([^/]+)/make-private\z}
         allow!(role, WEB, method, "POST")
         Http.body!(request, [])
@@ -68,6 +68,9 @@ module Hosting
         allow!(role, WEB, method, "POST")
         Http.body!(request, [])
         allow_share(Regexp.last_match(1))
+      when %r{\A/admin/v1/apps/([^/]+)/rename\z}
+        allow!(role, WEB, method, "POST")
+        rename(Regexp.last_match(1), Http.body!(request, %w[prefix rename_id]))
       when %r{\A/admin/v1/apps/([^/]+)/take-down\z}
         allow!(role, WEB, method, "POST")
         Http.body!(request, [])
@@ -200,7 +203,8 @@ module Hosting
       per_day = (0..13).map { |back| (today - 13 + back).iso8601 }.map { |day| { "date" => day, "views" => days.dig(day, "views").to_i } }
       Http.json(200, {
                   "app_id" => app_id, "account_id" => app["account_id"], "name" => app["name"],
-                  "address" => @deps.config.address(app["name"]), "state" => app["state"], "stack" => app["stack"],
+                  "address" => @deps.config.address(app["name"]), "previous_names" => previous_names(app),
+                  "state" => app["state"], "stack" => app["stack"],
                   "shared" => app["shared"] == true, "shared_at" => app["shared_at"],
                   "admin_private" => admin_private?(app, @store.admin_hold?(app["account_id"])),
                   "catalog_entry" => app["catalog_entry"],
@@ -218,13 +222,50 @@ module Hosting
                 })
     end
 
-    def find_host(host)
+    # include_retired: for the admin page's search only, never the gate's
+    # lookup: a name an app has left (HA-28) is found too, with the host
+    # the app has now, so a report that names an old link still finds the
+    # app. The gate never resolves one.
+    def find_host(host, include_retired: false)
       suffix = ".#{@deps.config.apps_domain}"
       name = host.downcase.delete_suffix(suffix)
       entry = host.downcase.end_with?(suffix) && !name.include?(".") && @store.name(name)
+      if include_retired && entry && entry["state"] == Store::RENAMED && (app = @store.app(entry["app_id"]))
+        return Http.json(200, { "app_id" => entry["app_id"], "account_id" => entry["account_id"], "host" => host.downcase,
+                                "state" => Store::RENAMED, "current_host" => "#{app["name"]}#{suffix}" })
+      end
       raise Error.new(404, "not_found") unless entry && %w[reserved live].include?(entry["state"])
       Http.json(200, { "app_id" => entry["app_id"], "account_id" => entry["account_id"], "host" => host.downcase,
                        "state" => entry["state"] })
+    end
+
+    def include_retired?(request)
+      case request.query["include_retired"]
+      when nil, "false", "0" then false
+      when "true", "1" then true
+      else Check.bad("include_retired")
+      end
+    end
+
+    # An admin's rename (HA-28, AD-19): any live app, whatever an admin's
+    # Make private, with the prefix the admin typed. rename_id: the account
+    # service's ID of this rename, which makes a repeated one answer the
+    # app as it is.
+    def rename(app_id, fields)
+      rename_id = Check.uuid(fields, "rename_id")
+      prefix = Check.rename_prefix(fields["prefix"])
+      app = Renaming.new(@deps).admin(app!(app_id), prefix, rename_id)
+      left = (app[Store::PREVIOUS_NAMES] || []).last
+      Http.json(200, { "app_id" => app_id, "name" => app["name"], "address" => @deps.config.address(app["name"]),
+                       "previous_name" => left && left["name"] })
+    end
+
+    # The app's earlier names, oldest first (HA-28).
+    def previous_names(app)
+      (app[Store::PREVIOUS_NAMES] || []).map do |left|
+        { "name" => left["name"], "address" => @deps.config.address(left["name"]), "renamed_at" => left["renamed_at"],
+          "renamed_by" => left["renamed_by"] }
+      end
     end
 
     # Share off and a new gate generation, which ends every cookie (HA-15).

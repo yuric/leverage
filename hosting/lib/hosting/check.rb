@@ -39,6 +39,14 @@ module Hosting
       value.is_a?(String) && regex.match?(value) ? value : bad(name)
     end
 
+    # The prefix of an app's new name (HA-28), refused with a code of its
+    # own so the Mac and the admin page can say why.
+    def rename_prefix(value)
+      return value if Ids.rename_prefix?(value)
+      raise Error.new(400, "invalid_name", "prefix is not 1 to 42 lowercase letters, digits and single hyphens, " \
+                                           "starting and ending with a letter or digit, without leverage or ageoflever")
+    end
+
     def account_id(value)
       pattern(value, ACCOUNT_ID, "account_id")
     end
