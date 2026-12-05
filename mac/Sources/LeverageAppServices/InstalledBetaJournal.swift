@@ -72,7 +72,13 @@ struct InstalledBetaJournal {
         if !fm.fileExists(atPath: work.path) { return nil }
         try refuse(InstalledBetaImport.folder(work), "The source checkpoint directory changed.")
         if !fm.fileExists(atPath: file.path) {
-            try refuse(try fm.contentsOfDirectory(atPath: work.path).isEmpty, "The source checkpoint is incomplete.")
+            // A crash while saving the first checkpoint leaves only its
+            // unpublished temporary file or partial export.
+            for name in try fm.contentsOfDirectory(atPath: work.path) {
+                try refuse(UUID(uuidString: name) != nil || ["source.partial", "state.partial"].contains(name),
+                           "The source checkpoint is incomplete.")
+                try fm.removeItem(at: work.appendingPathComponent(name))
+            }
             return nil
         }
         try refuse(InstalledBetaImport.regular(file), "The source checkpoint changed.")
@@ -131,6 +137,8 @@ struct InstalledBetaJournal {
                 throw POSIXError(.EIO)
             }
             defer { try? fm.removeItem(at: partial) }
+            // Quitting stops here, between steps, or ends the running Docker command.
+            try Task.checkCancellation()
             fresh.workspaces = try backend.freeze(to: partial)
             try refuse(fresh.workspaces?.isEmpty == false, "No populated source workspace was found.")
             try InstalledBetaImport.sync(partial)
@@ -140,6 +148,7 @@ struct InstalledBetaJournal {
             try backend.stageHostFiles(selection, generation: generation, expected: fresh.workspaces ?? [])
             guard rename(partial.path, archive.path) == 0 else { throw POSIXError(.EIO) }
             try save(&fresh, "exported")
+            try Task.checkCancellation()
             try fm.createDirectory(at: held, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             try exchange()
             state = fresh
@@ -149,6 +158,7 @@ struct InstalledBetaJournal {
         try checkFence(frozen)
         try refuse(try InstalledBetaImport.digest(archive) == frozen.sha256, "The final beta archive changed.")
         if frozen.phase == "exported" {
+            try Task.checkCancellation()
             try backend.retire(expected: marks)
             try backend.checkRetired()
             try save(&frozen, "fenced")
@@ -177,6 +187,29 @@ struct InstalledBetaJournal {
             try save(&state, "handed-off")
         }
         return state
+    }
+
+    /// Before the beta's environment is parked, the beta can already
+    /// reopen. Records the cancellation without Docker, as
+    /// scripts/beta_runtime_cutover.py does for an unparked cancel.
+    static func cancelUnparked(_ selection: InstalledBetaImport) throws {
+        let work = selection.work, file = work.appendingPathComponent("state.json")
+        let env = selection.source.appendingPathComponent("server/.env"), held = work.appendingPathComponent("original.env")
+        guard !InstalledBetaImport.regular(held), InstalledBetaImport.regular(env) else {
+            throw ImportFailure("The beta's settings are parked. Open Docker Desktop to restore them, then choose Try again.")
+        }
+        if InstalledBetaImport.folder(held) {
+            // Interrupted before the exchange: the beta's own .env is still in place.
+            try FileManager.default.removeItem(at: held)
+            try InstalledBetaImport.sync(work)
+        }
+        guard InstalledBetaImport.regular(file) else { return }
+        var state = try JSONDecoder().decode(ImportCheckpoint.self, from: Data(contentsOf: file))
+        guard state.version == 1, state.support == selection.source.path else { throw ImportFailure("The journal belongs to a different beta workspace.") }
+        guard !["fenced", "handed-off"].contains(state.phase) else { throw ImportFailure("The beta's fence is incomplete. Keep both folders and contact support.") }
+        if state.phase == "cancelled" { return }
+        state.phase = "cancelled"
+        try InstalledBetaImport.save(JSONEncoder().encode(state), to: file)
     }
 
     func cancel() throws {

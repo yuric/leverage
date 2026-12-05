@@ -7,7 +7,7 @@ enum BetaImportCopy: OwnerFacingCopy {
         switch self {
         case .openBeta: "Move your beta workspace?"
         case .chooseBetaBody:
-            "Leverage found a workspace from the Docker beta. Choose it to move its tasks, history and logins to this Mac's new workspace, or start a new workspace. Docker Desktop must be running to export it. The beta's database and backups are kept as they are."
+            "Leverage found a workspace from the Docker beta. Choose it to move its tasks, history and logins to this Mac's new workspace, or start a new workspace. Docker Desktop must be running to export it. The beta's database and backups are kept as they are, but once the move finishes the beta app no longer opens this workspace."
         case .chooseBeta: "Choose Beta Workspace…"
         case .freshWorkspace: "Start New Workspace"
         case .cancel: "Cancel"

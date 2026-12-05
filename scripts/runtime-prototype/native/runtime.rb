@@ -47,7 +47,8 @@ module NativeRuntime
   # compatible with scripts/beta_runtime_cutover.py) and writes input/; this
   # runtime answers in reply/ through bin/restore's runtime handoff
   # (api/lib/leverage/runtime_handoff.rb). Every step can be repeated after
-  # an interruption. Runs before the API, sweep or backup can open the database.
+  # an interruption. Runs before the API, sweep or backup can open the
+  # database. A failed step is named in reply/failed for the app.
   def import_beta(folder, restore:, wait:)
     return unless File.directory?(folder)
 
@@ -58,6 +59,8 @@ module NativeRuntime
 
     proof = File.join(input, "handed-off.json")
     fenced = File.join(input, "fenced.json")
+    FileUtils.rm_f(File.join(reply, "failed"))
+    step = "profile"
     unless File.file?(proof)
       publish(File.join(reply, "target.json")) do |path|
         restore.call("--target-profile", out: path)
@@ -69,13 +72,19 @@ module NativeRuntime
       end
       wait.call until File.file?(fenced) || File.file?(proof)
       unless File.file?(proof)
+        step = "stage"
         restore.call(File.join(input, "source.dump"), "--stage-runtime", "--source-checkpoint", fenced,
           "--stage-receipt", File.join(reply, "receipt.json"))
         wait.call until File.file?(proof)
       end
     end
+    step = "enable"
     restore.call("--enable-handoff", proof)
     publish(enabled) { |path| File.write(path, "") }
+  rescue StandardError => error
+    # Closing is the app's own stop, not a failed step.
+    publish(File.join(reply, "failed")) { |path| File.write(path, "#{step}\n") } unless error.is_a?(NativeWorkspace::Closing)
+    raise
   end
 
   def publish(path)

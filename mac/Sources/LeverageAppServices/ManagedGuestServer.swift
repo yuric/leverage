@@ -187,12 +187,12 @@ public actor ManagedGuestServer: ServerSupervising {
                   let source = try await betaImport.choose(betaImport.legacySupport) else { return nil }
             return try InstalledBetaImport.select(source: source, support: support, workspace: disk)
         }
-        if FileManager.default.fileExists(atPath: disk.path), !InstalledBetaImport.regular(migration.enabledProof),
-           try await !betaImport.resume() {
+        if !InstalledBetaImport.regular(migration.enabledProof), try await !betaImport.resume() {
             try migration.cancelBeforeWrites(docker: Self.docker(betaImport), home: betaImport.home,
                                              support: support, workspace: disk)
             throw ImportFailure("The beta workspace is ready to reopen. Open the beta app to use it. The unfinished import was kept in this Mac's support folder.")
         }
+        if !InstalledBetaImport.regular(migration.enabledProof) { try migration.prepareForRuntimeStart() }
         return migration
     }
     #endif

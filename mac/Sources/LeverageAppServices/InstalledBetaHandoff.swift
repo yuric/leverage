@@ -15,9 +15,36 @@ extension InstalledBetaImport {
             try Task.checkCancellation()
             guard runtimeRunning() else { throw ImportFailure("The workspace stopped before the import finished. Try again to resume it.") }
             if Self.regular(file) { return }
+            if let step = try? String(contentsOf: reply.appendingPathComponent("failed"), encoding: .utf8) {
+                throw ImportFailure(Self.runtimeFailure(step.trimmingCharacters(in: .whitespacesAndNewlines)))
+            }
             try await Task.sleep(for: .seconds(1))
         }
         throw ImportFailure("The workspace did not finish the restore. Try again to resume it.")
+    }
+
+    /// The step runtime.rb names in `reply/failed`. Before handoff the beta
+    /// can still be reopened as it was.
+    static func runtimeFailure(_ step: String) -> String {
+        switch step {
+        case "stage":
+            "This Mac could not verify its copy of the beta workspace (replay, audit or event counts). Details are in logs/native-workspace.log. Quit and reopen Leverage to try again, or choose Reopen Beta then to go back to the beta."
+        case "enable":
+            "This Mac could not open the moved workspace. Details are in logs/native-workspace.log. Quit and reopen Leverage to try again."
+        default:
+            "This Mac's workspace could not start the import. Details are in logs/native-workspace.log. Quit and reopen Leverage to try again, or choose Reopen Beta then to go back to the beta."
+        }
+    }
+
+    /// Before each runtime start: forget the last start's failure, and a
+    /// profile or receipt that no published export is bound to yet.
+    func prepareForRuntimeStart() throws {
+        var stale = ["failed"]
+        if !Self.regular(input.appendingPathComponent("fenced.json")) { stale += ["target.json", "receipt.json"] }
+        for name in stale where FileManager.default.fileExists(atPath: reply.appendingPathComponent(name).path) {
+            try FileManager.default.removeItem(at: reply.appendingPathComponent(name))
+        }
+        try Self.sync(reply)
     }
 
     private func backend(docker: URL?, home: URL) throws -> InstalledBetaDocker {
@@ -80,8 +107,11 @@ extension InstalledBetaImport {
             }
         }
         guard !Self.regular(enabledProof) else { throw ImportFailure("The native workspace already owns the beta workspace.") }
-        if Self.regular(work.appendingPathComponent("state.json")) {
+        // Only restoring a parked environment needs Docker and the beta's identity.
+        if Self.regular(work.appendingPathComponent("original.env")) {
             try InstalledBetaJournal(selection: self, backend: backend(docker: docker, home: home)).cancel()
+        } else {
+            try InstalledBetaJournal.cancelUnparked(self)
         }
         let marker = support.appendingPathComponent("park-import")
         if !Self.regular(marker) {

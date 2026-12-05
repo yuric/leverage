@@ -16,7 +16,9 @@ class NativeImportTest < Minitest::Test
     @calls = []
   end
 
-  def teardown = FileUtils.remove_entry(@dir)
+  def teardown
+    FileUtils.remove_entry(@dir)
+  end
 
   # The app answers the runtime's profile with the fenced export, and its
   # receipt with the handoff proof.
@@ -66,13 +68,24 @@ class NativeImportTest < Minitest::Test
     assert_equal [ [ "--enable-handoff", File.join(@input, "handed-off.json") ] ], @calls
   end
 
-  def test_a_failed_step_publishes_nothing_and_stops
+  def test_a_failed_step_names_itself_for_the_app_and_stops
     failing = ->(*_args, out: nil) { File.write(out, "not json\n") if out }
     assert_raises(RuntimeError) { NativeRuntime.import_beta(@folder, restore: failing, wait: app) }
-    assert_equal [], Dir.children(@reply)
+    assert_equal [ "failed" ], Dir.children(@reply)
+    assert_equal "profile\n", File.read(File.join(@reply, "failed"))
     stopped = ->(*args, out: nil) { args.include?("--stage-runtime") ? raise("workspace setup failed") : restore.call(*args, out: out) }
     assert_raises(RuntimeError) { NativeRuntime.import_beta(@folder, restore: stopped, wait: app) }
+    assert_equal "stage\n", File.read(File.join(@reply, "failed"))
     refute File.exist?(File.join(@reply, "enabled"))
     refute File.exist?(File.join(@input, "handed-off.json"))
+    # A later start that succeeds clears the failure.
+    NativeRuntime.import_beta(@folder, restore: restore, wait: app)
+    refute File.exist?(File.join(@reply, "failed"))
+  end
+
+  def test_the_apps_stop_is_not_a_failure
+    closing = -> { raise NativeWorkspace::Closing }
+    assert_raises(NativeWorkspace::Closing) { NativeRuntime.import_beta(@folder, restore: restore, wait: closing) }
+    refute File.exist?(File.join(@reply, "failed"))
   end
 end

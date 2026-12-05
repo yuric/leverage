@@ -80,8 +80,26 @@ struct InstalledBetaImport: Sendable {
                 throw ImportFailure("The beta workspace has no completed export.")
             }
             try InstalledBetaHostFiles(self, generation: generation).install()
+            try markMoved()
             try Self.save(state, to: enabledProof, mode: 0o400)
         }
+    }
+
+    static let movedNotice = "MOVED-TO-NATIVE.txt"
+
+    /// Beside the fenced `server/.env`: the beta app cannot say why its
+    /// database has no password, so the folder says it.
+    private func markMoved() throws {
+        let notice = source.appendingPathComponent("server").appendingPathComponent(Self.movedNotice)
+        guard !Self.regular(notice) else { return }
+        try Self.save(Data("""
+            This Leverage workspace moved to Leverage Native Candidate. The beta app no longer opens it.
+            Its database volume, backups and the parked settings in runtime-cutover are kept for recovery.
+            Do not give the database a new password or put a new .env here: that would reopen an
+            outdated copy beside the moved workspace. To go back, see "Preparing an installed beta
+            workspace for a candidate runtime" in docs/DEPLOY.md.
+
+            """.utf8), to: notice, mode: 0o444)
     }
 
     /// Docker's Compose labels and the installed operator journal use

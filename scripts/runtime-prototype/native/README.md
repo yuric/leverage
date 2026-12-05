@@ -32,10 +32,12 @@ Before it creates a new workspace, the candidate looks for the Docker
 beta's support folder (`~/Library/Application Support/leverage`). The owner
 can choose it, start a new workspace or cancel. The beta must have the
 same applied migrations as the candidate's API, contain a populated
-workspace and have no live-app deploy in progress. Quit the beta app. Its
+workspace and have no live app waiting for approval or deploying. Those
+images exist only in the beta's Docker engine. Quit the beta app. Its
 Compose services keep running; keep Docker Desktop running for the export.
-If Docker is stopped or missing, the import stops with an alert; start
-Docker and choose Try again.
+If Docker is stopped or missing, or a step fails, the import stops with an
+alert naming the step; fix it and choose Try again. Quitting during the
+export ends the running Docker command.
 
 The app (`mac/Sources/LeverageAppServices/InstalledBeta*.swift`) writes the
 same `runtime-cutover` checkpoint as `scripts/beta_runtime_cutover.py`
@@ -53,19 +55,23 @@ or backup start:
 3. The runtime restores into a staging database, checks the digest and
    watermarks, replays and audits it, and publishes it closed to every
    connection with `reply/receipt.json`.
-4. The app records the handoff in the beta's checkpoint, installs the
-   copied login settings into `accounts` and writes `input/handed-off.json`.
+4. The app records the handoff in the beta's checkpoint. It installs the
+   copied login settings into `accounts`, and the review snapshots of live
+   apps not yet built into `snapshots`; the helper checks each snapshot's
+   hash before it builds. It leaves `server/MOVED-TO-NATIVE.txt` beside the
+   fenced `.env` and writes `input/handed-off.json`.
 5. The runtime enables the database and records `reply/enabled`, then
    starts normally.
 
-Each step resumes after an interruption. Before step 4, reopening the app
-and choosing **Reopen Beta** restores the beta's `.env` so the beta app can
-reopen its volume. The import, including its PostgreSQL cluster, moves to
+Each step resumes after an interruption. A failed runtime step is named in
+`reply/failed`. Before step 4, reopening the app and choosing **Reopen
+Beta** restores the beta's `.env` so the beta app can reopen its volume.
+Docker is needed only if the `.env` was already parked. The import, including its PostgreSQL cluster, moves to
 `abandoned-<id>` in the support folder. Nothing is deleted. After step 4,
-only the native workspace runs the sweep and backup. A return to the beta
-then needs the reverse restore in docs/DEPLOY.md. The owner signs in again,
-and agents reconnect because the restore ends every bearer token. Approved
-live-app images and review snapshots stay in the beta and are not moved.
+only the native workspace runs the sweep and backup, and the beta app
+reports a missing database password. Do not give it a new one. A return to
+the beta needs the reverse restore in docs/DEPLOY.md. The owner signs in
+again, and agents reconnect because the restore ends every bearer token.
 
 ## Build on Apple Silicon
 

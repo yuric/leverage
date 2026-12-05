@@ -81,8 +81,13 @@ struct InstalledBetaImportTests {
         let selected = InstalledBetaImport(source: root.appendingPathComponent("unavailable-beta"), directory: root)
         try FileManager.default.createDirectory(at: selected.input, withIntermediateDirectories: true)
         try Data("fixture; PostgreSQL verifies the receipt".utf8).write(to: selected.enabledProof)
-        try await selected.complete(buildID: "fixture", docker: nil, home: root, runtimeRunning: { true })
-        #expect(!FileManager.default.fileExists(atPath: selected.source.path))
+        // A docker that would leave a mark if anything ran it.
+        let docker = root.appendingPathComponent("docker"), ran = root.appendingPathComponent("ran")
+        try Data("#!/bin/sh\ntouch '\(ran.path)'\nexit 1\n".utf8).write(to: docker)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: docker.path)
+        try await selected.complete(buildID: "fixture", docker: docker, home: root, runtimeRunning: { true })
+        #expect(!FileManager.default.fileExists(atPath: ran.path))
+        #expect(!FileManager.default.fileExists(atPath: selected.source.appendingPathComponent("app.lock").path))
     }
 
     @Test("A missing Docker installation reports how to recover before touching the source")
@@ -166,6 +171,15 @@ struct InstalledBetaImportTests {
         #expect(again.source == selection.source)
         #expect(try FileManager.default.contentsOfDirectory(atPath: selection.input.path).isEmpty)
         #expect(try FileManager.default.contentsOfDirectory(atPath: selection.reply.path).isEmpty)
+        // The runtime receives a private copy of the archive and the fenced checkpoint only.
+        let archive = root.appendingPathComponent("source.dump")
+        try Data("archive".utf8).write(to: archive)
+        try selection.publish(Data("{}".utf8), archive: archive)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: selection.input.path).sorted() == ["fenced.json", "source.dump"])
+        let copy = selection.input.appendingPathComponent("source.dump")
+        #expect(try Data(contentsOf: copy) == Data("archive".utf8))
+        #expect((try FileManager.default.attributesOfItem(atPath: copy.path)[.posixPermissions] as? NSNumber)?.intValue == 0o400)
+        #expect(try Data(contentsOf: archive) == Data("archive".utf8))
         let lock = try AppLock(supportFolder: source)
         defer { lock.release() }
         #expect(throws: AppLockError.self) { try selection.lockSource() }

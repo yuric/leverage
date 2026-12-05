@@ -62,6 +62,7 @@ struct ManagedGuestServerTests {
         let beta = folder.path("Library/Application Support/leverage")
         try FileManager.default.createDirectory(at: beta.appendingPathComponent("server"), withIntermediateDirectories: true)
         try Data("services: {}".utf8).write(to: beta.appendingPathComponent("server/compose.yaml"))
+        try Data("POSTGRES_PASSWORD=fixture\n".utf8).write(to: beta.appendingPathComponent("server/.env"))
         let prompts = ImportPrompts()
         func start(_ support: URL) async throws -> ServerState {
             try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
@@ -100,6 +101,11 @@ struct ManagedGuestServerTests {
         #expect(FileManager.default.fileExists(atPath: kept.appendingPathComponent("native").path))
         #expect(FileManager.default.fileExists(atPath: kept.appendingPathComponent("runtime-import/source").path))
         #expect(await prompts.reports.last?.contains("ready to reopen") == true)
+        // Parked, the beta is offered again, and so is a new workspace.
+        await prompts.set(choice: nil, resume: true)
+        #expect(try await start(moved) == failed)
+        #expect(await prompts.asked.last == "choose")
+        #expect(try InstalledBetaImport.existing(support: moved) == nil)
     }
     #endif
 }

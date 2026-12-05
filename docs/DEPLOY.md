@@ -889,6 +889,14 @@ then still in the volume, and may be its only copy if the backups folder
 went with the support folder: do not remove the volume to get the app
 going again.
 
+First check whether the workspace was moved. If `server/.env` is an empty
+folder, or `server/MOVED-TO-NATIVE.txt` or `runtime-cutover/state.json`
+exists, it was fenced for a runtime handoff. Do not follow the steps below.
+A new password would reopen an outdated copy beside the moved workspace.
+Use the native workspace, or, before handoff, its **Reopen Beta** or
+`cutover cancel` (see
+[Preparing an installed beta workspace for a candidate runtime](#preparing-an-installed-beta-workspace-for-a-candidate-runtime)).
+
 Put the old `server/.env` back from a copy of the Mac, if there is one,
 and choose Try again. Otherwise give the owner role a new password through
 the database container, which still runs, and keep that password in a new
@@ -1472,8 +1480,10 @@ A lost handoff or enablement response can be retried with the same
 receipt or checkpoint. Once enabled, start the destination services.
 After handoff, recover using a fresh export of the target with its
 writers stopped and a verified reverse restore on a separate compatible
-volume. Preserve all original volumes. The public app does not yet
-perform this handoff or reverse restore.
+volume. Preserve all original volumes. The native candidate performs
+this handoff from the app; see
+[its README](../scripts/runtime-prototype/native/README.md#moving-a-docker-beta-workspace).
+No app performs the reverse restore yet.
 
 ## Running the server without the app
 

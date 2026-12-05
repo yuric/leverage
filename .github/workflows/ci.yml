@@ -374,6 +374,14 @@ jobs:
             scripts/runtime-prototype/signed/main.swift scripts/runtime-prototype/hosted/RehearsalBridge.swift
           python3 -I scripts/swift_test_complete.py --package-path mac \
             --no-parallel -Xswiftc -DLEVERAGE_MANAGED_CANDIDATE --filter 'LiveTests|ReleaseGateTests'
+      - name: Test the native candidate's Docker beta import
+        run: |
+          ruby --version
+          ruby scripts/runtime-prototype/native/test_import.rb
+          ruby scripts/runtime-prototype/native/test_upgrade.rb
+          python3 -I scripts/swift_test_complete.py --package-path mac --no-parallel \
+            -Xswiftc -DLEVERAGE_MANAGED_CANDIDATE -Xswiftc -DLEVERAGE_NATIVE_CANDIDATE \
+            --filter 'InstalledBeta|ManagedGuestServer|LiveTests|CopyCatalog'
       - name: Compile the on-demand image worker and test its untrusted output reader
         run: |
           worker=scripts/runtime-prototype/builder/worker
