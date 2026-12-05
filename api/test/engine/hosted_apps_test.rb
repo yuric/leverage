@@ -611,6 +611,16 @@ class HostedAppsTest < ActiveSupport::TestCase
 
   # --- the build -----------------------------------------------------------
 
+  test "a missing bundled image tool reaches the task card and Needs you under the same build hold" do
+    at(:review_passed)
+    build = request("build_image")
+    cause = "bundled_image_tools_unavailable"
+    assert apply("report_build_unavailable", @helper, { "id" => @action.id, "helper_request_id" => build.id, "cause" => cause }).completed?
+    assert_equal cause, InboxItem.find_by!(hold_id: held("build_unavailable").id).facts.fetch("cause")
+    assert_equal cause, card.fetch(:cause)
+    assert_includes H::UNFINISHED, build.reload.state
+  end
+
   test "the build waits for Docker, Retry build supersedes its request, and only the new one records the digest" do
     at(:review_passed)
     first = request("build_image")

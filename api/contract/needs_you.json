@@ -387,7 +387,7 @@
         {"choice": "waive", "operation_id": "waive_action", "when": null, "solution": "Waive this deploy.", "values": []},
         {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
       ],
-      "facts": {"type": "object", "additionalProperties": false, "properties": {"action_id": {"type": "string", "format": "uuid"}, "cause": {"type": "string", "enum": ["docker_not_running", "docker_not_installed", "docker_unsupported", "no_helper_running"]}}, "required": ["action_id", "cause"]},
+      "facts": {"type": "object", "additionalProperties": false, "properties": {"action_id": {"type": "string", "format": "uuid"}, "cause": {"type": "string", "enum": ["docker_not_running", "docker_not_installed", "docker_unsupported", "no_helper_running", "bundled_image_tools_unavailable"]}}, "required": ["action_id", "cause"]},
       "closes": "Try again and Waive close it, and so does Record image digest when a waiting build runs once Docker starts (FR-175).",
       "initial_revision": 1,
       "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result"]

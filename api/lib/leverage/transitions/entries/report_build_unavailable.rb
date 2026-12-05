@@ -1,11 +1,11 @@
 module Leverage
   module Transitions
     module Entries
-      # Report build unavailable (PRD FR-175): Docker is not running or not
-      # installed. The task holds with build_unavailable, whose Build not
-      # possible item says what to start. The build_image request stays
-      # unfinished: it runs once Docker starts, and its digest closes the
-      # hold. Refused invalid_state unless the call names the action's
+      # Report build unavailable (PRD FR-175). The task holds with
+      # build_unavailable, whose Build not possible item names the cause.
+      # The build_image request stays unfinished: it runs once the image
+      # tools are available, and its digest closes the hold. Refused
+      # invalid_state unless the call names the action's
       # unfinished build_image request while the action waits for its build,
       # or while the task is held with build_unavailable already (the
       # re-review, N6).
