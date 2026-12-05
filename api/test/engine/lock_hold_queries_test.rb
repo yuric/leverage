@@ -8,7 +8,9 @@ require "test_helper"
 # scripts/speed_run.sh, claim_review reads the provider rule once for all
 # the open reviews, and submit stops looking for a reviewer at the first
 # that may take the review ("No reviewer is eligible", SM-42): neither asks
-# more of the database with more open reviews or more reviewers.
+# more of the database with more open reviews or more reviewers. The rules
+# engine reads the workspace's enabled rules once per command
+# (Rules::Catalog.caching), not once per question it asks of them.
 class LockHoldQueriesTest < ActiveSupport::TestCase
   T = Leverage::Transitions
 
@@ -80,5 +82,42 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
     many = submit_statements(reviewers: 8)
 
     assert_equal few.size, many.size, "submit sent #{few.size} statements with 2 reviewers and #{many.size} with 8"
+  end
+
+  # The read Catalog.enabled sends for the enabled rules.
+  ENABLED_RULES = /FROM "rules" WHERE "rules"."workspace_id" = \$1 AND "rules"."enabled" = \$2/
+
+  def claim_statements
+    scenario, = workspace(reviews: 2, reviewers: 1)
+    builder = scenario.seat(role: "builder", provider: "claude")
+    scenario.task(state: "ready")
+    statements { seat_command(scenario, builder, "claim") }
+  end
+
+  # The bounds leave a few statements of margin over what each command
+  # sends now; on #378's branch (be731b10), before the catalog was read
+  # once per command, claim sent 94, claim_review 89 and submit 76.
+  test "claim, claim_review and submit read the enabled rules once each" do
+    claim = claim_statements
+    claim_review = claim_review_statements(reviews: 2)
+    submit = submit_statements(reviewers: 2)
+
+    { "claim" => claim, "claim_review" => claim_review, "submit" => submit }.each do |command, sent|
+      assert_equal 1, sent.grep(ENABLED_RULES).size, "#{command} read the enabled rules #{sent.grep(ENABLED_RULES).size} times"
+    end
+    assert_operator claim.size, :<=, 78, "claim sent #{claim.size} statements"
+    assert_operator claim_review.size, :<=, 70, "claim_review sent #{claim_review.size} statements"
+    assert_operator submit.size, :<=, 68, "submit sent #{submit.size} statements"
+  end
+
+  test "the next command reads the enabled rules again" do
+    scenario, builders, reviewers = workspace(reviews: 2, reviewers: 1)
+    first = statements { seat_command(scenario, reviewers.first, "claim_review") }
+    Rule.where(workspace_id: scenario.workspace_id, key: "different_provider_review").update_all(enabled: false)
+    scenario.task(state: "in_review", builder: builders.first)
+    second = statements { seat_command(scenario, scenario.seat(role: "reviewer", provider: "claude"), "claim_review") }
+
+    assert_equal 1, first.grep(ENABLED_RULES).size
+    assert_equal 1, second.grep(ENABLED_RULES).size
   end
 end
