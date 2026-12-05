@@ -2051,7 +2051,15 @@ Version 1 is done when every line below is shown to hold.
   09's log restores into a new database where the replay and the audit pass
   and the rows are the same"; `scripts/restore_drill.sh`.)
 - [ ] The speed targets are met, or the measured numbers replace them in this PRD.
-- [ ] Each shipped rule that a model judges passes its eval suite at the pass bar set for each supported model.
+- [x] Each shipped rule that a model judges passes its eval suite at the pass bar set for each supported model.
+  (Proven: `evals/specific-details/RESULTS.md` and
+  `evals/approves-actions/RESULTS.md`, with their `RESULTS-general.md`:
+  the default models of the Claude, Codex and Gemini login tools each met
+  both suites' bar in Orchestrator and General mode on the current cases,
+  instruction and prompt frame; `python3 -I scripts/check_evals.py` passes
+  on them. The
+  approval suite's 10 held-out cases run only after the rule's wording
+  changes, which it has not.)
 - [x] The check that compares this PRD's fixed lists with the contract's registry passes.
 
 ## Risks
