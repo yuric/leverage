@@ -273,9 +273,9 @@ class MakeSbomTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertIn(b"rack", result.stderr)
 
-    def test_the_image_platform_is_the_one_build_app_builds(self):
-        build_app = (HERE / "build_app.sh").read_text()
-        self.assertIn("docker build --platform linux/arm64", build_app)
+    def test_the_image_platform_is_the_api_images(self):
+        # The public release no longer bundles this image (it runs the native
+        # workspace); until the SBOM describes that, it lists the image's gems.
         base = re.search(r"^FROM (\S+)", (REPO / "api/Dockerfile").read_text(), re.MULTILINE)[1]
         self.assertRegex(base, r"^docker\.io/library/ruby:[0-9.]+-slim@sha256:")  # Debian, so glibc
 
