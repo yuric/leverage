@@ -1418,12 +1418,17 @@ on the deployed service is under
   it.
 - [ ] 9. A side-by-side update: the old version runs while its image is
   kept and goes Inactive once its image is deleted. Record both.
+  Waived (owner, 2026-12-05), unproven: needs disposable hosted test
+  accounts; procedure written
+  ([Items left for the owner](#items-left-for-the-owner)).
 - [ ] 10. The images' compressed size in ECR. Record it for the costs.
 - [ ] 11. An invocation the router stops waiting for at 5 seconds runs to
   its end. Pass: the next visit finds the app awake.
 - [ ] 12. The weekly warm invoke. Pass: the cluster stays paused.
 - [ ] 13. Optional: a Lambda Web Function's idle billing and whether
   origin access control passes a browser POST to it. Record both.
+  Not pursued (owner, 2026-12-05): no deployed path uses it
+  ([Items left for the owner](#items-left-for-the-owner)).
 - [ ] 14. As the administrator (`rds_superuser`), on a database its login
   owns: `ALTER ROLE … CONNECTION LIMIT 0`, `pg_terminate_backend` of the
   login's sessions, `ALTER DATABASE … SET default_transaction_read_only`,
@@ -1438,7 +1443,9 @@ on the deployed service is under
   Record how long a put and a delete in the edge store take to reach the
   viewer function.
 - [ ] 16. The WAF rule blocks an address past `WafRateLimit` requests in 5
-  minutes. Record how soon.
+  minutes. Record how soon. Waived (owner, 2026-12-05), unproven: needs
+  disposable hosted test accounts; procedure written
+  ([Items left for the owner](#items-left-for-the-owner)).
 - [ ] 17. The budget stop, "Stop new apps only": invoke
   `leverage-hosting-budget-stop` with a test event. Pass: the stop record
   exists and the alarm emails; a push grant for a new task and one for a
@@ -1450,6 +1457,9 @@ on the deployed service is under
   test message to `leverage-hosting-spend-alerts` and check that every
   `AlertEmails` address and the SMS forwarder receive it. Whether AWS
   Budgets' own messages reach both topics is shown only by real spend.
+  Waived (owner, 2026-12-05), unproven: needs disposable hosted test
+  accounts; procedure written
+  ([Items left for the owner](#items-left-for-the-owner)).
 
 ### Results of 5 December 2026
 
@@ -1501,7 +1511,306 @@ repository.
   isolation checks, the credential check and the placement guards held
   on the verification deployment of 5 December 2026. No per-check result
   is recorded in this guide, so their boxes stay open.
-- Items 4 and 8 to 17: no result of this run is recorded here.
+- Items 4, 8, 10 to 12, 14 and 15: no result of this run is recorded
+  here.
+- Items 9, 16 and 17 are waived and item 13 is not pursued, as below.
+
+#### Items left for the owner
+
+The owner's delegate decided on 5 December 2026 that items 9, 16 and 17
+are waived (owner, 2026-12-05), unproven: each needs disposable hosted
+test accounts, which a read-only check cannot use. That check found the
+following. Item 9: the deploy worker deletes an old version before its
+image, and never deletes an image a remaining version uses
+(`Deployer#clean_up!`, `Images.delete_unused`), so only a deletion by
+hand can show the second half. Item 16: the rule is deployed (1,000
+requests in 5 minutes per address, then Block) and has never fired.
+Item 17: the stop's wiring is in place; the stop itself has never run.
+The procedures below let the owner prove each item later, or approve
+someone to run it. Once the test apps are live, each takes a few
+minutes, except the wait for Lambda in item 9.
+
+Item 13 is not pursued: no deployed path uses a Lambda Web Function. The
+router is a function URL behind CloudFront, guarded by its origin header
+([Router key](#router-key)); origin access control is set only on the
+sites bucket's origin, and the placement guard refuses a function URL on
+every `app-` function. Each app keeps its Lambda function, as ADR 0030
+decided until this item says otherwise. Run it only if a design puts a
+Web Function behind CloudFront.
+
+##### Before any of them
+
+One sitting can run all three with the same two accounts. Run item 16
+before item 17, which removes item 16's static site.
+
+1. Make two disposable hosted test accounts, `<test-account-a>` and
+   `<test-account-b>`, the way step 12 of
+   [Provisioning order](#provisioning-order) made its two: sign up at the
+   account service with addresses that reach no one's inbox, verify them,
+   and give each a live apps limit of at least two. Keep each password in
+   a file of mode 600, never on a command line.
+2. For each account, sign in natively and mint a hosting token, which is
+   good for 15 minutes
+   ([Mint a hosting token](../../docs/hosted-apps/hosting-api.md#mint-a-hosting-token)).
+   `<sign-in.json>` holds
+   `{"session": {"email_address": "…", "password": "…"}}`:
+
+   ```bash
+   session=$(curl -sS -X POST https://accounts.ageoflever.com/session \
+     -H 'Content-Type: application/json' --data-binary @<sign-in.json> |
+     jq -er .token)
+   token=$(curl -sS -X POST https://accounts.ageoflever.com/hosting_tokens \
+     -H "Authorization: Bearer $session" -H 'Content-Type: application/json' \
+     -d '{}' | jq -er .token)
+   ```
+
+3. Deploy each test app through the control API, as step 12 did: `POST
+   <control-url>/v1/push-grants` with made-up workspace, task and action
+   IDs, push the image to the grant's `repository` with its
+   `credentials`, `POST <control-url>/v1/deploys`, then poll `GET
+   <control-url>/v1/deploys/<deploy-id>` until `state` is `succeeded`
+   ([Mac calls](../../docs/hosted-apps/hosting-api.md#mac-calls)).
+   `<control-url>` is the service stack's `ControlUrl` output. Every call
+   carries `Authorization: Bearer $token`. Make:
+   - for `<test-account-a>`, one `web_app` with a database, task
+     `<task-a>`, built as two different images, `<digest-1>` and
+     `<digest-2>` (items 9 and 17);
+   - for `<test-account-b>`, one `static_site`, task `<task-b>`, with
+     Share on (`PUT …/tasks/<task-b>/app/share` with `"shared": true`)
+     (items 16 and 17).
+
+   Record each app's `<app-id>` and `<app-name>` from the grant's `app`.
+4. The operator's AWS calls use `--profile <apps-profile> --region
+   us-east-1`. Check first that `aws sts get-caller-identity` names the
+   apps account. These calls act on the live service, which other
+   accounts' apps share.
+
+##### Item 9: an old version and its image
+
+1. Deploy `<digest-1>` for `<task-a>`. Read its version, `<v1>`:
+
+   ```bash
+   aws lambda list-versions-by-function --function-name app-<app-id> \
+     --query 'Versions[?Version!=`$LATEST`].[Version,State]'
+   ```
+
+2. Deploy `<digest-2>` for the same task, with a new grant and the same
+   action ID. Its version, `<v2>`, goes live. `<v1>` stays: the cleanup
+   deletes only the version two deploys back
+   ([The deploy object](../../docs/hosted-apps/hosting-api.md#the-deploy-object)).
+3. At once, show that the old version runs while its image is kept:
+
+   ```bash
+   aws lambda get-function --function-name app-<app-id> --qualifier <v1> \
+     --query '[Configuration.State, Code.ResolvedImageUri]'
+   aws lambda invoke --function-name app-<app-id> --qualifier <v1> \
+     --cli-binary-format raw-in-base64-out --payload '{"leverage":"warm"}' \
+     --query '[StatusCode, FunctionError]' out.json
+   ```
+
+   Pass: `Active`, an image URI ending `@sha256:<digest-1>`, status
+   `200` and no `FunctionError`. The warm event never reaches the
+   database
+   ([Events the hosting service sends an app](../../docs/hosted-apps/hosting-api.md#events-the-hosting-service-sends-an-app)).
+4. Delete `<digest-1>`'s image by hand. The product never does this while
+   `<v1>` exists, and afterwards a Waive cannot put `<v1>` back, so use
+   only a test app:
+
+   ```bash
+   aws ecr batch-delete-image --repository-name apps/<app-id> \
+     --image-ids imageDigest=sha256:<digest-1>
+   ```
+
+5. Every 5 minutes, read `<v1>`'s state until it changes, and record the
+   time since step 4:
+
+   ```bash
+   aws lambda get-function-configuration --function-name app-<app-id> \
+     --qualifier <v1> --query '[State, StateReasonCode, StateReason]'
+   ```
+
+   How long Lambda takes is not known; stop after 24 hours and record
+   that it did not change.
+6. Check the live version is untouched: step 3's `invoke` with
+   `--qualifier <v2>` answers `200` with no `FunctionError`.
+
+Pass: `<v1>` ran in step 3, and in step 5 its `State` became `Inactive`.
+Record both, with the `StateReasonCode`. If Lambda reports another state,
+such as `Failed`, record it: the item then fails as written, and the
+owner decides whether that matters, since the product never deletes an
+image under a version.
+
+Teardown: Remove app for `<task-a>`, unless item 17 follows
+([Teardown](#teardown)).
+
+##### Item 16: the WAF rate rule
+
+A blocked address cannot reach any app or static site under
+`ageoflever.com` until its rate falls below the limit, which can take
+the rule's whole 5-minute window after the burst ends. So run the burst from a machine and
+address that no other work shares: not an office network, not a VPN
+others use, not the Mac that runs Leverage. The control API and the
+account service have no WAF in front, so the operator's AWS and sign-in
+calls are not blocked.
+
+1. Read the web ACL's name, ID and ARN (`<web-acl-id>`,
+   `<web-acl-arn>`), then its rule:
+
+   ```bash
+   aws wafv2 list-web-acls --scope CLOUDFRONT \
+     --query "WebACLs[?Name=='leverage-hosting-apps'].[Id,ARN]"
+   aws wafv2 get-web-acl --scope CLOUDFRONT --name leverage-hosting-apps \
+     --id <web-acl-id> \
+     --query 'WebACL.Rules[0].Statement.RateBasedStatement'
+   ```
+
+   Pass: `Limit` 1000, `EvaluationWindowSec` 300, `AggregateKeyType`
+   `IP`.
+2. From the separate address, send 2,200 requests within 5 minutes to
+   `<test-account-b>`'s shared static site, which the edge answers from
+   its cache without the router, and log the time and status of each:
+
+   ```bash
+   for i in $(seq 1 2200); do
+     printf '%s %s %s\n' "$i" "$(python3 -c 'import time; print(time.time())')" \
+       "$(curl -s -o /dev/null -w '%{http_code}' \
+         https://<app-name>.ageoflever.com/index.html)"
+   done > burst.log
+   ```
+
+   If the loop sends fewer than 2,200 in 5 minutes, run two or three
+   copies at once, each with its own log. Never aim it at an app that is
+   not a test account's.
+3. Record how soon: the number and time of the first `403`, against the
+   time of request 1,001. A `403` here comes from the WAF: a shared
+   static site has no gate.
+4. Read what AWS recorded over the burst, `<start>` to `<end>`:
+
+   ```bash
+   aws cloudwatch get-metric-statistics --namespace AWS/WAFV2 \
+     --metric-name BlockedRequests --statistics Sum --period 60 \
+     --dimensions Name=WebACL,Value=leverage-hosting-apps \
+       Name=Rule,Value=leverage-hosting-rate-per-address \
+     --start-time <start> --end-time <end>
+   aws wafv2 get-sampled-requests --scope CLOUDFRONT \
+     --web-acl-arn <web-acl-arn> \
+     --rule-metric-name leverage-hosting-rate-per-address \
+     --time-window StartTime=<start>,EndTime=<end> --max-items 100
+   aws cloudwatch describe-alarm-history \
+     --alarm-name leverage-hosting-waf-rate-blocks --max-records 5
+   ```
+
+Pass: requests past the 1,000th from the address are answered `403`;
+`BlockedRequests` has data points under the dimensions `WebACL` and
+`Rule` above; the sampled requests show the address with action `BLOCK`;
+and, if 1,000 or more were blocked in one 5-minute period, the alarm
+`leverage-hosting-waf-rate-blocks` went to `ALARM`. That last check also
+settles the alarm's dimension names ([Unverified](#unverified)).
+
+Teardown: wait until a request from the address answers `200` again.
+Nothing else is removed; item 17 uses the static site.
+
+##### Item 17: the budget stop
+
+While the stop record exists, the control API refuses every account's
+push grants and new deploys, customers' included. Run it when no one is
+deploying, keep the window to a few minutes, and always end with step 9.
+Check live apps only through the test accounts' apps: never read, share
+or remove a customer's static site or app.
+
+1. Check that the alarm and spend alert topics reach someone: no
+   subscription is `PendingConfirmation`, and the SMS forwarder's HTTPS
+   subscription is there. The read-only check of 5 December 2026 found
+   each topic's one email subscription pending and no forwarder
+   subscribed; until that is fixed, the emails of steps 3 and 10 do not
+   arrive ([The alerts](#the-alerts), step 13 of
+   [Provisioning order](#provisioning-order)):
+
+   ```bash
+   for t in leverage-hosting-alarms leverage-hosting-spend-alerts; do
+     aws sns list-subscriptions-by-topic \
+       --topic-arn "arn:aws:sns:us-east-1:<apps-account-id>:$t" \
+       --query 'Subscriptions[].[Protocol, SubscriptionArn]'
+   done
+   ```
+
+2. Record the reserved concurrency of the router (50 by default) and the
+   control API (10):
+
+   ```bash
+   aws lambda get-function-concurrency --function-name leverage-hosting-router
+   aws lambda get-function-concurrency --function-name leverage-hosting-control
+   ```
+
+3. Invoke the stop. Its handler ignores the event (`Jobs#budget_stop`):
+
+   ```bash
+   aws lambda invoke --function-name leverage-hosting-budget-stop \
+     --cli-binary-format raw-in-base64-out --payload '{}' out.json
+   cat out.json   # {"new_apps_stopped":true}
+   aws dynamodb get-item --table-name leverage-hosting-records \
+     --key '{"pk": {"S": "STOP"}, "sk": {"S": "STOP"}}' --consistent-read
+   ```
+
+   Pass: the item is there. Within about 5 minutes the alarm
+   `leverage-hosting-budget-stopped` goes to `ALARM` and its email
+   reaches `AlarmEmail`.
+4. As `<test-account-a>`, request a push grant for a new task, and one
+   for `<task-a>`, a redeploy of a live app. Pass: both are refused `403
+   budget_reached`.
+5. Check that live apps still serve: the web app's page at
+   `https://<app-name>.ageoflever.com/` answers as before (through the
+   gate as `<test-account-a>`, or with Share on), and of two
+   `curl -sI https://<app-name>.ageoflever.com/index.html` to
+   `<test-account-b>`'s static site, the second shows `X-Cache: Hit from
+   cloudfront`.
+6. Repeat step 2. Pass: both figures are unchanged.
+7. As `<test-account-a>`, set Share off, then on, for `<task-a>`. Pass:
+   both answer `200`.
+8. As `<test-account-b>`, Remove app for `<task-b>` with `grant_id`
+   null. Pass: the removal is accepted and, within a few minutes, the
+   site's address answers `404` "No app here".
+9. Clear the stop. Only the operator can: `Store#new_apps_stopped?`
+   (`hosting/lib/hosting/store.rb`) checks only whether the item with
+   `pk` and `sk` `STOP` exists, and nothing in the service deletes it:
+
+   ```bash
+   aws dynamodb delete-item --table-name leverage-hosting-records \
+     --key '{"pk": {"S": "STOP"}, "sk": {"S": "STOP"}}'
+   aws dynamodb get-item --table-name leverage-hosting-records \
+     --key '{"pk": {"S": "STOP"}, "sk": {"S": "STOP"}}' --consistent-read
+   ```
+
+   Pass: the second call prints nothing, and a push grant for `<task-a>`
+   is issued again (`201`); left unused, it expires after 15 minutes.
+10. Publish one test message to the spend alerts:
+
+    ```bash
+    aws sns publish \
+      --topic-arn arn:aws:sns:us-east-1:<apps-account-id>:leverage-hosting-spend-alerts \
+      --subject 'Leverage test alert' \
+      --message 'A test of the spend alerts. No action is needed.'
+    ```
+
+    Pass: every `AlertEmails` address gets the email, and the SMS
+    forwarder's numbers get the text.
+
+Pass: every step passed. Whether AWS Budgets' own messages reach both
+topics is still shown only by real spend. If anything stops the run
+between steps 3 and 9, do step 9 before anything else.
+
+##### Teardown
+
+1. Check the stop record is absent, as in step 9 of item 17.
+2. As each test account, Remove app for each of its apps still there
+   (`POST <control-url>/v1/workspaces/<workspace-id>/tasks/<task-id>/app/remove`
+   with `grant_id` null).
+3. Pass: each app's address answers `404` "No app here", and
+   `aws lambda get-function --function-name app-<app-id>` and
+   `aws ecr describe-repositories --repository-names apps/<app-id>`
+   answer that it is not found.
+4. Delete each test account with its password from the web account
+   page.
 
 ## Costs
 
