@@ -979,30 +979,135 @@ class BackupRestoreTest < CommittingTestCase
     assert_equal @original, ActiveRecord::Base.connection_db_config, "the restore gives the connection back"
   end
 
-  # Second review: a failed drop of the database being replaced left the
-  # staging database behind, unnamed in the message.
-  test "a restore with --replace whose drop of the database fails keeps the database and removes the staging one (second review)" do
+  # The live database is set aside and the restored copy takes its name in
+  # one transaction, and the set-aside copy is dropped only after that
+  # commits. Before this, --replace dropped the live database and then
+  # renamed the restored copy, so between the two no database had the
+  # live name. Each interruption below stands for the process being killed
+  # at that point (an Interrupt is not a Failed, so no clean-up of the
+  # restore's own runs): a database must still have the live name, and the
+  # next run must leave only that one.
+  test "an interruption at any step of --replace leaves a database under the live name, and the next run recovers" do
+    walk = Walk.new(seed: 613).run
+    path = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    scratch = @scratch
+    aside = /\A#{Regexp.escape(scratch)}#{B::SET_ASIDE}\h{8}\z/
+    original = B.method(:rename_in)
+    { "before the swap" => [ 1, nil ], "between the two renames" => [ 2, nil ],
+      "after the swap, before the set-aside copy is dropped" => [ nil, aside ] }.each do |point, (rename, drop)|
+      task = scratch_with_a_task
+      renames = 0
+      B.define_singleton_method(:rename_in) do |pg, from, to|
+        raise Interrupt if (renames += 1) == rename
+
+        original.call(pg, from, to)
+      end
+      spawner = lambda do |env, argv, **redirects|
+        raise Interrupt if drop && argv.first == "dropdb" && drop.match?(argv.last)
+
+        B::SPAWN.call(env, argv, **redirects)
+      end
+      begin
+        assert_raises(Interrupt, point) do
+          B.restore(path, target: target(scratch), replace: true, workspace_id: walk.workspace_id, spawner: spawner)
+        end
+      ensure
+        B.define_singleton_method(:rename_in, original)
+      end
+      assert database_exists?(scratch), "#{point}: a database has the live name"
+      swapped = drop.present?
+      on_database(scratch) { assert_equal !swapped, Task.exists?(task.id), "#{point}: the live database is the #{swapped ? 'restored' : 'earlier'} one" }
+      assert_operator restoring_databases.size, :>, 1, "#{point}: the interruption left a database behind"
+
+      _out, err = capture_io do
+        B.restore(path, target: target(scratch), replace: true, workspace_id: walk.workspace_id)
+      end
+      assert_match(/left by an interrupted restore/, err, point)
+      assert_equal [ scratch ], restoring_databases, "#{point}: the next run leaves only the live database"
+      on_database(scratch) do
+        refute Task.exists?(task.id), "#{point}: the next run restored the dump"
+        assert_empty Leverage::Replay.diff(walk.workspace_id)
+      end
+      Open3.capture2e(tool_env, "dropdb", *tool_args, "--maintenance-db=postgres", "--force", scratch)
+    end
+  end
+
+  test "a restore with --replace drops the set-aside copy once the restored database has the live name" do
+    walk = Walk.new(seed: 614).run
+    path = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    task = scratch_with_a_task
+    dropped = []
+    spawner = lambda do |env, argv, **redirects|
+      dropped << argv.last if argv.first == "dropdb"
+      B::SPAWN.call(env, argv, **redirects)
+    end
+    capture_io do
+      B.restore(path, target: target(@scratch), replace: true, workspace_id: walk.workspace_id, spawner: spawner)
+    end
+    assert_equal [ @scratch ], restoring_databases, "neither the staging database nor the set-aside copy is left"
+    assert dropped.any? { |name| name.start_with?("#{@scratch}#{B::SET_ASIDE}") }, "the set-aside copy was dropped: #{dropped}"
+    refute_includes dropped, @scratch, "the live database is never dropped"
+    on_database(@scratch) { refute Task.exists?(task.id) }
+  end
+
+  # A set-aside copy with no database under the live name (an earlier
+  # build, or a copy renamed by hand) gets the live name back before
+  # anything else, and a staging database left beside a live one is
+  # dropped. Without --replace the restore is then refused as usual.
+  test "bin/restore gives a leftover set-aside copy the live name back and drops stale staging databases" do
+    path = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    task = scratch_with_a_task
+    psql!("postgres", %(ALTER DATABASE "#{@scratch}" RENAME TO "#{@scratch}#{B::SET_ASIDE}0123abcd"))
+    create_database_from_schema("#{@scratch}#{B::STAGING}89abcdef")
+
+    _out, err = capture_io do
+      assert_raises(B::Refused) { B.restore(path, target: target(@scratch)) }
+    end
+    assert_match(/#{@scratch}#{B::SET_ASIDE}0123abcd/, err)
+    assert_equal [ @scratch ], restoring_databases
+    on_database(@scratch) { assert_equal "Changed after the dump", Task.find(task.id).title }
+  end
+
+  # With no live database and no set-aside copy, a staging database may be
+  # the only copy an earlier build left (it dropped the live database
+  # before the rename): it is kept, and named.
+  test "with no live database, a staging database left by an earlier build is kept" do
+    walk = Walk.new(seed: 615).run
+    path = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    left = "#{@scratch}#{B::STAGING}89abcdef"
+    create_database_from_schema(left)
+
+    _out, err = capture_io { B.restore(path, target: target(@scratch), workspace_id: walk.workspace_id) }
+    assert_includes err, left
+    assert_equal [ @scratch, left ], restoring_databases.sort
+  end
+
+  # A set-aside copy that cannot be dropped does not undo a restore that
+  # has already given the restored database the live name: the restore
+  # succeeds, names the copy, and the next run drops it.
+  test "a restore with --replace whose drop of the set-aside copy fails keeps the restored database, and the next run drops the copy" do
     walk = Walk.new(seed: 77).run
     run = B.run!(folder: @folder, keep: 14)
     path = File.join(@folder, run.file_name)
     task = scratch_with_a_task
-    scratch = @scratch
+    prefix = "#{@scratch}#{B::SET_ASIDE}"
     spawner = lambda do |env, argv, **redirects|
-      if argv.first == "dropdb" && argv.last == scratch
+      if argv.first == "dropdb" && argv.last.start_with?(prefix)
         argv = [ "sh", "-c", "echo 'dropdb: made-up failure' >&2; exit 1" ]
       end
       B::SPAWN.call(env, argv, **redirects)
     end
 
-    error = assert_raises(B::Failed) do
-      capture_io do
-        B.restore(path, target: target(@scratch), replace: true, workspace_id: walk.workspace_id, spawner: spawner)
-      end
+    _out, err = capture_io do
+      B.restore(path, target: target(@scratch), replace: true, workspace_id: walk.workspace_id, spawner: spawner)
     end
-    assert_equal [ @scratch ], restoring_databases, "the staging database is removed"
-    assert_match(/made-up failure/, error.message)
-    assert_includes error.message, @scratch
-    on_database(@scratch) { assert_equal "Changed after the dump", Task.find(task.id).title }
+    assert_match(/made-up failure/, err)
+    assert_includes err, prefix
+    on_database(@scratch) { refute Task.exists?(task.id), "the restored database has the live name" }
+    assert_equal 2, restoring_databases.size
+
+    capture_io { assert_raises(B::Refused) { B.restore(path, target: target(@scratch)) } }
+    assert_equal [ @scratch ], restoring_databases, "the next run drops the set-aside copy"
   end
 
   test "bin/restore with no file, or a file that is not there, exits non-zero" do
