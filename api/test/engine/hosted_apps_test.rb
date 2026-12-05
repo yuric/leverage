@@ -904,8 +904,8 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal sequences.sort, sequences
     assert_equal sequences.uniq, sequences, "strictly greater"
 
-    # A sequence ahead of the clock (a database restored from a backup, or
-    # a clock that stepped back) is still followed by a greater one.
+    # A sequence ahead of the clock, as one given before the clock stepped
+    # back, is still followed by a greater one.
     ahead = sequences.last + 10**12
     last = HelperRequest.where(workspace_id: @workspace_id, kind: "set_share").order(:requested_at, :id).last
     last.update!(params: last.params.merge("share_sequence" => ahead))

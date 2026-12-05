@@ -649,35 +649,35 @@ Request:
 
 `share_sequence` is optional: the change sequence the Leverage API gave
 this Share, a whole number from 1 to 2^53 − 1, greater than that of every
-earlier Share of the app (FR-187). The service keeps the last it applied
-on the app and on its name entry. A Share whose `share_sequence` is not
-greater than the last applied changes nothing and answers `200` with the
-app as it is, so an older Share that arrives after a newer one never
-lands. A sequenced Share writes both items with its sequence even when
-the value is already the app's, and each write holds only while the
-item's sequence is lower, so two Shares that run at once leave the value
-of the higher. A Share with no `share_sequence`, as Mac builds from
-before it send, is applied as before and leaves the last applied
-sequence as it is.
+earlier Share of the app (FR-187). `null` counts as absent. The service
+keeps the last it applied on the app and on its name entry. A Share whose
+`share_sequence` is lower than the last applied on either changes nothing
+and answers `200` with the app as it is, so an older Share that arrives
+after a newer one never lands. A sequenced Share writes both with its
+sequence, also when the value is already theirs, while neither holds a
+higher one: a retry with the same sequence writes again. A Share with no
+`share_sequence`, as Mac builds from before it send, is applied as before
+and leaves the last applied sequence as it is.
 
 Response `200 OK`: `{"app": <the app object>}`.
+
+Share writes the app and its name entry in one transaction: both or
+neither, so they never disagree on Share. When that transaction meets
+another write of the same items it answers `503 unavailable` with
+`Retry-After: 1`, and nothing changed.
 
 Refusals, besides the session's: `404 not_found` when the task has no app;
 `409 binding_mismatch`; `409 app_not_live` while the app is `reserved` or
 `removing`; `409 app_removed`; `409 admin_private` for `shared: true` while
 an admin's Make private holds (`admin_private` in the app object). Share
-on writes the app and its name entry each only while no admin flag is on
-it, so a Make private that lands while Share runs still wins and Share
-answers `409 admin_private`. Share off is never refused for that. Share
-on writes the app in one transaction with a check that the account is
-not held; when that transaction meets another write of the same items it
-answers `503 unavailable` with `Retry-After: 1`, and nothing changed.
+on writes only while neither the app nor its name entry carries an admin
+flag and the account is not held, so a Make private that lands while
+Share runs still wins and Share answers `409 admin_private`. Share off is
+never refused for that. A `share_sequence` that is not a whole number
+from 1 to 2^53 − 1 (and not `null`) is refused `400 invalid_request`.
 
 Idempotency: sets the value; setting the value the app already has
-changes nothing and answers `200`. Repeating a sequenced Share is a Share
-whose sequence is not greater, so it too changes nothing and answers
-`200`. A `share_sequence` that is not a whole number from 1 to 2^53 − 1
-is refused `400 invalid_request`.
+changes nothing and answers `200`, as does repeating a sequenced Share.
 
 ### Remove app
 

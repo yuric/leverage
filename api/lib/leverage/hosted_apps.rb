@@ -275,17 +275,19 @@ module Leverage
     end
 
     # FR-187: the change sequence of a new Share of the action's app, which
-    # the hosting service keeps and refuses any later Share not greater
-    # than, so an older Share that arrives after a newer one never lands.
-    # The request's time in microseconds, or one more than the action's
-    # last sequence when that is not smaller (a clock that stepped back, or
-    # a database restored from a backup taken before a later Share): read
-    # under the workspace lock, so each Share's is greater than every
-    # earlier one's. A microsecond count stays below 2^53, so the JSON
-    # number is exact.
+    # the hosting service keeps and holds later Shares to, so an older
+    # Share that arrives after a newer one never lands. The request's time
+    # in microseconds, or one more than the largest sequence of the
+    # action's set_share requests in this database when that is not
+    # smaller. Read under the workspace lock, it is greater than every
+    # sequence this database has given the action, also when the clock
+    # stepped back. Sequences given after a backup that was then restored
+    # are not in this database: a new one passes them only once the clock
+    # has passed them, which holds when they were their requests' times. A
+    # microsecond count stays below 2^53, so the JSON number is exact.
     def share_sequence(ctx, task, action)
-      last = HelperRequest.where(workspace_id: task.workspace_id, kind: SET_SHARE)
-        .where("params->>'action_id' = ?", action.id).maximum(Arel.sql("(params->>'share_sequence')::bigint"))
+      last = requests(task, SET_SHARE).where("params->>'action_id' = ?", action.id)
+        .maximum(Arel.sql("(params->>'share_sequence')::bigint"))
       [ (ctx.at.to_r * 1_000_000).to_i, last.to_i + 1 ].max
     end
 

@@ -281,6 +281,16 @@ Review the printed change set in CloudFormation and execute it when
 approved. After it completes, run the figures and control revision
 checks from step 11 of [Provisioning order](#provisioning-order).
 
+Before a Mac release, check that the deployed service accepts every field
+the release's helper sends. The service answers `400 invalid_request` to
+a field it does not know, and the helper does not try a `400` again.
+Set share's `share_sequence`
+([hosting-api.md](../../docs/hosted-apps/hosting-api.md#set-share)) is
+such a field: deploy the service release that accepts it before any Mac
+release that sends it, and never roll the service back past that
+release while such a Mac release is out
+([Deployment](../../docs/DEPLOY.md#hosted-apps)).
+
 ## Router key
 
 The data stack holds the secret `leverage-hosting/router`, one generated
@@ -1579,7 +1589,9 @@ The router goes on serving live apps throughout.
 - Roll back the service by updating it with the previous release's
   `ArtifactBucket`, `ArtifactKey` and `ArtifactObjectVersion`. Roll back
   to a deployed release, never one from before ADR 0035
-  ([The first release and rollback](#the-first-release-and-rollback)).
+  ([The first release and rollback](#the-first-release-and-rollback)),
+  and never to one that refuses a field a released Mac build sends, such
+  as `share_sequence` ([Publishing a service release](#publishing-a-service-release)).
   Use an empty `ArtifactObjectVersion` for an earlier unversioned artifact.
   A failed service stack update rolls back on its own. Either way the
   control function gets a new revision, and that alone closes admission

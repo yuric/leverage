@@ -973,11 +973,22 @@ module Hosting
                                                                        timeout: timeout)
     end
 
-    # Writes the app only while its condition holds and its account is not
-    # held by an admin, in one transaction. Returns the app as it now is.
-    def update_app_unless_held(app, set:, condition:)
-      @kv.update_checked(:records, { "pk" => "APP##{app["app_id"]}", "sk" => "APP" }, set: set, condition: condition,
-                                                                                    checks: [unheld(app["account_id"])])
+    # Share (ControlApi#set_share): the app and its name entry, in one
+    # transaction, each only while it exists and condition holds, and with
+    # check_hold: only while the account is not held by an admin. Either both
+    # are written or neither, so they never disagree on Share. old: the
+    # name entry as read before, from which the edge is synced. Returns the
+    # app as it now is; ConditionFailed (with the failed writes) or Busy
+    # otherwise, with nothing written.
+    def write_share(app, old, app_set:, name_set:, condition:, check_hold:)
+      guarded = { exists: true }.merge(condition || {})
+      writes = [
+        { update: :names, key: { "name" => app["name"] }, set: name_set, condition: guarded },
+        { update: :records, key: app_key(app["app_id"]), set: app_set, condition: guarded }
+      ]
+      writes << { check: :records, key: account_key(app["account_id"]), condition: unheld(app["account_id"]).last } if check_hold
+      @kv.write_all(writes)
+      sync_written(app["name"], old)
       app(app["app_id"])
     end
 

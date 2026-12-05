@@ -271,8 +271,8 @@ class AdminApiTest < Minitest::Test
     deploy = @w.deploy!
     other = @w.deploy!(task: "00000000-0000-4000-8000-000000000402", action: "00000000-0000-4000-8000-000000000401")
     world = @w
-    original = @w.store.kv.method(:update_checked)
-    @w.store.kv.define_singleton_method(:update_checked) do |*args, **options|
+    original = @w.store.kv.method(:write_all)
+    @w.store.kv.define_singleton_method(:write_all) do |*args, **options|
       world.admin_call("POST", "/admin/v1/apps/#{other["app"]["app_id"]}/make-private", {})
       original.call(*args, **options)
     end
@@ -284,10 +284,13 @@ class AdminApiTest < Minitest::Test
   end
 
   # M6: Share and Make private are conditional writes, so a Make private
-  # that lands while Share runs always wins, before or after Share's own
-  # write of the app.
+  # that lands while Share runs always wins. Share writes the app and its
+  # name entry in one transaction (#366, review H1), so a Make private
+  # lands before that write or after it, never between; a sequenced Share
+  # is held to it too.
   def test_a_make_private_that_lands_while_share_runs_wins
-    %i[update_app_unless_held update_name].each do |write|
+    [{}, { "share_sequence" => 5 }].each do |sequence|
+      write = :write_share
       @w = World.new
       deploy = @w.deploy!
       app_id = deploy["app"]["app_id"]
@@ -302,10 +305,10 @@ class AdminApiTest < Minitest::Test
         original.call(*args, **options)
       end
       status, body = @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share",
-                             { "action_id" => World::ACTION, "shared" => true })
-      assert_equal [409, "admin_private"], [status, body.dig("error", "code")], write.to_s
-      refute @w.store.name(deploy["app"]["name"])["shared"], write.to_s
-      refute @w.store.app(app_id)["shared"], write.to_s
+                             { "action_id" => World::ACTION, "shared" => true }.merge(sequence))
+      assert_equal [409, "admin_private"], [status, body.dig("error", "code")], sequence.inspect
+      refute @w.store.name(deploy["app"]["name"])["shared"], sequence.inspect
+      refute @w.store.app(app_id)["shared"], sequence.inspect
     end
   end
 

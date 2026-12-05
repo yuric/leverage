@@ -211,6 +211,22 @@ struct HostedAppsModelsTests {
         #expect(whole.scope == .app && whole.grantID == nil)
     }
 
+    @Test("a set_share request's params carry its change sequence, or none (FR-187)")
+    func shareParams() throws {
+        let json = #"""
+            {"task_id": "00000000-0000-4000-8000-000000000001", "action_id": "00000000-0000-4000-8000-000000000002",
+             "workspace_id": "00000000-0000-4000-8000-000000000003", "shared": true,
+             "share_sequence": 9007199254740991}
+            """#
+        let params = try LeverageJSON.decoder().decode(HelperRequestParams.self, from: Data(json.utf8))
+        #expect(params.shared == true && params.shareSequence == 9_007_199_254_740_991)
+        let earlier = try LeverageJSON.decoder().decode(HelperRequestParams.self, from: Data(#"{"shared": false}"#.utf8))
+        #expect(earlier.shared == false && earlier.shareSequence == nil)
+        let null = try LeverageJSON.decoder().decode(
+            HelperRequestParams.self, from: Data(#"{"shared": false, "share_sequence": null}"#.utf8))
+        #expect(null.shareSequence == nil)
+    }
+
     @Test("a receipt goes back byte for byte as the hosting service wrote its fields")
     func receiptVerbatim() throws {
         let text = #"{"action_id":"00000000-0000-4000-8000-000000000301","address":"https://pocket-to-do-7k2q.apps.example","grant_id":"grant_abcdefghijklmnopqrstuvwxyz","image_digest":"5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e","key_id":"hosting-p256-1","signature":"MEUCIQ+/x==","signed_at":"2026-12-01T10:05:40.125Z","task_id":"00000000-0000-4000-8000-000000000302","workspace_id":"00000000-0000-4000-8000-000000000303"}"#
