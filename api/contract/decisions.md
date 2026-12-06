@@ -2346,11 +2346,13 @@ deploy". Each contract file is widened in place.
   it and a newer change was asked for, or its outcome is unknown. Unknown
   is a new helper token interrupting it, or a failed result without
   `rename_not_made`: the helper sets that only when it sent no rename
-  call or the hosting service refused its first call with an answer the
-  helper does not send again (a 4xx other than 429, such as `409
-  admin_private`), so a rename whose calls went unanswered through the
-  last retry, or whose retry was refused or no longer wanted after an
-  earlier call was sent, may have been made and is credited. A rename the
+  call or the hosting service answered its first call with a 4xx other
+  than 429, such as `409 admin_private`. Any 5xx, a `504` the helper does
+  not send again included, leaves the outcome unknown, so a rename whose
+  calls went unanswered or answered 5xx, or whose retry was refused or no
+  longer wanted after an earlier call was sent, may have been made and is
+  credited. A failed rename with no result yet (the timer ended it, with
+  no word since) is never credited. A rename the
   timer ended after its step with no word since is never credited: Read
   app name waits for that word. Nor is a rename followed by a rename
   recorded done, which the hosting service's rename sequence holds it

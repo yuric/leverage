@@ -429,10 +429,11 @@ module Leverage
     # made (no call sent, or the first refused outright, such as 409
     # admin_private) is not the read's, nor is one whose step was never
     # accepted, which was never sent. One the timer ended after its step,
-    # with no word since, is never the read's either: Read app name waits
-    # for that word (CHANGE_UNACKNOWLEDGED).
+    # with no word since (no result), is never the read's either: Read app
+    # name waits for that word (CHANGE_UNACKNOWLEDGED), and this does not
+    # lean on that gate alone.
     def owner_rename_unrecorded?(rename, name)
-      return false if rename.progress.empty?
+      return false if rename.progress.empty? || rename.result.nil?
 
       result = rename.result.to_h
       return result["app_name"] == name if result["outcome"] == "finished"

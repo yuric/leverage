@@ -680,13 +680,13 @@ struct HostedApps: Sendable {
     /// so one that reaches the service after a newer one never lands.
     ///
     /// How it ended: renamed, with the app the service answers; not made,
-    /// when no call was sent or the first call sent was refused with an
-    /// answer not sent again (a 4xx other than 429); otherwise unknown,
-    /// since a call sent with no answer, or with a 429 or 5xx, may have
-    /// renamed the app all the same, and neither a later refusal nor the
-    /// server's word that the request is no longer wanted undoes that. The
-    /// server may then name the owner as the renamer of a name read later
-    /// (FR-205).
+    /// when no call was sent or the first call sent was refused outright
+    /// (`refusedOutright`: a 4xx other than 429); otherwise unknown, since
+    /// a call sent with no answer, or with a 429 or any 5xx, 504 among them,
+    /// may have renamed the app all the same, and neither a later refusal
+    /// nor the server's word that the request is no longer wanted undoes
+    /// that. The server may then name the owner as the renamer of a name
+    /// read later (FR-205).
     func rename(_ request: HelperRequest) async -> RenameOutcome {
         let params = request.params
         guard let hosting, let actionID = params.actionID, let taskID = params.taskID,
@@ -707,8 +707,8 @@ struct HostedApps: Sendable {
                         return try await hosting.renameApp(
                             workspaceID: workspaceID, taskID: taskID, actionID: actionID, prefix: prefix,
                             sequence: sequence)
-                    } catch let error as HostingError where !error.isWorthRetrying {
-                        if call == 1 { await calls.refuseFirst() }
+                    } catch let error as HostingError where call == 1 && Self.refusedOutright(error) {
+                        await calls.refuseFirst()
                         throw error
                     }
                 }
@@ -722,6 +722,19 @@ struct HostedApps: Sendable {
         }
         await tasks.end(taskID)
         return outcome
+    }
+
+    /// Whether `error` proves that a rename call made no rename: the hosting
+    /// service refused it with a 4xx other than 429, or the call was never
+    /// sent, for want of a hosted session or a configured service. Any
+    /// other answer, a 5xx the client does not send again (504) included,
+    /// leaves the rename unknown.
+    static func refusedOutright(_ error: HostingError) -> Bool {
+        switch error {
+        case .refused(let status, _): return (400..<500).contains(status) && status != 429
+        case .notSignedIn, .notConfigured: return true
+        case .unreachable: return false
+        }
     }
 
     /// How a rename ended (`rename`).
@@ -745,7 +758,7 @@ struct HostedApps: Sendable {
 
         func refuseFirst() { firstRefused = true }
 
-        /// No call was sent, or the first was refused for good.
+        /// No call was sent, or the first was refused outright.
         var notMade: Bool { sent == 0 || firstRefused }
     }
 

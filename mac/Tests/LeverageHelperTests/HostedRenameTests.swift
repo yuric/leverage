@@ -62,6 +62,30 @@ struct HostedRenameTests {
         #expect(hosted.service.app(task: hosted.task) == before)
     }
 
+    @Test("a first rename call answered with a 5xx the helper does not send again may have been made",
+          arguments: [(504, "gateway_timeout"), (501, "not_implemented")])
+    func notRetriedServerError(status: Int, code: String) async throws {
+        let hosted = try await liveApp()
+        hosted.service.refuseRenames(status: status, code: code)
+        let result = try #require(await hosted.hosted.handle(
+            hosted.request(.renameApp, prefix: "birthday-sam", renameSequence: 5)))
+        #expect(result.outcome == .failed)
+        #expect(result.renameNotMade == nil, "a gateway's 5xx does not say the service refused the rename")
+        #expect(hosted.service.renameCalls.count == 1, "not sent again")
+    }
+
+    @Test("only a 4xx other than 429, or a call never sent, proves a rename was not made")
+    func refusedOutright() {
+        #expect(HostedApps.refusedOutright(.refused(status: 409, code: "admin_private")))
+        #expect(HostedApps.refusedOutright(.refused(status: 400, code: "invalid_request")))
+        #expect(HostedApps.refusedOutright(.refused(status: 404, code: "not_found")))
+        #expect(!HostedApps.refusedOutright(.refused(status: 429, code: "rate_limited")))
+        #expect(!HostedApps.refusedOutright(.refused(status: 504, code: "gateway_timeout")))
+        #expect(!HostedApps.refusedOutright(.refused(status: 500, code: "internal")))
+        #expect(!HostedApps.refusedOutright(.unreachable))
+        #expect(HostedApps.refusedOutright(.notSignedIn) && HostedApps.refusedOutright(.notConfigured))
+    }
+
     @Test("a rename whose every answer was lost may have been made: failed, never said not made")
     func answersLost() async throws {
         let hosted = try await liveApp()

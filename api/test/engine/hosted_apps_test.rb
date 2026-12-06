@@ -3156,6 +3156,34 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal "admin", read_names("birthday-sam-zz99", "https://birthday-sam-zz99.apps.example")["renamed_by"]
   end
 
+  test "a late failure the helper says was not made, after the timer ended the rename, is not credited" do
+    at(:done)
+    with_renames do
+      assert rename.completed?
+      asked = request("rename_app")
+      assert step(asked).completed?
+      silent(asked)
+      assert_equal [ asked.id ], timer.result.fetch("timed_out_request_ids")
+      refused_outright = { "outcome" => "failed", "checks" => [], "rename_not_made" => true }
+      assert apply("report_request_result", @helper, { "id" => asked.id, "result" => refused_outright }).completed?
+      assert_equal true, asked.reload.result["rename_not_made"], "the late word is kept with what it says"
+    end
+    assert_equal "admin", read_names("birthday-sam-zz99", "https://birthday-sam-zz99.apps.example")["renamed_by"]
+  end
+
+  test "a rename the timer ended after its step, with no word since, is never the read's" do
+    at(:done)
+    with_renames do
+      assert rename.completed?
+      asked = request("rename_app")
+      assert step(asked).completed?
+      silent(asked)
+      assert_equal [ asked.id ], timer.result.fetch("timed_out_request_ids")
+      assert_equal [ "failed", nil ], asked.reload.values_at(:state, :result)
+      refute H.owner_rename_unrecorded?(asked, "birthday-sam-4x7m"), "no result is no word, whatever gate guards the read"
+    end
+  end
+
   def new_helper
     assert apply("issue_helper_token", @owner, { "name" => "Made-up helper" }).completed?
     @helper = ::Helper.where(workspace_id: @workspace_id).order(:created_at).last
