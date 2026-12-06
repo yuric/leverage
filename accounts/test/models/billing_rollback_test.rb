@@ -150,4 +150,32 @@ class BillingRollbackTest < ActiveSupport::TestCase
     assert_equal({ "cs_test_1" => "expired" }, statuses)
     assert_equal [kept.id], CheckoutRequest.pluck(:id)
   end
+
+  # A Stripe error for one owner is no different: it is logged by class
+  # alone, the others still close, and the step fails.
+  test "closing every Checkout request goes on past an owner whose Stripe call fails, logging only the error class" do
+    failing = User.create!(id: "00000000-0000-4000-8000-000000000001", email_address: "stripe-failing@example.test",
+      password: "example secure passphrase", verified_at: Time.current)
+    kept = CheckoutRequest.place!(failing, "pro", StripeCustomer.create!(user: failing, livemode: false, customer_id: "cus_test_9"))
+    CheckoutAttempt.create!(user: failing, livemode: false, plan: "pro", status: "complete", stripe_session_id: "cs_test_other",
+      expires_at: 1.day.from_now)
+    stub_stripe(:get, "/checkout/sessions/cs_test_other", { error: { type: "api_error", message: "made-up outage" } }, status: 500)
+
+    logged = StringIO.new
+    previous = Rails.logger
+    Rails.logger = ActiveSupport::Logger.new(logged)
+    Rails.application.load_tasks unless Rake::Task.task_defined?("accounts:close_checkout_requests")
+    error = nil
+    begin
+      _, err = capture_io { error = assert_raises(SystemExit) { Rake::Task["accounts:close_checkout_requests"].execute } }
+    ensure
+      Rails.logger = previous
+    end
+    assert_not error.success?
+    assert_match(/could not be closed for 1 account/, err)
+    assert_equal({ "cs_test_1" => "expired" }, statuses)
+    assert_equal [kept.id], CheckoutRequest.pluck(:id)
+    assert_match(/Stripe::\w+/, logged.string)
+    assert_no_match(/example\.test|#{failing.id}/, logged.string)
+  end
 end

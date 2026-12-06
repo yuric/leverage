@@ -139,7 +139,7 @@ module Billing
       # Closes every request of the service's Stripe environment as an
       # account deletion would, with its owner's open session, and returns
       # how many requests are left and for how many owners the close failed.
-      # One owner's Running or Busy is logged, without the account, and the
+      # One owner's Running, Busy or Stripe error is logged, without the account, and the
       # others are still closed. Run while no web task runs, before a
       # release that reads no request is started (infra/accounts/README.md,
       # "Releases that change billing writes").
@@ -147,7 +147,7 @@ module Billing
         failed = 0
         User.where(id: CheckoutRequest.current_environment.select(:user_id)).find_each do |user|
           close(user)
-        rescue Running, Busy => error
+        rescue Running, Busy, Stripe::StripeError => error
           failed += 1
           Rails.logger.warn("Closing an account's Checkout request failed (#{error.class.name})")
         end
