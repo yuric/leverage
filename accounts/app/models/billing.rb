@@ -26,6 +26,12 @@ module Billing
     end
     def portal_configuration = ENV["STRIPE_PORTAL_CONFIGURATION"].presence
 
+    # The Stripe account (acct_…) the secret key is expected to belong to.
+    # Account deletion trusts Stripe's answer that it holds no Customer
+    # only on this account: a key of another account would make every
+    # Customer look missing. Unset trusts none.
+    def account_id = ENV["STRIPE_ACCOUNT_ID"].presence
+
     # Whether the service can reach Stripe at all: an admin can then set a
     # plan's Price, which billing needs before it turns on.
     def keys_configured?

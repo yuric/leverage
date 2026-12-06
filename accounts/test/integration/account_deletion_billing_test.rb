@@ -537,17 +537,54 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
   end
 
   # Deleted sandbox test data takes the Customer with the session: no
-  # subscription can bill a Customer Stripe does not hold.
-  test "a completed Checkout whose session and Customer Stripe does not hold lets the deletion go" do
+  # subscription can bill a Customer Stripe does not hold. A key of another
+  # Stripe account would make every Customer look missing, so the answer is
+  # trusted only while the key's account is the one STRIPE_ACCOUNT_ID names.
+  def customer_missing(account: "acct_test_1", expected: "acct_test_1", account_status: 200)
+    @saved_environment["STRIPE_ACCOUNT_ID"] = ENV["STRIPE_ACCOUNT_ID"] unless @saved_environment.key?("STRIPE_ACCOUNT_ID")
+    expected ? ENV["STRIPE_ACCOUNT_ID"] = expected : ENV.delete("STRIPE_ACCOUNT_ID")
     complete_without_subscription
     missing_session
+    reply = account_status == 200 ? { id: account, object: "account" } : { error: { type: "api_error", message: "made-up outage" } }
+    read = stub_stripe(:get, "/account", reply, status: account_status)
     list = stub_stripe(:get, "/subscriptions", { error: { type: "invalid_request_error", code: "resource_missing",
       param: "customer", message: "No such customer: 'cus_test_1'" } }, status: 400)
+    [read, list]
+  end
+
+  test "a completed Checkout whose session and Customer the expected Stripe account does not hold lets the deletion go" do
+    read, list = customer_missing
     delete_natively
     assert_requested list, times: 1
+    assert_requested read, at_least_times: 1
     assert_response :no_content
     assert_empty User.all
     assert_not_requested :post, /stripe\.com/
+  end
+
+  def assert_customer_missing_refused(list)
+    delete_natively
+    assert_requested list, at_least_times: 1
+    assert_response :service_unavailable
+    assert_equal User::BILLING_UNAVAILABLE, response.parsed_body.fetch("error")
+    assert User.exists?(@user.id)
+    assert_equal "complete", CheckoutAttempt.sole.status
+    assert_not_requested :post, /stripe\.com/
+  end
+
+  test "a missing Customer refuses as retryable when the key is of another Stripe account" do
+    _, list = customer_missing(account: "acct_test_other")
+    assert_customer_missing_refused(list)
+  end
+
+  test "a missing Customer refuses as retryable when no Stripe account is configured" do
+    _, list = customer_missing(expected: nil)
+    assert_customer_missing_refused(list)
+  end
+
+  test "a missing Customer refuses as retryable when the key's account cannot be read" do
+    _, list = customer_missing(account_status: 500)
+    assert_customer_missing_refused(list)
   end
 
   test "a completed Checkout Stripe finds on the second read takes the usual path" do

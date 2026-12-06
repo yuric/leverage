@@ -41,6 +41,7 @@ the deployment's secret store.
 | `STRIPE_WEBHOOK_SECRET` | Web process only. Signing secret of that environment's webhook endpoint (`whsec_`). |
 | `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PLUS`, `STRIPE_PRICE_PRO` | Read only when the three plans are created, as the Price id of each: by the migration that creates the `plans` table on a database that existed before it, or, on a database with no plan, by `bin/rails accounts:seed_plans` (the release job `infra/accounts/run-job.sh migrate` runs it after `db:migrate`) or `db/seeds.rb` (which `bin/rails db:prepare` runs). Neither changes a database that has plans. Set all three, each to a different Price: the seed warns about one that is missing and refuses a Price given twice. After that, an admin sets each plan's Price on the admin page's Plans. Not secret. |
 | `STRIPE_PORTAL_CONFIGURATION` | Optional customer portal configuration id. Stripe's default configuration is used without it. |
+| `STRIPE_ACCOUNT_ID` | Web process only. The id (`acct_…`) of the Stripe account `STRIPE_SECRET_KEY` belongs to. Account deletion trusts Stripe's answer that it holds no Customer only while `GET /v1/account` names this account; unset, or another account, refuses that deletion to be tried again. Not secret. |
 | `BILLING_PURCHASE_ACCOUNTS` | Who may start a purchase (Checkout or a plan change from the app). Unset or empty: every account. `none`: no account. A comma-separated list of account UUIDs: only those. Any other value lets no account, with one log line at start. See [Purchase gate](#purchase-gate). |
 | `HOSTING_ADMIN_URL` | Web and worker. The hosting admin API's function URL, `https://<id>.lambda-url.us-east-1.on.aws`. Without it, hosted apps are off. |
 | `HOSTING_AWS_ACCOUNT_ID` | Web. The apps account whose roles call `/hosting/v1/`. Without it, no call is accepted. |
@@ -251,7 +252,10 @@ Stripe twice answers that it holds no such session (`resource_missing`:
 sandbox test data deleted, or a key of another Stripe account), the
 Customer's subscriptions are listed instead, any that has not ended is
 recorded and judged as above, and the attempt becomes `missing`, which
-deletion no longer reads. Deletion cancels nothing. Those are deletion's
+deletion no longer reads. If Stripe holds no such Customer either, no
+subscription is listed; that answer counts only while the key's account is
+the one `STRIPE_ACCOUNT_ID` names, else deletion is refused to be tried
+again. Deletion cancels nothing. Those are deletion's
 only Stripe calls: the Stripe Customer, its payment records and receipts
 stay in Stripe under Stripe's retention, no longer linked to any account
 here. Encrypted database backups

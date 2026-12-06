@@ -473,8 +473,11 @@ module Billing
       end
 
       # No subscription bills a Customer Stripe does not hold under this
-      # key, as after sandbox test data is deleted; any other failed list
-      # raises.
+      # key, as after sandbox test data is deleted. That answer counts only
+      # while the key's account is the expected one (Billing.account_id):
+      # a key of another account would make every Customer look missing.
+      # Any other failed list, or an account that is not the expected one,
+      # unset or unreadable, raises.
       def record_running(attempt)
         binding = StripeCustomer.for(attempt.user)
         raise Busy, "Checkout attempt has no Stripe Customer" unless binding
@@ -485,6 +488,12 @@ module Billing
           end
       rescue Stripe::InvalidRequestError => error
         raise unless error.code == "resource_missing" && error.param == "customer"
+        raise Busy, "Stripe key is not of the expected account" unless expected_account?
+      end
+
+      def expected_account?
+        expected = Billing.account_id
+        expected.present? && Billing.client.v1.accounts.retrieve_current.id == expected
       end
 
       def close_attempt(attempt, session = nil)

@@ -319,7 +319,7 @@ subscription rows stay. Do not do this once the service runs on a live
 key: without the key it reads as the sandbox, so a live subscription and
 a live open Checkout are out of its sight.
 
-Two more service stack parameters belong to billing, both empty by
+Three more service stack parameters belong to billing, all empty by
 default:
 
 - `BillingPurchaseAccounts`, given to the web and worker tasks as
@@ -341,6 +341,11 @@ default:
   `STRIPE_PORTAL_CONFIGURATION`, names the customer portal configuration
   (`bpc_…`) the portal opens with. Empty uses Stripe's default
   configuration.
+- `StripeAccountId`, given to the web task as `STRIPE_ACCOUNT_ID`, names
+  the Stripe account (`acct_…`) the API key belongs to. An account
+  deletion that finds a completed Checkout whose session and Customer
+  Stripe no longer holds goes ahead only while `GET /v1/account` names
+  this account; empty or another account refuses it, to be tried again.
 
 ### Pausing purchases
 
