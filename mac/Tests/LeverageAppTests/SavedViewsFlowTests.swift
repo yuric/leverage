@@ -1,7 +1,6 @@
 import Foundation
 import LeverageKit
 import LeverageTestSupport
-import Observation
 import Testing
 
 @testable import LeverageApp
@@ -51,26 +50,6 @@ struct SavedViewsFlowTests {
         #expect(owner.calls.map(\.operation) == [.listViews, .getViewTasks])
     }
 
-    /// Records the instant the model's change to `count` happens, so that a
-    /// test that resumes late does not count the delay against the model.
-    private static func recordWhenApplied(
-        _ model: SavedViewsModel, count: Int, into instant: Locked<ContinuousClock.Instant?>
-    ) {
-        let changedAt = Locked<ContinuousClock.Instant?>(nil)
-        withObservationTracking {
-            _ = model.selected?.view.count
-        } onChange: {
-            changedAt.value = ContinuousClock.now
-            Task { @MainActor in
-                if model.selected?.view.count == count, instant.value == nil {
-                    instant.value = changedAt.value
-                } else if instant.value == nil {
-                    recordWhenApplied(model, count: count, into: instant)
-                }
-            }
-        }
-    }
-
     @Test func viewsFollowCommittedEventsAndTimeThresholdsWithoutAnEvent() async throws {
         let owner = FakeOwnerAPI()
         let saved = view("No change for a day", filters: ViewFilters(minimumHoursInState: 24))
@@ -104,26 +83,30 @@ struct SavedViewsFlowTests {
         await model.select(saved.id)
         let initial = try #require(model.selected)
         #expect(initial.view.count == 0)
-        let watched = Task { await model.watch(feed: feed) }
+        // The timer cannot come round while the event is followed, so only the
+        // event can bring the new read.
+        let watched = Task { await model.watch(feed: feed, refreshEvery: .seconds(3_600)) }
         defer { watched.cancel(); feed.stop() }
         try #require(await ShellFixtures.eventually(timeout: .seconds(3)) {
             model.selected.map { $0.asOf > initial.asOf && $0.view.count == 0 } == true
                 && model.views.first?.count == 0 && otherCount() == 10
         })
         feed.noteRead(asOfSeq: 1)
-        let appliedAt = Locked<ContinuousClock.Instant?>(nil)
-        Self.recordWhenApplied(model, count: 1, into: appliedAt)
-        let committed = ContinuousClock.now
+        let tasksReads = { owner.calls.filter { $0.operation == .getViewTasks }.count }
+        let readsBeforeEvent = tasksReads()
         count.value = 1
         signal.value = true
-        // The patient wait is for the test's own setup; FR-153's five seconds
-        // is a limit whose shortness this test checks, so it is not scaled.
-        let followed = await ShellFixtures.eventually(timeout: .seconds(5)) {
-            feed.revision != 0 && model.selected?.view.count == 1 && appliedAt.value != nil && otherCount() == 11
-        }
-        #expect(followed)
-        let applied = try #require(appliedAt.value, "the refreshed state was applied")
-        #expect(applied - committed < .seconds(5), "tasks and count follow a committed event within 5 seconds (FR-153)")
+        // FR-153's five seconds are timed against the API, unscaled, by
+        // SavedViewsRefreshIntegrationTests. Here the API is a fake that
+        // answers at once, so the wall time between the commit and the new
+        // read is the main actor serving sibling tests in a parallel run
+        // (35 seconds on a loaded Mac). What this test checks is that the
+        // event, not the timer, brings the read: a wait for something that
+        // must happen, so it takes the run's patience.
+        #expect(await ShellFixtures.eventually(timeout: .seconds(5)) {
+            feed.revision != 0 && model.selected?.view.count == 1 && otherCount() == 11
+        }, "the committed event, not the timer, brings the read")
+        #expect(tasksReads() == readsBeforeEvent + 1, "one event, one read")
         #expect(feed.revision == 1)
         #expect(model.views.first?.count == 1)
         #expect(otherCount() == 11, "the list read again on the event")
