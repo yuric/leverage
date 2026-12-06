@@ -35,6 +35,12 @@ module Billing
     # which CheckoutRequest.place! keeps, and its upper bound.
     SESSION_LIFETIME = 24.hours
 
+    # How many resource_missing answers make a completed attempt's session
+    # gone (settle_completion), and the subscription statuses that have
+    # ended for good.
+    MISSING_READS = 2
+    ENDED = %w[canceled incomplete_expired].freeze
+
     # Another Checkout call of the same owner changed the state between
     # this call's steps, or under each of the STEPS steps. The later
     # choice stands: this call undoes nothing of it. Everything written is
@@ -109,12 +115,12 @@ module Billing
       # from Stripe's list (close_request). The deletion then checks, under
       # its locks, that nothing is unsettled and no subscription would be
       # billed. A completion that wins the race is recorded, subscription
-      # first. A completed attempt with no subscription row is read again
-      # first, so its subscription is recorded before the deletion goes on.
+      # first. Every completed attempt with no subscription row is read
+      # again first (settle_completion), so its subscription is recorded
+      # before the deletion goes on; one recorded hides none of the others.
       def close(user)
-        unrecorded = unrecorded_completions(user).merge(CheckoutAttempt.current_environment)
-          .order(created_at: :desc, id: :desc).first
-        settle(unrecorded) if unrecorded
+        unrecorded_completions(user).merge(CheckoutAttempt.current_environment)
+          .order(created_at: :asc, id: :asc).to_a.each { |attempt| settle_completion(attempt) }
 
         attempt = CheckoutAttempt.open_for(user)
         if attempt
@@ -153,8 +159,8 @@ module Billing
       # marks the attempt complete, but a release before #206 marked a paid
       # session complete when Stripe had not named its subscription yet, and
       # Stripe may bill that subscription. Account deletion's close reads the
-      # session (settle), as a Checkout call does, until its subscription is
-      # recorded.
+      # session (settle_completion), as a Checkout call does, until its
+      # subscription is recorded or Stripe says it holds no such session.
       def unrecorded_completions(user)
         CheckoutAttempt.where(user_id: user.id, status: "complete")
           .where.not(livemode: Subscription.where(user_id: user.id).select(:livemode))
@@ -437,6 +443,48 @@ module Billing
         customer = session.customer
         customer_id = customer.is_a?(String) ? customer : customer&.id
         raise Busy, "Checkout Session has no matching Customer" unless binding && customer_id == binding.customer_id
+      end
+
+      # Reads a completed attempt's session, as settle does. Stripe answers
+      # resource_missing (404) for a session it does not hold under this
+      # key: sandbox test data deleted, or a key of another Stripe account.
+      # After a second such answer the session is taken as gone. Deletion
+      # never cancels a subscription, so the Customer's subscriptions are
+      # listed and each that has not ended is recorded, which refuses the
+      # deletion while one bills; then the attempt is marked missing and no
+      # longer counts as unrecorded. Any other failure raises, as before.
+      def settle_completion(attempt)
+        session = read_session(attempt)
+        return settle(attempt, session) if session
+
+        record_running(attempt)
+        attempt.user.with_lock do
+          CheckoutAttempt.where(id: attempt.id, status: "complete").update_all(status: "missing", updated_at: Time.current)
+        end
+      end
+
+      def read_session(attempt)
+        MISSING_READS.times do
+          return Billing.client.v1.checkout.sessions.retrieve(attempt.stripe_session_id)
+        rescue Stripe::InvalidRequestError => error
+          raise unless error.http_status == 404 && error.code == "resource_missing"
+        end
+        nil
+      end
+
+      # No subscription bills a Customer Stripe does not hold under this
+      # key, as after sandbox test data is deleted; any other failed list
+      # raises.
+      def record_running(attempt)
+        binding = StripeCustomer.for(attempt.user)
+        raise Busy, "Checkout attempt has no Stripe Customer" unless binding
+
+        Billing.client.v1.subscriptions.list({ customer: binding.customer_id, status: "all", limit: 100 })
+          .auto_paging_each do |remote|
+            Sync.subscription!(remote.id, binding: binding) unless ENDED.include?(remote.status)
+          end
+      rescue Stripe::InvalidRequestError => error
+        raise unless error.code == "resource_missing" && error.param == "customer"
       end
 
       def close_attempt(attempt, session = nil)

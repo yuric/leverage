@@ -20,12 +20,13 @@ class User < ApplicationRecord
     "Cancel the subscription first: in Leverage for Mac, open Subscription and choose Cancel subscription, " \
     "which uses Stripe's customer portal. If a payment is due, pay it or wait until the subscription ends. " \
     "Then delete your account.".freeze
-  BILLING_UNAVAILABLE = "Leverage couldn't close your open Stripe checkout, so your account was not deleted. " \
-    "Try again in a few minutes.".freeze
+  BILLING_UNAVAILABLE = "Leverage couldn't close your open Stripe checkout, or confirm the subscription of a checkout " \
+    "you completed, so your account was not deleted. Try again in a few minutes.".freeze
   CHECKOUT_ELSEWHERE = "A checkout you opened in Leverage's test billing is still open, and Leverage can't close it, " \
     "so your account was not deleted. Stripe closes it by itself in about a day. Try again after that.".freeze
-  LIVE_CHECKOUT_OPEN = "You have an open Stripe checkout that Leverage can't close right now, so your account was not " \
-    "deleted. Leverage is waiting for its payment service to be back on live keys. Try again later.".freeze
+  LIVE_CHECKOUT_OPEN = "You have a Stripe checkout that Leverage can't close or check right now: it is open, or you " \
+    "completed it and its subscription isn't recorded yet. So your account was not deleted. Leverage is waiting for its " \
+    "payment service to be back on live keys. Try again later.".freeze
 
   generates_token_for :verify, expires_in: 24.hours do
     link_state

@@ -223,7 +223,10 @@ class SubscriptionsController < ActionController::API
       interval: row.interval, interval_count: row.interval_count }.compact
   end
 
+  # A missing attempt's session was paid before Stripe stopped holding it,
+  # so the app, which knows no other status, is told it is complete.
   def described(attempt, status)
+    status = "complete" if status.to_s == "missing"
     { id: attempt.public_id, plan: attempt.plan, expires_at: attempt.expires_at&.utc&.iso8601, status: status }
   end
 

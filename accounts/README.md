@@ -242,13 +242,19 @@ to end with its current period does not stop deletion, and the rest of that
 paid period is lost. Otherwise deletion also removes the account's billing
 rows (its Stripe Customer binding, its subscription state and any Checkout
 attempt) in the same transaction. An open Checkout Session is expired in
-Stripe first, so a late payment cannot start an unlinked subscription. A
-Checkout attempt marked complete with no subscription row (a release
-before pull request #206 could leave one) has its session read first, and
-its subscription is recorded and judged as above; until Stripe names it,
-deletion is refused to be tried again. Those are deletion's only Stripe calls: the Stripe
-Customer, its payment records and receipts stay in Stripe under Stripe's
-retention, no longer linked to any account here. Encrypted database backups
+Stripe first, so a late payment cannot start an unlinked subscription.
+Every Checkout attempt marked complete with no subscription row in its
+Stripe environment (a release before pull request #206 could leave one)
+has its session read first, and its subscription is recorded and judged as
+above; until Stripe names it, deletion is refused to be tried again. If
+Stripe twice answers that it holds no such session (`resource_missing`:
+sandbox test data deleted, or a key of another Stripe account), the
+Customer's subscriptions are listed instead, any that has not ended is
+recorded and judged as above, and the attempt becomes `missing`, which
+deletion no longer reads. Deletion cancels nothing. Those are deletion's
+only Stripe calls: the Stripe Customer, its payment records and receipts
+stay in Stripe under Stripe's retention, no longer linked to any account
+here. Encrypted database backups
 keep the deleted row until they expire. A restore from a backup taken before
 a deletion brings the account back, so repeat the deletion after any restore.
 
@@ -462,6 +468,7 @@ A Checkout is a row of `checkout_requests`, and then a row of
 | Open | An attempt with the session's id and its Price, `open`. The request is removed in the same transaction. | An open session. | A plan choice or Cancel sends the request and learns its session: Stripe's answer, its answer to the same key again, or, after any other answer or none, its list of the Customer's sessions. The deletion's close learns it from the list alone. |
 | Complete | The attempt, `complete`. | A paid session. | A read of the session says so: a Checkout call, deletion's close, or `checkout.session.completed`. The subscription is written first. An account deletion reads the session of a completed attempt whose subscription has no row again before it goes on. |
 | Expired | The attempt, `expired`. | An expired session. | The service's expire call succeeded, with the key `checkout-attempt-<id>-expire`, or a read says so. |
+| Missing | The attempt, `missing`. The Mac is told `complete`. | None under this key. | An account deletion read a completed attempt with no subscription row, and Stripe twice answered `resource_missing` for its session. The Customer's running subscriptions are recorded first. |
 | Retired | None. | No session, or one whose URL nobody has. | Stripe's list of the Customer's sessions has none of this request, and one of: Stripe answered the request's key with a refusal (a 400 or 404) or a failure of its own (500 and above); the plan has moved to another Price, so the request is not sent; or an account deletion finds it five minutes after it was made or last claimed. |
 
 - A Checkout call (`POST` and `DELETE /subscription/checkout`, and the
