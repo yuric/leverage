@@ -37,6 +37,12 @@ require "active_support/notifications"
 #                        and its failed check on :overridden_task_id was
 #                        overridden; both on current inputs. Keys: :seat_id,
 #                        :failed_task_id, :overridden_task_id.
+# :claim_gates_failed_for_several_seats
+#                        Three seats each failed task.before_claim on a task
+#                        of its own, on current inputs; the second also failed
+#                        it on the third's task, on inputs that have changed
+#                        since. Keys: :seat_ids (in that order),
+#                        :failed_task_ids (each seat id to its failed task ids).
 # :action_gate_pending   At action.requested, an enabled model-checked gate,
 #                        on_fail block, and the approval policy (a model
 #                        policy), both covering the action. Keys: :request,
@@ -244,6 +250,34 @@ module GatingConformance
 
     assert_equal expected, gating.claimable_task_filters(seat_ids: seat_ids)
     assert_includes expected.fetch(scenario[:seat_id]).excluded_task_ids, scenario[:failed_task_id]
+  end
+
+  # Each seat keeps its own failed claim gates, whatever the order of the
+  # seats, and a failure on inputs that have changed skips nothing.
+  def test_conformance_the_task_claim_filters_keep_each_seats_own_failed_gates
+    scenario = build_scenario(:claim_gates_failed_for_several_seats)
+    failed = scenario[:failed_task_ids]
+
+    [ scenario[:seat_ids], scenario[:seat_ids].reverse ].each do |seat_ids|
+      filters = gating.claimable_task_filters(seat_ids: seat_ids)
+      assert_equal seat_ids, filters.keys
+      seat_ids.each do |seat_id|
+        assert_equal failed.fetch(seat_id).sort, filters.fetch(seat_id).excluded_task_ids.sort, seat_id
+        assert_equal gating.claimable_filter(seat_id: seat_id, kind: :task), filters.fetch(seat_id), seat_id
+      end
+    end
+  end
+
+  # No seats is an empty answer; a seat named twice is answered once.
+  def test_conformance_the_task_claim_filters_of_no_seats_and_of_a_repeated_seat
+    scenario = build_scenario(:claim_gates_failed_for_several_seats)
+    first, second, = scenario[:seat_ids]
+
+    assert_equal({}, gating.claimable_task_filters(seat_ids: []))
+    filters = gating.claimable_task_filters(seat_ids: [ second, first, second ])
+    assert_equal [ second, first ], filters.keys
+    assert_equal scenario[:failed_task_ids].fetch(second).sort, filters.fetch(second).excluded_task_ids.sort
+    assert_equal scenario[:failed_task_ids].fetch(first).sort, filters.fetch(first).excluded_task_ids.sort
   end
 
   def test_conformance_the_briefing_holds_covering_rules_and_marks_checker_decides

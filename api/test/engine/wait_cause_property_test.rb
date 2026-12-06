@@ -6,7 +6,9 @@ require "test_helper"
 # In every world:
 #
 # - WaitEligibility#call answers as Eligibility.idle_for_claim? and
-#   claim_standing?, the task's project running and Gating.claimable_filter;
+#   claim_standing?, the task's project running and Gating.claimable_filter,
+#   with some seats' failed claim gates on the task, current or out of
+#   date (#396's review);
 # - clears_wait? answers as first_available || any_signed_out?;
 # - wait_cause answers as the per-seat wait_cause before #393 (per_seat
 #   below, copied from it).
@@ -118,7 +120,25 @@ class WaitCausePropertyTest < ActiveSupport::TestCase
     seats.each_with_index do |seat, index|
       occupy(scenario, rng, seat, task, now, index) if seat.enabled && seat.removed_at.nil? && !seat.paused
     end
+    fail_claims(scenario, rng, task.reload, seats) if rng.rand < 0.4
     [ task.reload, now ]
+  end
+
+  # A blocking task.before_claim gate that some seats failed on task: on
+  # its current inputs (gating then filters the task out of that seat's
+  # claim), on inputs that have changed since (it does not), or overridden
+  # by the owner (it does not either).
+  def fail_claims(scenario, rng, task, seats)
+    rule = scenario.rule(hook: "task.before_claim", on_fail: "block", route: "builder")
+    seats.each do |seat|
+      next if rng.rand < 0.4
+
+      current = rng.rand < 0.7
+      hash = current ? Leverage::Rules::ClaimGate.hash_for(task, seat.id) : SecureRandom.hex(32)
+      check = scenario.rule_check(task, rule: rule, result: "failed", subject: seat, input_hash: hash)
+      check.update!(overridden_by_user_id: scenario.owner.id, overridden_at: scenario.database_now,
+        override_reason: "A made-up reason.") if rng.rand < 0.15
+    end
   end
 
   def check_world(world)
