@@ -517,7 +517,9 @@ To roll back to a release from before `sync_version`:
    yet, is kept until no create of it can still be running. It also
    fails when the close of one account's request fails: it logs that
    and closes the other accounts' requests first. Run it again after
-   five minutes. Go on only once it has succeeded: the
+   five minutes, unless it says the Stripe key was refused: then check
+   the key first, since another run fails the same way. Go on only once
+   it has succeeded: the
    previous release reads no request, and would delete an account whose
    request still has an open session in Stripe. The step needs the
    Stripe key, so leave `EnableBilling` as it is.
