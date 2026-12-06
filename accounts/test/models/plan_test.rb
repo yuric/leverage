@@ -115,4 +115,31 @@ class PlanTest < ActiveSupport::TestCase
   ensure
     saved&.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
   end
+
+  test "the seeds create the three plans on an empty database from the environment's Prices, once, and leave edited plans alone" do
+    PlanFeature.delete_all
+    Plan.delete_all
+    saved = %w[STRIPE_PRICE_STARTER STRIPE_PRICE_PLUS STRIPE_PRICE_PRO].index_with { |key| ENV[key] }
+    ENV["STRIPE_PRICE_PRO"] = "price_seed_pro"
+    ENV["STRIPE_PRICE_STARTER"] = "price_seed_starter"
+    ENV["STRIPE_PRICE_PLUS"] = "price_seed_plus"
+    load Rails.root.join("db/seeds.rb")
+    assert_equal [["pro", "price_seed_pro"], ["starter", "price_seed_starter"], ["plus", "price_seed_plus"]],
+      Plan.ordered.pluck(:key, :stripe_price_id)
+    assert_equal [10_000, 700, 2000], Plan.ordered.pluck(:amount_cents)
+    assert_equal 4 * 6, PlanFeature.count, "No subscription and each seeded plan have their features"
+
+    Plan.find_by!(key: "pro").update!(name: "Professional", stripe_price_id: "price_admin_pro")
+    ENV["STRIPE_PRICE_PRO"] = "price_changed_pro"
+    load Rails.root.join("db/seeds.rb")
+    assert_equal 3, Plan.count
+    assert_equal ["Professional", "price_admin_pro"], Plan.where(key: "pro").pick(:name, :stripe_price_id)
+
+    PlanFeature.where.not(plan_key: [nil, "pro"]).delete_all
+    Plan.where.not(key: "pro").delete_all
+    load Rails.root.join("db/seeds.rb")
+    assert_equal ["pro"], Plan.pluck(:key), "a database that has plans is not given the others back"
+  ensure
+    saved&.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
+  end
 end

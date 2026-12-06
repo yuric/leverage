@@ -304,7 +304,9 @@ and never put a live key in a test.
    `StripeApiKeySecretArn`, `StripeWebhookSecretArn`, `StripePriceStarter`,
    `StripePricePlus` and `StripePricePro`. The stack refuses billing without
    all five. Wait for the web service to stabilize. The three Price ids
-   seed the plans table once, when its migration runs; after that the
+   seed the plans table once: by its migration on a database that existed
+   before it, or by `db/seeds.rb` when `db:prepare` creates a new database
+   with no plans. After that the
    plans and their Prices are changed on the admin page's Plans page
    (AD-18 of the [admin page](../../docs/admin/PRD.md#requirements)), not
    through the stack.
@@ -376,7 +378,7 @@ Before any live sale, with no live subscription and no live open Checkout
 3. On the Plans page, set each plan's Price back to its sandbox Price. Do
    this after the restart: saving a Price checks it with Stripe, using the
    key now in place. The stack's `StripePrice*` parameters seed the table
-   once and change nothing now; set them to the sandbox ids anyway, so the
+   once, on an empty one, and change nothing now; set them to the sandbox ids anyway, so the
    stack agrees with what runs.
 4. Verify: `https://accounts.ageoflever.com/up` answers 200;
    `GET /subscription/plans` answers 200 with the three plans, whose

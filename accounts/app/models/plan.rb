@@ -24,6 +24,18 @@ class Plan < ApplicationRecord
   # ISO currency display precision, independent of the units Stripe carries.
   THREE_DECIMAL_DISPLAY = %w[bhd iqd jod kwd lyd omr tnd].freeze
 
+  # The three plans of the earlier fixed list, created by the CreatePlans
+  # migration and by db/seeds.rb, each with the Price id its
+  # STRIPE_PRICE_<KEY> variable holds when it runs.
+  SEED = [
+    { key: "pro", name: "Pro", amount_cents: 10_000, position: 1,
+      support: "Private email support, answered within one business day" },
+    { key: "starter", name: "Starter", amount_cents: 700, position: 2,
+      support: "Community support through GitHub" },
+    { key: "plus", name: "Plus", amount_cents: 2000, position: 3,
+      support: "Private email support, answered within three business days" }
+  ].freeze
+
   NAMES = { "amount_cents" => "Amount", "stripe_price_id" => "Stripe Price", "includes" => "Includes" }.freeze
 
   attr_readonly :key
@@ -49,6 +61,24 @@ class Plan < ApplicationRecord
   before_save :keep_former_price
   # A new plan starts with the features of No subscription (FR-189).
   after_create { PlanFeature.copy_defaults_to(key) }
+
+  # Creates each SEED plan that is not there yet, with the Price id its
+  # environment variable holds now, or none. Plain SQL on `connection`, so the
+  # CreatePlans migration can run it before the table has its later columns.
+  # Rows already there are left as they are.
+  def self.seed_defaults!(connection: self.connection)
+    SEED.each do |plan|
+      price_id = ENV["STRIPE_PRICE_#{plan[:key].upcase}"].presence
+      values = [plan[:key], plan[:name], plan[:amount_cents], "usd", "month", "{\"Everything in Leverage\"}",
+        plan[:support], plan[:position], true, price_id].map { |value| connection.quote(value) }
+      connection.execute <<~SQL
+        INSERT INTO plans (key, name, amount_cents, currency, interval, includes, support, position, offered,
+          stripe_price_id, created_at, updated_at)
+        VALUES (#{values.join(', ')}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        ON CONFLICT (key) DO NOTHING
+      SQL
+    end
+  end
 
   # The caller holds the admin write lock and has checked both neighbors.
   def self.swap_positions!(plans, index, neighbor_index)
