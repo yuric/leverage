@@ -67,10 +67,11 @@ class IdsTest < Minitest::Test
     end
   end
 
-  # The four drawn characters never complete a blocked word the prefix
-  # did not hold: that draw is drawn again.
-  def test_a_draw_that_completes_a_blocked_word_is_drawn_again
+  # A rename's four drawn characters never complete a blocked word: that
+  # draw is drawn again. A new app's name is drawn as before.
+  def test_only_a_renames_draw_that_completes_a_blocked_word_is_drawn_again
     # l, 2, 3, 4 would read "paypa-l234": paypal.
-    assert_equal "paypa-aaaa", Hosting::Ids.app_name("paypa", Draws.new([11, 28, 29, 30, 0, 0, 0, 0]))
+    assert_equal "paypa-aaaa", Hosting::Ids.app_name("paypa", Draws.new([11, 28, 29, 30, 0, 0, 0, 0]), rename: true)
+    assert_equal "paypa-l234", Hosting::Ids.app_name("paypa", Draws.new([11, 28, 29, 30]))
   end
 end
