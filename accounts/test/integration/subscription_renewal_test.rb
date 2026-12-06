@@ -118,7 +118,9 @@ class SubscriptionRenewalTest < ActionDispatch::IntegrationTest
     changed[:items][:data].first[:price][:unit_amount] += 100
     stub_stripe(:get, "/subscriptions/sub_test_1", changed)
     assert_equal :unavailable, confirm.call(token)
-    assert_empty SubscriptionReview.where(user: @user)
+    # Used up, and kept only so that a Stripe event of an earlier attempt
+    # can still name its actor.
+    assert_empty SubscriptionReview.outstanding.where(user: @user)
 
     token = quote.call
     stub_stripe(:get, "/invoices", { object: "list", data: [invoice_object], has_more: false })

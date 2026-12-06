@@ -102,8 +102,11 @@ module Billing
       METHOD_FIELDS = %w[payment_method_kind card_brand card_last4 card_exp_month card_exp_year].freeze
 
       # A timed-out response rolls back the local transaction, leaving the
-      # review available. The verified Stripe request can still establish
-      # who performed its change without consuming any other review.
+      # review available. A confirmation sent again, or a newer review,
+      # then marks it consumed but keeps it (SubscriptionReview), so the
+      # verified Stripe request can still establish who performed its
+      # change, in whichever order it arrives, without consuming any other
+      # review.
       def reviewed_actor(user, event, object, source)
         prefix = "subscription-review-"
         return {} unless source.start_with?(prefix)

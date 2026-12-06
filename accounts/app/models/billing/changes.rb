@@ -25,7 +25,7 @@ module Billing
           next unless terms
 
           reviews = SubscriptionReview.where(user: user, livemode: Billing.livemode?, actor: actor)
-          reviews.delete_all
+          reviews.outstanding.update_all(consumed_at: Time.current)
           review = reviews.create!(terms: terms)
           terms.slice(*ChangeReview::PUBLIC).merge("token" => review.confirmation)
         end
@@ -40,7 +40,9 @@ module Billing
           next :unavailable if (action && action != terms["action"]) || (plan && plan != terms["plan"])
           actual = ChangeReview.terms(user, action: terms.fetch("action"), plan: terms.fetch("plan"), actor: actor,
             at: Time.iso8601(terms.fetch("effective_at")).to_i)
-          review.destroy!
+          # Stripe may have applied an earlier attempt whose answer was lost,
+          # so the review is kept for its event rather than destroyed.
+          review.update!(consumed_at: Time.current)
           next :unavailable unless actual == terms && Time.iso8601(terms.fetch("period_ends_at")) > Time.current
 
           operation = "subscription-review-#{review.id}"
@@ -55,6 +57,8 @@ module Billing
           end
           kind, id = actor.split(":", 2)
           Sync.apply!(result, actor: kind, actor_id: id, source: operation)
+          # Stripe's answer named the actor, under the key its event repeats.
+          review.destroy!
           :changed
         end
       end
