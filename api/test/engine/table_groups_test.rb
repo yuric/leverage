@@ -355,9 +355,10 @@ class TableGroupsTest < ActiveSupport::TestCase
     assert Leverage::ReviewerEligibility::REEVALUATED_BY.frozen?
   end
 
-  test "Rules::Engine answers the seven calls of Gating with Gating's arguments" do
+  test "Rules::Engine answers the nine calls of Gating with Gating's arguments" do
     engine = Leverage::Rules::Engine.new
-    %i[evaluate reenter reenter_action briefing_rules built_by_providers provider_allowed? claimable_filter].each do |name|
+    %i[evaluate reenter reenter_action briefing_rules built_by_providers provider_allowed? provider_allowed_by_task
+       claimable_filter claimable_task_filters].each do |name|
       assert_equal Leverage::Gating.method(name).parameters, engine.method(name).parameters, name
     end
   end

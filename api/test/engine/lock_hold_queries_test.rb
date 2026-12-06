@@ -189,12 +189,16 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
     assert_equal 1, first.grep(ENABLED_RULES).size
     assert_equal 1, second.grep(ENABLED_RULES).size
   end
+
   # The owner completes a Backlog task's contract with builders connected,
   # each the app runs on a login of its own (issue #379): task.ready's
   # wait_cause weighs every builder, its candidates and the task's
   # requirements under the lock. limited: puts every login at its limit,
-  # so that wait_cause finds no builder that clears it.
-  def complete_contract_statements(builders:, limited: false)
+  # so that wait_cause finds no builder that clears it. at_budget: puts the
+  # task in a project at its budget, so that the shipped budget rule
+  # filters it out of every builder's claim (Gating.claimable_filter) and
+  # wait_cause asks gating about every builder.
+  def complete_contract_statements(builders:, limited: false, at_budget: false)
     scenario = Scenario.new
     scenario.with_shipped_rules(off: [ "specific_details" ])
     providers = %w[claude codex]
@@ -203,7 +207,7 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
       scenario.limit_credential(login, reset_at: scenario.database_now + 3600) if limited
       scenario.seat(role: "builder", credential: login)
     end
-    task = scenario.task(state: "backlog")
+    task = scenario.task(state: "backlog", project: (scenario.project(budget: 2, spent: 2) if at_budget))
     params = { "id" => task.id, "title" => "Update the pricing page", "details" => "Use the figures in the price list.",
                "criteria" => [ { "text" => "The copy names this year's prices.", "kind" => "build" },
                                { "text" => "An independent reviewer agrees.", "kind" => "review" } ],
@@ -214,7 +218,7 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
       assert_equal :completed, outcome.outcome, "complete_contract: #{outcome.inspect}"
     end
     ready = Event.where(workspace_id: scenario.workspace_id, task_id: task.id, type: "task.ready").sole
-    assert_equal({ "wait_cause" => (limited ? "credential_limit" : nil) }, ready.payload)
+    assert_equal({ "wait_cause" => (limited && !at_budget ? "credential_limit" : nil) }, ready.payload)
     sent
   end
 
@@ -230,5 +234,14 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
     many = complete_contract_statements(builders: 8, limited: true)
 
     assert_equal few.size, many.size, "complete_contract sent #{few.size} statements with 2 builders and #{many.size} with 8"
+  end
+
+  test "complete_contract asks no more of the database with more builders that gating filters out" do
+    few = complete_contract_statements(builders: 2, limited: true, at_budget: true)
+    many = complete_contract_statements(builders: 8, limited: true, at_budget: true)
+    available = complete_contract_statements(builders: 8, at_budget: true)
+
+    assert_equal few.size, many.size, "complete_contract sent #{few.size} statements with 2 gated builders and #{many.size} with 8"
+    assert_equal many.size, available.size, "#{available.size} statements with 8 gated builders whose logins are available"
   end
 end

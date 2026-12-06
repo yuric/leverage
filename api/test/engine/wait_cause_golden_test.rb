@@ -259,6 +259,34 @@ class WaitCauseGoldenTest < ActiveSupport::TestCase
       waiting_builder
       ready
     } ],
+    [ "an available General seat waiting on its Finishing task's outward action beside a waiting one", "credential_limit",
+      lambda {
+        general = @scenario.seat(role: "general", credential: @scenario.credential(provider: "codex"))
+        task = @scenario.finishing_task(builder: general, holder: false,
+          actions: [ { kind: "publish", description: "Made-up post", state: "approved" } ])
+        Hold.where(task_id: task.id).update_all(closed_at: @now)
+        waiting_builder
+        ready
+      } ],
+    [ "an available General seat holding a Working task whose lease has ended is idle", nil, lambda {
+      general = @scenario.seat(role: "general", credential: @scenario.credential(provider: "codex"))
+      @scenario.task(state: "working", builder: general).update_columns(lease_due_at: @now - 60)
+      waiting_builder
+      ready
+    } ],
+    [ "an available General seat holding a Working task whose lease is live", "credential_limit", lambda {
+      general = @scenario.seat(role: "general", credential: @scenario.credential(provider: "codex"))
+      @scenario.task(state: "working", builder: general).update_columns(lease_due_at: @now + 600)
+      waiting_builder
+      ready
+    } ],
+    [ "an available General seat whose claimed job's run deadline has passed is idle", nil, lambda {
+      general = @scenario.seat(role: "general", credential: @scenario.credential(provider: "codex"))
+      job = @scenario.job(kind: "contract_draft", task: @scenario.task, state: "claimed", seat: general)
+      job.update_columns(claimed_at: @now - 30.days)
+      waiting_builder
+      ready
+    } ],
     [ "the task delegated to a waiting builder, an available one beside it", "credential_limit", lambda {
       free_builder
       delegate = waiting_builder
