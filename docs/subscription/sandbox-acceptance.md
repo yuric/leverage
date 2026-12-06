@@ -25,7 +25,8 @@ credentials the run did not have.
 
 - The accounts service ran on localhost from origin/main
   `8d5f0eed31592b60276965d68e15a3d8143c4cbb`, built from
-  `accounts/Dockerfile`. It ran with its own Postgres 17.12 on a private
+  `accounts/Dockerfile`. This record was written later, on a branch cut from
+  `977bd06d`; the code under test is `8d5f0eed`. It ran with its own Postgres 17.12 on a private
   network, in the development environment, published only on `127.0.0.1`.
   No worker was needed: every behaviour below runs in the web process or a
   `bin/rails` task.
@@ -231,8 +232,8 @@ artefacts outside git. These are owner items.
 
 ## P24. Return URLs
 
-Result: PARTIAL. The URL half is verified. The hand-sent receipt is an owner
-item.
+Result: PARTIAL. The URL half is verified. The hand-sent receipt was waived
+by the owner and is unproven.
 
 Checkout's `success_url` and `cancel_url`
 (`accounts/app/models/checkout_request.rb:32-33`) and the portal's
@@ -242,7 +243,7 @@ built from the `default_url_options` in `production.rb:13`. The production
 page answers 200.
 
 The sandbox receipt, sent by hand from the Dashboard and received by email,
-needs the owner.
+was waived by the owner (2026-12-05) and was not run.
 
 ## P29. Admin plan change, and "No plan"
 
@@ -364,21 +365,26 @@ the run was committed.
 - L7 is fixed in PR #356 (merged as `b7565a9a`). An independent review found
   no issues of medium severity or higher.
 
-## Still for the owner
+## Waived by the owner, not proven
 
 - P4 and P5: pay with a Visa test card (succeeds) on a signed build of the
-  Mac app, and record the evidence. The run did not use Checkout.
-- P0: the configuration audit.
+  Mac app, and record the evidence. Waived (owner, 2026-12-05): not run;
+  unproven.
+- P0: the configuration audit in the Stripe Dashboard. Waived (owner,
+  2026-12-05): not run; unproven.
+- P24: send the sandbox receipt by hand from the Dashboard and check the
+  email. Waived (owner, 2026-12-05): not run; unproven.
+
+## Still for the owner
+
+- P11 and P7: add Test Clocks Write (`billing_clock_write`) to the restricted
+  sandbox key, or create a driver key with it, to run P11's clock step and P7.
 - P1: view `/admin/plans` on production to confirm each plan's
   `stripe_price_id`.
-- P24: send the sandbox receipt by hand from the Dashboard and check the
-  email.
 - P22: search the CloudWatch logs and the Stripe event log and request logs
   for card data, secrets, Customer and PaymentMethod ids, receipt and
   checkout URLs, and customer addresses.
 - P22: the committer field of 524 commits holds a real personal address.
   Removing it needs a history rewrite. That is the owner's call.
-- P11 and P7: a driver key with Test Clocks Write, to run P11's clock step and
-  P7.
 - Production runs of P11, P18, P21 and P29. This record covers the sandbox
   only.
