@@ -84,17 +84,55 @@ class AdminAppRenameTest < ActionDispatch::IntegrationTest
     assert_admin_called(:post, RENAME_PATH) { |request| JSON.parse(request.body) == { "prefix" => "birthday-sam", "rename_id" => id } }
     change = AdminChange.sole
     assert_equal [@admin.id, @owner.id, "rename"], [change.actor_id, change.target_id, change.field]
-    assert_empty HostingRename.all
+    assert_equal %w[done birthday-sam-4x7m], HostingRename.sole.values_at(:state, :new_name)
   end
 
-  # A repeated submission of one confirmation sends the same rename ID, so
-  # the hosting service renames once (hosting-api.md, "Rename an app").
-  test "a repeated submission sends the same rename ID again" do
+  # A repeated submission of one confirmation is the same rename: it is
+  # neither recorded nor sent again, and answers as the first did.
+  test "a repeated submission renames once and is recorded once" do
     stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
     stub_admin(:post, RENAME_PATH, renamed)
     id = SecureRandom.uuid
-    2.times { rename("birthday-sam", id) }
-    assert_admin_called(:post, RENAME_PATH, times: 2) { |request| JSON.parse(request.body)["rename_id"] == id }
+    2.times do
+      rename("birthday-sam", id)
+      assert_redirected_to "/admin/apps/#{APP_ID}"
+      assert_match "birthday-sam-4x7m", flash[:notice]
+    end
+    assert_admin_called(:post, RENAME_PATH, times: 1)
+    assert_equal 1, AdminChange.where(field: "rename").count
+  end
+
+  # M1, scenario A: while one rename waits, another is refused, so the app
+  # is never renamed twice and no second rename of its 20 is spent.
+  test "a second rename is refused while one waits, and the confirmation shows the one waiting" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
+    stub_admin(:post, RENAME_PATH, { error: { code: "app_busy", message: "made up" } }, status: 409)
+    rename("birthday-sam")
+    get "/admin/apps/#{APP_ID}/rename"
+    assert_response :success
+    assert_match "A rename to birthday-sam-", response.body
+    assert_match "is waiting to be sent", response.body
+    rename("party")
+    assert_response :unprocessable_entity
+    assert_match "is waiting to be sent", response.body
+    assert_admin_called(:post, RENAME_PATH, times: 1)
+    assert_equal ["birthday-sam"], HostingRename.where(state: "pending").pluck(:prefix)
+    assert_equal 1, AdminChange.where(field: "rename").count
+  end
+
+  # M1, scenario B: a rename the worker holds is not sent once the app has
+  # another name than the one it was asked under, as after the owner's
+  # rename; the admin page says so.
+  test "the worker does not send a rename once the app has been renamed since" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
+    stub_request(:post, "#{HostingStub::ADMIN_URL}#{RENAME_PATH}").to_return(status: 503)
+    rename("birthday-sam")
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(name: "mine-ab12", address: "https://mine-ab12.apps.example"))
+    travel_to(HostingRename.sole.available_at + 1.second) { assert HostingRename.deliver_next }
+    assert_admin_called(:post, RENAME_PATH, times: 1)
+    assert_equal %w[superseded mine-ab12], HostingRename.sole.values_at(:state, :outcome)
+    get "/admin/apps/#{APP_ID}"
+    assert_select ".admin-status", text: /Rename to birthday-sam-… was not sent: the app was renamed to mine-ab12/
   end
 
   test "a rename without a rename ID is refused before anything is recorded or sent" do
@@ -118,7 +156,7 @@ class AdminAppRenameTest < ActionDispatch::IntegrationTest
       rename("birthday-sam")
       assert_response :unprocessable_entity, code
       assert_match words, response.body, code
-      assert_empty HostingRename.all, code
+      assert_empty HostingRename.where(state: "pending"), code
     end
     assert_equal 5, AdminChange.where(field: "rename").count
   end
@@ -148,21 +186,99 @@ class AdminAppRenameTest < ActionDispatch::IntegrationTest
     stub_admin(:post, RENAME_PATH, renamed)
     travel_to(waiting.available_at + 1.second) do
       assert HostingRename.deliver_next
-      assert_empty HostingRename.all
+      assert_equal "done", waiting.reload.state
     end
     assert_admin_called(:post, RENAME_PATH, times: 3) { |request| JSON.parse(request.body)["rename_id"] == id }
   end
 
-  test "the worker drops a rename the hosting service refuses for good" do
+  # M2: a refusal the worker meets is shown on the app's admin page.
+  test "a rename the worker finds refused for good is shown on the app's page" do
     stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
     stub_request(:post, "#{HostingStub::ADMIN_URL}#{RENAME_PATH}").to_return(status: 503)
     rename("birthday-sam")
-    assert_equal 1, HostingRename.count
+    get "/admin/apps/#{APP_ID}"
+    assert_select ".admin-status", text: /A rename to birthday-sam-… is waiting to be sent/
     stub_admin(:post, RENAME_PATH, { error: { code: "account_locked", message: "made up" } }, status: 403)
-    travel_to(HostingRename.sole.available_at + 1.second) do
+    travel_to(HostingRename.sole.available_at + 1.second) { assert HostingRename.deliver_next }
+    assert_equal %w[refused account_locked], HostingRename.sole.values_at(:state, :outcome)
+    get "/admin/apps/#{APP_ID}"
+    assert_select ".admin-status", text: /Rename to birthday-sam-… was refused: The owner’s account is locked/
+    # Another rename may be asked for now.
+    stub_admin(:post, RENAME_PATH, renamed)
+    rename("birthday-sam")
+    assert_redirected_to "/admin/apps/#{APP_ID}"
+  end
+
+  # M3: a hosting service that does not yet let the worker rename answers
+  # 403 forbidden; the worker keeps the rename and says why.
+  test "the worker keeps a rename the hosting service forbids it, and says so" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
+    stub_request(:post, "#{HostingStub::ADMIN_URL}#{RENAME_PATH}").to_return(status: 503)
+    rename("birthday-sam")
+    stub_admin(:post, RENAME_PATH, { error: { code: "forbidden", message: "made up" } }, status: 403)
+    travel_to(HostingRename.sole.available_at + 1.second) { assert HostingRename.deliver_next }
+    waiting = HostingRename.sole
+    assert_equal ["pending", 2, "forbidden"], [waiting.state, waiting.attempts, waiting.last_error]
+    get "/admin/apps/#{APP_ID}"
+    assert_select ".admin-status", text: /waiting to be sent.*forbidden/m
+  end
+
+  # L1: only the exact "true" turns renaming on.
+  test "renaming is on only for the exact true" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
+    ["TRUE", "1", " true", "yes", ""].each do |value|
+      ENV["HOSTING_RENAMES_ENABLED"] = value
+      get "/admin/apps/#{APP_ID}/rename"
+      assert_response :not_found, value.inspect
+    end
+    ENV["HOSTING_RENAMES_ENABLED"] = "true"
+    get "/admin/apps/#{APP_ID}/rename"
+    assert_response :success
+  end
+
+  # L2: a prefix longer than the hosting service takes is refused here,
+  # never cut short.
+  test "a prefix longer than 42 characters is refused before anything is recorded or sent" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
+    rename("a" * 43)
+    assert_response :unprocessable_entity
+    assert_match "can’t be used", response.body
+    assert_not_requested :post, "#{HostingStub::ADMIN_URL}#{RENAME_PATH}"
+    assert_empty AdminChange.all
+    assert_empty HostingRename.all
+  end
+
+  # L3: the worker reports how long the oldest waiting rename has waited,
+  # and gives one up after HostingRename::GIVE_UP_AFTER, saying so.
+  test "the worker reports waiting renames and gives one up after a day" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
+    stub_request(:post, "#{HostingStub::ADMIN_URL}#{RENAME_PATH}").to_return(status: 503)
+    rename("birthday-sam")
+    travel 2.hours do
+      io = StringIO.new
+      HostingRename.report_backlog(io)
+      line = JSON.parse(io.string)
+      assert_equal ["hosting_rename_oldest_seconds", 1], line.values_at("metric", "pending")
+      assert_operator line["value"], :>=, 7200
+    end
+    travel_to(HostingRename.sole.created_at + HostingRename::GIVE_UP_AFTER + 1.second) do
       assert HostingRename.deliver_next
     end
-    assert_empty HostingRename.all
+    assert_admin_called(:post, RENAME_PATH, times: 1)
+    assert_equal "gave_up", HostingRename.sole.state
+    get "/admin/apps/#{APP_ID}"
+    assert_select ".admin-status", text: /Rename to birthday-sam-… was given up/
+  end
+
+  # L4: the worker sends nothing while renaming is off.
+  test "the worker sends nothing while renaming is off" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
+    stub_request(:post, "#{HostingStub::ADMIN_URL}#{RENAME_PATH}").to_return(status: 503)
+    rename("birthday-sam")
+    ENV.delete("HOSTING_RENAMES_ENABLED")
+    travel_to(HostingRename.sole.available_at + 1.second) { refute HostingRename.deliver_next }
+    assert_admin_called(:post, RENAME_PATH, times: 1)
+    assert_equal "pending", HostingRename.sole.state
   end
 
   # AD-19: searching by an address an app has left finds the app, and says
