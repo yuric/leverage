@@ -1,4 +1,9 @@
 <h1>Delete your Leverage account</h1>
+<% if @refusal %>
+  <p role="status"><%= @refusal %></p>
+  <p>Stripe's billing portal shows the subscriptions Stripe has for this account, including one Leverage for Mac doesn't show.</p>
+  <%= button_to "Open Stripe's billing portal", account_deletion_portal_path %>
+<% end %>
 <p>Deleting <strong><%= @user.email_address %></strong> removes its email address, password and identity, and signs out every browser and Mac at once. It cannot be undone.</p>
 <p>Your workspace stays on your Mac with its projects and tasks, but Leverage locks it on that Mac. A new account with the same email cannot open it. Before you delete, export your workspace in Leverage for Mac to keep a readable copy.</p>
 <p>If you have a Leverage subscription that Stripe still charges, cancel it first: in Leverage for Mac, open Subscription and choose Cancel subscription. A subscription already set to end does not stop the deletion, but the rest of the paid period is lost. Stripe keeps its own record of your payments.</p>

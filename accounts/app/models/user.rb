@@ -19,7 +19,15 @@ class User < ApplicationRecord
   SUBSCRIPTION_RUNNING = "Your Leverage subscription is still running, so your account was not deleted. " \
     "Cancel the subscription first: in Leverage for Mac, open Subscription and choose Cancel subscription, " \
     "which uses Stripe's customer portal. If a payment is due, pay it or wait until the subscription ends. " \
+    "If Stripe bills a subscription that Subscription doesn't show, cancel it in Stripe's billing portal: on the " \
+    "web, sign in to your Leverage account, choose Delete account, and open the portal from this message there. " \
     "Then delete your account.".freeze
+  # A subscription the app records only as incomplete: its first payment
+  # can still be made, for about a day, and the app shows nothing to cancel.
+  SUBSCRIPTION_PENDING = "Your Leverage subscription is waiting for its first payment, so your account was not " \
+    "deleted. If the payment isn't made, Stripe ends the subscription by itself in about a day; then delete your " \
+    "account. If you pay it, cancel the subscription first: in Leverage for Mac, open Subscription and choose " \
+    "Cancel subscription.".freeze
   BILLING_UNAVAILABLE = "Leverage couldn't check your subscriptions with Stripe, close your open Stripe checkout, or " \
     "confirm the subscription of a checkout you completed, so your account was not deleted. " \
     "Try again in a few minutes.".freeze
@@ -71,7 +79,8 @@ class User < ApplicationRecord
   # The database removes every session and, through them, every unused
   # workspace grant in the same transaction, and the billing rows go with
   # them. Returns :deleted, :subscription_running when Stripe would still
-  # bill the account's subscription, :billing_unavailable when an open
+  # bill the account's subscription (:subscription_pending when the only
+  # one is a recorded incomplete row), :billing_unavailable when an open
   # Checkout Session could not be expired in Stripe, :checkout_elsewhere
   # while a live service keeps a sandbox Checkout that may still be paid,
   # :checkout_live while a service on sandbox keys holds a live Checkout it
@@ -160,7 +169,10 @@ class User < ApplicationRecord
         next precondition unless precondition == true
         # Billing sync takes the same row lock, so no subscription changes
         # between this check and the delete.
-        next :subscription_running if user.billed_subscription?
+        # A row that is only incomplete answers :subscription_pending, the
+        # same refusal with words for a first payment not yet made.
+        billed = user.billed_subscriptions
+        next billed.all? { |row| row.status == "incomplete" } ? :subscription_pending : :subscription_running if billed.any?
         # A service not on live keys cannot list a live Customer's
         # subscriptions, so the deletion waits for live keys, as for a live
         # Checkout it cannot close.
@@ -190,8 +202,8 @@ class User < ApplicationRecord
   # A live subscription counts whatever environment the service runs in, a
   # sandbox one only while the service runs in the sandbox: it takes no
   # real payment otherwise.
-  def billed_subscription?
-    subscriptions.where(livemode: [true, Billing.livemode?].uniq).any?(&:still_billed?)
+  def billed_subscriptions
+    subscriptions.where(livemode: [true, Billing.livemode?].uniq).select(&:still_billed?)
   end
 
   def usable?
