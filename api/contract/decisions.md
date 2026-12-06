@@ -2329,24 +2329,37 @@ deploy". Each contract file is widened in place.
 - **A name read is not a change (FR-205).** `[shape]` The card asks for
   `read_app_name` when its hosted read shows another address. It writes
   no event, has no timeout and no item, is refused while a change is
-  being made, and a new read withdraws an unfinished one. Its result
+  being made, and a new read withdraws an unfinished one. A change of the
+  app (Share, rename or removal) withdraws an unfinished read too, and a
+  read's result is ignored when a change of the action was asked for after
+  the read, so a name read before a rename never takes its place or sets
+  the address back. Of the two ways, withdrawing was chosen over refusing
+  Rename app while a read is unfinished: Share and Remove app do not wait
+  for a read, the card asks for reads on its own, and Rename would
+  otherwise come and go with them. Its result
   writes `app.renamed` only for an address other than the one recorded,
   so a read and a late rename result never write it twice. The renamer is
-  the owner when one of the action's `rename_app` requests, asked for
-  before the read, asked for the name's prefix and was never recorded
-  although the hosting service may have made it: it failed with its result
-  lost (the timer, or a new helper token's interrupted result) or with a
-  done reported while renaming was off. A rename recorded done, or one the
-  helper reported failed, is not credited, so an admin's later rename to
-  the same prefix is the admin's. Alternative: a hosting field naming the
+  the owner when one of the action's `rename_app` requests asked for the
+  name's prefix, reported its step (so the helper may have called the
+  hosting service) and was never recorded: a new helper token interrupted
+  it, or its done was taken as failed because renaming was off or because
+  the timer had ended it and a newer change was asked for. A rename the
+  timer ended after its step with no word since is never credited: Read
+  app name waits for that word. Nor is a rename followed by a rename
+  recorded done, which the hosting service's sequence holds it behind; a
+  later Share does not change that, as it writes no name. A rename
+  recorded done, one the helper reported failed or one that never
+  reported its step is not credited, so an admin's later rename to the
+  same prefix is the admin's. Alternative: a hosting field naming the
   renamer, which the owner's app object does not carry.
 - **Renaming off by default (HA-28).** `[shape]` The API refuses Rename
   app with `invalid_state` and the reason, and the card reports
   `rename_offered` false, unless `LEVERAGE_RENAMES_ENABLED` is `true`.
   While it is off the API also refuses a `rename_app` request's `rename`
   step, the helper's last word before each call to the hosting service, so
-  a rename queued while it was on is never made after it is turned off,
-  and takes a rename result reported then, on time or late, as failed,
+  no rename whose step comes after it is off is made (a step accepted
+  just before can still reach the hosting service, also through the
+  helper's resend of that call), and takes a rename result reported then, on time or late, as failed,
   recording no rename. Of the two ways to stop a queued rename, this one
   was chosen over failing every unfinished `rename_app` request when the
   setting turns off: the API reads the setting per command and has no

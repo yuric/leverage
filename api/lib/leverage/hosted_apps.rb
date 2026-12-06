@@ -192,7 +192,17 @@ module Leverage
       id.is_a?(String) && unfinished(task, kind, action: action).find_by(id: id)
     end
 
+    # FR-205: a change of an app (CHANGE_KINDS) withdraws the action's
+    # unfinished read_app_name requests, as a new read does. A read is no
+    # change and never waits for one; a name it reads while a change is
+    # made could be the name from before that change, so a read the helper
+    # still holds can no longer be reported (record_name_read).
     def queue(ctx, kind, params)
+      if CHANGE_KINDS.include?(kind)
+        HelperRequest.where(workspace_id: params.fetch("workspace_id"), kind: READ_APP_NAME, state: UNFINISHED)
+          .where("params->>'task_id' = ? AND params->>'action_id' = ?", params.fetch("task_id"), params.fetch("action_id"))
+          .order(:requested_at, :id).each { |read| finish(ctx, read, state: "failed") }
+      end
       SeatRuns.queue(ctx, kind, credential_id: nil, params: params)
     end
 
@@ -375,32 +385,48 @@ module Leverage
         payload: { address: address, previous_address: previous, renamed_by: renamed_by }, **as_caller(ctx))
     end
 
-    # The helper's result of a read_app_name request. The owner renamed the
-    # app when one of the action's rename_app requests, asked for before
-    # the read, asked for the prefix of the name read and was never
-    # recorded although the hosting service may have made it
-    # (owner_rename_unrecorded?); otherwise an admin did (HA-28). A rename
+    # The helper's result of a read_app_name request. A read is ignored
+    # when a change of the action was asked for after it: the name it read
+    # may be the one from before that change (queue withdraws such a read,
+    # so this holds also for a read that was not withdrawn). Otherwise the
+    # owner renamed the app when one of the action's rename_app requests
+    # asked for the prefix of the name read and may have been made by the
+    # hosting service although it was never recorded
+    # (owner_rename_unrecorded?), and no rename of the action asked for
+    # after it was recorded done; otherwise an admin did (HA-28). A rename
     # recorded done, or one the helper reported failed, is not the read's.
     def record_name_read(ctx, request)
       task, action = change_target(request)
       return unless action && request.state == "finished"
 
+      of_action = ->(kinds) { requests(task, kinds).where("params->>'action_id' = ?", action.id) }
+      return if of_action.call(CHANGE_KINDS).where("requested_at > ?", request.requested_at).exists?
+
       name = request.result["app_name"].to_s
       prefix = name.sub(/-[a-z0-9]{4}\z/, "")
-      owners = requests(task, RENAME_APP).where("params->>'action_id' = ?", action.id).where("params->>'prefix' = ?", prefix)
-        .where(state: "failed").where("requested_at < ?", request.requested_at)
+      owners = of_action.call(RENAME_APP).where("params->>'prefix' = ?", prefix).where(state: "failed")
+      last_done = of_action.call(RENAME_APP).where(state: "finished").maximum(:requested_at)
+      owners = owners.where("requested_at > ?", last_done) if last_done
       owner = owners.any? { |rename| owner_rename_unrecorded?(rename, name) }
       record_name(ctx, task, action, request.result, renamed_by: owner ? "owner" : "admin")
     end
 
-    # A failed rename_app request whose rename may still have been made: its
-    # result was lost (the timer ended it and no word came, or a new helper
-    # token interrupted it), or the helper reported it made with this name
-    # while renaming was off (rename_off?).
+    # A failed rename_app request whose rename may still have been made:
+    # its step was accepted, which the helper reports as its last step
+    # before it calls the hosting service (report_request_progress), and
+    # either a new helper token interrupted it, before or after the timer
+    # ended it, so its result was lost, or it reported the rename made with
+    # this name and the result was taken as failed, because renaming was
+    # off by then (rename_off?) or because the timer had ended it and a
+    # newer change of the action was asked for (late_change_accepted?). A
+    # rename whose step was never accepted was never sent. One the timer
+    # ended after its step, with no word since, is never the read's: Read
+    # app name waits for that word (CHANGE_UNACKNOWLEDGED).
     def owner_rename_unrecorded?(rename, name)
-      result = rename.result
-      result.nil? || result == ::HelperRequest::INTERRUPTED_RESULT ||
-        (result["outcome"] == "finished" && result["app_name"] == name)
+      return false if rename.progress.empty?
+
+      result = rename.result.to_h
+      result == ::HelperRequest::INTERRUPTED_RESULT || result.values_at("outcome", "app_name") == [ "finished", name ]
     end
 
     # The catalog entry a build or deploy names, or nil for a task not from
@@ -912,7 +938,7 @@ module Leverage
       CHANGE_KINDS.include?(request.kind) && request.state == "failed" && request.result.nil? && request.finished_at.present?
     end
 
-    def late_change_accepted?(request) = late_change?(request) && !newer_change?(request) && !rename_off?(request)
+    def late_change_accepted?(request) = late_change?(request) && !newer_change?(request)
 
     def newer_change?(request)
       peers = HelperRequest.where(workspace_id: request.workspace_id, kind: CHANGE_KINDS).where.not(id: request.id)

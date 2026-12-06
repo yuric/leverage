@@ -607,6 +607,10 @@ class HostedAppsContractTest < Minitest::Test
     commands = machine.fetch("commands").to_h { |entry| [ entry.fetch("command"), entry.fetch("refusal_guards", []) ] }
     assert_includes commands.fetch("rename_app"), { "when" => "renaming_off", "refusal" => "invalid_state" }
     assert_includes commands.fetch("rename_app"), { "when" => "app_change_pending", "refusal" => "invalid_state" }
+    # The off switch refuses Rename app and a rename's step (HA-28), and
+    # nothing else: Read app name stays accepted, since an admin can rename.
+    off = commands.select { |_command, guards| guards.include?({ "when" => "renaming_off", "refusal" => "invalid_state" }) }
+    assert_equal %w[rename_app report_request_progress], off.keys.sort
     result = rows_of("report_request_result").first.fetch("conditional_events")
     assert_includes result, { "event" => "app.renamed", "when" => "app_name_changed" }
     params = schemas.fetch("HelperRequestParams").fetch("properties")

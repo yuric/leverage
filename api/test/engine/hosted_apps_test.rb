@@ -2966,14 +2966,18 @@ class HostedAppsTest < ActiveSupport::TestCase
       renamed.payload)
     assert_equal "https://party-plan-9qz2.apps.example", card[:address]
 
-    # The owner's rename whose result was lost (the timer ended it) reads
-    # as the owner's.
+    # The owner's rename whose result was lost (the timer ended it after
+    # its step, then a new helper token interrupted it) reads as the
+    # owner's.
     with_renames do
       assert rename.completed?
       lost = request("rename_app")
+      assert apply("report_request_progress", @helper, { "id" => lost.id, "step" => "rename" }).completed?
       silent(lost)
       assert_equal [ lost.id ], timer.result.fetch("timed_out_request_ids")
+      assert_equal "invalid_state", refused(apply("read_app_name", @owner, { "id" => @action.id })), "it waits for the helper's word"
     end
+    new_helper
     assert apply("read_app_name", @owner, { "id" => @action.id }).completed?
     before = last_seq
     assert report_name(request("read_app_name")).completed?
@@ -3050,6 +3054,8 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_not_includes events_since(before).map(&:type), "app.renamed"
     assert_equal [ "failed", "finished", ADDRESS ], [ asked.reload.state, asked.result["outcome"], @action.reload.app_address ]
     assert_equal false, card[:awaiting_change_acknowledgment], "the late word acknowledges the change"
+    assert_equal [ { "action_id" => @action.id, "change" => "rename", "request_id" => asked.id } ], change_items.map(&:facts),
+      "taken as failed, it opens Live app change failed"
     assert_empty Leverage::Replay.diff(@workspace_id)
     assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
   end
@@ -3082,13 +3088,138 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal "admin", read_names("birthday-sam-zz99", "https://birthday-sam-zz99.apps.example")["renamed_by"]
   end
 
-  test "an owner's rename a new helper token interrupted reads as the owner's" do
-    at(:done)
-    with_renames { assert rename.completed? }
+  def new_helper
     assert apply("issue_helper_token", @owner, { "name" => "Made-up helper" }).completed?
     @helper = ::Helper.where(workspace_id: @workspace_id).order(:created_at).last
     @helper.update!(last_reported_at: Time.current)
+  end
+
+  def step(request) = apply("report_request_progress", @helper, { "id" => request.id, "step" => "rename" })
+
+  test "an owner's rename a new helper token interrupted after its step reads as the owner's" do
+    at(:done)
+    with_renames do
+      assert rename.completed?
+      assert step(request("rename_app")).completed?
+    end
+    new_helper
     assert_equal "owner", read_names("birthday-sam-4x7m", RENAMED)["renamed_by"]
+  end
+
+  test "an owner's rename that never reported its step was never sent, so an admin's rename to its prefix is the admin's" do
+    at(:done)
+    with_renames { assert rename.completed? }
+    new_helper
+    assert_equal "admin", read_names("birthday-sam-zz99", "https://birthday-sam-zz99.apps.example")["renamed_by"], "interrupted"
+
+    with_renames do
+      assert rename("party-plan").completed?
+      lost = request("rename_app")
+      silent(lost)
+      assert_equal [ lost.id ], timer.result.fetch("timed_out_request_ids")
+    end
+    assert_equal "admin", read_names("party-plan-zz99", "https://party-plan-zz99.apps.example")["renamed_by"], "ended by the timer"
+  end
+
+  test "a lost rename that a newer rename recorded done replaced is not the read's" do
+    at(:done)
+    with_renames do
+      assert rename.completed?
+      assert step(request("rename_app")).completed?
+      new_helper
+      assert rename("fun-park").completed?
+      newer = request("rename_app")
+      assert step(newer).completed?
+      assert report_name(newer, name: "fun-park-ab12", address: "https://fun-park-ab12.apps.example").completed?
+    end
+    assert_equal "admin", read_names("birthday-sam-zz99", "https://birthday-sam-zz99.apps.example")["renamed_by"]
+  end
+
+  # A Share writes no name: the lost rename may have been made before it,
+  # and one that came after it was held by the change sequence.
+  test "a lost rename followed by a recorded Share still reads as the owner's" do
+    at(:done)
+    with_renames do
+      assert rename.completed?
+      assert step(request("rename_app")).completed?
+    end
+    new_helper
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
+    assert finish(request("set_share")).completed?
+    assert_equal "owner", read_names("birthday-sam-4x7m", RENAMED)["renamed_by"]
+  end
+
+  test "a rename reported done after renaming was turned off reads as the owner's, for its own name only" do
+    at(:done)
+    asked = with_renames do
+      assert rename.completed?
+      taken = request("rename_app")
+      assert step(taken).completed?
+      taken
+    end
+    assert report_name(asked).completed?
+    assert_equal "failed", asked.reload.state
+    assert_equal "admin", read_names("birthday-sam-zz99", "https://birthday-sam-zz99.apps.example")["renamed_by"], "another name"
+    assert_equal "owner", read_names("birthday-sam-4x7m", RENAMED)["renamed_by"]
+  end
+
+  # --- a name read and a change of the app (FR-205) ------------------------------
+
+  test "a rename withdraws an unfinished name read, so its stale name is never recorded" do
+    at(:done)
+    assert apply("read_app_name", @owner, { "id" => @action.id }).completed?
+    read = request("read_app_name")
+    with_renames do
+      assert rename("fun-park").completed?
+      assert_equal "failed", read.reload.state, "a change takes the place of a read"
+      asked = request("rename_app")
+      assert step(asked).completed?
+      before = last_seq
+      assert_equal "invalid_state", refused(report_name(read, name: "fun-park-ab12", address: "https://fun-park-ab12.apps.example"))
+      assert_equal [], events_since(before).map(&:type)
+      assert report_name(asked, name: "fun-park-ab12", address: "https://fun-park-ab12.apps.example").completed?
+      assert_equal({ "address" => "https://fun-park-ab12.apps.example", "previous_address" => ADDRESS, "renamed_by" => "owner" },
+        events_since(before).sole.payload)
+    end
+  end
+
+  test "a name read from before a recorded rename cannot set the address back" do
+    at(:done)
+    assert apply("read_app_name", @owner, { "id" => @action.id }).completed?
+    read = request("read_app_name")
+    with_renames do
+      assert rename.completed?
+      asked = request("rename_app")
+      assert step(asked).completed?
+      assert report_name(asked).completed?
+    end
+    before = last_seq
+    assert_equal "invalid_state", refused(report_name(read, name: "pocket-to-do-7k2q", address: ADDRESS))
+    assert_equal [], events_since(before).map(&:type)
+    assert_equal RENAMED, @action.reload.app_address
+  end
+
+  test "a Share withdraws an unfinished name read too" do
+    at(:done)
+    assert apply("read_app_name", @owner, { "id" => @action.id }).completed?
+    read = request("read_app_name")
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
+    assert_equal "failed", read.reload.state
+  end
+
+  # Should a read asked for before a change still be reported, it is
+  # ignored: the name it read may be the one from before that change.
+  test "a name read asked for before a change of the app records nothing" do
+    at(:done)
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
+    share = request("set_share")
+    assert finish(share).completed?
+    assert apply("read_app_name", @owner, { "id" => @action.id }).completed?
+    read = request("read_app_name")
+    read.update_columns(requested_at: share.reload.requested_at - 1)
+    before = last_seq
+    assert report_name(read, name: "party-plan-9qz2", address: "https://party-plan-9qz2.apps.example").completed?
+    assert_equal [ [], ADDRESS ], [ events_since(before).map(&:type), @action.reload.app_address ]
   end
 
   # --- guards ---------------------------------------------------------------------

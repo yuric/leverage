@@ -5,8 +5,8 @@ import Testing
 
 @testable import LeverageHelper
 
-/// Rename app and Read the app's name (FR-205), and the push grant's
-/// short-name fallback, against the stand-in hosting service.
+/// Rename app and Read the app's name (FR-205) against the stand-in
+/// hosting service.
 @Suite("Hosted apps: rename and read the app's name (FR-205, HA-28)")
 struct HostedRenameTests {
     /// A live app on the stand-in hosting service.

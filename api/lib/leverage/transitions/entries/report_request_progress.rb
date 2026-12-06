@@ -27,8 +27,9 @@ module Leverage
       # 422 invalid. A rename_app request's step is refused invalid_state
       # while renaming is off (FR-205, HA-28): the helper reports it, and
       # has it accepted, as its last step before each call to the hosting
-      # service, so a rename asked for while renaming was on is never made
-      # after it is turned off.
+      # service, so no rename whose step comes after renaming is turned
+      # off is made. A step accepted just before can still reach the
+      # hosting service, also through the helper's resend of that call.
       #
       # Params of a hosted request: "id" and "step".
       class ReportRequestProgress < Entry
