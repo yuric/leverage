@@ -260,13 +260,14 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
   end
 
   test "an app is found by its address or host" do
-    stub_admin(:get, "/admin/v1/hosts/#{HOST}", { app_id: APP_ID, account_id: @owner.id, host: HOST, state: "live" })
+    stub_admin(:get, "/admin/v1/hosts/#{HOST}?include_retired=true", { app_id: APP_ID, account_id: @owner.id, host: HOST, state: "live" })
     get "/admin/apps", params: { host: "https://#{HOST.upcase}/lists?page=2" }
     assert_redirected_to "/admin/apps/#{APP_ID}"
     get "/admin/apps"
     assert_response :success
     assert_select "form[action=?]", "/admin/apps"
-    stub_admin(:get, "/admin/v1/hosts/missing-1a2b.apps.example", { error: { code: "not_found", message: "No app" } }, status: 404)
+    stub_admin(:get, "/admin/v1/hosts/missing-1a2b.apps.example?include_retired=true", { error: { code: "not_found", message: "No app" } },
+      status: 404)
     get "/admin/apps", params: { host: "missing-1a2b.apps.example" }
     assert_response :not_found
     get "/admin/apps", params: { host: "elsewhere.example" }
