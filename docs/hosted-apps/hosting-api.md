@@ -1116,7 +1116,7 @@ another allowed role is refused `403 forbidden`.
 | --- | --- |
 | List an account's apps | web |
 | Count accounts' live apps | web |
-| Read an app | web |
+| Read an app | web, worker |
 | Find an app by host | web |
 | Make an app private | web |
 | Allow Share again | web |

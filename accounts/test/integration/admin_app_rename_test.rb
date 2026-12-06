@@ -135,6 +135,18 @@ class AdminAppRenameTest < ActionDispatch::IntegrationTest
     assert_select ".admin-status", text: /Rename to birthday-sam-… was not sent: the app was renamed to mine-ab12/
   end
 
+  # A rename whose answer was lost: the app already has a name with the
+  # rename's prefix, so the worker records it done and sends nothing more.
+  test "the worker records a rename done once the app already has its prefix" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
+    stub_request(:post, "#{HostingStub::ADMIN_URL}#{RENAME_PATH}").to_return(status: 503)
+    rename("birthday-sam")
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(name: "birthday-sam-4x7m", address: "https://birthday-sam-4x7m.apps.example"))
+    travel_to(HostingRename.sole.available_at + 1.second) { assert HostingRename.deliver_next }
+    assert_admin_called(:post, RENAME_PATH, times: 1)
+    assert_equal %w[done birthday-sam-4x7m], HostingRename.sole.values_at(:state, :outcome)
+  end
+
   test "a rename without a rename ID is refused before anything is recorded or sent" do
     stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
     admin_post "/admin/apps/#{APP_ID}/rename", prefix: "birthday-sam"

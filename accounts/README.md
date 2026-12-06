@@ -106,16 +106,18 @@ oldest waiting rename; no alarm reads it.
 
 Deploy in this order:
 
-1. The hosting service release that lets the worker role rename an app
-   (`docs/hosted-apps/hosting-api.md`, the roles table).
+1. The hosting service release that lets the worker role read and rename
+   an app (`docs/hosted-apps/hosting-api.md`, the roles table).
 2. Then turn on, together, the hosting service's `RENAMES_ENABLED` and
    this service's `HOSTING_RENAMES_ENABLED`, on both the web and worker
-   tasks.
+   tasks. `infra/accounts/service.yaml` does not set it yet, so turning
+   it on adds it to both task definitions.
 
 With only this switch on, every rename is refused as `not_found`. A
-hosting release that does not yet let the worker role rename answers its
-retries `403 forbidden`; they wait, shown on the app's page, until it does
-or the rename is given up.
+hosting release that does not yet let the worker role read and rename an
+app answers its retries `403 forbidden`; they wait, shown on the app's
+page as unavailable or forbidden, until it does or the rename is given
+up.
 
 ## Admin routes
 

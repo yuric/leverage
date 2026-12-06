@@ -55,7 +55,9 @@ module Hosting
         allow!(role, WEB, method, "POST")
         count_apps(Http.body!(request, %w[account_ids])["account_ids"])
       when %r{\A/admin/v1/apps/([^/]+)\z}
-        allow!(role, WEB, method, "GET")
+        # The worker reads the app before it delivers a deferred rename
+        # again, to see whether a later rename superseded it (FR-206).
+        allow!(role, [WEB, WORKER], method, "GET")
         read_app(Regexp.last_match(1))
       when %r{\A/admin/v1/hosts/([^/]+)\z}
         allow!(role, WEB, method, "GET")
