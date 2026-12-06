@@ -6,9 +6,12 @@ Proposed on 6 December 2026 in pull request
 [#405](https://github.com/yuric/leverage/pull/405), in a delegated run. It
 waits for the owner. Once accepted, it supersedes the sentence "That is the
 only Stripe call deletion makes" in "Deleting an account that has a Stripe
-Customer" of [ADR 0023](0023-the-subscription-service.md), and nothing else
-in that ADR: what refuses a deletion, the retained Stripe records and the
-environments stay as written there.
+Customer" of [ADR 0023](0023-the-subscription-service.md). It also adds
+refusals to the ones that ADR gives: a live Customer binding while the
+service is off live keys, an `incomplete` subscription, and a Customer
+Stripe says it does not hold or a key of another Stripe account, while
+the expected account is not confirmed (decisions 1, 2, 5 and 6 below).
+The retained Stripe records and the environments stay as written there.
 
 ## Context
 

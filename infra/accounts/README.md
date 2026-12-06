@@ -317,7 +317,11 @@ and never put a live key in a test.
 To turn billing off, update the stack with `EnableBilling=false`. Stored
 subscription rows stay. Do not do this once the service runs on a live
 key: without the key it reads as the sandbox, so a live subscription and
-a live open Checkout are out of its sight.
+a live open Checkout are out of its sight. While billing is off, and
+also while any offered plan has no Price, deleting an account that has a
+sandbox Stripe Customer is refused as retryable (`billing_unavailable`),
+on the web, the Mac and the admin page, until billing is back: the
+deletion must list the Customer's subscriptions in Stripe first.
 
 Three more service stack parameters belong to billing, all empty by
 default:
@@ -345,8 +349,10 @@ default:
   the Stripe account (`acct_…`) the API key belongs to. When it is set,
   every account deletion that lists a Customer's subscriptions relies on
   the list, empty or not, only while `GET /v1/account` names this
-  account, read at most once per ten minutes per task; another account or
-  a failed read refuses the deletion, to be tried again. The key must be
+  account. A match is kept for ten minutes per task and key, so it is
+  read at most once in that time; another account or a failed read is
+  not kept, so it is read again on every deletion, and refuses the
+  deletion, to be tried again. The key must be
   able to read its account: a secret key, or a restricted key with the
   Accounts Read permission; otherwise every deletion of an account with a
   Stripe Customer refuses while the parameter is set. Empty, the list is
@@ -508,8 +514,10 @@ To roll back to a release from before `sync_version`:
    request's session if there is one, and removes the request; it asks
    Stripe to create nothing. It fails while a request is left: one made
    or sent in the last five minutes, of which Stripe lists no session
-   yet, is kept until no create of it can still be running. Run it
-   again after five minutes. Go on only once it has succeeded: the
+   yet, is kept until no create of it can still be running. It also
+   fails when the close of one account's request fails: it logs that
+   and closes the other accounts' requests first. Run it again after
+   five minutes. Go on only once it has succeeded: the
    previous release reads no request, and would delete an account whose
    request still has an open session in Stripe. The step needs the
    Stripe key, so leave `EnableBilling` as it is.
