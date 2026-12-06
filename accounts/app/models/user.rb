@@ -25,8 +25,8 @@ class User < ApplicationRecord
     "Try again in a few minutes.".freeze
   CHECKOUT_ELSEWHERE = "A checkout you opened in Leverage's test billing is still open, and Leverage can't close it, " \
     "so your account was not deleted. Stripe closes it by itself in about a day. Try again after that.".freeze
-  LIVE_CHECKOUT_OPEN = "You have a Stripe checkout that Leverage can't close or check right now: it is open, or you " \
-    "completed it and its subscription isn't recorded yet. So your account was not deleted. Leverage is waiting for its " \
+  LIVE_CHECKOUT_OPEN = "Leverage can't check your Stripe billing right now: your subscriptions, or a checkout that is " \
+    "open or whose subscription isn't recorded yet. So your account was not deleted. Leverage is waiting for its " \
     "payment service to be back on live keys. Try again later.".freeze
 
   generates_token_for :verify, expires_in: 24.hours do
@@ -161,6 +161,10 @@ class User < ApplicationRecord
         # Billing sync takes the same row lock, so no subscription changes
         # between this check and the delete.
         next :subscription_running if user.billed_subscription?
+        # A service not on live keys cannot list a live Customer's
+        # subscriptions, so the deletion waits for live keys, as for a live
+        # Checkout it cannot close.
+        next :checkout_live if !Billing.livemode? && StripeCustomer.exists?(user_id: user.id, livemode: true)
         # Checkout creation also takes the row lock, so no session opens
         # between this check and the delete: none can start a subscription
         # that no account here knows of. A request Stripe may have answered

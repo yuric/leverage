@@ -6,6 +6,7 @@
 # account service keeps working and the billing calls answer 503.
 module Billing
   PAYMENT_DUE_DAYS = 14
+  ACCOUNT_CHECK_TTL = 10.minutes
   ACCOUNT_ID = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/
 
   class NotConfigured < StandardError; end
@@ -27,10 +28,38 @@ module Billing
     def portal_configuration = ENV["STRIPE_PORTAL_CONFIGURATION"].presence
 
     # The Stripe account (acct_…) the secret key is expected to belong to.
-    # Account deletion trusts Stripe's answer that it holds no Customer
-    # only on this account: a key of another account would make every
-    # Customer look missing. Unset trusts none.
+    # When set, account deletion relies on a list of subscriptions only
+    # while the key's account is this one (expected_account?), and trusts
+    # Stripe's answer that it holds no Customer only then: a key of another
+    # account would make every Customer look missing. Unset, a list is
+    # trusted and a missing Customer is not. Reading the account needs a
+    # secret key, or a restricted key with the Accounts Read permission.
     def account_id = ENV["STRIPE_ACCOUNT_ID"].presence
+
+    # Whether GET /v1/account names account_id for the key in use. A match
+    # is kept for ACCOUNT_CHECK_TTL in this process, under a digest of the
+    # key, so a rotated key reads again and the key itself is never kept.
+    # A mismatch is not kept, and a failed read raises: each is read again
+    # next time.
+    def expected_account?
+      expected = account_id
+      return false unless expected
+
+      digest = Digest::SHA256.hexdigest(secret_key.to_s)
+      checked = @account_mutex.synchronize { @account_checks[digest] }
+      return true if checked && checked[:id] == expected && checked[:at] > ACCOUNT_CHECK_TTL.ago
+
+      found = client.v1.accounts.retrieve_current.id
+      return false unless found == expected
+
+      @account_mutex.synchronize { @account_checks[digest] = { id: found, at: Time.current } }
+      true
+    end
+
+    # For tests: forget every account read kept by expected_account?.
+    def forget_account_checks
+      @account_mutex.synchronize { @account_checks.clear }
+    end
 
     # Whether the service can reach Stripe at all: an admin can then set a
     # plan's Price, which billing needs before it turns on.
@@ -116,4 +145,6 @@ module Billing
   end
 
   @mutex = Mutex.new
+  @account_mutex = Mutex.new
+  @account_checks = {}
 end

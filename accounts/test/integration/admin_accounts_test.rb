@@ -250,7 +250,7 @@ class AdminAccountsTest < ActionDispatch::IntegrationTest
     attempt = CheckoutAttempt.create!(user: @ada, livemode: true, plan: "plus", stripe_session_id: "cs_live_1", expires_at: 1.day.from_now)
     admin_delete @path, typed_email: @ada.email_address
     assert_response :service_unavailable
-    assert_select "[role=status]", /Ada has a live Stripe checkout that this service, without a live Stripe key, can't close/
+    assert_select "[role=status]", /Ada has live Stripe billing that this service, without a live Stripe key, can't check or close/
     assert_select "[role=status]", /back on a live key/
     assert User.exists?(@ada.id)
     assert CheckoutAttempt.exists?(attempt.id)

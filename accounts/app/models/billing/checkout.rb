@@ -507,24 +507,22 @@ module Billing
         raise Running, "Stripe still bills a subscription" if listed.any? { |remote| Sync.still_billed?(remote) }
       end
 
-      # Every subscription of the Customer, ended ones too, page by page. No
-      # subscription bills a Customer Stripe does not hold under this key, as
-      # after sandbox test data is deleted: that answer (resource_missing for
-      # the customer parameter) lists none, but only while the key's account
-      # is the expected one (Billing.account_id), since a key of another
-      # account would make every Customer look missing. Any other failed
-      # list, or an account that is not the expected one, unset or
-      # unreadable, raises.
+      # Every subscription of the Customer, ended ones too, page by page.
+      # While Billing.account_id is set, the key's account must be that one
+      # before the list is relied on, empty or not: a mismatch raises, and
+      # a failed account read raises too. No subscription bills a Customer
+      # Stripe does not hold under this key, as after sandbox test data is
+      # deleted: that answer (resource_missing for the customer parameter)
+      # lists none, but only on the expected account, so without the
+      # setting it raises. Any other failed list raises.
       def each_subscription(binding, &)
+        expected = Billing.account_id.present?
+        raise Busy, "Stripe key is not of the expected account" if expected && !Billing.expected_account?
+
         Billing.client.v1.subscriptions.list({ customer: binding.customer_id, status: "all", limit: 100 }).auto_paging_each(&)
       rescue Stripe::InvalidRequestError => error
         raise unless error.code == "resource_missing" && error.param == "customer"
-        raise Busy, "Stripe key is not of the expected account" unless expected_account?
-      end
-
-      def expected_account?
-        expected = Billing.account_id
-        expected.present? && Billing.client.v1.accounts.retrieve_current.id == expected
+        raise Busy, "no expected Stripe account to trust a missing Customer" unless expected
       end
 
       def close_attempt(attempt, session = nil)

@@ -68,6 +68,9 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
       { status: "past_due", cancel_at_period_end: true, failed_invoice_id: "in_test_1", failed_amount_cents: 2000,
         failed_currency: "usd", first_failed_at: 2.days.ago, payment_due_by: 12.days.from_now },
       { status: "unpaid" },
+      # Its first invoice can still be paid, for about 23 hours, and then it
+      # bills; it ends as incomplete_expired otherwise.
+      { status: "incomplete" },
       # A cancellation date after the period ends leaves one more payment.
       { status: "active", cancel_at: PERIOD_END + 10.days }
     ].each do |attributes|
@@ -577,15 +580,18 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     read, list = customer_missing
     delete_natively
     assert_requested list, times: 2
-    assert_requested read, at_least_times: 1
+    # Once for the deletion, however many lists it makes.
+    assert_requested read, times: 1
     assert_response :no_content
     assert_empty User.all
     assert_not_requested :post, /stripe\.com/
   end
 
-  def assert_customer_missing_refused(list)
+  # With an expected account that the key's is not, or that cannot be
+  # read, the deletion refuses before it relies on, or makes, any list.
+  def assert_customer_missing_refused(list, listed: true)
     delete_natively
-    assert_requested list, at_least_times: 1
+    listed ? assert_requested(list, at_least_times: 1) : assert_not_requested(list)
     assert_response :service_unavailable
     assert_equal User::BILLING_UNAVAILABLE, response.parsed_body.fetch("error")
     assert User.exists?(@user.id)
@@ -595,7 +601,7 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
 
   test "a missing Customer refuses as retryable when the key is of another Stripe account" do
     _, list = customer_missing(account: "acct_test_other")
-    assert_customer_missing_refused(list)
+    assert_customer_missing_refused(list, listed: false)
   end
 
   test "a missing Customer refuses as retryable when no Stripe account is configured" do
@@ -605,7 +611,7 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
 
   test "a missing Customer refuses as retryable when the key's account cannot be read" do
     _, list = customer_missing(account_status: 500)
-    assert_customer_missing_refused(list)
+    assert_customer_missing_refused(list, listed: false)
   end
 
   test "a completed Checkout Stripe finds on the second read takes the usual path" do
@@ -656,7 +662,6 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     [
       { status: "canceled", ended_at: 1.day.ago },
       { status: "incomplete_expired" },
-      { status: "incomplete" },
       { status: "active", cancel_at_period_end: true },
       { status: "active", cancel_at: PERIOD_END },
       { status: "trialing", cancel_at_period_end: true }
@@ -712,6 +717,12 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     stub_request(:get, %r{\A#{Regexp.escape(StripeStub::API)}/subscriptions\?.*\z}).to_return(*replies)
   end
 
+  # Every page asks for the Customer's subscriptions of every status.
+  def assert_listed_with_query(customer, times: 1)
+    assert_requested :get, "#{StripeStub::API}/subscriptions",
+      query: hash_including("customer" => customer, "status" => "all", "limit" => "100"), times: times
+  end
+
   def assert_refused_as_running
     assert_response :conflict
     assert_equal "subscription_running", response.parsed_body.fetch("code")
@@ -729,6 +740,7 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
       subscription_object("sub_old", plan: "pro", created: Time.utc(2026, 11, 1))])
     delete_natively
     assert_requested list, times: 1
+    assert_listed_with_query("cus_test_1")
     assert_refused_as_running
     assert_equal "sub_new", Subscription.sole.stripe_subscription_id
   end
@@ -746,6 +758,7 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
   test "every status Stripe may still bill refuses the deletion, on any page of the list" do
     [
       { status: "active" }, { status: "trialing" }, { status: "past_due" }, { status: "unpaid" }, { status: "paused" },
+      { status: "incomplete" }, { status: "incomplete", cancel_at_period_end: true },
       { status: "past_due", cancel_at_period_end: true }, { status: "unpaid", cancel_at_period_end: true },
       { status: "active", cancel_at: PERIOD_END + 10.days, period_end: PERIOD_END }
     ].each do |attributes|
@@ -754,6 +767,9 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
         [subscription_object("sub_test_2", plan: "pro", **attributes)])
       delete_natively
       assert_requested list, times: 2
+      assert_listed_with_query("cus_test_1", times: 2)
+      assert_requested :get, "#{StripeStub::API}/subscriptions",
+        query: { "customer" => "cus_test_1", "status" => "all", "limit" => "100", "starting_after" => "sub_test_1" }, times: 1
       assert_refused_as_running
       WebMock::RequestRegistry.instance.reset!
       remove_request_stub(list)
@@ -765,7 +781,6 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
     list = list_subscriptions([subscription_object("sub_test_1", plan: "pro", status: "canceled"),
       subscription_object("sub_test_2", plan: "pro", status: "incomplete_expired"),
-      subscription_object("sub_test_3", plan: "pro", status: "incomplete"),
       subscription_object("sub_test_4", plan: "pro", cancel_at_period_end: true),
       subscription_object("sub_test_5", plan: "pro", status: "trialing", cancel_at: PERIOD_END, period_end: PERIOD_END)])
     delete_natively
@@ -913,5 +928,142 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
       assert_equal "complete", CheckoutAttempt.sole.status
       assert User.exists?(@user.id)
     end
+  end
+
+  # The deletion trusts a list only from the expected Stripe account, when
+  # STRIPE_ACCOUNT_ID names one: read once per deletion, before any list is
+  # relied on, empty or not.
+  def expect_account(expected, reply = { id: "acct_test_1", object: "account" }, status = 200)
+    @saved_environment["STRIPE_ACCOUNT_ID"] = ENV["STRIPE_ACCOUNT_ID"] unless @saved_environment.key?("STRIPE_ACCOUNT_ID")
+    expected ? ENV["STRIPE_ACCOUNT_ID"] = expected : ENV.delete("STRIPE_ACCOUNT_ID")
+    stub_stripe(:get, "/account", reply, status: status)
+  end
+
+  test "a list from the expected Stripe account lets the deletion go, after one account read" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    read = expect_account("acct_test_1")
+    list = list_subscriptions([])
+    delete_natively
+    assert_deleted_after_listing(list)
+    assert_requested read, times: 1
+  end
+
+  test "an empty list from another Stripe account refuses the deletion as retryable" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    read = expect_account("acct_test_other")
+    list_subscriptions([])
+    delete_natively
+    assert_requested read, times: 1
+    assert_response :service_unavailable
+    assert_equal User::BILLING_UNAVAILABLE, response.parsed_body.fetch("error")
+    assert User.exists?(@user.id)
+
+    # A mismatch is not kept: the next deletion reads the account again.
+    delete_natively
+    assert_requested read, times: 2
+    assert_response :service_unavailable
+  end
+
+  test "a Stripe account that cannot be read refuses the deletion as retryable when one is expected" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    read = expect_account("acct_test_1", { error: { type: "api_error", message: "made-up outage" } }, 500)
+    list_subscriptions([])
+    delete_natively
+    assert_requested read, at_least_times: 1
+    assert_response :service_unavailable
+    assert_equal User::BILLING_UNAVAILABLE, response.parsed_body.fetch("error")
+    assert User.exists?(@user.id)
+  end
+
+  # Stripe's answer to a restricted key without the Accounts Read
+  # permission (sandbox check of 2026-12-06).
+  test "a key that may not read its Stripe account refuses the deletion as retryable when one is expected" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    read = expect_account("acct_test_1", { error: { type: "invalid_request_error", code: "more_permissions_required",
+      message: "made-up: this key needs the Accounts Read permission" } }, 403)
+    list_subscriptions([])
+    delete_natively
+    assert_requested read, times: 1
+    assert_response :service_unavailable
+    assert_equal User::BILLING_UNAVAILABLE, response.parsed_body.fetch("error")
+    assert User.exists?(@user.id)
+  end
+
+  test "with no expected Stripe account the list is trusted and the account is not read" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    read = expect_account(nil)
+    list = list_subscriptions([])
+    delete_natively
+    assert_deleted_after_listing(list)
+    assert_not_requested read
+  end
+
+  # A service on a sandbox key, or on none, cannot list a live Customer's
+  # subscriptions, so the deletion waits for live keys, as for a live
+  # Checkout, even when the live row is set to end.
+  test "a live Customer refuses the deletion while the service is not on live keys" do
+    StripeCustomer.create!(user: @user, livemode: true, customer_id: "cus_live_1")
+    Subscription.create!(user: @user, livemode: true, stripe_subscription_id: "sub_live_1", stripe_created_at: Time.current,
+      plan: "plus", status: "active", cancel_at_period_end: true, current_period_end: PERIOD_END)
+    [-> {}, -> { ENV.delete("STRIPE_SECRET_KEY") }, -> { StripeStub.environment.each_key { |name| ENV.delete(name) } }].each do |key_state|
+      key_state.call
+      delete_natively
+      assert_response :service_unavailable
+      assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+      assert_equal User::LIVE_CHECKOUT_OPEN, response.parsed_body.fetch("error")
+      assert_equal "3600", response.headers["Retry-After"]
+      assert User.exists?(@user.id)
+      assert_empty AccountDeletionNotice.all
+      assert_not_requested :any, /stripe\.com/
+    end
+  end
+
+  test "a live Customer is listed once the service is on live keys" do
+    StripeCustomer.create!(user: @user, livemode: true, customer_id: "cus_live_1")
+    ENV["STRIPE_SECRET_KEY"] = "sk_" + "live_" + SecureRandom.alphanumeric(24)
+    list = list_subscriptions([subscription_object("sub_live_1", customer: "cus_live_1")])
+    delete_natively
+    assert_requested list, times: 1
+    assert_listed_with_query("cus_live_1")
+    assert_refused_as_running
+  end
+
+  # A matching account read is kept for ten minutes per process, for the key
+  # in use: further deletions in that time make no account call.
+  test "the expected Stripe account is read once for ten minutes, and again after that or with another key" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    read = expect_account("acct_test_1")
+    list_subscriptions([subscription_object(plan: "pro")])
+    delete_natively
+    assert_refused_as_running
+    delete_natively
+    assert_refused_as_running
+    assert_requested read, times: 1
+
+    travel 11.minutes do
+      delete_natively
+      assert_refused_as_running
+      assert_requested read, times: 2
+    end
+
+    ENV["STRIPE_SECRET_KEY"] = "sk_" + "test_" + SecureRandom.alphanumeric(32)
+    delete_natively
+    assert_refused_as_running
+    assert_requested read, times: 3
+  end
+
+  test "a failed account read is not kept: the next deletion reads the account again" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    expect_account("acct_test_1")
+    read = stub_request(:get, "#{StripeStub::API}/account")
+      .to_return(stripe_json({ error: { type: "invalid_request_error", code: "more_permissions_required", message: "made-up" } }, status: 403))
+      .then.to_return(stripe_json({ id: "acct_test_1", object: "account" }))
+    list = list_subscriptions([])
+    delete_natively
+    assert_response :service_unavailable
+    assert User.exists?(@user.id)
+    delete_natively
+    assert_requested read, times: 2
+    assert_deleted_after_listing(list)
   end
 end
