@@ -962,12 +962,16 @@ public final class HostedAccountAccess {
             let pending = HostedWorkspaceLease(accountID: accountID, localToken: local.sessionToken,
                 validatedAt: wall, expiresAt: wall, lastSeen: wall, pendingRevocation: true)
             if Self.flagsAnotherAccount(stored: stored, granting: accountID, log: log) {
-                assertionFailure("a grant for another hosted account than the stored workspace lease's (ADR 0041)")
+                assertionFailure(Self.anotherAccountMessage)
             }
             try? save(pending)
         }
         await Task { try? await revokeKnown(local.sessionToken, using: revoking) }.value
     }
+
+    /// The guard's message, shared by its log line and both `assertionFailure`s.
+    static let anotherAccountMessage =
+        "a grant for another hosted account than the stored workspace lease's (ADR 0041)"
 
     /// One hosted account per workspace and per running process (ADR 0041):
     /// the device API binds the workspace to one hosted account, so no path
@@ -977,7 +981,7 @@ public final class HostedAccountAccess {
     /// before: the guard only reports.
     static func flagsAnotherAccount(stored: HostedWorkspaceLease?, granting accountID: UUID, log: Log) -> Bool {
         guard let stored, stored.accountID != accountID else { return false }
-        log.warning("a grant for another hosted account than the stored workspace lease's (ADR 0041)")
+        log.warning(anotherAccountMessage)
         return true
     }
 
@@ -1007,7 +1011,7 @@ public final class HostedAccountAccess {
         lease.clock = anchor
         lease.remaining = remaining
         if Self.flagsAnotherAccount(stored: try? loadLease(), granting: accountID, log: log) {
-            assertionFailure("a grant for another hosted account than the stored workspace lease's (ADR 0041)")
+            assertionFailure(Self.anotherAccountMessage)
         }
         try save(lease)
         // The new lease, validated online, replaces whatever was revoked:
