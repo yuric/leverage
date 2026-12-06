@@ -1163,11 +1163,14 @@ staging name of earlier builds, may be the only one left, because those
 builds dropped the database before the rename. It is dropped only when
 the database under the name exists, nothing is connected to the copy, and
 for each of its workspaces the database holds the same events up to the
-copy's last one. Otherwise every run names it, with the reason, until it
-is dropped by hand. Each start of a workspace that already has a database
-does the same clean-up first, and writes each line to its log: builds up to v0.1.0-beta.9
-had no `dropdb` there and left the staging copy of every upgrade beside
-the database. Copies are dropped through `psql`, which the native
+copy's last one. Only the events are compared. The comparisons stop after
+a minute, and a copy not compared by then is kept for the next run.
+Otherwise every run names it, with the reason, until it is dropped by
+hand. Each start of a workspace that already has a database first drops
+those earlier copies, on the same terms, and writes each line to its log:
+builds up to v0.1.0-beta.9 had no `dropdb` there and left the staging
+copy of every upgrade beside the database. The start leaves every other
+copy to `bin/restore`. Copies are dropped through `psql`, which the native
 workspace ships.
 
 A dump carries the schema of the version that made it. One made by an

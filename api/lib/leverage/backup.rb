@@ -82,13 +82,18 @@ module Leverage
     # While the restored copy takes the database's name, the database is
     # renamed <database>_before_restore_<hex>, and dropped after.
     SET_ASIDE = "_before_restore_".freeze
-    # The longest a statement comparing an earlier copy's events may run.
-    DIGEST_TIMEOUT = "20s".freeze
+    # The longest a statement comparing an earlier copy's events may run,
+    # in seconds.
+    DIGEST_TIMEOUT = 20
     # The longest the earlier copies are checked for in one run, in
-    # seconds; a copy not reached in time is kept until the next run.
+    # seconds: no comparison runs past it, and a copy not checked in time
+    # is kept until the next run.
     EARLIER_COPIES_BUDGET = 60
+    OUT_OF_TIME = "it was not checked this time, as the clean-up ran out of time".freeze
 
     class Failed < StandardError; end
+    # The clean-up of earlier copies ran past its budget.
+    class OutOfTime < StandardError; end
     # A restore that would replace a log, without replace.
     class Refused < Failed; end
     # The swap could not rename a database another session is connected to.
@@ -165,10 +170,12 @@ module Leverage
     # Before startup, drops what earlier restores and upgrades left beside
     # the database, as bin/restore does first (recover_interrupted!), and
     # says on standard error what it dropped and what it kept. Builds whose
-    # PostgreSQL had no dropdb left the staging copy of every upgrade. A
-    # failure here is reported and never stops the start.
+    # PostgreSQL had no dropdb left the staging copy of every upgrade. Only
+    # earlier builds' copies are looked at: what this build's restores
+    # leave is bin/restore's to clear. A failure here is reported and never
+    # stops the start.
     def clear_leftover_copies(target, spawner: SPAWN)
-      changed, kept = recover_interrupted!(target, spawner)
+      changed, kept = recover_interrupted!(target, spawner, earlier_only: true)
       changed.each { |line| warn "#{LOG} #{line}" }
       kept.each { |line| warn "#{LOG} #{line}" }
     rescue Failed => error
@@ -365,8 +372,10 @@ module Leverage
     # refuses connections is a held runtime stage (RuntimeHandoff), and
     # stays. A copy with an earlier build's staging name may be the only one
     # left (that build dropped the database before the rename), so it is
-    # dropped only once it is shown to be redundant (earlier_copy_kept_because).
-    def recover_interrupted!(target, spawner, budget: EARLIER_COPIES_BUDGET)
+    # dropped only once it is shown to be redundant (earlier_copy_kept_because),
+    # within budget seconds of clock. earlier_only stops there, for a start.
+    def recover_interrupted!(target, spawner, budget: EARLIER_COPIES_BUDGET, digest_timeout: DIGEST_TIMEOUT,
+                             earlier_only: false, clock: method(:monotonic))
       rows = with_pg(target, MAINTENANCE_DATABASE) { |pg| pg.exec("SELECT datname, datallowconn FROM pg_database").to_a }
       left = ->(mark) { rows.select { |row| row["datname"].match?(/\A#{Regexp.escape(beside_prefix(target, mark))}\h{8}\z/) } }
       asides = left.call(SET_ASIDE).map { |row| row["datname"] }
@@ -375,28 +384,35 @@ module Leverage
       changed = []
       kept = []
       digests = {}
-      started = monotonic
+      deadline = clock.call + budget
+      time_left = lambda do
+        left_now = deadline - clock.call
+        raise OutOfTime unless left_now.positive?
+
+        [ left_now, digest_timeout ].min
+      end
       left.call(EARLIER_STAGING).each do |row|
         name = row["datname"]
-        reason = if monotonic - started >= budget
-          "it was not checked this time, as the clean-up ran out of time"
-        else
-          begin
-            why = earlier_copy_kept_because(target, row, live: live, digests: digests)
-            unless why
-              drop_database(target.with(database: name), spawner: spawner)
-              changed << "dropped #{name}, left by an earlier build: #{target.database} holds every event it holds"
-            end
-            why
-          rescue Failed => error
-            "it could not be checked or dropped: #{error.message}"
+        reason = begin
+          time_left.call
+          why = earlier_copy_kept_because(target, row, live: live, digests: digests, time_left: time_left)
+          unless why
+            drop_database(target.with(database: name), spawner: spawner)
+            changed << "dropped #{name}, left by an earlier build: #{target.database} holds every event it holds"
           end
+          why
+        rescue OutOfTime
+          OUT_OF_TIME
+        rescue Failed => error
+          "it could not be checked or dropped: #{error.message}"
         end
         next unless reason
 
         kept << "#{name} was left by a restore or upgrade of an earlier build and is kept, as it may be the " \
                 "only copy of the database (#{reason}): drop it by hand once it is not needed."
       end
+      return [ changed, kept ] if earlier_only
+
       unless rows.any? { |row| row["datname"] == target.database }
         if asides.size > 1
           raise Failed, "there is no database #{target.database}, and several set-aside copies: #{asides.join(', ')}. " \
@@ -427,11 +443,20 @@ module Leverage
     # same events up to the copy's last one. Events are never changed or
     # deleted, so a copy the live log has moved past still matches; restore
     # gives events the transaction id 0, so xact_id is left out of the
-    # comparison. digests caches the live database's answers in one run.
-    def earlier_copy_kept_because(target, row, live:, digests: {})
+    # comparison, and so is every table but events: a copy whose other
+    # tables alone differ is dropped (ADR 0038). digests caches the live
+    # database's answers in one run; time_left gives the seconds a
+    # comparison may take, and raises OutOfTime when there are none.
+    def earlier_copy_kept_because(target, row, live:, time_left:, digests: {})
       name = row["datname"]
       unless beside_prefix(target, EARLIER_STAGING) == "#{target.database}#{EARLIER_STAGING}"
         return "its name is too long to say which database it was copied from"
+      end
+      # Earlier builds named the copies of every database longer than 44
+      # bytes leverage_restoring_<hex>, the very name a copy of "leverage"
+      # takes.
+      if target.database == "leverage"
+        return "its name is also the one an earlier build gave copies of databases with long names"
       end
       return "there is no database #{target.database}" unless live
       return "it refuses connections" unless row["datallowconn"] == "t"
@@ -441,12 +466,13 @@ module Leverage
       end
       return "it is in use" if in_use
 
-      copy = event_digests(target, name)
+      copy = event_digests(target, name, timeout: time_left.call)
       return "it holds no events" if copy.empty?
 
       same = copy.all? do |workspace, (last, count, digest)|
         live_digest = digests[[ workspace, last ]] ||=
-          event_digests(target, target.database, workspace: workspace, upto: last)[workspace]
+          event_digests(target, target.database, workspace: workspace, upto: last,
+            timeout: time_left.call)[workspace]
         live_digest == [ last, count, digest ]
       end
       same ? nil : "its events differ from those of #{target.database}"
@@ -455,11 +481,11 @@ module Leverage
     # { workspace_id => [ last seq, count, digest ] } of the events in a
     # database, all of them or one workspace's up to a seq. Each row is
     # hashed on its own, so the aggregate stays small for any log, and a
-    # statement that runs past DIGEST_TIMEOUT fails, so a start is never
+    # statement that runs past timeout seconds fails, so a start is never
     # held up for long: the copy is then kept.
-    def event_digests(target, database, workspace: nil, upto: nil)
+    def event_digests(target, database, timeout:, workspace: nil, upto: nil)
       with_pg(target, database) do |pg|
-        pg.exec("SET statement_timeout = '#{DIGEST_TIMEOUT}'")
+        pg.exec("SET statement_timeout = #{[ (timeout * 1000).ceil, 1 ].max}")
         next {} if pg.exec("SELECT to_regclass('public.events')").getvalue(0, 0).nil?
 
         filter = workspace ? "WHERE workspace_id = $1 AND seq <= $2" : ""

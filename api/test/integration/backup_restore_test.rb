@@ -1304,6 +1304,73 @@ class BackupRestoreTest < CommittingTestCase
     refute database_exists?(redundant), "the next run drops it"
   end
 
+  # The clock is read for the deadline, before the copy, before the copy's
+  # comparison and before the live database's: it passes the deadline
+  # there, so no comparison starts after it.
+  test "the clean-up of earlier copies stops at its deadline between one comparison and the next" do
+    create_database_from_schema(@scratch)
+    on_database(@scratch) { Walk.new(seed: 625).run }
+    redundant = "#{@scratch}#{B::EARLIER_STAGING}0123abcd"
+    psql!("postgres", %(CREATE DATABASE "#{redundant}" TEMPLATE "#{@scratch}"))
+    reads = 0
+    clock = -> { (reads += 1) >= 4 ? 1000.0 : 0.0 }
+    changed, kept = B.recover_interrupted!(target(@scratch), B::SPAWN, clock: clock)
+    assert_equal 4, reads
+    assert_empty changed
+    assert_match(/#{redundant} .*not checked this time/, kept.sole)
+    assert database_exists?(redundant)
+  end
+
+  test "a comparison that runs past its time keeps the earlier copy, named" do
+    create_database_from_schema(@scratch)
+    on_database(@scratch) { Walk.new(seed: 626).run }
+    redundant = "#{@scratch}#{B::EARLIER_STAGING}0123abcd"
+    psql!("postgres", %(CREATE DATABASE "#{redundant}" TEMPLATE "#{@scratch}"))
+    lock = PG.connect(host: config[:host], port: config[:port], user: config[:username],
+      password: config[:password], dbname: @scratch)
+    lock.exec("BEGIN")
+    lock.exec("LOCK TABLE events IN ACCESS EXCLUSIVE MODE")
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    changed, kept = B.recover_interrupted!(target(@scratch), B::SPAWN, digest_timeout: 0.2)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 10
+    assert_empty changed
+    assert_match(/#{redundant} .*could not be checked or dropped: .*statement timeout/, kept.sole)
+    assert database_exists?(redundant)
+  ensure
+    lock&.close
+  end
+
+  test "with no database under the live name, an earlier copy that holds events is kept" do
+    create_database_from_schema(@scratch)
+    on_database(@scratch) { Walk.new(seed: 627).run }
+    copy = "#{@scratch}#{B::EARLIER_STAGING}0123abcd"
+    psql!("postgres", %(CREATE DATABASE "#{copy}" TEMPLATE "#{@scratch}"))
+    psql!("postgres", %(DROP DATABASE "#{@scratch}"))
+    _out, err = capture_io { B.clear_leftover_copies(target(@scratch)) }
+    assert_match(/#{copy} .*there is no database #{@scratch}/, err)
+    assert database_exists?(copy)
+  end
+
+  test "a start clears only earlier builds' copies, and leaves this build's to bin/restore" do
+    create_database_from_schema(@scratch)
+    on_database(@scratch) { Walk.new(seed: 628).run }
+    aside = "#{@scratch}#{B::SET_ASIDE}0123abcd"
+    staged = "#{@scratch}#{B::STAGING}0123abcd"
+    [ aside, staged ].each { |name| psql!("postgres", %(CREATE DATABASE "#{name}" TEMPLATE "#{@scratch}")) }
+    _out, err = capture_io { B.clear_leftover_copies(target(@scratch)) }
+    assert_empty err
+    assert_equal [ @scratch, aside, staged ].sort, restoring_databases.sort
+    changed, _kept = B.recover_interrupted!(target(@scratch), B::SPAWN)
+    assert_equal 2, changed.size
+    assert_equal [ @scratch ], restoring_databases
+  end
+
+  test "an earlier copy of a database named leverage is kept, as its name is also the long-name prefix" do
+    row = { "datname" => "leverage#{B::EARLIER_STAGING}0123abcd", "datallowconn" => "t" }
+    reason = B.earlier_copy_kept_because(target("leverage"), row, live: true, time_left: -> { flunk "compared" })
+    assert_match(/also the one an earlier build gave copies of databases with long names/, reason)
+  end
+
   # Past 44 bytes every database's copies share the prefix leverage_restoring_,
   # so such a copy cannot be told apart from another database's, and is kept.
   test "an earlier staging copy under the shared long-name prefix is never dropped" do

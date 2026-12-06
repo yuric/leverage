@@ -50,7 +50,10 @@ or a database that cannot be dropped, leaves the database as it was.
      exists, no session is connected to the copy, and for each of the
      copy's workspaces the database holds the same events up to the
      copy's last one. Any other such copy is kept, and every run names it
-     with the reason. (Amended in the pull request that dropped databases
+     with the reason. So is every such copy when the database is named
+     `leverage`, the prefix earlier builds gave the copies of long-named
+     databases. The comparisons stop at a time limit, and a copy not
+     compared in time is kept for the next run. (Amended in the pull request that dropped databases
      through `psql`: v0.1.0-beta.9's native workspace had no `dropdb`, so
      each upgrade left one of these copies, and none could ever go.)
 4. **Unchanged from ADR 0010:** the maintainer runs `bin/restore`, in the
@@ -80,6 +83,10 @@ or a database that cannot be dropped, leaves the database as it was.
 - A copy with the earlier staging name stays until it is shown to be
   redundant, or until the maintainer drops it.
 - **Known limits:**
+  - Only the events are compared. A copy whose other tables alone differ
+    from the database's is dropped. The other tables are derived from the
+    events, so the log loses nothing, but a row written outside the log in
+    that copy is lost with it.
   - For a database name too long for a suffix, the copies take a fixed
     `leverage` prefix. The clean-up then matches by that prefix alone, so
     two long-named databases in one cluster could see each other's copies.
