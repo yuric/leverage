@@ -182,7 +182,8 @@ class HostedAppsContractTest < Minitest::Test
   # parameters name the action, the snapshot's hash, the approved digest,
   # the workspace the push grant is for and the share setting.
   def test_the_helper_request_kinds_and_their_parameters
-    assert_equal %w[snapshot_work build_image deploy_app set_share remove_app], lists.fetch("helper_request_kinds").last(5)
+    assert_equal %w[snapshot_work build_image deploy_app set_share remove_app rename_app read_app_name],
+      lists.fetch("helper_request_kinds").last(7)
     params = schemas.fetch("HelperRequestParams").fetch("properties")
     %w[action_id snapshot_hash image_digest workspace_id shared].each { |field| assert params.key?(field), field }
     assert validator("HelperRequestParams").valid?({ "task_id" => "00000000-0000-4000-8000-000000000001", "action_id" => "00000000-0000-4000-8000-000000000002", "snapshot_hash" => DIGEST })
@@ -457,9 +458,9 @@ class HostedAppsContractTest < Minitest::Test
       end
     end
     result = rows_of("report_request_result").first.fetch("conditional_events")
-    assert_equal %w[app.share_set app.removed], result.select { |entry| entry["when"] == "app_change_done" }.map { |entry| entry["event"] }
+    assert_equal %w[app.share_set app.removed app.renamed], result.select { |entry| entry["when"] == "app_change_done" }.map { |entry| entry["event"] }
     item = Leverage::Contract.needs_you.fetch("items").find { |entry| entry["item"] == "app_change_failed" }
-    assert_equal [ nil, %w[share_on share_off remove] ], [ item["hold_reason"], item.dig("facts", "properties", "change", "enum") ]
+    assert_equal [ nil, %w[share_on share_off rename remove] ], [ item["hold_reason"], item.dig("facts", "properties", "change", "enum") ]
     old_facts = { "action_id" => "a7a5a234-5985-4ee6-94ea-2027ef587e1a", "change" => "remove" }
     assert JSONSchemer.schema(item.fetch("facts")).valid?(old_facts), "owner reads retain pre-upgrade facts"
     # FR-178: what a deploy whose receipt failed created can be removed.
@@ -486,7 +487,7 @@ class HostedAppsContractTest < Minitest::Test
   # teardown Try again queues before Finishing can never wait for ever.
   def test_share_and_remove_app_time_out_into_live_app_change_failed
     timer = Leverage::Contract.timers.fetch("timers").find { |entry| entry["timer"] == "hosted_request_timeout" }
-    assert_includes timer.dig("due_at", "plus"), "set_share or remove_app"
+    assert_includes timer.dig("due_at", "plus"), "set_share, rename_app or remove_app"
     changes = rows_of("hosted_request_timeout").select do |row|
       row["guard"].intersect?(%w[app_change_timed_out teardown_request_timed_out]) || row["guard"].empty?
     end
@@ -527,8 +528,8 @@ class HostedAppsContractTest < Minitest::Test
     page = schemas.fetch("TaskPage")
     assert_includes page.fetch("required"), "live_app"
     card = schemas.fetch("LiveApp")
-    assert_equal %w[action_id address awaiting_change_acknowledgment cause helper_step make_private_offered pending remove_offered remove_retry_item_id revision share_offered
-                    share_unconfirmed shared step workspace_id],
+    assert_equal %w[action_id address awaiting_change_acknowledgment cause helper_step make_private_offered pending remove_offered remove_retry_item_id rename_offered
+                    revision share_offered share_unconfirmed shared step workspace_id],
       card.fetch("required").sort, "the card offers what the server would accept (gate 11), from the revision it names"
     # Every card command can send back the revision its button was drawn
     # from, and the server checks it in one place (HostedApps.card_refusal).
@@ -577,5 +578,48 @@ class HostedAppsContractTest < Minitest::Test
     assert_includes note, "Finishing, Done and Cancelled for Share"
     timed = rows_of("hosted_request_timeout").select { |row| row["refusal"].nil? }.map { |row| row["from"] }
     assert_empty accepted.values.flatten - timed
+  end
+
+  # FR-205: Rename app follows Set app share. It is accepted where Share
+  # off is, queues a rename_app request with the prefix and a change
+  # sequence, writes app.renamed from the helper's result, and is refused
+  # while renaming is off. The card's read of a renamed app asks the helper
+  # for the app's name through read_app_name.
+  def test_rename_app_follows_set_app_share
+    by_id = registry.fetch("operations").to_h { |operation| [ operation["operation_id"], operation ] }
+    assert_equal [ "POST", "/v1/owner/actions/{id}/rename", "owner", [ "rename_app" ] ],
+      by_id.fetch("rename_app").values_at("method", "path", "caller", "commands")
+    assert_equal [ "POST", "/v1/owner/actions/{id}/read-app-name", "owner", [ "read_app_name" ] ],
+      by_id.fetch("read_app_name").values_at("method", "path", "caller", "commands")
+    assert validator("RenameAppRequest").valid?({ "prefix" => "birthday-sam", "live_app_revision" => 3 })
+    %w[-sam sam- birthday--sam Birthday a_b].each do |prefix|
+      refute validator("RenameAppRequest").valid?({ "prefix" => prefix }), prefix
+    end
+    refute validator("RenameAppRequest").valid?({ "prefix" => "a" * 43 })
+    assert validator("ReadAppNameRequest").valid?({ "live_app_revision" => 3 })
+    share_off = rows_of("set_app_share").select { |row| row["guard"] == %w[deploy_action app_live] && row["refusal"].nil? }
+    %w[rename_app read_app_name].each do |command|
+      accepted = rows_of(command).select { |row| row["refusal"].nil? }
+      assert_equal share_off.map { |row| row["from"] }.sort, accepted.map { |row| row["from"] }.sort, command
+      accepted.each { |row| assert_equal [ %w[deploy_action app_live], row["from"], [] ], row.values_at("guard", "to", "events"), command }
+      rows_of(command).reject { |row| row["refusal"].nil? }.each { |row| assert_equal "invalid_state", row["refusal"], command }
+    end
+    commands = machine.fetch("commands").to_h { |entry| [ entry.fetch("command"), entry.fetch("refusal_guards", []) ] }
+    assert_includes commands.fetch("rename_app"), { "when" => "renaming_off", "refusal" => "invalid_state" }
+    assert_includes commands.fetch("rename_app"), { "when" => "app_change_pending", "refusal" => "invalid_state" }
+    result = rows_of("report_request_result").first.fetch("conditional_events")
+    assert_includes result, { "event" => "app.renamed", "when" => "app_name_changed" }
+    params = schemas.fetch("HelperRequestParams").fetch("properties")
+    assert params.key?("prefix")
+    assert params.key?("rename_sequence")
+    assert_includes schemas.dig("HostedRequestProgress", "properties", "step", "enum"), "rename"
+    assert_includes schemas.dig("LiveApp", "properties", "pending", "enum"), "rename"
+    item = Leverage::Contract.needs_you.fetch("items").find { |entry| entry["item"] == "app_change_failed" }
+    assert_includes item.dig("facts", "properties", "change", "enum"), "rename"
+    payload = { "address" => "https://birthday-sam-4x7m.apps.example", "previous_address" => "https://pocket-to-do-7k2q.apps.example",
+                "renamed_by" => "owner" }
+    assert_empty Leverage::Contract.validate_payload("app.renamed", 1, payload)
+    refute_empty Leverage::Contract.validate_payload("app.renamed", 1, payload.merge("renamed_by" => "agent"))
+    refute_empty Leverage::Contract.validate_payload("app.renamed", 1, payload.merge("address" => "someone@example.test"))
   end
 end

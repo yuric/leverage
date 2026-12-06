@@ -309,6 +309,12 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
         public var removeApp: @Sendable (UUID, IdempotencyKey) async throws -> PlainOutcome = {
             _, _ in throw FakeAPIError.notScripted(.removeApp)
         }
+        public var renameApp: @Sendable (UUID, String, IdempotencyKey) async throws -> PlainOutcome = {
+            _, _, _ in throw FakeAPIError.notScripted(.renameApp)
+        }
+        public var readAppName: @Sendable (UUID, IdempotencyKey) async throws -> PlainOutcome = {
+            _, _ in throw FakeAPIError.notScripted(.readAppName)
+        }
         public var changeWorkspaceSettings: @Sendable (ChangeWorkspaceSettingsRequest, IdempotencyKey) async throws -> CommandOutcome<WorkspaceSettings> = {
             _, _ in throw FakeAPIError.notScripted(.changeWorkspaceSettings)
         }
@@ -841,6 +847,16 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
 
     public func removeApp(actionID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome {
         try await record(.removeApp, Self.id(actionID), key: key, body: Self.liveAppBody(liveAppRevision)).removeApp(actionID, key)
+    }
+
+    public func renameApp(actionID: UUID, prefix: String, liveAppRevision: Int?, key: IdempotencyKey) async throws
+        -> PlainOutcome {
+        let body = RenameAppRequest(prefix: prefix, liveAppRevision: liveAppRevision)
+        return try await record(.renameApp, Self.id(actionID), key: key, body: body).renameApp(actionID, prefix, key)
+    }
+
+    public func readAppName(actionID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.readAppName, Self.id(actionID), key: key, body: Self.liveAppBody(liveAppRevision)).readAppName(actionID, key)
     }
 
     public func changeWorkspaceSettings(_ request: ChangeWorkspaceSettingsRequest, key: IdempotencyKey) async throws

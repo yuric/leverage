@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "app.renamed v1",
+  "description": "The helper, acting as the app, reported that the live app of Deploy a live app (the subject) has a new name: a rename_app request done, the owner's Rename, or a read_app_name request that read an address other than the one recorded, as after an admin's rename. The server records address as the app's (FR-205, HA-28).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "address": {
+      "description": "The app's new address, which the server now records as the app's.",
+      "type": "string",
+      "maxLength": 300,
+      "pattern": "^https?://[^\\s/?#@]{1,253}/?$"
+    },
+    "previous_address": {
+      "description": "The address the server recorded before: the receipt's, or an earlier rename's. It no longer answers (HA-28).",
+      "type": "string",
+      "maxLength": 300,
+      "pattern": "^https?://[^\\s/?#@]{1,253}/?$"
+    },
+    "renamed_by": {
+      "description": "Who renamed the app: owner for the owner's Rename app, admin for a rename read from the hosting service that no rename_app request of the action asked for.",
+      "type": "string",
+      "enum": [
+        "owner",
+        "admin"
+      ]
+    }
+  },
+  "required": [
+    "address",
+    "previous_address",
+    "renamed_by"
+  ],
+  "examples": [
+    {
+      "address": "https://birthday-sam-4x7m.apps.example",
+      "previous_address": "https://pocket-to-do-7k2q.apps.example",
+      "renamed_by": "owner"
+    },
+    {
+      "address": "https://pocket-notes-9q2w.apps.example",
+      "previous_address": "https://birthday-sam-4x7m.apps.example",
+      "renamed_by": "admin"
+    }
+  ]
+}

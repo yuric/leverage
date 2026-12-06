@@ -27,7 +27,9 @@ module PayloadRules
     [ "job.claimed", "model" ] => "PRD Credentials, What is recorded",
     [ "credential.switched", "model" ] => "PRD Credentials, What is recorded",
     [ "credential.added", "model" ] => "PRD FR-082: every token carries a model; ADR 0024 item 7",
-    [ "action.started", "grant_id" ] => "PRD FR-177, FR-178: the hosting service's push grant"
+    [ "action.started", "grant_id" ] => "PRD FR-177, FR-178: the hosting service's push grant",
+    [ "app.renamed", "address" ] => "PRD FR-205: the address the hosting service gave the app",
+    [ "app.renamed", "previous_address" ] => "PRD FR-205: the address the app left"
   }.freeze
 
   # (type, property) of an id that is not a uuid, with the reason: an ID
@@ -55,7 +57,8 @@ module PayloadRules
     [ "job.queued", "kind" ] => [ "job_kinds", :equal ],
     [ "inbox.opened", "kind" ] => [ "logged_needs_you_items", :equal ],
     [ "inbox.resolved", "choice" ] => [ "inbox_resolution_choices", :equal ],
-    [ "credential.limit_reached", "window" ] => [ "lists.limit_windows", :equal ]
+    [ "credential.limit_reached", "window" ] => [ "lists.limit_windows", :equal ],
+    [ "app.renamed", "renamed_by" ] => [ "lists.app_renamers", :equal ]
   }.freeze
 
   # A released schema keeps the vocabulary it accepted before milestone 8.

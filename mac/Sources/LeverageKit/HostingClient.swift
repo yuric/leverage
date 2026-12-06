@@ -315,6 +315,11 @@ public protocol HostingAPI: Sendable {
     func setShare(workspaceID: UUID, taskID: UUID, actionID: UUID, shared: Bool, sequence: Int?) async throws
         -> HostedApp
     func removeApp(workspaceID: UUID, taskID: UUID, actionID: UUID, grantID: String?) async throws -> HostedRemoval
+    /// Rename a task's app (HA-28, FR-205): `prefix` as the owner typed it,
+    /// and `sequence`, the request's change sequence from Share's sequence
+    /// space, so a retry never draws a second name (hosting-api.md).
+    func renameApp(workspaceID: UUID, taskID: UUID, actionID: UUID, prefix: String, sequence: Int) async throws
+        -> HostedApp
     /// This API with every request it starts bound to `gate`, one
     /// signed-in session's (`SessionGate`).
     func sending(while gate: SessionGate) -> any HostingAPI
@@ -431,6 +436,14 @@ public struct HostingClient: HostingAPI {
             body: RemoveBody(actionID: actionID.contractString, grantID: grantID))
     }
 
+    public func renameApp(workspaceID: UUID, taskID: UUID, actionID: UUID, prefix: String, sequence: Int) async throws
+        -> HostedApp {
+        let answer: AppAnswer = try await send(
+            "PUT", Self.appPath(workspaceID, taskID) + "/name",
+            body: RenameBody(actionID: actionID.contractString, prefix: prefix, renameSequence: sequence))
+        return answer.app
+    }
+
     static func appPath(_ workspaceID: UUID, _ taskID: UUID) -> String {
         "v1/workspaces/\(workspaceID.contractString)/tasks/\(taskID.contractString)/app"
     }
@@ -446,6 +459,17 @@ public struct HostingClient: HostingAPI {
             case shared
             case actionID = "action_id"
             case shareSequence = "share_sequence"
+        }
+    }
+
+    private struct RenameBody: Encodable {
+        let actionID: String
+        let prefix: String
+        let renameSequence: Int
+        enum CodingKeys: String, CodingKey {
+            case prefix
+            case actionID = "action_id"
+            case renameSequence = "rename_sequence"
         }
     }
 

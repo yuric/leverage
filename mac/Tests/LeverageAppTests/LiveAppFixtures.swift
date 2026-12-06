@@ -38,6 +38,10 @@ final class FakeHosting: HostingAPI, @unchecked Sendable {
         -> HostedRemoval {
         throw HostingError.notConfigured
     }
+    func renameApp(workspaceID: UUID, taskID: UUID, actionID: UUID, prefix: String, sequence: Int) async throws
+        -> HostedApp {
+        throw HostingError.notConfigured
+    }
 }
 
 /// Made-up values the Live app card's tests share: one task with Deploy a

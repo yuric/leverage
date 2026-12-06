@@ -11477,6 +11477,174 @@
           }
         }
       }
+    },
+    "/v1/owner/actions/{id}/rename": {
+      "post": {
+        "operationId": "rename_app",
+        "summary": "Renames a live app.",
+        "description": "The id is the Deploy a live app. Queues a rename_app helper request with the prefix the owner typed and a change sequence from the same sequence space as Share's, and writes no event: app.renamed, with the new and the earlier address, is written when the helper reports the change made, and the new address is recorded as the app's; a failure, or a request the timer ends, opens Live app change failed, which names the rename. Accepted where Share off is: a live app in Finishing, Done or Cancelled. Refused invalid_state with a reason while the server's renaming setting is off (LEVERAGE_RENAMES_ENABLED, docs/DEPLOY.md), while the helper still makes a change of the app or has not yet said that one the timer ended has stopped, and when the request does not name the Live app card it was chosen on (live_app_revision). A prefix that HA-28 does not allow is 422 (FR-205, HA-28).",
+        "tags": [
+          "owner"
+        ],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": [
+          "rename_app"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "security": [
+          {
+            "ownerSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameAppRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletedOutcome"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusedOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
+    "/v1/owner/actions/{id}/read-app-name": {
+      "post": {
+        "operationId": "read_app_name",
+        "summary": "Asks the helper to read a live app's name.",
+        "description": "The id is the Deploy a live app. Sent by the Live app card when its read of the hosted app shows an address other than the one recorded, as after an admin's rename. Queues a read_app_name helper request, in place of an earlier one of the action that is still unfinished, and writes no event: when the helper reports an address other than the one recorded, the server records it as the app's and writes app.renamed, naming who renamed it. Accepted where Rename app is, whatever the renaming setting; refused with a reason while the helper still makes a change of the app, and when the request does not name the Live app card it was chosen on (FR-205, HA-28).",
+        "tags": [
+          "owner"
+        ],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": [
+          "read_app_name"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "security": [
+          {
+            "ownerSession": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadAppNameRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletedOutcome"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusedOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -14228,7 +14396,9 @@
           "report_deploy_failed",
           "retry_deploy",
           "set_app_share",
-          "remove_app"
+          "remove_app",
+          "rename_app",
+          "read_app_name"
         ]
       },
       "Refusal": {
@@ -20120,6 +20290,22 @@
               null
             ],
             "description": "For a finished remove_app: the state the hosting service reports the task's app in once the removal is done; absent or null when it has no app of the task, otherwise, and from an earlier helper. Kept on the request row, never in an event. A removal of one deploy (scope deploy) that left the app reserved or live, reported once the action has started again under another grant, took down the earlier deploy only and records no app.removed (FR-187)."
+          },
+          "app_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 63,
+            "description": "For a finished rename_app or read_app_name: the app's name as the hosting service answers it; absent or null otherwise (FR-205)."
+          },
+          "app_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 300,
+            "description": "For a finished rename_app or read_app_name: the app's address as the hosting service answers it. When it is not the address the server records, the server records it as the app's and writes app.renamed (FR-205)."
           }
         },
         "required": [
@@ -20168,7 +20354,9 @@
               "build_image",
               "deploy_app",
               "set_share",
-              "remove_app"
+              "remove_app",
+              "rename_app",
+              "read_app_name"
             ]
           },
           "seat_id": {
@@ -20541,6 +20729,7 @@
               "action.image_recorded",
               "app.share_set",
               "app.removed",
+              "app.renamed",
               "check.queued",
               "check.started",
               "check.finished",
@@ -23698,6 +23887,7 @@
               "action.image_recorded",
               "app.share_set",
               "app.removed",
+              "app.renamed",
               "check.queued",
               "check.started",
               "check.finished",
@@ -25315,7 +25505,26 @@
             ],
             "minimum": 1,
             "maximum": 9007199254740991,
-            "description": "A set_share request's change sequence: greater than that of every earlier set_share request of the action, so the hosting service, which keeps the last it applied, refuses a Share that arrives after a newer one (FR-187). The request's time in microseconds, or one more than the action's last sequence when that is not smaller. The helper sends it to Set share as share_sequence (hosting-api.md). Absent from a request queued before it was introduced."
+            "description": "A set_share request's change sequence: greater than that of every earlier set_share or rename_app request of the action, so the hosting service, which keeps the last it applied, refuses a Share that arrives after a newer one (FR-187). The request's time in microseconds, or one more than the action's last sequence when that is not smaller. The helper sends it to Set share as share_sequence (hosting-api.md). Absent from a request queued before it was introduced."
+          },
+          "rename_sequence": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "A rename_app request's change sequence, from the same sequence space as share_sequence: greater than that of every earlier set_share or rename_app request of the action (FR-205). The helper sends it to Rename a task's app as rename_sequence, so a retry never draws a second name and an older rename never lands after a newer one (hosting-api.md)."
+          },
+          "prefix": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 42,
+            "pattern": "^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$",
+            "description": "A rename_app request's prefix, as the owner typed it: the hosting service adds a hyphen and four random lowercase letters and digits (HA-28, FR-205)."
           },
           "catalog_entry": {
             "type": [
@@ -31074,10 +31283,11 @@
             "enum": [
               "share_on",
               "share_off",
+              "rename",
               "remove",
               null
             ],
-            "description": "The change the owner asked for that the helper has not yet reported (its set_share or remove_app request is unfinished): the card shows it as changing until the result arrives (FR-187). Null otherwise."
+            "description": "The change the owner asked for that the helper has not yet reported (its set_share, rename_app or remove_app request is unfinished): the card shows it as changing until the result arrives (FR-187). Null otherwise."
           },
           "awaiting_change_acknowledgment": {
             "type": "boolean",
@@ -31099,6 +31309,10 @@
           "remove_offered": {
             "type": "boolean",
             "description": "Whether the card offers Remove app: Remove app would be accepted now (a live app, an app a deploy whose receipt failed created, or a teardown after Waive or Cancel that failed), and no change is pending (FR-181, FR-187). The card adds no rule of its own."
+          },
+          "rename_offered": {
+            "type": "boolean",
+            "description": "Whether the card offers Rename: the server's renaming setting is on, Rename app would be accepted now (a live app in Finishing, Done or Cancelled, where Share off is), and no change is pending or waiting for the helper's word that it stopped (FR-205). False while renaming is off. The card adds no rule of its own."
           }
         },
         "required": [
@@ -31116,7 +31330,8 @@
           "share_offered",
           "make_private_offered",
           "remove_offered",
-          "remove_retry_item_id"
+          "remove_retry_item_id",
+          "rename_offered"
         ],
         "examples": [
           {
@@ -31134,7 +31349,8 @@
             "share_offered": false,
             "make_private_offered": false,
             "remove_offered": false,
-            "remove_retry_item_id": null
+            "remove_retry_item_id": null,
+            "rename_offered": false
           }
         ]
       },
@@ -31172,7 +31388,7 @@
       "HostedRequestProgress": {
         "type": "object",
         "additionalProperties": false,
-        "description": "The helper's heartbeat on a snapshot_work, build_image, deploy_app, set_share or remove_app request: the step it is on, sent at least every 30 seconds while it works, which resets the 120 seconds of hosted_request_timeout (FR-173, FR-175, FR-180, FR-187). The step belongs to the request's kind: snapshot for snapshot_work; build for build_image; upload, start_database and health_check for deploy_app; share for set_share; remove for remove_app.",
+        "description": "The helper's heartbeat on a snapshot_work, build_image, deploy_app, set_share, rename_app or remove_app request: the step it is on, sent at least every 30 seconds while it works, which resets the 120 seconds of hosted_request_timeout (FR-173, FR-175, FR-180, FR-187). The step belongs to the request's kind: snapshot for snapshot_work; build for build_image; upload, start_database and health_check for deploy_app; share for set_share; rename for rename_app; remove for remove_app.",
         "properties": {
           "step": {
             "type": "string",
@@ -31183,6 +31399,7 @@
               "start_database",
               "health_check",
               "share",
+              "rename",
               "remove"
             ]
           }
@@ -31386,6 +31603,46 @@
         "examples": [
           {
             "shared": true
+          }
+        ]
+      },
+      "RenameAppRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The prefix of the app's new name, which Leverage completes with a hyphen and four random lowercase letters and digits that the hosting service draws (HA-28, FR-205). 1 to 42 lowercase letters, digits and single hyphens, starting and ending with a letter or digit, holding no blocked word.",
+        "properties": {
+          "prefix": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 42,
+            "pattern": "^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$"
+          },
+          "live_app_revision": {
+            "$ref": "#/components/schemas/LiveAppRevision"
+          }
+        },
+        "required": [
+          "prefix"
+        ],
+        "examples": [
+          {
+            "prefix": "birthday-sam",
+            "live_app_revision": 42
+          }
+        ]
+      },
+      "ReadAppNameRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The Live app card's request that the helper read the app's name (FR-205).",
+        "properties": {
+          "live_app_revision": {
+            "$ref": "#/components/schemas/LiveAppRevision"
+          }
+        },
+        "examples": [
+          {
+            "live_app_revision": 42
           }
         ]
       }

@@ -425,6 +425,17 @@ struct SessionGuard: OwnerAPI {
         try await guarded { try await base.removeApp(actionID: actionID, liveAppRevision: liveAppRevision, key: key) }
     }
 
+    func renameApp(actionID: UUID, prefix: String, liveAppRevision: Int?, key: IdempotencyKey) async throws
+        -> PlainOutcome {
+        try await guarded {
+            try await base.renameApp(actionID: actionID, prefix: prefix, liveAppRevision: liveAppRevision, key: key)
+        }
+    }
+
+    func readAppName(actionID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.readAppName(actionID: actionID, liveAppRevision: liveAppRevision, key: key) }
+    }
+
     func changeWorkspaceSettings(_ request: ChangeWorkspaceSettingsRequest, key: IdempotencyKey) async throws
         -> CommandOutcome<WorkspaceSettings> {
         try await guarded { try await base.changeWorkspaceSettings(request, key: key) }

@@ -46,6 +46,7 @@
     {"type": "action.image_recorded", "group": "Hosted apps", "subject_kinds": ["action"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "app.share_set", "group": "Hosted apps", "subject_kinds": ["action"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "app.removed", "group": "Hosted apps", "subject_kinds": ["action"], "schema_versions": [1], "written_as_side_event": false},
+    {"type": "app.renamed", "group": "Hosted apps", "subject_kinds": ["action"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "check.queued", "group": "Rule checks", "subject_kinds": ["rule_check"], "schema_versions": [1], "written_as_side_event": true},
     {"type": "check.started", "group": "Rule checks", "subject_kinds": ["rule_check"], "schema_versions": [1], "written_as_side_event": true},
     {"type": "check.finished", "group": "Rule checks", "subject_kinds": ["rule_check"], "schema_versions": [1], "written_as_side_event": true},
@@ -371,7 +372,9 @@
     "report_deploy_failed",
     "retry_deploy",
     "set_app_share",
-    "remove_app"
+    "remove_app",
+    "rename_app",
+    "read_app_name"
   ],
   "operations": [
     {"operation_id": "get_next", "method": "GET", "path": "/v1/next", "caller": "any", "commands": ["read"], "tag": "agent"},
@@ -547,7 +550,9 @@
     {"operation_id": "retry_build", "method": "POST", "path": "/v1/owner/actions/{id}/retry-build", "caller": "owner", "commands": ["retry_build"], "tag": "owner"},
     {"operation_id": "retry_deploy", "method": "POST", "path": "/v1/owner/actions/{id}/retry-deploy", "caller": "owner", "commands": ["retry_deploy"], "tag": "owner"},
     {"operation_id": "set_app_share", "method": "POST", "path": "/v1/owner/actions/{id}/share", "caller": "owner", "commands": ["set_app_share"], "tag": "owner"},
-    {"operation_id": "remove_app", "method": "POST", "path": "/v1/owner/actions/{id}/remove-app", "caller": "owner", "commands": ["remove_app"], "tag": "owner"}
+    {"operation_id": "remove_app", "method": "POST", "path": "/v1/owner/actions/{id}/remove-app", "caller": "owner", "commands": ["remove_app"], "tag": "owner"},
+    {"operation_id": "rename_app", "method": "POST", "path": "/v1/owner/actions/{id}/rename", "caller": "owner", "commands": ["rename_app"], "tag": "owner"},
+    {"operation_id": "read_app_name", "method": "POST", "path": "/v1/owner/actions/{id}/read-app-name", "caller": "owner", "commands": ["read_app_name"], "tag": "owner"}
   ],
   "job_kinds": [
     {"kind": "rule_check", "input_component": "RuleCheckJobInput", "result_component": "RuleCheckJobResult"},
@@ -578,6 +583,8 @@
     "app_change_unacknowledged",
     "share_change_unfinished",
     "share_on_cancelled_task",
+    "renaming_off",
+    "app_name_changed",
     "deploy_not_open",
     "work_reference_not_a_folder",
     "builder_part_done",
@@ -801,7 +808,7 @@
       "review.failed", "action.approved", "action.stopped", "action.started",
       "action.reported_done", "action.marked_done", "action.waived", "action.withdrawn",
       "action.revoked", "action.overturn_recorded", "action.build_requested", "action.image_recorded",
-      "app.share_set", "app.removed",
+      "app.share_set", "app.removed", "app.renamed",
       "question.answered", "question.overturned",
       "inbox.opened", "check.overridden", "credential.limit_reached", "credential.signed_out",
       "credential.switched", "project.created", "project.paused", "project.resumed",
@@ -892,9 +899,11 @@
       "try_again"],
     "helper_request_kinds": [
       "start_seat", "stop_seat", "run_add_checks", "verify", "install_tool", "open_sign_in",
-      "read_usage", "snapshot_work", "build_image", "deploy_app", "set_share", "remove_app"
+      "read_usage", "snapshot_work", "build_image", "deploy_app", "set_share", "remove_app",
+      "rename_app", "read_app_name"
     ],
     "helper_request_states": ["queued", "picked_up", "finished", "failed"],
+    "app_renamers": ["owner", "admin"],
     "command_outcomes": ["pending", "completed", "refused"],
     "orchestrator_tested_providers": [
       "claude",

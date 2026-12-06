@@ -444,6 +444,18 @@ extension OwnerClient {
             .removeApp, path: ["id": actionID.contractString], body: Self.liveAppBody(liveAppRevision), key: key)
     }
 
+    public func renameApp(actionID: UUID, prefix: String, liveAppRevision: Int?, key: IdempotencyKey) async throws
+        -> PlainOutcome {
+        try await transport.command(
+            .renameApp, path: ["id": actionID.contractString],
+            body: RenameAppRequest(prefix: prefix, liveAppRevision: liveAppRevision), key: key)
+    }
+
+    public func readAppName(actionID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(
+            .readAppName, path: ["id": actionID.contractString], body: Self.liveAppBody(liveAppRevision), key: key)
+    }
+
     public func changeWorkspaceSettings(_ request: ChangeWorkspaceSettingsRequest, key: IdempotencyKey) async throws
         -> CommandOutcome<WorkspaceSettings> {
         try await transport.command(.changeWorkspaceSettings, body: request, key: key)

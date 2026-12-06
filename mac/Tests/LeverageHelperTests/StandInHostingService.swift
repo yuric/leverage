@@ -479,4 +479,10 @@ struct GatedHostingClient: HostingAPI {
     func removeApp(workspaceID: UUID, taskID: UUID, actionID: UUID, grantID: String?) async throws -> HostedRemoval {
         try await base.removeApp(workspaceID: workspaceID, taskID: taskID, actionID: actionID, grantID: grantID)
     }
+
+    func renameApp(workspaceID: UUID, taskID: UUID, actionID: UUID, prefix: String, sequence: Int) async throws
+        -> HostedApp {
+        try await base.renameApp(
+            workspaceID: workspaceID, taskID: taskID, actionID: actionID, prefix: prefix, sequence: sequence)
+    }
 }
