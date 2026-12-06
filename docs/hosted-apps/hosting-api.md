@@ -1120,7 +1120,7 @@ another allowed role is refused `403 forbidden`.
 | Find an app by host | web |
 | Make an app private | web |
 | Allow Share again | web |
-| Rename an app | web |
+| Rename an app | web, worker |
 | Take an app down | web |
 | Set an account's state | worker |
 | Tear an account down | worker |
@@ -1375,7 +1375,9 @@ the flag: `404 not_found`.
 An admin's rename of a live app (HA-28, AD-19), made as
 [Rename a task's app](#rename-a-tasks-app) makes the owner's, with
 `renamed_by` `admin`. An admin's Make private does not refuse it, and the
-new name keeps the flag.
+new name keeps the flag. The account service's web task sends it, and its
+worker sends it again, with the same `rename_id`, while the app is busy or
+the service could not answer (FR-206).
 
 ```json
 { "prefix": "birthday-sam", "rename_id": "6b1f0e2a-3c4d-4e5f-8a9b-0c1d2e3f4a5b" }

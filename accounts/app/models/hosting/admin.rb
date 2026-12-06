@@ -60,12 +60,14 @@ module Hosting
     end
 
     # GET /admin/v1/hosts/{host}, or nil when the host names no reserved or
-    # live app.
-    def host(host)
+    # live app. include_retired: also a name an app has left (HA-28), for
+    # the admin page's search alone; the gate's lookup never asks for one,
+    # so it never resolves a retired name.
+    def host(host, include_retired: false)
       host = Hosting.app_host(host)
       return unless host
 
-      found(*request("GET", "/admin/v1/hosts/#{host}"))
+      found(*request("GET", "/admin/v1/hosts/#{host}#{"?include_retired=true" if include_retired}"))
     end
 
     # POST /admin/v1/apps/{app_id}/make-private, or nil for an unknown app.
@@ -81,6 +83,26 @@ module Hosting
       return unless APP_ID.match?(app_id.to_s)
 
       found(*request("POST", "/admin/v1/apps/#{app_id}/allow-share", "{}"))
+    end
+
+    # The refusals of a rename that trying again cannot change; any other
+    # answer but 200 is tried again (hosting-api.md, "Rename an app").
+    FINAL_STATUSES = [400, 403, 404, 409].freeze
+
+    # POST /admin/v1/apps/{app_id}/rename with the admin's prefix and the
+    # rename's ID: [:renamed, the answer], [:refused, the error code], or
+    # [:later, the seconds Retry-After asks for] while the app is busy
+    # (app_busy) or the service could not answer.
+    def rename(app_id, prefix, rename_id)
+      raise ArgumentError, "not an app ID" unless APP_ID.match?(app_id.to_s)
+
+      body = JSON.generate({ "prefix" => prefix, "rename_id" => rename_id })
+      status, answer, response = request("POST", "/admin/v1/apps/#{app_id}/rename", body)
+      code = answer.dig("error", "code").to_s
+      return [:renamed, answer] if status == 200
+      return [:refused, code.presence || status.to_s] if FINAL_STATUSES.include?(status) && code != "app_busy"
+
+      [:later, response["retry-after"].to_s[/\A\d{1,5}\z/]&.to_i]
     end
 
     # POST /admin/v1/apps/{app_id}/take-down: the app's state, "removing"
@@ -116,7 +138,7 @@ module Hosting
       account_id.to_s.tap { |value| raise ArgumentError, "not a hosted account ID" unless ACCOUNT_ID.match?(value) }
     end
 
-    def found(status, body)
+    def found(status, body, _response = nil)
       return if status == 404
 
       expect!(status, 200)
@@ -137,7 +159,7 @@ module Hosting
       request.body = body if body
       response = connection(url).request(request)
       parsed = response.body.to_s.empty? ? {} : JSON.parse(response.body)
-      [response.code.to_i, parsed.is_a?(Hash) ? parsed : {}]
+      [response.code.to_i, parsed.is_a?(Hash) ? parsed : {}, response]
     rescue IOError, SystemCallError, Timeout::Error, OpenSSL::SSL::SSLError, SocketError, Net::HTTPBadResponse,
       JSON::ParserError, Aws::Errors::MissingCredentialsError, Aws::Sigv4::Errors::MissingCredentialsError => error
       raise Unavailable, "the hosting admin API is unreachable (#{error.class.name})"

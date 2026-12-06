@@ -25,8 +25,9 @@ until stopping
   end
   delivered = Rails.application.executor.wrap do
     # Lock, Unlock and teardown requests to the hosting service (FR-184,
-    # FR-185) are delivered as mail is, with the worker role.
-    [AccountMailRequest, AccountDeletionNotice, EmailChangeNotice, HostingRequest].map(&:deliver_next).any?
+    # FR-185), and admins' renames it could not take at once (FR-206), are
+    # delivered as mail is, with the worker role.
+    [AccountMailRequest, AccountDeletionNotice, EmailChangeNotice, HostingRequest, HostingRename].map(&:deliver_next).any?
   end
   sleep 1 unless delivered
 end

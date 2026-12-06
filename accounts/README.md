@@ -47,6 +47,7 @@ the deployment's secret store.
 | `HOSTING_ROLE_NAME`, `HOSTING_ROUTER_ROLE_NAME` | Web. The hosting service's calling roles. Default `leverage-hosting` and `leverage-hosting-router`. |
 | `HOSTING_APPS_DOMAIN` | Web. The apps domain; the gate sends visitors only to one label under it. |
 | `HOSTING_ABUSE_ADDRESS` | Web. The abuse address shown on the gate's refusal page (FR-186). |
+| `HOSTING_RENAMES_ENABLED` | Web. `true` shows Rename on an app's admin page (FR-206); anything else, or unset, hides it and its pages answer 404. Turn it on only with the hosting service's `RENAMES_ENABLED`. Unset by default. |
 
 Billing is off until the key and the signing secret are set, at least one
 plan is offered, and every offered plan has a Stripe Price. The plans are

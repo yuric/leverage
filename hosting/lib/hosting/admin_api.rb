@@ -70,7 +70,9 @@ module Hosting
         allow_share(Regexp.last_match(1))
       when %r{\A/admin/v1/apps/([^/]+)/rename\z}
         raise Error.new(404, "not_found") unless @deps.config.renames_enabled
-        allow!(role, WEB, method, "POST")
+        # The account service's web task sends an admin's rename, and its
+        # worker delivers it again while the web task could not (FR-206).
+        allow!(role, [WEB, WORKER], method, "POST")
         rename(Regexp.last_match(1), Http.body!(request, %w[prefix rename_id]))
       when %r{\A/admin/v1/apps/([^/]+)/take-down\z}
         allow!(role, WEB, method, "POST")
@@ -88,9 +90,10 @@ module Hosting
       end
     end
 
+    # wanted: the role, or the roles, that may make the call.
     def allow!(role, wanted, method, wanted_method)
       raise Error.new(404, "not_found") unless method == wanted_method
-      raise Error.new(403, "forbidden") unless role == wanted
+      raise Error.new(403, "forbidden") unless Array(wanted).include?(role)
     end
 
     # flagged_removed: a removed app that still carries an admin's Make

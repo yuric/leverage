@@ -24,7 +24,7 @@ class CrossSiteRequestTest < ActionDispatch::IntegrationTest
     "POST /admin/users/:id/change_plan", "PATCH /admin/users/:id/change_plan", "PATCH /admin/users/:id/lock", "PATCH /admin/users/:id/unlock",
     "PUT /admin/users/:id/image", "DELETE /admin/users/:id/image", "PATCH /admin/users/:id", "PUT /admin/users/:id",
     "DELETE /admin/users/:id", "POST /admin/apps/:id/make_private", "POST /admin/apps/:id/allow_share",
-    "POST /admin/apps/:id/take_down", "PATCH /admin/settings", "PUT /admin/settings", "POST /admin/plans/:key/move",
+    "POST /admin/apps/:id/take_down", "POST /admin/apps/:id/rename", "PATCH /admin/settings", "PUT /admin/settings", "POST /admin/plans/:key/move",
     "POST /admin/plans", "PATCH /admin/plans/:key", "PUT /admin/plans/:key", "ANY /admin(/*path)"
   ].freeze
   # The Mac's calls: a native session's bearer token in the Authorization
