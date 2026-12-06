@@ -2314,6 +2314,33 @@ deploy". Each contract file is widened in place.
   The request is not in the log, so replay is unchanged and no event
   changes version.
 
+### Rename app follows Set app share
+
+- **One sequence space and one change at a time (FR-205).** `[shape]`
+  Rename app queues `rename_app` with the prefix and a `rename_sequence`
+  drawn like `share_sequence`, over the action's `set_share` and
+  `rename_app` requests together, so the hosting service can hold a
+  rename and a Share to one order. A rename is a change of the app
+  (`CHANGE_KINDS`): it blocks Share and Remove app while it is made, its
+  failure, timeout or a new helper token opens Live app change failed
+  with the change `rename`, and a late done after the timeout is recorded
+  as a Share's is. Alternative: a separate rename sequence, which would
+  let a rename and a Share pass each other.
+- **A name read is not a change (FR-205).** `[shape]` The card asks for
+  `read_app_name` when its hosted read shows another address. It writes
+  no event, has no timeout and no item, is refused while a change is
+  being made, and a new read withdraws an unfinished one. Its result
+  writes `app.renamed` only for an address other than the one recorded,
+  so a read and a late rename result never write it twice. The renamer is
+  the owner when one of the action's `rename_app` requests asked for the
+  name's prefix, else an admin. Alternative: a hosting field naming the
+  renamer, which the owner's app object does not carry.
+- **Renaming off by default (HA-28).** `[shape]` The API refuses Rename
+  app with `invalid_state` and the reason, and the card reports
+  `rename_offered` false, unless `LEVERAGE_RENAMES_ENABLED` is `true`.
+  Read app name is not behind it, since an admin's rename changes an
+  address while it is off.
+
 ## Run transcripts
 
 - **RT-1** `[reading]` Record transcript (FR-200, FR-203) is a command

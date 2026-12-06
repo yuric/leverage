@@ -52,6 +52,13 @@ final class StandInHostingService: @unchecked Sendable {
     private var shareRefusal: (Int, String)?
     private var appReadRefusal: (Int, String)?
     private var grantsExpired = false
+    private var renameRefusal: (Int, String)?
+    /// While set, a push grant whose catalog short name is not "app" is
+    /// refused `400 invalid_request`, as a service that takes no other.
+    private var onlyAppShortName = false
+    /// The last `rename_sequence` applied to each task's app, and the name
+    /// it gave.
+    private var renameApplied: [String: (sequence: Int, prefix: String)] = [:]
     /// While set, each push grant a `GatedHostingClient` asks waits until a
     /// test releases it (`holdGrants`).
     private var grantsHeld = false
@@ -101,6 +108,19 @@ final class StandInHostingService: @unchecked Sendable {
     /// The `share_sequence` each Share call sent so far, nil where it sent none.
     var shareSequences: [JSONValue?] {
         requests.filter { $0.method == "PUT" && $0.path.hasSuffix("/share") }.map { $0.body?["share_sequence"] }
+    }
+    /// Every rename from now on is refused with this code.
+    func refuseRenames(status: Int, code: String) { lock.withLock { renameRefusal = (status, code) } }
+    /// A push grant naming a catalog short name other than "app" is refused
+    /// `400 invalid_request`.
+    func takeOnlyAppShortName(_ only: Bool = true) { lock.withLock { onlyAppShortName = only } }
+    /// The rename calls asked for so far, as the body each sent.
+    var renameCalls: [[String: JSONValue]] {
+        requests.filter { $0.method == "PUT" && $0.path.hasSuffix("/app/name") }.compactMap(\.body)
+    }
+    /// The push grant calls asked for so far, as the body each sent.
+    var grantCalls: [[String: JSONValue]] {
+        requests.filter { $0.path == "/v1/push-grants" }.compactMap(\.body)
     }
     /// How many removals were asked for so far.
     var removalCalls: Int { requests.filter { $0.method == "DELETE" }.count }
@@ -240,6 +260,7 @@ final class StandInHostingService: @unchecked Sendable {
             case ("POST", ["v1", "deploys"]): return startDeploy(decoded ?? [:])
             case ("GET", let p) where p.count == 3 && p[1] == "deploys": return readDeploy(p[2])
             case ("PUT", let p) where p.count == 7 && p[6] == "share": return share(p[4], decoded ?? [:])
+            case ("PUT", let p) where p.count == 7 && p[6] == "name": return rename(p[4], decoded ?? [:])
             case ("POST", let p) where p.count == 7 && p[6] == "remove": return remove(p[4], decoded ?? [:])
             case ("GET", let p) where p.count == 6 && p[5] == "app":
                 if let (status, code) = appReadRefusal { return error(status, code) }
@@ -261,6 +282,10 @@ final class StandInHostingService: @unchecked Sendable {
               let action = string(body, "action_id"), let workspace = string(body, "workspace_id"),
               case .object(let manifest)? = body["manifest"], case .string(let stack)? = manifest["stack"],
               body["catalog_entry"] != nil else { return error(400, "invalid_request") }
+        if onlyAppShortName, case .object(let entry)? = body["catalog_entry"], case .string(let short)? = entry["short_name"],
+           short != "app" {
+            return error(400, "invalid_request")
+        }
         let digest = grantDigest ?? asked
         if let bound = bindings[task] {
             if bound.action != action { return error(409, "binding_mismatch") }
@@ -420,6 +445,32 @@ final class StandInHostingService: @unchecked Sendable {
             databaseFull: app.databaseFull, liveImageDigest: app.liveImageDigest, deployedAt: app.deployedAt)
         if !sharesDropped { apps[task] = changed }
         return json(200, ["app": encoded(changed)])
+    }
+
+    /// hosting-api.md, Rename a task's app: the new name is the prefix, a
+    /// hyphen and four characters; a sequence not greater than the last
+    /// applied changes nothing, and answers the app as it is.
+    private func rename(_ task: String, _ body: [String: JSONValue]) -> StubURLProtocol.Answer {
+        if let (status, code) = renameRefusal { return error(status, code) }
+        guard let app = apps[task] else { return error(404, "not_found") }
+        guard app.state == .live else { return error(409, "app_not_live") }
+        guard let prefix = string(body, "prefix"),
+              prefix.range(of: "^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$", options: .regularExpression) != nil,
+              !prefix.contains("--") else { return error(400, "invalid_name") }
+        guard case .number(let raw)? = body["rename_sequence"] else { return error(400, "invalid_request") }
+        let sequence = Int(raw)
+        if let applied = renameApplied[task], sequence <= applied.sequence {
+            if sequence == applied.sequence, applied.prefix != prefix { return error(409, "rename_mismatch") }
+            return json(200, ["app": encoded(app)])
+        }
+        let name = "\(prefix)-\(Self.id("", 4))"
+        let renamed = HostedApp(
+            appID: app.appID, name: name, address: "https://\(name).apps.example", state: app.state,
+            shared: app.shared, databaseFull: app.databaseFull, liveImageDigest: app.liveImageDigest,
+            deployedAt: app.deployedAt)
+        apps[task] = renamed
+        renameApplied[task] = (sequence, prefix)
+        return json(200, ["app": encoded(renamed)])
     }
 
     /// hosting-api.md, Remove app: a task with no app is `404 not_found`;

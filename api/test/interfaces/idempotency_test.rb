@@ -184,7 +184,9 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     "report_deploy_failed" => :report_deploy_failed,
     "retry_deploy" => :retry_deploy,
     "set_app_share" => :set_app_share,
-    "remove_app" => :remove_app
+    "remove_app" => :remove_app,
+    "rename_app" => :rename_app,
+    "read_app_name" => :read_app_name
   }.freeze
 
   HOSTING_KEY = OpenSSL::PKey::EC.generate("prime256v1")
@@ -203,7 +205,10 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     @scenario = Scenario.new
   end
 
-  teardown { Leverage::DeployReceipts.keys = nil }
+  teardown do
+    Leverage::DeployReceipts.keys = nil
+    ENV["LEVERAGE_RENAMES_ENABLED"] = nil
+  end
 
   test "every served operation that changes something has a case, and the one exception is IN-9's" do
     # HostedOwnerSessionTest covers first sign-in and its repeated key in release mode.
@@ -1326,6 +1331,18 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   end
 
   def remove_app
+    app = live_app
+    owner_call(ids: { "id" => app.id }, body: card(app))
+  end
+
+  # Renaming on for this case; the teardown turns it off (FR-205).
+  def rename_app
+    ENV["LEVERAGE_RENAMES_ENABLED"] = "true"
+    app = live_app
+    owner_call(ids: { "id" => app.id }, body: { "prefix" => "birthday-sam" }.merge(card(app)))
+  end
+
+  def read_app_name
     app = live_app
     owner_call(ids: { "id" => app.id }, body: card(app))
   end

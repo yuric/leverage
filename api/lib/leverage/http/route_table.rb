@@ -187,6 +187,8 @@ module Leverage
         "retry_deploy" => "v1/owner/actions#retry_deploy",
         "set_app_share" => "v1/owner/actions#share",
         "remove_app" => "v1/owner/actions#remove_app",
+        "rename_app" => "v1/owner/actions#rename",
+        "read_app_name" => "v1/owner/actions#read_app_name",
         # Milestone 7, Analytics (FR-155 to FR-169).
         "get_analytics" => "v1/owner/analytics#show",
         # Run transcripts (FR-199 to FR-204).

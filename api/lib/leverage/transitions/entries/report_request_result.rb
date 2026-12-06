@@ -86,8 +86,9 @@ module Leverage
           when "start_seat" then SeatRestarts.finish_launch(ctx, @request)
           when "run_add_checks" then add_checks(ctx)
           when "verify", "open_sign_in" then verify(ctx)
-          when HostedApps::SET_SHARE, HostedApps::REMOVE_APP
+          when *HostedApps::CHANGE_KINDS
             HostedApps.record_change(ctx, @request, finished: @report["outcome"] == "finished")
+          when HostedApps::READ_APP_NAME then HostedApps.record_name_read(ctx, @request)
           end
         end
 

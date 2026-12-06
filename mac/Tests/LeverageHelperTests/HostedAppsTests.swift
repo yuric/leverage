@@ -78,7 +78,8 @@ final class HostedRig: @unchecked Sendable {
 
     func request(
         _ kind: HelperRequestKind, snapshotHash: String? = nil, digest: String? = nil, shared: Bool? = nil,
-        scope: RemoveAppScope? = nil, grantID: String? = nil, shareSequence: Int? = nil
+        scope: RemoveAppScope? = nil, grantID: String? = nil, shareSequence: Int? = nil,
+        prefix: String? = nil, renameSequence: Int? = nil
     ) -> HelperRequest {
         // A deploy names the approved snapshot, as the server sends it.
         let hash = snapshotHash
@@ -88,7 +89,8 @@ final class HostedRig: @unchecked Sendable {
             workspaceID: kind == .snapshotWork || kind == .buildImage ? nil : workspace, shared: shared,
             catalogEntry: kind == .buildImage || kind == .deployApp ? catalogEntry : nil,
             grantID: grantID, scope: kind == .removeApp ? (scope ?? .app) : nil,
-            workReference: kind == .snapshotWork ? work.path : nil, shareSequence: shareSequence))
+            workReference: kind == .snapshotWork ? work.path : nil, shareSequence: shareSequence,
+            renameSequence: renameSequence, prefix: prefix))
     }
 
     /// The steps reported for a request, in order.

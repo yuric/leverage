@@ -369,7 +369,7 @@ struct LiveAppCardTests {
         let words = LiveAppButton.allCases.map { LiveAppWords.label($0, shared: false) }
         #expect(words == [
             "Approve deploy", "Stop", "Waive", "Try again", "Return for rework", "Open", "Copy", "Share", "Share",
-            "Make private", "Remove app",
+            "Make private", "Rename", "Remove app",
         ])
         #expect(LiveAppWords.label(.copyLink, shared: true) == "Copy link")
         for button in LiveAppButton.allCases {

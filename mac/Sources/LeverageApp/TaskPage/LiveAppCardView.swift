@@ -48,6 +48,11 @@ struct LiveAppCardView: View {
                     Text(LiveAppCopy.removeExplanation.text)
                 }
                 .spotlightSheet(isPresented: Binding(
+                    get: { model.renaming != nil }, set: { if !$0 { model.dismissRename() } })
+                ) {
+                    LiveAppRenameSheet(model: model)
+                }
+                .spotlightSheet(isPresented: Binding(
                     get: { model.rework != nil }, set: { if !$0 { model.dismissRework() } })
                 ) {
                     LiveAppReworkSheet(model: model)
@@ -228,5 +233,59 @@ private struct LiveAppReworkSheet: View {
         .disabled(model.isBusy)
         .padding(20)
         .frame(width: 420)
+    }
+}
+
+/// Rename from the card (FR-205, HA-28): the prefix of the new name, the
+/// address it gives, and what happens to the old one.
+private struct LiveAppRenameSheet: View {
+    @Bindable var model: LiveAppCardModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(LiveAppCopy.renameQuestion.text).font(.headline)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(LiveAppCopy.renameNameLabel.text)
+                    .font(.system(size: Tokens.FontSize.small))
+                    .foregroundStyle(Tokens.Palette.text2)
+                TextField(LiveAppCopy.renameNameHint.text, text: $model.renamePrefix)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel(LiveAppCopy.renameNameLabel.text)
+                    .onSubmit { Task { await model.confirmRename() } }
+                if let problem = model.renameProblem, !model.renamePrefix.isEmpty {
+                    Text(verbatim: problem)
+                        .font(.system(size: Tokens.FontSize.small))
+                        .foregroundStyle(Tokens.Tone.stop.foreground)
+                }
+            }
+            if let preview = model.renamePreview {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(LiveAppCopy.renameAddressLabel.text)
+                        .font(.system(size: Tokens.FontSize.small))
+                        .foregroundStyle(Tokens.Palette.text2)
+                    Text(verbatim: preview)
+                        .font(.system(size: Tokens.FontSize.body))
+                        .textSelection(.enabled)
+                    Text(LiveAppCopy.renameAddressNote.text)
+                        .font(.system(size: Tokens.FontSize.small))
+                        .foregroundStyle(Tokens.Palette.text2)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            Text(LiveAppCopy.renameWarning.text)
+                .font(.system(size: Tokens.FontSize.body))
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button(LiveAppCopy.renameCancel.text) { model.dismissRename() }
+                    .keyboardShortcut(.cancelAction)
+                Button(LiveAppCopy.renameConfirm.text) { Task { await model.confirmRename() } }
+                    .disabled(model.renameProblem != nil)
+                    .accessibilityLabel(LiveAppCopy.renameConfirm.text)
+            }
+        }
+        .disabled(model.isBusy)
+        .padding(20)
+        .frame(width: 440)
     }
 }

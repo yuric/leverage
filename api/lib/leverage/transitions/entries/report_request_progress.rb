@@ -33,7 +33,8 @@ module Leverage
         INSTALL_STATES = %w[waiting_for_install failed].freeze
         STEPS = { HostedApps::SNAPSHOT => %w[snapshot], HostedApps::BUILD => %w[build],
                   HostedApps::DEPLOY_APP => %w[upload start_database health_check],
-                  HostedApps::SET_SHARE => %w[share], HostedApps::REMOVE_APP => %w[remove] }.freeze
+                  HostedApps::SET_SHARE => %w[share], HostedApps::REMOVE_APP => %w[remove],
+                  HostedApps::RENAME_APP => %w[rename] }.freeze
 
         def load(ctx)
           params = ctx.request.params

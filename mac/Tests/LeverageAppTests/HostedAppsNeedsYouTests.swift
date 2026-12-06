@@ -176,6 +176,7 @@ struct HostedAppsNeedsYouTests {
         let cases: [(String, String)] = [
             ("share_on", "Leverage couldn't share the app of “Fix the totals on the invoice page”."),
             ("share_off", "Leverage couldn't make the app of “Fix the totals on the invoice page” private."),
+            ("rename", "Leverage couldn't rename the app of “Fix the totals on the invoice page”."),
             ("remove", "Leverage couldn't remove the app of “Fix the totals on the invoice page”. It is still online."),
         ]
         for (change, said) in cases {

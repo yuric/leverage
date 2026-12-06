@@ -35,8 +35,10 @@ class StateTableAccountsTest < ActiveSupport::TestCase
     "report_request_result" => { "credential.added" => "add_checks_passed", "credential.verified" => "verify_passed",
                                  "credential.signed_out" => "found_signed_out",
                                  "seat.run_restart_exhausted" => "agent_restarts_exhausted",
-                                 # Proven by HostedAppsTest (FR-187).
-                                 "app.share_set" => "app_change_done", "app.removed" => "app_change_done" }.merge(QUEUE, WITHDRAW)
+                                 # Proven by HostedAppsTest (FR-187, FR-205); app.renamed's
+                                 # last condition, after app_change_done.
+                                 "app.share_set" => "app_change_done", "app.removed" => "app_change_done",
+                                 "app.renamed" => "app_name_changed" }.merge(QUEUE, WITHDRAW)
   }.freeze
 
   setup { use_scenario }

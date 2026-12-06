@@ -14,6 +14,9 @@ module V1
       def retry_deploy = control("retry_deploy")
       def share = control("set_app_share")
       def remove_app = control("remove_app")
+      # Rename app (FR-205).
+      def rename = control("rename_app")
+      def read_app_name = control("read_app_name")
 
       private
 

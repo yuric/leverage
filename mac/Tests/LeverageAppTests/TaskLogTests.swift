@@ -817,6 +817,12 @@ extension TaskLogTests {
         #expect(sentence(event(.appShareSet, actorKind: .owner, payload: ["shared": .bool(false)]))
             == "You turned Share off, so only you can open the app.")
         #expect(sentence(event(.appRemoved, actorKind: .owner)) == "You removed the app, its database and its images.")
+        #expect(sentence(event(.appRenamed, actorKind: .app, payload: [
+            "address": .string("https://new-1a2b.apps.example"), "renamed_by": .string("owner"),
+        ])) == "You renamed the app to https://new-1a2b.apps.example.")
+        #expect(sentence(event(.appRenamed, actorKind: .app, payload: [
+            "address": .string("https://new-1a2b.apps.example"), "renamed_by": .string("admin"),
+        ])) == "An admin renamed the app to https://new-1a2b.apps.example.")
     }
 
     @Test("Deploy a live app and its states have names on the task page, the board and Decided for you")
