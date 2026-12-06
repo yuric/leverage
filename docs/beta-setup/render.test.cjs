@@ -48,3 +48,21 @@ test("an item cannot be both in progress and verified", t => {
         /Invalid checklist IDs/
     );
 });
+
+test("delivery results render under their task, checked only when done", t => {
+    const folder = checklistCopy(t);
+    const file = path.join(folder, "progress.json");
+    const progress = JSON.parse(fs.readFileSync(file, "utf8"));
+    progress.results = { "3": [{ done: true, label: "Done <one>" }, { done: false, label: "Open & two" }] };
+    fs.writeFileSync(file, JSON.stringify(progress));
+    execFileSync(process.execPath, [path.join(folder, "render.cjs")]);
+    const page = fs.readFileSync(path.join(folder, "index.html"), "utf8");
+    const lists = [...page.matchAll(/<ul class="delivery-results">([\s\S]*?)<\/ul>/g)];
+    assert.equal(lists.length, 1);
+    const section = page.match(/<section class="task" aria-labelledby="make-provider-install[^"]*">[\s\S]*?<\/section>/)[0];
+    assert.ok(section.includes(lists[0][0]));
+    assert.deepEqual(
+        [...lists[0][1].matchAll(/<input type="checkbox" disabled( checked)?> ([^<]*)</g)].map(([, checked, label]) => [!!checked, label]),
+        [[true, "Done &lt;one&gt;"], [false, "Open &amp; two"]]
+    );
+});

@@ -17,6 +17,15 @@ function escapeText(text) {
     return String(text ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
+function deliveryResults(key) {
+    const results = progress.results?.[key] || [];
+    if (results.length === 0) return "";
+    const rows = results.map(({ done, label }) =>
+        '<li><label><input type="checkbox" disabled' + (done ? ' checked' : '') + '> '
+        + escapeText(label) + '</label></li>');
+    return '<h3>Delivery results</h3><ul class="delivery-results">' + rows.join("") + '</ul>';
+}
+
 function checkbox(id, label) {
     if (items.has(id)) throw new Error("Duplicate checklist item " + id);
     items.add(id);
@@ -56,7 +65,7 @@ const article = rendered.split(/(?=<h2>)/).map(section => {
         }) + close);
     if (subtask !== 3 || !progress.status[key]) throw new Error("Incomplete task " + key);
     const status = '<p class="status">' + escapeText(progress.status[key]) + '</p>';
-    return '<section class="task" aria-labelledby="' + id + '">' + cards.replace('</h2>', () => '</h2>' + status) + '</section>';
+    return '<section class="task" aria-labelledby="' + id + '">' + cards.replace('</h2>', () => '</h2>' + deliveryResults(key) + status) + '</section>';
 }).join("\n");
 
 if (items.size !== 28 || verified.size !== progress.verified.length ||
