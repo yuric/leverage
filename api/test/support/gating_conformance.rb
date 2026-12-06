@@ -26,10 +26,12 @@ require "active_support/notifications"
 # :check_error           A pending transition whose blocking check ended in
 #                        error. Keys: :pending_transition_id, :trigger.
 # :provider_rule_off     The provider rule is off and :provider has built the
-#                        task. Keys: :task_id, :provider.
+#                        task. Keys: :task_id, :provider, :other_task_id.
 # :provider_rule_on      The provider rule is on; :built_provider has built the
 #                        task and :other_provider (another provider group) has
-#                        not. Keys: :task_id, :built_provider, :other_provider.
+#                        not; :other_provider alone has built :other_task_id.
+#                        Keys: :task_id, :built_provider, :other_provider,
+#                        :other_task_id.
 # :claim_gate_failed_and_overridden
 #                        The seat failed task.before_claim on :failed_task_id
 #                        and its failed check on :overridden_task_id was
@@ -193,6 +195,38 @@ module GatingConformance
     assert gating.provider_allowed?(task_id: scenario[:task_id], provider: scenario[:other_provider])
   end
 
+  def test_conformance_with_the_provider_rule_off_the_answer_by_task_is_the_same
+    assert_provider_allowed_by_task(build_scenario(:provider_rule_off), :provider)
+  end
+
+  def test_conformance_with_the_provider_rule_on_the_answer_by_task_is_the_same
+    scenario = build_scenario(:provider_rule_on)
+    assert_provider_allowed_by_task(scenario, :built_provider)
+    assert_provider_allowed_by_task(scenario, :other_provider)
+  end
+
+  # Two tasks built by different providers give mixed answers, a task that
+  # does not exist is allowed, and no task asks nothing.
+  def test_conformance_with_the_provider_rule_on_each_task_gets_its_own_answer
+    scenario = build_scenario(:provider_rule_on)
+    task_id, other_task_id, unknown = scenario[:task_id], scenario[:other_task_id], "00000000-0000-4000-8000-00000000abcd"
+    ids = [ task_id, other_task_id, unknown ]
+
+    assert_equal({ task_id => false, other_task_id => true, unknown => true },
+      gating.provider_allowed_by_task(task_ids: ids, provider: scenario[:built_provider]))
+    assert_equal({ task_id => true, other_task_id => false, unknown => true },
+      gating.provider_allowed_by_task(task_ids: ids, provider: scenario[:other_provider]))
+    assert_equal({}, gating.provider_allowed_by_task(task_ids: [], provider: scenario[:built_provider]))
+  end
+
+  # provider_allowed_by_task answers as provider_allowed? for each task.
+  def assert_provider_allowed_by_task(scenario, key)
+    ids = [ scenario[:task_id], scenario[:other_task_id] ]
+    provider = scenario[key]
+    expected = ids.to_h { |id| [ id, gating.provider_allowed?(task_id: id, provider: provider) ] }
+    assert_equal expected, gating.provider_allowed_by_task(task_ids: ids, provider: provider), key
+  end
+
   def test_conformance_the_claim_filter_skips_a_failed_task_but_not_an_overridden_one
     scenario = build_scenario(:claim_gate_failed_and_overridden)
     filter = gating.claimable_filter(seat_id: scenario[:seat_id], kind: :task)
@@ -224,6 +258,7 @@ module GatingConformance
     statements += writes_during do
       gating.provider_allowed?(task_id: scenario[:task_id], provider: scenario[:built_provider])
       gating.built_by_providers(task_id: scenario[:task_id])
+      gating.provider_allowed_by_task(task_ids: [ scenario[:task_id] ], provider: scenario[:built_provider])
     end
     scenario = build_scenario(:claim_gate_failed_and_overridden)
     statements += writes_during { gating.claimable_filter(seat_id: scenario[:seat_id], kind: :task) }

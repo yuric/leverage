@@ -1761,8 +1761,11 @@ the lock and does not swing from run to run.
   statements and a submit about 268.
 - **The fix** reads the provider rule for all open reviews at once and
   stops at the first reviewer that may take the review: 89 and 76
-  statements. `api/test/engine/lock_hold_queries_test.rb` fails if either
-  grows again with the open reviews or the reviewers.
+  statements. `api/test/engine/lock_hold_queries_test.rb` fails if
+  claim_review grows again with the open reviews, or submit with the
+  reviewers while one of them may take the review. When none may, submit
+  still asked every reviewer and grew with them; see
+  [No reviewer is eligible, read once per review](#no-reviewer-is-eligible-read-once-per-review-369).
 - **Not yet within 3× of 2e0881c4.** Run 1 is (1.6× and 2.1×); run 4 is
   not. Commands still hold the lock two to three times longer than on
   2e0881c4 (a claim's median is 20 ms against 6 ms, 67 statements of the
@@ -1851,6 +1854,23 @@ run's start.
   adds 3 to 6 µs over subscribing once. With 50 threads applying at once
   the added time was the same, 43 µs per apply, so the notifier's mutex
   showed no contention.
+
+### No reviewer is eligible, read once per review (#369)
+
+When no reviewer may take a waiting review, "No reviewer is eligible"
+asks every connected reviewer, after a submit and after a seat, rule or
+account change (`ReviewerEligibility.reevaluate`). Each one read the
+task's builders and the provider rule again. `Eligibility::ReviewFacts`
+now reads them once per review and keeps the rule's answer per provider.
+Statements sent, with the shipped rules on and every reviewer on the
+builder's provider, with 2 and with 8 reviewers that connect on their
+own: submit 83 and 113 to 78 and 78, change_seat 51 and 81 to 46 and 46.
+`api/test/engine/lock_hold_queries_test.rb` holds both. Reviewers that the
+app runs still read their own candidates, two statements each
+(`Candidates.first_available`): such a submit sent 82 and 94. Review
+claim-next asks the provider rule once for all open reviews
+(`Gating.provider_allowed_by_task`), and the rule reads an action-scoped
+scope's actions once: claim_review 65 to 64.
 
 ### Recovery times in the Handoff milestone's runs
 

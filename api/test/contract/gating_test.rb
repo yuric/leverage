@@ -89,8 +89,8 @@ class GatingTest < Minitest::Test
     when :provider_rule_off, :provider_rule_on
       provider_rule = rule(hook: "review.assign", kind: "policy", checker: "app", on_fail: nil, route: nil,
         enabled: name == :provider_rule_on)
-      stand_in(rules: [ provider_rule ], built_by: { TASK => %w[claude] })
-      { task_id: TASK, provider: "claude_api", built_provider: "claude_api", other_provider: "codex" }
+      stand_in(rules: [ provider_rule ], built_by: { TASK => %w[claude], OTHER_TASK => %w[codex] })
+      { task_id: TASK, provider: "claude_api", built_provider: "claude_api", other_provider: "codex", other_task_id: OTHER_TASK }
     when :claim_gate_failed_and_overridden
       claim_rule = rule(hook: "task.before_claim")
       stand_in(rules: [ claim_rule ], claim_checks: [
@@ -135,6 +135,7 @@ class GatingTest < Minitest::Test
       briefing_rules: [ [ :keyreq, :task_id ], [ :keyreq, :seat_id ], [ :key, :review_id ] ],
       built_by_providers: [ [ :keyreq, :task_id ] ],
       provider_allowed?: [ [ :keyreq, :task_id ], [ :keyreq, :provider ] ],
+      provider_allowed_by_task: [ [ :keyreq, :task_ids ], [ :keyreq, :provider ] ],
       claimable_filter: [ [ :keyreq, :seat_id ], [ :keyreq, :kind ] ],
       "implementation=": [ [ :req, :impl ] ],
       implementation: []
