@@ -111,6 +111,30 @@ final class HostedSessionInvariantsTests {
         try localStore.load().map { try JSONDecoder().decode(HostedWorkspaceLease.self, from: Data($0.utf8)) }
     }
 
+    // MARK: one hosted account per lease item (ADR 0041)
+
+    @Test("a grant over another account's stored lease is flagged and logged with no account, token or lease value; the same account's or none is not")
+    func grantOverAnotherAccountsLeaseIsFlagged() {
+        let lines = Locked<[String]>([])
+        let log = Log(component: "hosted-access", write: { line in lines.update { $0.append(line) } })
+        let stored = HostedWorkspaceLease(accountID: accountA, localToken: localToken, validatedAt: start,
+            expiresAt: start.addingTimeInterval(604_800), lastSeen: start, hostedSession: bearerA)
+
+        #expect(!HostedAccountAccess.flagsAnotherAccount(stored: nil, granting: accountB, log: log))
+        #expect(!HostedAccountAccess.flagsAnotherAccount(stored: stored, granting: accountA, log: log))
+        #expect(lines.value.isEmpty)
+
+        #expect(HostedAccountAccess.flagsAnotherAccount(stored: stored, granting: accountB, log: log))
+        #expect(lines.value.count == 1)
+        let line = lines.value.joined()
+        #expect(line.contains("hosted-access warning: a grant for another hosted account"))
+        for secret in [accountA.uuidString, accountB.uuidString, accountA.uuidString.lowercased(),
+                       accountB.uuidString.lowercased(), localToken, bearerA,
+                       HostedWorkspaceLease.digest(bearerA)] {
+            #expect(!line.contains(secret))
+        }
+    }
+
     // MARK: invariant A: identity bound at rest
 
     // Finding 1 on #296: account A's hosted session, account B's valid

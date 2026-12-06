@@ -204,6 +204,7 @@ public final class HostedAccountAccess {
     private let now: @Sendable () -> Date
     private let elapsed: @Sendable () -> TimeInterval
     private let boot: UUID
+    private let log: Log
     private var generation = UUID()
     /// Local tokens to revoke that this process knows of, also ones no
     /// longer stored, until the device API acknowledges each.
@@ -239,15 +240,17 @@ public final class HostedAccountAccess {
     /// `revocationMarkers` is the record's folder, `revoked-leases/` in the
     /// support folder; nil keeps the record in memory.
     public nonisolated convenience init(client: HostedSessionClient = .init(), sessions: any SessionStoring,
-                                       leases: any SessionStoring, revocationMarkers: URL? = nil) {
+                                       leases: any SessionStoring, revocationMarkers: URL? = nil,
+                                       log: Log = Log(component: "hosted-access")) {
         self.init(client: client, sessions: sessions, leases: leases, now: { Date() },
                   elapsed: HostedLeaseClock.elapsed, boot: HostedLeaseClock.bootID,
-                  revocationMarkers: revocationMarkers)
+                  revocationMarkers: revocationMarkers, log: log)
     }
 
     nonisolated init(client: HostedSessionClient, sessions: any SessionStoring, leases: any SessionStoring,
                      now: @escaping @Sendable () -> Date, elapsed: @escaping @Sendable () -> TimeInterval,
-                     boot: UUID = UUID(), revocationMarkers: URL? = nil) {
+                     boot: UUID = UUID(), revocationMarkers: URL? = nil,
+                     log: Log = Log(component: "hosted-access")) {
         self.client = client
         self.sessions = sessions
         self.openSession = OpenHostedSession(sessions: sessions)
@@ -255,6 +258,7 @@ public final class HostedAccountAccess {
         self.now = now
         self.elapsed = elapsed
         self.boot = boot
+        self.log = log
         self.record = RevocationRecord(folder: revocationMarkers)
     }
 
@@ -961,6 +965,18 @@ public final class HostedAccountAccess {
         await Task { try? await revokeKnown(local.sessionToken, using: revoking) }.value
     }
 
+    /// One hosted account per lease item and support folder (ADR 0041):
+    /// the device API binds the workspace to one hosted account, so no path
+    /// grants a lease while another account's is stored. Answers whether
+    /// `stored` is of another account than `granting`, and logs that fact
+    /// alone, with no account, token or lease value. The caller goes on as
+    /// before: the guard only reports.
+    static func flagsAnotherAccount(stored: HostedWorkspaceLease?, granting accountID: UUID, log: Log) -> Bool {
+        guard let stored, stored.accountID != accountID else { return false }
+        log.warning("a grant for another hosted account than the stored workspace lease's (ADR 0041)")
+        return true
+    }
+
     private func currentClock() -> HostedLeaseClock {
         HostedLeaseClock(boot: boot, wall: now(), uptime: elapsed())
     }
@@ -986,11 +1002,9 @@ public final class HostedAccountAccess {
             validatedAt: validated, expiresAt: expiry, lastSeen: anchor.wall, hostedSession: bearer)
         lease.clock = anchor
         lease.remaining = remaining
-        // One hosted account per lease item and support folder (ADR 0041):
-        // the device API binds the workspace to one hosted account, so a
-        // grant never replaces another account's stored lease.
-        assert(((try? loadLease())?.accountID ?? accountID) == accountID,
-               "a grant for another hosted account than the stored lease's")
+        if Self.flagsAnotherAccount(stored: try? loadLease(), granting: accountID, log: log) {
+            assertionFailure("a grant for another hosted account than the stored workspace lease's (ADR 0041)")
+        }
         try save(lease)
         // The new lease, validated online, replaces whatever was revoked:
         // the record is emptied, except the files of tokens whose

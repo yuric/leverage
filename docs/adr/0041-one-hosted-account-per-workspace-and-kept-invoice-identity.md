@@ -9,8 +9,8 @@ a deleted account (FR-086) and the subscription file of FR-023, both on the
 owner's Mac. The record of revocations described under
 [Hosted workspace access](../ARCHITECTURE.md#hosted-workspace-access) does
 not change, and neither does the account service. The one code change that
-comes with this ADR is a debug assertion that guards the invariant
-findings 1 to 3 rest on (Decision 2).
+comes with this ADR is a guard that logs, and stops debug builds, if the
+invariant findings 1 to 3 rest on is ever broken (Decision 2).
 
 The design has two halves that share no code and no data. The first is
 about hosted access: findings 1 to 3 are recorded as held in the code but
@@ -189,22 +189,50 @@ removes its hosted sessions with it (FR-086).
    nothing while the invariant holds.
 2. **The invariant is named, and guarded where a lease is written.**
    *One hosted account per Keychain item and support folder.* `accept`,
-   the one place a granted workspace lease is saved, asserts before it
-   saves that the stored workspace lease is of the same hosted account, or
-   that none is stored (`LeverageKit/HostedAccountAccess.swift`, in
-   `accept`, just before `try save(lease)`). Today's code never trips it:
-   `restore` refuses a grant for another account than the stored lease's
-   (`wrongOwner`, line 851), and `signIn` revokes and clears the stored
-   lease before its grant (lines 912 and 913). A change that lets a grant
-   for a second account land over the first account's stored lease (a
-   restore into the folder, a binding that can be cleared, or more than one
-   workspace per folder) trips it in debug builds and in the tests, and
-   must then answer findings 1 to 3 first. `assert` is compiled out of
-   release builds, so the owner's app never stops on it. The guard sees
-   only this build's grants: a second account's lease written after the
-   first's was cleared, or by another build such as the beta, passes it.
-   The device API's binding covers those, and its refusal of another
-   account is already pinned by its own test (see Context).
+   the one place a granted workspace lease is saved, checks before it
+   saves whether the stored workspace lease is of another hosted account
+   (`HostedAccountAccess.flagsAnotherAccount`, in
+   `LeverageKit/HostedAccountAccess.swift`, called just before
+   `try save(lease)`). On a mismatch it logs one warning through the Mac's
+   `Log` (to `logs/app.log` in the app, `Live.swift`), naming no account,
+   token or lease, calls `assertionFailure` for debug builds, and then
+   goes on exactly as today. Release builds never stop on it. A change
+   that lets a grant for a second account land over the first account's
+   stored lease (a restore into the folder, a binding that can be cleared,
+   or more than one workspace per folder) is then logged in every build
+   and stops debug builds and the tests, and must answer findings 1 to 3
+   first.
+
+   **No path reaches it today, finding 3's route across the beta
+   included.** Every lease this build saves follows a successful exchange
+   with the device API, so it is of the account the workspace is bound
+   to: `accept` (lines 883 and 935) and the placeholder of `discardIssued`
+   (lines 886, 937 and 957) both take the account of a grant the
+   workspace answered. A lease of another account can only come from
+   another build sharing the Keychain item, the Docker beta (Context),
+   which AppLock keeps from running while this app runs. When this app
+   next runs with that lease stored, neither path reaches `accept` with it
+   still there:
+
+   - `restore` reads it as `prior` (line 834). With a hosted session of
+     another account than the lease's it refuses before any exchange
+     (`wrongOwner`, lines 851 to 854). With the lease's own account's, the
+     workspace refuses the exchange, being bound to another account
+     (`api/app/controllers/v1/owner/sessions_controller.rb:100` and 101;
+     lines 862 and 879), so `accept` is never called.
+   - `signIn` first begins a revocation that names the stored lease and
+     marks it (`beginRevocation`, lines 466 to 475, called at 912), then
+     finishes it (line 913): the lease's token is queued (lines 753 and
+     754) and sent to this workspace's device API, which does not know it
+     and answers 401, which `revokeKnown` takes as done (line 797); the
+     stored lease is then cleared (`clearConfirmed`, lines 803 to 806).
+     Any other answer throws, and the sign-in ends before its grant. So
+     `accept` (line 935) finds no lease, or this build's own.
+
+   The guard sees only this build's grants: a second account's lease
+   written after the first's was cleared, or by the beta, passes it. The
+   device API's binding covers those, and its refusal of another account
+   is already pinned by its own test (see Context).
 3. **The route across the beta is recorded, not changed.** Finding 3 by a
    declined import and a beta opened again (Context) leaves one deleted
    account's device session on a workspace locked to that account until
@@ -266,7 +294,8 @@ removes its hosted sessions with it (FR-086).
 
 - **The record of revocations and the Keychain.** Nothing changes: every
   build reads and writes them as today.
-- **The guard.** A debug assertion only; release builds behave as today.
+- **The guard.** It adds one log line on a mismatch and stops debug
+  builds; release builds otherwise behave as today.
 - **The subscription file.** It stays at version 3. `invoice_id` on a kept
   payment is already optional, so an earlier version 3 build reads a
   payment that took an id. Such a build writes back a top-level key it does
@@ -313,10 +342,12 @@ removes its hosted sessions with it (FR-086).
 The implementing pull requests add these tests. Each must fail with its
 part of the change reverted.
 
-The guard ships with this ADR. No unit test reaches it through the public
-interface, because today's code never stores a second account's lease
-before `accept` (Decision 2). The Mac's `kit` and `app` lanes ran in full
-with it in place, and no test tripped it.
+The guard ships with this ADR, with its test in
+`mac/Tests/LeverageKitTests/HostedSessionInvariantsTests.swift`: a stored
+lease of another account is flagged and logged once, the line names no
+account ID, local token, hosted session or its digest, and a stored lease
+of the same account, or none, is neither flagged nor logged. No test can
+reach the guard through `accept`, since no path does (Decision 2).
 
 In `mac/Tests/LeverageKitTests/SubscriptionTests.swift`:
 
