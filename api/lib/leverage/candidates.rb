@@ -47,8 +47,16 @@ module Leverage
 
     # The first candidate available at at that rule 3 keeps for work.
     # Returns the Credential, or nil.
-    def first_available(seat, work, at)
-      self.for(seat).find { |credential| usable?(seat, credential, work, at) }
+    #
+    # credentials: - the workspace's credentials in position order, read
+    #                once for many seats (Candidates.for), or nil to read
+    #                the seat's here.
+    # review_facts: - when work is a Review, its Eligibility::ReviewFacts,
+    #                whose task and provider rule answers rule 3 asks
+    #                instead of reading them per credential (issue #369).
+    def first_available(seat, work, at, credentials: nil, review_facts: nil)
+      self.for(seat, credentials: credentials)
+        .find { |credential| usable?(seat, credential, work, at, review_facts: review_facts) }
     end
 
     # Rule 4: after stopped, the first available candidate below it (rule
@@ -265,8 +273,8 @@ module Leverage
     end
 
     # Rule 2 and rule 3 together.
-    def usable?(seat, credential, work, at)
-      available?(credential, at) && passes_for_work?(seat, credential, work)
+    def usable?(seat, credential, work, at, review_facts: nil)
+      available?(credential, at) && passes_for_work?(seat, credential, work, review_facts: review_facts)
     end
 
     # Rule 3: for one piece of work, a credential of another provider group
@@ -277,16 +285,23 @@ module Leverage
     # task, one whose harness cannot act while the task has an approved
     # outward action, and one whose harness cannot run commands while the
     # task has a build criterion still to pass (FR-072).
-    def passes_for_work?(seat, credential, work, requirements: nil)
+    #
+    # requirements: - a BuildPreview::Requirements holding the task, so a
+    #                 task's harness needs are read once for many seats.
+    # review_facts: - an Eligibility::ReviewFacts of work, a Review: its
+    #                 task and the provider rule's answers, read once for
+    #                 many seats.
+    def passes_for_work?(seat, credential, work, requirements: nil, review_facts: nil)
       return true unless work
 
-      task = task_of(work)
+      task = review_facts ? review_facts.task : task_of(work)
       minimum = task.minimum_strength_rank
       rank = credential.strength_rank
       return false if minimum && rank && rank < minimum && !same_group?(seat, credential)
       return harness_does?(credential, task, requirements) unless work.is_a?(Review)
 
       return false if seat.role == "general" && Providers.cannot_review?(credential.provider)
+      return review_facts.provider_allowed?(credential.provider) if review_facts
 
       Gating.provider_allowed?(task_id: task.id, provider: credential.provider)
     end

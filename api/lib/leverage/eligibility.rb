@@ -20,11 +20,14 @@ module Leverage
 
     # What may_review? reads about a review whatever the seat, read once
     # when first asked and then kept: the seats that built the task (L455,
-    # task.claimed) and the provider rule's answer for each provider
-    # (Gating.provider_allowed?, which depends on the provider alone). "No
-    # reviewer is eligible" asks may_review? of every connected reviewer
-    # under the workspace lock, so one ReviewFacts serves them all (issue
-    # #369). It holds what it read: build a new one for each command.
+    # task.claimed), the provider rule's answer for each provider
+    # (Gating.provider_allowed?, which depends on the provider alone), and,
+    # for the seats the app runs, the review's task and the workspace's
+    # credentials, from which Candidates judges each seat's candidates.
+    # "No reviewer is eligible" asks may_review? of every connected
+    # reviewer under the workspace lock, so one ReviewFacts serves them all
+    # (issue #369). It holds what it read: build a new one for each
+    # command.
     class ReviewFacts
       def initialize(review)
         @review = review
@@ -43,6 +46,20 @@ module Leverage
         @allowed.fetch(provider) do
           @allowed[provider] = Gating.provider_allowed?(task_id: @review.task_id, provider: provider)
         end
+      end
+
+      # The review's task, what rule 3 reads its minimum strength rank from.
+      def task
+        @task ||= Task.find(@review.task_id)
+      end
+
+      # The credentials Candidates.for reads the seat's candidates from:
+      # the review's workspace's, in position order, read once; nil, so
+      # that Candidates reads them itself, for a seat of another workspace.
+      def credentials_for(seat)
+        return unless seat.workspace_id == @review.workspace_id
+
+        @credentials ||= Credential.where(workspace_id: @review.workspace_id).order(:position, :id).to_a
       end
     end
 
@@ -238,9 +255,10 @@ module Leverage
       end
       return facts.provider_allowed?(seat.provider) unless seat.credential_id
 
-      account = Candidates.first_available(seat, nil, at)
+      credentials = facts.credentials_for(seat)
+      account = Candidates.first_available(seat, nil, at, credentials: credentials)
       !account.nil? && !general_cannot_review?(seat, account.provider) && facts.provider_allowed?(account.provider) &&
-        Candidates.first_available(seat, review, at)&.id == account.id
+        Candidates.first_available(seat, review, at, credentials: credentials, review_facts: facts)&.id == account.id
     end
 
     # Whether the failed review's previous builder is free (state machine
