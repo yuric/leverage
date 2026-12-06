@@ -1207,6 +1207,11 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     submit_form "/account_deletion/new", "/account_deletion", account_deletion: { password: PASSWORD, confirmation: "delete" }
     assert_response :conflict
     assert_select "[role=status]", User::SUBSCRIPTION_PENDING
+    # Stripe may bill another subscription that has no row, so this refusal
+    # offers the billing portal too.
+    assert portal_form, "the pending refusal offers Stripe's billing portal"
+    assert_no_match(/then delete your account/, User::SUBSCRIPTION_PENDING)
+    assert_match(/still refused/, User::SUBSCRIPTION_PENDING)
 
     admin = User.create!(email_address: "admin@example.test", password: PASSWORD, verified_at: Time.current, role: "admin")
     session = UserSession.lookup(UserSession.issue(admin, "browser"), "browser")

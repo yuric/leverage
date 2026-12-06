@@ -25,9 +25,11 @@ class User < ApplicationRecord
   # A subscription the app records only as incomplete: its first payment
   # can still be made, for about a day, and the app shows nothing to cancel.
   SUBSCRIPTION_PENDING = "Your Leverage subscription is waiting for its first payment, so your account was not " \
-    "deleted. If the payment isn't made, Stripe ends the subscription by itself in about a day; then delete your " \
-    "account. If you pay it, cancel the subscription first: in Leverage for Mac, open Subscription and choose " \
-    "Cancel subscription.".freeze
+    "deleted. If the payment isn't made, Stripe ends the subscription by itself in about a day. If deletion is " \
+    "still refused after that, open Stripe's billing portal to see every subscription: on the web, sign in to " \
+    "your Leverage account, choose Delete account, and open the portal from this message there. If you pay " \
+    "it, cancel the subscription first: in Leverage for Mac, open Subscription and choose Cancel " \
+    "subscription.".freeze
   BILLING_UNAVAILABLE = "Leverage couldn't check your subscriptions with Stripe, close your open Stripe checkout, or " \
     "confirm the subscription of a checkout you completed, so your account was not deleted. " \
     "Try again in a few minutes.".freeze

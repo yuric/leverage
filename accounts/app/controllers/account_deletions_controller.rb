@@ -34,7 +34,7 @@ class AccountDeletionsController < ApplicationController
       return refuse("You are the only admin. Make another account an admin before deleting yours.", "last_admin", :forbidden)
     end
     return refuse(User::SUBSCRIPTION_RUNNING, "subscription_running", :conflict, portal: true) if outcome == :subscription_running
-    return refuse(User::SUBSCRIPTION_PENDING, "subscription_running", :conflict) if outcome == :subscription_pending
+    return refuse(User::SUBSCRIPTION_PENDING, "subscription_running", :conflict, portal: true) if outcome == :subscription_pending
     if outcome == :billing_unavailable
       response.set_header("Retry-After", "60")
       return refuse(User::BILLING_UNAVAILABLE, "billing_unavailable", :service_unavailable)
@@ -64,9 +64,9 @@ class AccountDeletionsController < ApplicationController
     end
   end
 
-  # Stripe's billing portal at its front page, offered when a running
-  # subscription refuses the deletion: it lists every subscription of the
-  # Customer, including one the service keeps no row of, which neither
+  # Stripe's billing portal at its front page, offered when a running or
+  # pending subscription refuses the deletion: it lists every subscription of
+  # the Customer, including one the service keeps no row of, which neither
   # Cancel subscription nor the admin's End at period end can reach. The
   # same portal session the app opens (Billing::Portal), with no flow;
   # nothing is cancelled here. The form's POST is answered with this
@@ -93,7 +93,7 @@ class AccountDeletionsController < ApplicationController
   private
 
   # A refusal the Mac tells apart by its code. On the web, a running
-  # subscription refuses on the deletion page, which then offers the portal.
+  # or pending subscription refuses on the deletion page, which then offers the portal.
   def refuse(message, code, status, portal: false)
     return render(json: { error: message, code: code }, status: status) if native_request?
     return problem(message, status) unless portal
