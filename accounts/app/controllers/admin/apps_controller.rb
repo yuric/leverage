@@ -4,9 +4,9 @@ module Admin
   # instruction is sent (FR-103).
   class AppsController < BaseController
     UNAVAILABLE = "Leverage couldn’t reach the hosting service. Try again in a moment.".freeze
-
     before_action :admin_api
-    before_action :find_app, only: %i[show confirm_allow_share confirm_take_down]
+    before_action :renames_enabled, only: %i[confirm_rename rename]
+    before_action :find_app, only: %i[show confirm_allow_share confirm_take_down confirm_rename rename]
     rescue_from Hosting::Unavailable do
       problem(UNAVAILABLE, :service_unavailable)
     end
@@ -16,8 +16,15 @@ module Admin
       @query = params[:host].to_s.strip
       return if @query.empty?
 
-      app = @admin_api.host(host_of(@query))
-      return redirect_to admin_app_path(app["app_id"]) if app && Hosting::APP_ID.match?(app["app_id"].to_s)
+      app = @admin_api.host(host_of(@query), include_retired: true)
+      if app && Hosting::APP_ID.match?(app["app_id"].to_s)
+        # An address the app has left (AD-19): its page, saying where it went.
+        if app["state"] == "renamed"
+          return redirect_to admin_app_path(app["app_id"]),
+            notice: "#{app["host"]} was renamed. The app is now at #{app["current_host"]}."
+        end
+        return redirect_to admin_app_path(app["app_id"])
+      end
 
       flash.now[:alert] = "No app has the address #{@query}."
       render :index, status: :not_found
@@ -68,7 +75,63 @@ module Admin
       redirect_to admin_app_path(app_id), notice: "Taking the app down.", status: :see_other
     end
 
+    # The confirmation, prefilled with the current prefix and carrying a
+    # rename ID of its own, so a repeated submission renames once (AD-19).
+    # It shows a rename still waiting, which another may not replace.
+    def confirm_rename
+      return head :not_found unless @app["state"] == "live"
+
+      @prefix = params[:prefix].presence || @app["name"].to_s.sub(/-[a-z0-9]{4}\z/, "")
+      @rename_id = SecureRandom.uuid
+    end
+
+    # Recorded first (FR-103), then tried at once; a busy app or an
+    # unavailable service leaves it to the worker (HostingRename). One
+    # rename of an app waits at a time.
+    def rename
+      app_id = params[:id]
+      rename_id = request.request_parameters["rename_id"].to_s
+      prefix = request.request_parameters["prefix"].to_s.strip
+      unless Hosting::ACCOUNT_ID.match?(rename_id) && prefix.present?
+        return problem("Open Rename again and type the new name’s prefix.")
+      end
+      return refuse_rename(prefix, Admin::AppsHelper::RENAME_REFUSALS["invalid_name"]) if prefix.length > HostingRename::PREFIX_LIMIT
+
+      kind, row = HostingRename.queue(app_id, prefix, rename_id, @app["name"]) { record_rename }
+      return refuse_rename(prefix, "#{helpers.admin_rename_status(row)} Wait for it before asking for another.") if kind == :waiting
+
+      outcome, detail = row.state == "pending" ? HostingRename.deliver_now(rename_id, @admin_api) : [row.state.to_sym, row.outcome]
+      case outcome
+      when :renamed, :done
+        redirect_to admin_app_path(app_id), status: :see_other,
+          notice: "Renamed the app to #{detail}. Its old address stops working within a minute."
+      when :refused, :superseded, :gave_up
+        refuse_rename(prefix, helpers.admin_rename_status(row.reload))
+      else
+        redirect_to admin_app_path(app_id), status: :see_other,
+          notice: "The hosting service can’t rename the app right now. Leverage will keep trying."
+      end
+    end
+
     private
+
+    def renames_enabled
+      head :not_found unless Hosting.renames_enabled?
+    end
+
+    def refuse_rename(prefix, message)
+      @rename = nil # The alert says it.
+      @prefix = prefix
+      @rename_id = SecureRandom.uuid
+      flash.now[:alert] = message
+      render :confirm_rename, status: :unprocessable_entity
+    end
+
+    # Records the rename, naming the app's owner as the app read names it.
+    def record_rename
+      owner = User.find_by(id: @app["account_id"]) if Hosting::ACCOUNT_ID.match?(@app["account_id"].to_s)
+      AdminChange.authorized(@admin_session) { |actor| AdminChange.record!(actor, owner, "rename") }
+    end
 
     def admin_api
       @admin_api = Hosting::Admin.client
@@ -78,6 +141,8 @@ module Admin
     def find_app
       @app = @admin_api.app(params[:id])
       return head :not_found unless @app
+
+      @rename = HostingRename.find_by(app_id: @app["app_id"].to_s)
 
       @owner = User.find_by(id: @app["account_id"]) if Hosting::ACCOUNT_ID.match?(@app["account_id"].to_s)
     end

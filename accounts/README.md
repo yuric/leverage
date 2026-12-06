@@ -47,6 +47,7 @@ the deployment's secret store.
 | `HOSTING_ROLE_NAME`, `HOSTING_ROUTER_ROLE_NAME` | Web. The hosting service's calling roles. Default `leverage-hosting` and `leverage-hosting-router`. |
 | `HOSTING_APPS_DOMAIN` | Web. The apps domain; the gate sends visitors only to one label under it. |
 | `HOSTING_ABUSE_ADDRESS` | Web. The abuse address shown on the gate's refusal page (FR-186). |
+| `HOSTING_RENAMES_ENABLED` | Web and worker. `true`, exactly, shows Rename on an app's admin page (FR-206) and lets the worker send waiting renames; anything else, or unset, hides it, its pages answer 404 and the worker sends none. Unset by default. See [Renaming an app](#renaming-an-app) for the deploy order. |
 
 Billing is off until the key and the signing secret are set, at least one
 plan is offered, and every offered plan has a Stripe Price. The plans are
@@ -89,6 +90,34 @@ Enable the signed-in Download action after the public release asset and the
 requirements on Age of Lever are verified. Restart web replicas after changing
 the setting. The fixed URL is the latest GitHub release's
 `Leverage-macOS-arm64.dmg` asset. Unset the flag to hide it again.
+
+### Renaming an app
+
+An admin's Rename (FR-206) is recorded, then sent at once by the web task.
+One rename of an app waits at a time: another is refused until it ends.
+While the app is busy, the hosting service cannot answer or answers
+`403 forbidden`, the worker sends it again, with its rename ID, under the
+worker task's role. The worker sends nothing once the app has been renamed
+since the rename was asked for, and gives a rename up after
+`HostingRename::GIVE_UP_AFTER`, 24 hours. The app's admin page shows a
+waiting rename and the last one's refusal, supersession or give-up. Once
+a minute the worker logs `hosting_rename_oldest_seconds`, the age of the
+oldest waiting rename; no alarm reads it.
+
+Deploy in this order:
+
+1. The hosting service release that lets the worker role read and rename
+   an app (`docs/hosted-apps/hosting-api.md`, the roles table).
+2. Then turn on, together, the hosting service's `RENAMES_ENABLED` and
+   this service's `HOSTING_RENAMES_ENABLED`, on both the web and worker
+   tasks. `infra/accounts/service.yaml` does not set it yet, so turning
+   it on adds it to both task definitions.
+
+With only this switch on, every rename is refused as `not_found`. A
+hosting release that does not yet let the worker role read and rename an
+app answers its retries `403 forbidden`; they wait, shown on the app's
+page as unavailable or forbidden, until it does or the rename is given
+up.
 
 ## Admin routes
 

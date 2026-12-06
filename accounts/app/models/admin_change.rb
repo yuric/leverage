@@ -11,7 +11,7 @@ class AdminChange < ApplicationRecord
   # live_apps_per_account stays valid for rows already recorded.
   FEATURE_FIELD = /\Afeature_(?:#{PlanFeature::KEYS.join("|")})@(?:none|[a-z][a-z0-9_]{1,30})\z/
   validates :field, inclusion: { in: PROFILE_FIELDS + PLAN_FIELDS +
-    %w[image plan lock unlock delete live_apps_per_account open_app make_private allow_share take_down] },
+    %w[image plan lock unlock delete live_apps_per_account open_app make_private allow_share take_down rename] },
     unless: -> { FEATURE_FIELD.match?(field.to_s) }
 
   def self.record!(actor, target, field)

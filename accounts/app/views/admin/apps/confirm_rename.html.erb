@@ -1,0 +1,18 @@
+<% content_for :title, "Rename #{@app["name"]} · Leverage Admin" %>
+<section class="admin-panel confirmation-panel">
+  <h1>Rename <%= @app["name"] %>?</h1>
+  <% if (rename_status = admin_rename_status(@rename)) %>
+    <p class="admin-status<%= " admin-status-warning" unless @rename.state == "pending" %>" role="status"><%= rename_status %></p>
+  <% end %>
+  <p>The app moves to a new address: the prefix you type, a hyphen and four random letters and digits that Leverage adds. Its old address, <%= @app["address"] %>, stops working within a minute and is never used again, and nothing redirects from it.</p>
+  <%= form_with url: rename_admin_app_path(@app["app_id"]), method: :post, class: "confirmation-form" do %>
+    <%= hidden_field_tag :rename_id, @rename_id, id: nil %>
+    <%= label_tag :prefix, "New name’s prefix" %>
+    <%= text_field_tag :prefix, @prefix, required: true, maxlength: 42, autocomplete: "off", spellcheck: false %>
+    <p class="field-help">1 to 42 lowercase letters, digits and single hyphens.</p>
+    <div class="form-actions">
+      <%= link_to "Cancel", admin_app_path(@app["app_id"]), class: "button" %>
+      <button type="submit" class="button-primary">Rename</button>
+    </div>
+  <% end %>
+</section>

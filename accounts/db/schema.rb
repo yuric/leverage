@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_05_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_06_000001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -137,6 +137,24 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_120000) do
   create_table "hosting_call_nonces", id: { type: :string, limit: 64 }, force: :cascade do |t|
     t.datetime "expires_at", null: false
     t.index ["expires_at"], name: "index_hosting_call_nonces_on_expires_at"
+  end
+
+  create_table "hosting_renames", force: :cascade do |t|
+    t.uuid "rename_id", null: false
+    t.string "app_id", limit: 12, null: false
+    t.string "prefix", limit: 42, null: false
+    t.string "from_name", limit: 63, null: false
+    t.string "state", default: "pending", null: false
+    t.string "outcome", limit: 63
+    t.string "last_error", limit: 63
+    t.datetime "available_at", null: false
+    t.integer "attempts", default: 0, null: false
+    t.datetime "created_at", default: -> { "CURRENT_TIMESTAMP" }, null: false
+    t.datetime "finished_at"
+    t.index ["app_id"], name: "index_hosting_renames_on_app_id", unique: true
+    t.index ["available_at"], name: "index_hosting_renames_on_available_at"
+    t.index ["rename_id"], name: "index_hosting_renames_on_rename_id", unique: true
+    t.check_constraint "state::text = ANY (ARRAY['pending'::character varying, 'done'::character varying, 'refused'::character varying, 'superseded'::character varying, 'gave_up'::character varying]::text[])", name: "valid_hosting_rename_state"
   end
 
   create_table "hosting_requests", force: :cascade do |t|

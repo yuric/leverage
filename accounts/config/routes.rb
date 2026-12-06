@@ -68,6 +68,8 @@ Rails.application.routes.draw do
         post :allow_share
         get :take_down, action: :confirm_take_down
         post :take_down
+        get :rename, action: :confirm_rename
+        post :rename
       end
     end
     resource :settings, only: %i[show update]

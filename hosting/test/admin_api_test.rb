@@ -19,6 +19,17 @@ class AdminApiTest < Minitest::Test
     assert_equal 200, @w.admin_call("GET", "/admin/v1/accounts/#{World::ACCOUNT}/apps").first
   end
 
+  # The account service's worker reads an app before it delivers a
+  # deferred rename again (FR-206); it may make no other app call.
+  def test_the_worker_may_read_an_app_but_not_change_it
+    app_id = @w.deploy!["app"]["app_id"]
+    status, body = @w.admin_call("GET", "/admin/v1/apps/#{app_id}", role: World::WORKER_ROLE)
+    assert_equal [200, app_id], [status, body["app_id"]]
+    assert_equal ["forbidden", 403], refusal(@w.admin_call("POST", "/admin/v1/apps/#{app_id}/make-private", {}, role: World::WORKER_ROLE))
+    assert_equal ["forbidden", 403], refusal(@w.admin_call("POST", "/admin/v1/apps/#{app_id}/take-down", {}, role: World::WORKER_ROLE))
+    assert_equal ["forbidden", 403], refusal(@w.admin_call("GET", "/admin/v1/hosts/x.apps.example", role: World::WORKER_ROLE))
+  end
+
   # The hosted account ID is the account service's user UUID, in lower case
   # (hosting-api.md, Conventions); any other shape is refused.
   def test_account_ids_are_the_account_services_user_uuids

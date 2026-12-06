@@ -267,9 +267,6 @@ class RenameTest < Minitest::Test
     assert_equal ["invalid_request", 400], refusal(@w.admin_call("POST", "/admin/v1/apps/#{app_id}/rename", { "prefix" => "x" }))
     assert_equal ["invalid_request", 400],
                  refusal(@w.admin_call("POST", "/admin/v1/apps/#{app_id}/rename", { "prefix" => "x", "rename_id" => "abc" }))
-    assert_equal ["forbidden", 403],
-                 refusal(@w.admin_call("POST", "/admin/v1/apps/#{app_id}/rename", { "prefix" => "x", "rename_id" => SecureRandom.uuid },
-                                       role: World::WORKER_ROLE))
     assert_equal 404, admin_rename("zzzzzzzzzzzz", "x").first
     @w.call("POST", app_path("/remove"), { "action_id" => World::ACTION, "grant_id" => nil })
     @w.run_teardown_worker
@@ -435,5 +432,15 @@ class RenameTest < Minitest::Test
     name = rename("moved", 10).last["app"]["name"]
     assert_equal 404, @w.visit("GET", "#{old}.apps.example").status
     assert_equal 200, @w.visit("GET", "#{name}.apps.example").status
+  end
+
+  # The account service's worker delivers an admin's rename while the web
+  # task could not (hosting-api.md, "Roles"), so both of its roles may.
+  def test_the_account_services_worker_may_deliver_an_admins_rename
+    app_id = @w.deploy!["app"]["app_id"]
+    status, body = @w.admin_call("POST", "/admin/v1/apps/#{app_id}/rename", { "prefix" => "later", "rename_id" => SecureRandom.uuid },
+                                 role: World::WORKER_ROLE)
+    assert_equal 200, status
+    assert_match(/\Alater-[a-z0-9]{4}\z/, body["name"])
   end
 end

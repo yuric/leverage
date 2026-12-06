@@ -45,6 +45,17 @@ class HostingGateTest < ActionDispatch::IntegrationTest
     assert_admin_called(:get, "/admin/v1/hosts/#{HOST}")
   end
 
+  # Only the admin page's search asks for names apps have left; the gate
+  # never does, so it never resolves a retired name (HA-28).
+  test "the gate's lookup never asks for retired names" do
+    stub_host(@owner.id)
+    sign_in(@owner)
+    get "/hosting/gate", params: { host: HOST, return: "/" }
+    gate_redirect
+    assert_admin_called(:get, "/admin/v1/hosts/#{HOST}")
+    assert_not_requested(:get, /include_retired/)
+  end
+
   test "the return path keeps to one leading slash" do
     stub_host(@owner.id)
     sign_in(@owner)

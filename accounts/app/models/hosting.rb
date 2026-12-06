@@ -21,6 +21,10 @@ module Hosting
     def aws_account_id = ENV["HOSTING_AWS_ACCOUNT_ID"].presence
     def apps_domain = ENV["HOSTING_APPS_DOMAIN"].presence&.downcase
     def abuse_address = ENV["HOSTING_ABUSE_ADDRESS"].presence
+    # Whether the admin page offers Rename (FR-206). Off unless the
+    # environment says "true", so nothing shows until the owner turns
+    # renaming on here and at the hosting service (RENAMES_ENABLED).
+    def renames_enabled? = ENV["HOSTING_RENAMES_ENABLED"] == "true"
 
     # The role each route of hosting-api.md answers: the hosting service's
     # own role for the session check and the limit, the router's for the
