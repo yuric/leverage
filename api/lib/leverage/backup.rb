@@ -75,8 +75,9 @@ module Leverage
     # takes the database's name only once it has passed the replay test.
     STAGING = "_restore_staging_".freeze
     # The staging name of earlier builds, which dropped the database before
-    # the rename: such a copy may be the only one left, so it is never
-    # dropped (recover_interrupted!).
+    # the rename: such a copy may be the only one left, so it is dropped
+    # only when the database under the name holds every event it holds
+    # (recover_interrupted!).
     EARLIER_STAGING = "_restoring_".freeze
     # While the restored copy takes the database's name, the database is
     # renamed <database>_before_restore_<hex>, and dropped after.
@@ -122,6 +123,7 @@ module Leverage
       marker = File.join(folder, ".incompatible-#{ReleasePermit::BUILD}")
       return FileUtils.rm_f(marker) unless database_exists?(target)
 
+      clear_leftover_copies(target)
       connected_to(target) do
         begin
           pending = pending_public_upgrade?
@@ -153,6 +155,19 @@ module Leverage
         ReleasePermit.check!
         migrate!
       end
+    end
+
+    # Before startup, drops what earlier restores and upgrades left beside
+    # the database, as bin/restore does first (recover_interrupted!), and
+    # says on standard error what it dropped and what it kept. Builds whose
+    # PostgreSQL had no dropdb left the staging copy of every upgrade. A
+    # failure here is reported and never stops the start.
+    def clear_leftover_copies(target, spawner: SPAWN)
+      changed, kept = recover_interrupted!(target, spawner)
+      changed.each { |line| warn "#{LOG} #{line}" }
+      kept.each { |line| warn "#{LOG} #{line}" }
+    rescue Failed => error
+      warn "#{LOG} clean-up of earlier copies failed: #{error.message}"
     end
 
     # A Docker restart bypasses the Mac preflight. Only a new database or a
@@ -343,17 +358,25 @@ module Leverage
     # swap that committed, and this build's staging copies of a restore
     # that never published, so both are dropped; a staging copy that
     # refuses connections is a held runtime stage (RuntimeHandoff), and
-    # stays. A copy with an earlier build's staging name stays always: that
-    # build dropped the database before the rename, so the copy may be the
-    # only one left.
+    # stays. A copy with an earlier build's staging name may be the only one
+    # left (that build dropped the database before the rename), so it is
+    # dropped only once it is shown to be redundant (earlier_copy_kept_because).
     def recover_interrupted!(target, spawner)
       rows = with_pg(target, MAINTENANCE_DATABASE) { |pg| pg.exec("SELECT datname, datallowconn FROM pg_database").to_a }
       left = ->(mark) { rows.select { |row| row["datname"].match?(/\A#{Regexp.escape(beside_prefix(target, mark))}\h{8}\z/) } }
       asides = left.call(SET_ASIDE).map { |row| row["datname"] }
       staged = left.call(STAGING).select { |row| row["datallowconn"] == "t" }.map { |row| row["datname"] }
-      kept = left.call(EARLIER_STAGING).map do |row|
-        "#{row['datname']} was left by a restore of an earlier build and is kept, as it may be the only copy " \
-          "of the database: drop it by hand once it is not needed."
+      live = rows.any? { |row| row["datname"] == target.database }
+      redundant = []
+      kept = left.call(EARLIER_STAGING).filter_map do |row|
+        reason = earlier_copy_kept_because(target, row, live: live)
+        unless reason
+          redundant << row["datname"]
+          next
+        end
+
+        "#{row['datname']} was left by a restore or upgrade of an earlier build and is kept, as it may be the " \
+          "only copy of the database (#{reason}): drop it by hand once it is not needed."
       end
       changed = []
       unless rows.any? { |row| row["datname"] == target.database }
@@ -376,7 +399,52 @@ module Leverage
         drop_database(target.with(database: name), spawner: spawner)
         changed << "dropped #{name}, left by an interrupted restore"
       end
+      redundant.each do |name|
+        drop_database(target.with(database: name), spawner: spawner)
+        changed << "dropped #{name}, left by an earlier build: #{target.database} holds every event it holds"
+      end
       [ changed, kept ]
+    end
+
+    # Why an earlier build's staging copy must be kept, or nil when it is
+    # redundant: the database under the live name exists, the copy takes
+    # connections and has none, holds events, and for each of its
+    # workspaces the live database holds the same events up to the copy's
+    # last one. Events are never changed or deleted, so a copy the live log
+    # has moved past still matches; restore gives events the transaction id
+    # 0, so xact_id is left out of the comparison.
+    def earlier_copy_kept_because(target, row, live:)
+      name = row["datname"]
+      return "there is no database #{target.database}" unless live
+      return "it refuses connections" unless row["datallowconn"] == "t"
+
+      in_use = with_pg(target, MAINTENANCE_DATABASE) do |pg|
+        pg.exec_params("SELECT count(*) FROM pg_stat_activity WHERE datname = $1", [ name ]).getvalue(0, 0).to_i.positive?
+      end
+      return "it is in use" if in_use
+
+      copy = event_digests(target, name)
+      return "it holds no events" if copy.empty?
+
+      same = copy.all? do |workspace, (last, count, digest)|
+        event_digests(target, target.database, workspace: workspace, upto: last)[workspace] == [ last, count, digest ]
+      end
+      same ? nil : "it holds events that #{target.database} does not"
+    end
+
+    # { workspace_id => [ last seq, count, digest ] } of the events in a
+    # database, all of them or one workspace's up to a seq.
+    def event_digests(target, database, workspace: nil, upto: nil)
+      with_pg(target, database) do |pg|
+        next {} if pg.exec("SELECT to_regclass('public.events')").getvalue(0, 0).nil?
+
+        filter = workspace ? "WHERE workspace_id = $1 AND seq <= $2" : ""
+        sql = "SELECT workspace_id::text, max(seq)::text, count(*)::text, " \
+              "md5(string_agg((to_jsonb(e) - 'xact_id')::text, ',' ORDER BY seq)) FROM public.events e " \
+              "#{filter} GROUP BY workspace_id"
+        result = workspace ? pg.exec_params(sql, [ workspace, upto ]) : pg.exec(sql)
+        result.values.to_h { |id, last, count, digest| [ id, [ last, count, digest ] ] }
+      end
     end
 
     # Makes staging from the dump, brings its schema to this version's,
@@ -491,14 +559,17 @@ module Leverage
           raise InUse, first_line(error.message)
         end
       rescue Failed => error
-        drop_quietly(staging, spawner)
+        copy = if drop_quietly(staging, spawner)
+          "the restored copy #{staging.database} was removed"
+        else
+          "the restored copy #{staging.database} could not be removed (the next bin/restore drops it)"
+        end
         if error.is_a?(InUse)
-          raise Failed, "the database #{target.database} is in use, so it was kept as it was and the restored copy " \
-                        "#{staging.database} was removed. Stop the API, the sweep and the backup, then run " \
-                        "bin/restore again (#{error.message})."
+          raise Failed, "the database #{target.database} is in use, so it was kept as it was and #{copy}. " \
+                        "Stop the API, the sweep and the backup, then run bin/restore again (#{error.message})."
         end
         raise Failed, "the restored copy could not take the name #{target.database}, so the database was kept " \
-                      "as it was and the restored copy #{staging.database} was removed: #{error.message}"
+                      "as it was and #{copy}: #{error.message}"
       end
       return unless swapped
 
@@ -514,10 +585,12 @@ module Leverage
       pg.exec("ALTER DATABASE #{pg.quote_ident(from)} RENAME TO #{pg.quote_ident(to)}")
     end
 
+    # Whether the database was dropped.
     def drop_quietly(target, spawner)
       drop_database(target, spawner: spawner)
+      true
     rescue Failed
-      nil
+      false
     end
 
     # Gives the database from its name the target's, over the maintenance
@@ -538,9 +611,12 @@ module Leverage
                     "(rename it by hand): #{error.message}"
     end
 
+    # Through psql, which the native workspace's PostgreSQL ships (it has
+    # no dropdb). Like dropdb without --force, it refuses a database
+    # another session is connected to.
     def drop_database(target, spawner: SPAWN)
-      tool!(target, spawner, "dropdb", *target.connection_args, "--maintenance-db=#{MAINTENANCE_DATABASE}",
-        "--if-exists", target.database)
+      tool!(target, spawner, "psql", "--no-psqlrc", "--quiet", "--set", "ON_ERROR_STOP=1", *target.connection_args,
+        "--dbname", MAINTENANCE_DATABASE, "--command", "DROP DATABASE IF EXISTS #{PG::Connection.quote_ident(target.database)}")
     end
 
     def database_exists?(target)

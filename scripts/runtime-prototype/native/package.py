@@ -25,6 +25,41 @@ PG_VERSION = "17.12"
 PG_SHA = "6a1a18964e54f9c20cf3527bcfae9685d7c81f6211d02c3c5768b1f623056de5"
 KEY_SHA = "a639ce728eccd601558c0b72cfa58e9448e6476dba08d1a7b3c57d1d107ca124"
 TEAM = "G5Y92AUZTW"
+# PostgreSQL's own programs (PostgreSQL 17). The workspace may run only the
+# ones the signed disk image ships, listed in postgres-tools.json.
+PG_PROGRAMS = ("clusterdb", "createdb", "createuser", "dropdb", "dropuser", "ecpg", "initdb", "pg_amcheck",
+               "pg_archivecleanup", "pg_basebackup", "pg_checksums", "pg_combinebackup", "pg_config",
+               "pg_controldata", "pg_createsubscriber", "pg_ctl", "pg_dump", "pg_dumpall", "pg_isready",
+               "pg_receivewal", "pg_recvlogical", "pg_resetwal", "pg_restore", "pg_rewind", "pg_test_fsync",
+               "pg_test_timing", "pg_upgrade", "pg_verifybackup", "pg_waldump", "pg_walsummary", "pgbench",
+               "postgres", "psql", "reindexdb", "vacuumdb")
+PG_PROGRAM_NAMED = re.compile(r"""["'/](%s)["']""" % "|".join(PG_PROGRAMS))
+PG_TOOLS = json.loads((HERE / "postgres-tools.json").read_text())["bundled"]
+# What the native workspace runs: the API's library and commands, and the runtime.
+PG_CALLERS = ("api/lib", "api/bin", "scripts/runtime-prototype/native/runtime.rb")
+
+
+def postgres_programs_called(repo=REPO, callers=PG_CALLERS):
+    """The PostgreSQL programs named as a string in the code, comments left out."""
+    found = set()
+    for caller in callers:
+        root = repo / caller
+        for path in [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file()):
+            try:
+                lines = path.read_text().splitlines()
+            except UnicodeDecodeError:
+                continue
+            for line in lines:
+                if not line.lstrip().startswith("#"):
+                    found.update(PG_PROGRAM_NAMED.findall(line))
+    return found
+
+
+def missing_postgres_tools(pg_bin, tools=PG_TOOLS):
+    """The listed programs the PostgreSQL bin folder lacks."""
+    return sorted(tool for tool in tools if not (pg_bin / tool).is_file())
+
+
 REQUIREMENT = f'anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "{TEAM}"'
 
 
@@ -179,6 +214,10 @@ def main():
             run("hdiutil", "detach", mount)
     if run(res / "postgres/bin/postgres", "--version").strip() != f"postgres (PostgreSQL) {PG_VERSION}":
         raise ValueError("Unexpected PostgreSQL version")
+    if missing := missing_postgres_tools(res / "postgres/bin"):
+        raise ValueError(f"The PostgreSQL image lacks {', '.join(missing)}")
+    if unlisted := sorted(postgres_programs_called() - set(PG_TOOLS)):
+        raise ValueError(f"The workspace runs PostgreSQL programs it does not ship: {', '.join(unlisted)}")
     shutil.copy2(HERE / "runtime.rb", res / "runtime.rb")
     run("xcrun", "clang", "-target", "arm64-apple-macos14.0", "-O2", "-Wall", "-Werror", HERE / "launcher.c",
         "-o", child / "Contents/MacOS/NativeWorkspace")
