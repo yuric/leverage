@@ -986,6 +986,11 @@ public final class HostedAccountAccess {
             validatedAt: validated, expiresAt: expiry, lastSeen: anchor.wall, hostedSession: bearer)
         lease.clock = anchor
         lease.remaining = remaining
+        // One hosted account per lease item and support folder (ADR 0041):
+        // the device API binds the workspace to one hosted account, so a
+        // grant never replaces another account's stored lease.
+        assert(((try? loadLease())?.accountID ?? accountID) == accountID,
+               "a grant for another hosted account than the stored lease's")
         try save(lease)
         // The new lease, validated online, replaces whatever was revoked:
         // the record is emptied, except the files of tokens whose
