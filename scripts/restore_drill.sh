@@ -31,8 +31,9 @@
 # the seeded walk, dumps it, migrates it forward in place, and restores that
 # dump over it: without --replace it must be refused with its message and
 # keep the dump's own backup_runs row; with --replace that row must be gone
-# (the live database was replaced, not merely migrated) and the restored
-# database migrated to the newest version with the same events. The project
+# (the live database was replaced, not merely migrated), no set-aside or
+# staging database may be left beside it, and the restored database
+# migrated to the newest version with the same events. The project
 # is removed at the end, also on failure, with the folder the drill made
 # itself (the caller's folder is left in place).
 #
@@ -308,6 +309,11 @@ C run --rm --no-deps backup bin/restore "/backups/$old_dump" --replace ||
   fail "bin/restore --replace exited non-zero on the dump at migration $earlier"
 [ "$(has_row_of "$old_dump")" = "0" ] ||
   fail "the backup_runs row of $old_dump is still there: --replace did not replace the live database"
+# The live database was set aside while the restored copy took its name,
+# and dropped after; the staging database has that name now.
+beside=$(query postgres "SELECT coalesce(string_agg(datname, ' '), '') FROM pg_database \
+WHERE datname LIKE '${DATABASE}\_before\_restore\_%' OR datname LIKE '${DATABASE}\_restore\_staging\_%'")
+[ -z "$beside" ] || fail "bin/restore --replace left databases beside $DATABASE: $beside"
 [ "$(versions)" = "$migrations" ] ||
   fail "the restored database does not record every migration, so the dump was not migrated forward: $(versions | tr '\n' ' ')"
 verify_log "after restoring the dump at the earlier schema"

@@ -41,10 +41,14 @@ module Leverage
   # leverage:verify_log there. Runtime staging requires an unused destination
   # and a dump whose migrations are this version's or the earliest of them,
   # clears backup history and publishes by rename.
-  # For an ordinary restore, only then is the database dropped and the
-  # staging database renamed to its name, so a dump that cannot be
-  # restored leaves the database as it was. One path, whatever was there
-  # before.
+  # For an ordinary restore, only then does the staging database take the
+  # database's name, in one transaction that also renames the database to
+  # <database>_before_restore_<hex>, and only after that commits is the
+  # set-aside copy dropped. So a dump that cannot be restored leaves the
+  # database as it was, and a database has the name at every moment. A
+  # run that was killed part way leaves a set-aside or staging copy, which
+  # the next ordinary run clears up first (recover_interrupted!). One
+  # path, whatever was there before.
   module Backup
     # bin/backup looks when it starts and then every 15 minutes (HB-3);
     # while the database holds no workspace it makes no dump and looks
@@ -67,13 +71,22 @@ module Leverage
     MAINTENANCE_DATABASE = "postgres".freeze
     DUMP_FLAGS = %w[--format=custom --no-owner --no-privileges].freeze
     RESTORE_FLAGS = %w[--no-owner --no-privileges --exit-on-error].freeze
-    # A restore is made into <database>_restoring_<hex> first, and takes
-    # the database's name only once it has passed the replay test.
-    STAGING = "_restoring_".freeze
+    # A restore is made into <database>_restore_staging_<hex> first, and
+    # takes the database's name only once it has passed the replay test.
+    STAGING = "_restore_staging_".freeze
+    # The staging name of earlier builds, which dropped the database before
+    # the rename: such a copy may be the only one left, so it is never
+    # dropped (recover_interrupted!).
+    EARLIER_STAGING = "_restoring_".freeze
+    # While the restored copy takes the database's name, the database is
+    # renamed <database>_before_restore_<hex>, and dropped after.
+    SET_ASIDE = "_before_restore_".freeze
 
     class Failed < StandardError; end
     # A restore that would replace a log, without replace.
     class Refused < Failed; end
+    # The swap could not rename a database another session is connected to.
+    class InUse < Failed; end
 
     # Where a PostgreSQL tool connects. The password is never in an
     # argument, and never in inspect.
@@ -280,9 +293,14 @@ module Leverage
           handoff.write_receipt!(stage_receipt)
           return target
         end
-      elsif holds_events?(target) && !replace
-        raise Refused, "The database #{target.database} holds events. Nothing was changed. " \
-                       "To replace it with the dump, run bin/restore again with --replace."
+      else
+        changed, kept = recover_interrupted!(target, spawner)
+        if holds_events?(target) && !replace
+          done = changed.empty? ? "Nothing was changed." : "It was not changed, but first bin/restore #{changed.join('; ')}."
+          raise Refused, [ "The database #{target.database} holds events.", done, *kept,
+                           "To replace it with the dump, run bin/restore again with --replace." ].join(" ")
+        end
+        (changed.map { |line| "bin/restore #{line}." } + kept).each { |line| warn line }
       end
 
       tool!(target, spawner, "pg_restore", "--list", file)
@@ -302,12 +320,63 @@ module Leverage
 
     # PostgreSQL truncates identifiers to 63 bytes. A suffixed long name
     # could otherwise expose the destination while it was still being filled.
-    def staging_target(target)
+    def staging_target(target) = beside(target, STAGING)
+
+    # <database><mark><8 hex digits>, or leverage<mark><8 hex digits> when
+    # that would pass PostgreSQL's 63 bytes.
+    def beside(target, mark)
       raise Refused, "The destination database name exceeds 63 bytes." if target.database.bytesize > 63
 
-      suffix = "#{STAGING}#{SecureRandom.hex(4)}"
-      name = "#{target.database}#{suffix}"
-      target.with(database: name.bytesize <= 63 ? name : "leverage#{suffix}")
+      target.with(database: "#{beside_prefix(target, mark)}#{SecureRandom.hex(4)}")
+    end
+
+    def beside_prefix(target, mark)
+      prefix = "#{target.database}#{mark}"
+      prefix.bytesize + 8 <= 63 ? prefix : "leverage#{mark}"
+    end
+
+    # What a killed ordinary restore leaves beside the database, cleared up
+    # before the next one. Returns what it changed and what it kept, one
+    # line each. With no database under the name, the one set-aside copy
+    # takes it back; with several it stops, renaming none, for the
+    # maintainer to choose. Set-aside copies beside the database are of a
+    # swap that committed, and this build's staging copies of a restore
+    # that never published, so both are dropped; a staging copy that
+    # refuses connections is a held runtime stage (RuntimeHandoff), and
+    # stays. A copy with an earlier build's staging name stays always: that
+    # build dropped the database before the rename, so the copy may be the
+    # only one left.
+    def recover_interrupted!(target, spawner)
+      rows = with_pg(target, MAINTENANCE_DATABASE) { |pg| pg.exec("SELECT datname, datallowconn FROM pg_database").to_a }
+      left = ->(mark) { rows.select { |row| row["datname"].match?(/\A#{Regexp.escape(beside_prefix(target, mark))}\h{8}\z/) } }
+      asides = left.call(SET_ASIDE).map { |row| row["datname"] }
+      staged = left.call(STAGING).select { |row| row["datallowconn"] == "t" }.map { |row| row["datname"] }
+      kept = left.call(EARLIER_STAGING).map do |row|
+        "#{row['datname']} was left by a restore of an earlier build and is kept, as it may be the only copy " \
+          "of the database: drop it by hand once it is not needed."
+      end
+      changed = []
+      unless rows.any? { |row| row["datname"] == target.database }
+        if asides.size > 1
+          raise Failed, "there is no database #{target.database}, and several set-aside copies: #{asides.join(', ')}. " \
+                        "None was renamed: rename the one to keep to #{target.database} by hand."
+        end
+        if asides.one?
+          begin
+            rename_database(target, from: asides.first)
+          rescue Failed => error
+            raise Failed, "there is no database #{target.database}, and its set-aside copy #{asides.first} could not " \
+                          "take the name back (rename it by hand): #{error.message}"
+          end
+          changed << "gave #{asides.first}, set aside by an interrupted restore, its name #{target.database} back"
+          asides = []
+        end
+      end
+      (asides + staged).each do |name|
+        drop_database(target.with(database: name), spawner: spawner)
+        changed << "dropped #{name}, left by an interrupted restore"
+      end
+      [ changed, kept ]
     end
 
     # Makes staging from the dump, brings its schema to this version's,
@@ -402,19 +471,47 @@ module Leverage
       end
     end
 
-    # Drops the target and gives staging its name. A target that cannot be
-    # dropped is kept as it was, and staging is dropped with it named in
-    # the message; between the drop and the rename, the message says to
-    # rename staging by hand.
+    # Gives staging the target's name, in one transaction that first
+    # renames the target (when there is one) to a set-aside name, so the
+    # name always belongs to one of the two. A swap that fails rolls back:
+    # the target is kept as it was and staging is dropped. Only after the
+    # commit is the set-aside copy dropped; if that fails the restore has
+    # still happened, so the copy is named and the next run drops it.
     def replace_with(target, staging, spawner)
+      aside = beside(target, SET_ASIDE)
       begin
-        drop_database(target, spawner: spawner)
+        swapped = with_pg(target, MAINTENANCE_DATABASE) do |pg|
+          pg.transaction do
+            live = pg.exec_params("SELECT 1 FROM pg_database WHERE datname = $1", [ target.database ]).ntuples == 1
+            rename_in(pg, target.database, aside.database) if live
+            rename_in(pg, staging.database, target.database)
+            live
+          end
+        rescue PG::ObjectInUse => error
+          raise InUse, first_line(error.message)
+        end
       rescue Failed => error
         drop_quietly(staging, spawner)
-        raise Failed, "the database #{target.database} could not be dropped, so it was kept as it was " \
-                      "and the restored copy #{staging.database} was removed: #{error.message}"
+        if error.is_a?(InUse)
+          raise Failed, "the database #{target.database} is in use, so it was kept as it was and the restored copy " \
+                        "#{staging.database} was removed. Stop the API, the sweep and the backup, then run " \
+                        "bin/restore again (#{error.message})."
+        end
+        raise Failed, "the restored copy could not take the name #{target.database}, so the database was kept " \
+                      "as it was and the restored copy #{staging.database} was removed: #{error.message}"
       end
-      rename_database(target, from: staging.database)
+      return unless swapped
+
+      begin
+        drop_database(aside, spawner: spawner)
+      rescue Failed => error
+        warn "The restore finished, but the earlier database, set aside as #{aside.database}, could not be dropped " \
+             "(the next bin/restore drops it, or drop it by hand): #{error.message}"
+      end
+    end
+
+    def rename_in(pg, from, to)
+      pg.exec("ALTER DATABASE #{pg.quote_ident(from)} RENAME TO #{pg.quote_ident(to)}")
     end
 
     def drop_quietly(target, spawner)

@@ -1807,3 +1807,4 @@ missing from this list):
 - [0035. One fenced lease per app database](adr/0035-one-fenced-lease-per-app-database.md)
 - [0036. Run transcripts kept by Leverage](adr/0036-run-transcripts-kept-by-leverage.md)
 - [0037. Subscription plans in an admin-edited table of the account service](adr/0037-subscription-plans-in-an-admin-edited-table.md)
+- [0038. Swap the restored database in by rename](adr/0038-swap-the-restored-database-in-by-rename.md) (Proposed)

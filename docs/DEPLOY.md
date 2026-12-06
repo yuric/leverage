@@ -1098,17 +1098,38 @@ in the app. `bin/restore` runs in the `backup` service, which has the
 folder and the database's owner role. It refuses to replace a database
 whose log holds an event unless given `--replace`; otherwise it checks
 that `pg_restore` can read the dump, restores it into a new database
-beside the one it replaces (`<name>_restoring_<hex>`), runs there the
+beside the one it replaces (`<name>_restore_staging_<hex>`), runs there the
 migrations the dump has not seen, gives the database
 roles their rights again (`db:grants`) and runs the replay test
-(`leverage:verify_log`) there, and only then drops the database and gives
-the new one its name. A dump made before the migration that rebuilt the
+(`leverage:verify_log`) there. Only then, in one transaction, does it
+rename the database to `<name>_before_restore_<hex>` and give the new one
+its name, so a database has the name at every moment; after that commits
+it drops the set-aside copy. A dump made before the migration that rebuilt the
 steps of Imaginarium ideas (see
 [Where the log is](#where-the-log-is-and-what-destroys-it)) has the same
 repair in the new database, before the replay test; a later dump is tested
 as it is. A dump that cannot be restored, or whose log fails
-the replay test, or a database that cannot be dropped, leaves the database
-as it was and removes the new one.
+the replay test, or a rename that fails, leaves the database as it was and
+removes the new one. When the rename fails because a session is still
+connected to the database, the message says so: stop the API, the sweep
+and the backup, and run it again. A set-aside copy that cannot be dropped
+leaves the restore done: the message names the copy, and the next
+`bin/restore` drops it. This way of making the last step is
+[ADR 0038](adr/0038-swap-the-restored-database-in-by-rename.md), proposed
+and waiting for the owner.
+
+A `bin/restore` that was stopped part way, killed or by a crash, leaves a
+copy beside the database, and the next one clears them up before
+anything else and says what it did, also in the message of a restore it
+then refuses. With no database under the name, the one set-aside copy
+takes the name back; when there are several, it stops, renames none and
+names them, to rename the one to keep by hand. Then set-aside copies, of
+a swap that finished, and staging copies, of a restore that never did,
+are dropped. Two kinds of copy are never dropped: one that refuses
+connections, which is a held runtime stage, and one named
+`<name>_restoring_<hex>`, the staging name of earlier builds. Those
+dropped the database before the rename, so such a copy may be the only
+one left; every run names it until it is dropped by hand.
 
 A dump carries the schema of the version that made it. One made by an
 earlier version is therefore brought to this version's schema in the new
@@ -1122,9 +1143,7 @@ The restore also sets the transaction id kept with every restored event
 (`events.xact_id`) to 0. That id is how the database knows that a task's
 state changed in a transaction that wrote an event, and it means nothing
 outside the cluster that issued it: a new cluster issues the same numbers
-again. Every other column of the log is restored as it was. If the database was dropped and the
-new one could not take its name, the message names the new one, to rename
-by hand. It exits 0 only when every
+again. Every other column of the log is restored as it was. It exits 0 only when every
 step passed, 1 when it refused or a step failed (its message says which),
 and 2 when it was called wrongly.
 
