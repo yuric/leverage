@@ -72,19 +72,25 @@ module Leverage
 
       # Every enabled, not removed rule of the workspace with its current
       # version, whatever its hook, in the fixed order. Inside caching, read
-      # once per workspace until a rule is written; the Array is frozen and
-      # its rules are read-only, as every caller shares them.
+      # once per workspace until a rule is written. Every caller in the
+      # command shares what is kept, so the Array, its rules and their
+      # versions are frozen (an assignment raises FrozenError) and the rules
+      # are read-only.
       #
       # Returns an Array of Entry.
       def enabled(workspace_id)
         cache = ActiveSupport::IsolatedExecutionState[CACHE]
         return read_enabled(workspace_id) unless cache
 
-        cache[workspace_id] ||= read_enabled(workspace_id).each { |entry| entry.rule.readonly! }.freeze
+        cache[workspace_id] ||= read_enabled(workspace_id).each do |entry|
+          entry.rule.readonly!
+          entry.rule.freeze
+          entry.version.freeze
+        end.freeze
       end
 
       def read_enabled(workspace_id)
-        rules =Rule.where(workspace_id: workspace_id, enabled: true, removed_at: nil).to_a
+        rules = Rule.where(workspace_id: workspace_id, enabled: true, removed_at: nil).to_a
         versions = RuleVersion.where(rule_id: rules.map(&:id)).index_by { |version| [ version.rule_id, version.version ] }
         ordered(rules.filter_map do |rule|
           version = versions[[ rule.id, rule.current_version ]]

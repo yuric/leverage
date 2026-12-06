@@ -1817,6 +1817,41 @@ for 2e0881c4.
   with these), and is 2.9× 2e0881c4's: the remaining time is not the
   catalog's reads.
 
+#### Against its direct base
+
+The same method, 53b590fe (main just before #386) against 68669974
+(#386), interleaved, 2026-12-05, with the Mac kept free of other suites;
+47 other containers, mostly idle. Load is the one-minute average at each
+run's start.
+
+| Run | Commit | Load | Lock wait p95 | Steady lock p95 | Transition p95 | claim p50 | claim_review p50 | submit p50 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 53b590fe | 7.92 | 1.182 | 1.156 | 20.208 | 19.1 | 17.6 | 13.4 |
+| 2 | 68669974 | 5.88 | 1.279 | 1.272 | 18.934 | 17.2 | 15.9 | 12.4 |
+| 3 | 53b590fe | 4.65 | 1.262 | 1.212 | 20.715 | 19.2 | 17.9 | 13.1 |
+| 4 | 68669974 | 5.43 | 1.184 | 1.145 | 18.405 | 16.7 | 15.5 | 12.4 |
+| 5 | 53b590fe | 5.13 | 1.275 | 1.255 | 20.813 | 19.3 | 18.1 | 13.7 |
+| 6 | 68669974 | 5.07 | 1.213 | 1.194 | 18.782 | 17.1 | 15.6 | 12.3 |
+
+- **The hold fell.** Medians, before against after, spread in brackets:
+  claim 19.2 (19.1 to 19.3) against 17.1 (16.7 to 17.2), claim_review
+  17.9 (17.6 to 18.1) against 15.6 (15.5 to 15.9), submit 13.4 (13.1 to
+  13.7) against 12.4 (12.3 to 12.4), transition p95 20.715 (20.208 to
+  20.813) against 18.782 (18.405 to 18.934). No ranges overlap.
+- **The lock wait did not measurably change.** Its p95 was 1.262 (1.182
+  to 1.275) against 1.213 (1.184 to 1.279), and 1.212 against 1.194
+  leaving out the first 20 seconds; the ranges overlap. At this load no
+  run saturated the lock, so the wait stays near a millisecond on both
+  sides; the shorter hold leaves more room before a burst saturates it.
+- **The subscription's cost.** A micro-benchmark in the API image
+  (production environment) timed 73 `sql.active_record` events, a claim's
+  statements, per simulated apply: Catalog.caching's subscription adds
+  about 45 µs (0.3% of a claim's hold), almost all of it the extra
+  subscriber on each statement; subscribing and unsubscribing each apply
+  adds 3 to 6 µs over subscribing once. With 50 threads applying at once
+  the added time was the same, 43 µs per apply, so the notifier's mutex
+  showed no contention.
+
 ### Recovery times in the Handoff milestone's runs
 
 Seconds from each interrupted run of `scripts/e2e_handoff.sh` to getting
