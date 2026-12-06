@@ -20,9 +20,10 @@ function escapeText(text) {
 function deliveryResults(key) {
     const results = progress.results?.[key] || [];
     if (results.length === 0) return "";
-    const rows = results.map(({ done, label }) =>
-        '<li><label><input type="checkbox" disabled' + (done ? ' checked' : '') + '> '
-        + escapeText(label) + '</label></li>');
+    const rows = results.map(({ done, waived, label }) => waived
+        ? '<li class="waived"><span class="waived-mark">Waived</span> ' + escapeText(label) + '</li>'
+        : '<li><label><input type="checkbox" disabled' + (done ? ' checked' : '') + '> '
+            + escapeText(label) + '</label></li>');
     return '<h3>Delivery results</h3><ul class="delivery-results">' + rows.join("") + '</ul>';
 }
 

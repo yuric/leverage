@@ -2,7 +2,6 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="refresh" content="120">
 <title>Item 1 · Start Leverage without Docker · Progress</title>
 <style>
   body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;max-width:860px;margin:32px auto;padding:0 20px;color:#1d2321;background:#fbfaf7}
@@ -24,7 +23,7 @@
 </head>
 <body>
 <h1>Item 1 · Start Leverage without a separate Docker installation</h1>
-<div class="meta">Picked up from the Codex thread “Issac PRDs 7 items” (ran out of usage at 6:52 PM Arizona, Dec 4) · <b>Last updated: <span id="u">Dec 6, 7:30 AM (Arizona)</span></b> · page reloads every 2 min</div>
+<div class="meta">Picked up from the Codex thread “Issac PRDs 7 items” (ran out of usage at 6:52 PM Arizona, Dec 4) · <b>Last updated: <span id="u">Dec 6, 7:30 AM (Arizona)</span></b></div>
 <div class="bar"><div style="width:100%"></div></div>
 <div class="meta">7 of 7 hand-off tasks done. Item 1 is <b>not finished</b>: its Docker-free release acceptance is still open (see Final audit).</div>
 
@@ -58,7 +57,7 @@
 
 <div class="task done"><div class="row"><div class="box">✓</div><div><b>6. Wire the native runtime into the public build</b> <span class="tag">merged · cbd6c4a1 (#339) · follow-up PR for builder + SBOM</span><br>Today’s release script (<code>build_mac_release.sh</code> → <code>build_app.sh --bundle-image</code>) packs a Docker image, and the CAIO release check records Docker versions. The native runtime only exists as a “candidate” build flag with its own app name and folder. Make the normal <b>Leverage</b> build use the native runtime, package it in the release DMG, and change the CAIO check to require Docker to be absent.</div></div></div>
 
-<div class="task done"><div class="row"><div class="box">✓</div><div><b>7. Publish the Docker-free beta</b> <span class="tag">published · v0.1.0-beta.9 · b64b3a69 · build 2308dc9e</span><br>Released Dec 5, 1:25 PM Arizona: notarized and stapled. The CAIO receipt (Apple M4 Pro, macOS 26.5.2) records Docker absent, Gatekeeper accepted and the hosted sign-in screen. The public downloads serve this DMG. Original task: Notarize, rehearse the exact DMG on CAIO without Docker, then point the public updater at it. This reaches real users, so I’ll ask first.</div></div></div>
+<div class="task done"><div class="row"><div class="box">✓</div><div><b>7. Publish the Docker-free beta</b> <span class="tag">published · v0.1.0-beta.9 · b64b3a69 · build 2308dc9e</span><br>Released Dec 5, 1:25 PM Arizona: notarized and stapled. The CAIO receipt (Apple M4 Pro, macOS 26.5.2) records Docker absent, Gatekeeper accepted and the hosted sign-in screen. The publication receipt (Dec 5, 20:29 UTC) found this DMG’s digest at both ageoflever.com download links and the GitHub release. Original task: Notarize, rehearse the exact DMG on CAIO without Docker, then point the public updater at it. This reaches real users, so I’ll ask first.</div></div></div>
 </div>
 
 <h2>Final audit (Dec 6)</h2>
@@ -101,7 +100,7 @@
   <li><b>9:00 PM</b> GitHub’s API rate limit for the account is used up; every session shares it. CI status checks are paused until it resets, usually within the hour. #339’s head is ffc775dd (11 commits).</li>
   <li><b>9:05 PM</b> #337: the review fixes are written and the local tests are running; it gets pushed when they pass, then goes back for review. #339: waiting for CI results, with GitHub calls held back to stay under the shared limit.</li>
   <li><b>9:06 PM</b> Refusal checks (#342, waiting on full CI). An early push, a different digest and an upload to another app's repository are all refused in automated tests. <b>Open:</b> hosting doesn’t refuse a grant before approval, because approval stays on the Mac by your Dec 4 decision. The orchestrator accepted that for the beta pending your review. #343 tracks the fix before general availability.</li>
-  <li><b>9:22 PM</b> <b>#339: the public Leverage build now runs the native workspace with no Docker.</b> Signed local DMG (518 MB, not notarized): <code>/private/tmp/leverage-item1-dec04/public-native-release/dist/Leverage-0.1.0-macOS-arm64-unnotarized.dmg</code>. I re-checked its digest and signature. With Docker blocked, its workspace started in 7.1 s and reopened in 4.6 s. The CAIO release check now requires Docker to be absent. Still to fix in #339: public live-app builds still fall back to Docker (now fixable since #335 merged), and the SBOM still describes the Docker image. The agent is on both. Then an Opus review.</li>
+  <li><b>9:22 PM</b> <b>#339: the public Leverage build now runs the native workspace with no Docker.</b> Signed local DMG <code>Leverage-0.1.0-macOS-arm64-unnotarized.dmg</code> (518 MB, not notarized). I re-checked its digest and signature. With Docker blocked, its workspace started in 7.1 s and reopened in 4.6 s. The CAIO release check now requires Docker to be absent. Still to fix in #339: public live-app builds still fall back to Docker (now fixable since #335 merged), and the SBOM still describes the Docker image. The agent is on both. Then an Opus review.</li>
   <li><b>9:22 PM</b> Orchestrator decision: merge #339 first, then #337. Nobody changes CAIO while you’re away: no removing Docker and no new users or VMs. The goal is #339 and #337 merged and a signed DMG staged, with every check green except the CAIO rehearsal. The beta won’t ship until that rehearsal passes on a Docker-free CAIO, which is <b>your decision</b>.</li>
   <li><b>9:25 PM</b> Agents are working on #339 (make live-app builds use the bundled builder in the public app, fix the SBOM) and #337 (the review fixes). Nothing merged since the last update.</li>
   <li><b>9:26 PM</b> <b>#339 merged (cbd6c4a1): the public Leverage app now runs its workspace natively, without Docker.</b> Its last two fixes (live-app builds with the bundled builder, SBOM) missed the merge. They move to a follow-up PR, together with notarization proof for the bundled PostgreSQL and Ruby. Public Mac releases are frozen until #337 lands. #337 needs a redesign: its code compiled out after #339, the Docker beta and the native workspace now share one support folder, and the import must be offered over a new empty native workspace too. Sent to its agent with the earlier review fixes.</li>

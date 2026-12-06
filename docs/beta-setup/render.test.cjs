@@ -53,7 +53,10 @@ test("delivery results render under their task, checked only when done", t => {
     const folder = checklistCopy(t);
     const file = path.join(folder, "progress.json");
     const progress = JSON.parse(fs.readFileSync(file, "utf8"));
-    progress.results = { "3": [{ done: true, label: "Done <one>" }, { done: false, label: "Open & two" }] };
+    progress.results = { "3": [
+        { done: true, label: "Done <one>" }, { done: false, label: "Open & two" },
+        { done: true, waived: true, label: "Owner said no" }
+    ] };
     fs.writeFileSync(file, JSON.stringify(progress));
     execFileSync(process.execPath, [path.join(folder, "render.cjs")]);
     const page = fs.readFileSync(path.join(folder, "index.html"), "utf8");
@@ -65,4 +68,5 @@ test("delivery results render under their task, checked only when done", t => {
         [...lists[0][1].matchAll(/<input type="checkbox" disabled( checked)?> ([^<]*)</g)].map(([, checked, label]) => [!!checked, label]),
         [[true, "Done &lt;one&gt;"], [false, "Open &amp; two"]]
     );
+    assert.ok(lists[0][1].includes('<li class="waived"><span class="waived-mark">Waived</span> Owner said no</li>'));
 });
