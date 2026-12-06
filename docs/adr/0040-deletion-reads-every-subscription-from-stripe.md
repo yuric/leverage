@@ -94,6 +94,7 @@ permission for it.
 - `STRIPE_ACCOUNT_ID` must be set on the account service's stack before a
   Customer that Stripe no longer finds can stop refusing deletion.
 - A browser session on the deletion refusal page can now open Stripe's
-  billing portal through `POST /account_deletion/portal`, gated by the
-  per-form CSRF token only that page renders. Before, only the Mac's
-  native bearer could open it.
+  billing portal through `POST /account_deletion/portal`. The route needs
+  a valid CSRF token (a per-form token or the session's token) and opens
+  only the signed-in owner's own portal. Before, only the Mac's native
+  bearer could open it.

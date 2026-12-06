@@ -109,7 +109,7 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
 
     submit_form "/account_deletion/new", "/account_deletion", account_deletion: { password: PASSWORD, confirmation: "delete" }
     assert_response :conflict
-    assert_select "[role=status]", User::SUBSCRIPTION_RUNNING
+    assert_select "[role=status]", User::SUBSCRIPTION_RUNNING_WEB
     assert_kept
     get "/account"
     assert_response :success
@@ -1117,7 +1117,7 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     submit_form "/session/new", "/session", session: { email_address: EMAIL, password: PASSWORD }
     submit_form "/account_deletion/new", "/account_deletion", account_deletion: { password: PASSWORD, confirmation: "delete" }
     assert_response :conflict
-    assert_select "[role=status]", User::SUBSCRIPTION_RUNNING
+    assert_select "[role=status]", User::SUBSCRIPTION_RUNNING_WEB
     assert_not_requested :post, PORTAL
     form = portal_form
     assert form, "the refusal offers Stripe's billing portal"
@@ -1201,17 +1201,38 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     assert_equal User::SUBSCRIPTION_RUNNING, response.parsed_body.fetch("error")
   end
 
+  test "the plain deletion page offers no billing portal form" do
+    subscribe(status: "canceled")
+    submit_form "/session/new", "/session", session: { email_address: EMAIL, password: PASSWORD }
+    get "/account_deletion/new"
+    assert_response :success
+    assert_select "form[action=?]", "/account_deletion"
+    assert_nil portal_form, "no refusal, so no portal form"
+    assert_select "form[action=?]", "/account_deletion/portal", count: 0
+    assert_select "input[value=?]", "Open Stripe's billing portal", count: 0
+  end
+
   test "the web and admin refusals for an incomplete subscription say its first payment is pending" do
     subscribe(status: "incomplete")
     submit_form "/session/new", "/session", session: { email_address: EMAIL, password: PASSWORD }
     submit_form "/account_deletion/new", "/account_deletion", account_deletion: { password: PASSWORD, confirmation: "delete" }
     assert_response :conflict
-    assert_select "[role=status]", User::SUBSCRIPTION_PENDING
+    assert_select "[role=status]", User::SUBSCRIPTION_PENDING_WEB
     # Stripe may bill another subscription that has no row, so this refusal
     # offers the billing portal too.
     assert portal_form, "the pending refusal offers Stripe's billing portal"
     assert_no_match(/then delete your account/, User::SUBSCRIPTION_PENDING)
     assert_match(/still refused/, User::SUBSCRIPTION_PENDING)
+    assert_match(/still refused/, User::SUBSCRIPTION_PENDING_WEB)
+    # The page already has the button and the portal form, so the web text
+    # does not tell the owner to sign in and choose Delete account again;
+    # the JSON and the Mac keep their own text.
+    [User::SUBSCRIPTION_RUNNING_WEB, User::SUBSCRIPTION_PENDING_WEB].each do |text|
+      assert_no_match(/sign in|choose Delete account/i, text)
+      assert_match(/below/, text)
+    end
+    assert_match(/choose Delete account/, User::SUBSCRIPTION_RUNNING)
+    assert_match(/choose Delete account/, User::SUBSCRIPTION_PENDING)
 
     admin = User.create!(email_address: "admin@example.test", password: PASSWORD, verified_at: Time.current, role: "admin")
     session = UserSession.lookup(UserSession.issue(admin, "browser"), "browser")
