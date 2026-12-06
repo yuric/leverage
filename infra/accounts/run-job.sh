@@ -9,7 +9,7 @@ case "${1:-}/$#" in
 esac
 case "${1:-}" in
   bootstrap) task=BootstrapTask; overrides='{}' ;;
-  migrate) task=WebTask; overrides='{"containerOverrides":[{"name":"web","command":["bin/rails","db:migrate"]}]}' ;;
+  migrate) task=WebTask; overrides='{"containerOverrides":[{"name":"web","command":["sh","-ec","bin/rails db:migrate && bin/rails accounts:seed_plans"]}]}' ;;
   check) task=WebTask; overrides='{"containerOverrides":[{"name":"web","command":["bin/rails","runner","abort unless ActiveRecord::Base.connection.select_value(%q{SELECT current_user}) == %q{leverage_app}; abort if ActiveRecord::Base.connection_pool.migration_context.needs_migration?; puts %q{Account migrations and role verified}"]}]}' ;;
   backfill-billing-history)
     task=WebTask

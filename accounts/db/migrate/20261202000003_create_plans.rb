@@ -2,11 +2,18 @@
 # reads from GET /subscription/plans (owner, 2026-12-02). The three plans of
 # the earlier fixed list are created here with the Price ids that
 # STRIPE_PRICE_STARTER, STRIPE_PRICE_PLUS and STRIPE_PRICE_PRO held, so
-# billing goes on exactly as before. A database loaded from db/schema.rb
-# never runs this body, so db/seeds.rb creates the same plans there. After
-# the plans exist nothing reads those variables. The fixed check on the plan columns becomes a foreign
+# billing goes on exactly as before. Nothing in this migration reads them
+# again; Plan.seed_defaults! reads them on an empty database (ADR 0039). The fixed check on the plan columns becomes a foreign
 # key to the plans, which are never deleted.
 class CreatePlans < ActiveRecord::Migration[8.1]
+  SEED = [
+    { key: "pro", name: "Pro", amount_cents: 10_000, position: 1,
+      support: "Private email support, answered within one business day" },
+    { key: "starter", name: "Starter", amount_cents: 700, position: 2,
+      support: "Community support through GitHub" },
+    { key: "plus", name: "Plus", amount_cents: 2000, position: 3,
+      support: "Private email support, answered within three business days" }
+  ].freeze
   OLD_PLANS = "plan IN ('starter', 'plus', 'pro')".freeze
 
   def up
@@ -45,9 +52,18 @@ class CreatePlans < ActiveRecord::Migration[8.1]
   end
 
   # Creates each plan that is not there yet, with the Price id its
-  # environment variable holds at migration time, or none. The plans and the
-  # SQL are Plan::SEED and Plan.seed_defaults!, which db/seeds.rb runs too.
+  # environment variable holds at migration time, or none.
   def seed_plans
-    Plan.seed_defaults!(connection: connection)
+    SEED.each do |plan|
+      price_id = ENV["STRIPE_PRICE_#{plan[:key].upcase}"].presence
+      values = [plan[:key], plan[:name], plan[:amount_cents], "usd", "month", "{\"Everything in Leverage\"}",
+        plan[:support], plan[:position], true, price_id].map { |value| connection.quote(value) }
+      execute <<~SQL
+        INSERT INTO plans (key, name, amount_cents, currency, interval, includes, support, position, offered,
+          stripe_price_id, created_at, updated_at)
+        VALUES (#{values.join(', ')}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        ON CONFLICT (key) DO NOTHING
+      SQL
+    end
   end
 end

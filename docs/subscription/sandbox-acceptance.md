@@ -328,8 +328,8 @@ not cancelled now.
   database that existed before the migration, as production does. A fresh
   environment, such as a new stack or a database rebuilt from schema, gets no
   plans. This record
-  stands as observed on that run; `db/seeds.rb` now creates the three plans on
-  a new database that has none, from the same `STRIPE_PRICE_*` values.
+  stands as observed on that run; `db/seeds.rb` and the release job's `accounts:seed_plans` now create the three
+  plans on a database that has none, from the same `STRIPE_PRICE_*` values.
 - **F2 (low; audit attribution; reasoned from code, partly observed).** After
   an admin plan change whose answer is lost, re-submitting the same
   confirmation re-syncs the row through `ChangeReview.terms` and

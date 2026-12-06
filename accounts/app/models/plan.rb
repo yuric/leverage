@@ -24,9 +24,10 @@ class Plan < ApplicationRecord
   # ISO currency display precision, independent of the units Stripe carries.
   THREE_DECIMAL_DISPLAY = %w[bhd iqd jod kwd lyd omr tnd].freeze
 
-  # The three plans of the earlier fixed list, created by the CreatePlans
-  # migration and by db/seeds.rb, each with the Price id its
-  # STRIPE_PRICE_<KEY> variable holds when it runs.
+  # The three plans of the earlier fixed list, created by
+  # Plan.seed_defaults! on a database that has none, each with the Price id
+  # its STRIPE_PRICE_<KEY> variable holds then. The CreatePlans migration
+  # keeps a frozen copy of its own, which a test compares with this one.
   SEED = [
     { key: "pro", name: "Pro", amount_cents: 10_000, position: 1,
       support: "Private email support, answered within one business day" },
@@ -62,15 +63,24 @@ class Plan < ApplicationRecord
   # A new plan starts with the features of No subscription (FR-189).
   after_create { PlanFeature.copy_defaults_to(key) }
 
+  PRICE_VARIABLES = SEED.map { |plan| "STRIPE_PRICE_#{plan[:key].upcase}" }.freeze
+
   # Creates each SEED plan that is not there yet, with the Price id its
-  # environment variable holds now, or none. Plain SQL on `connection`, so the
-  # CreatePlans migration can run it before the table has its later columns.
-  # Rows already there are left as they are.
+  # environment variable holds now, or none. Rows already there are left as
+  # they are. Refuses one Price id given for two plans, with a message,
+  # before the unique index would.
   def self.seed_defaults!(connection: self.connection)
+    prices = SEED.to_h { |plan| [plan[:key], ENV["STRIPE_PRICE_#{plan[:key].upcase}"].presence] }
+    shared = prices.values.compact.tally.select { |_, count| count > 1 }.keys
+    if shared.any?
+      raise ArgumentError, "#{shared.join(', ')} is set for more than one of #{PRICE_VARIABLES.join(', ')}; " \
+        "a Price belongs to one plan"
+    end
+    warning = seed_price_warning
+    Rails.logger.warn(warning) if warning
     SEED.each do |plan|
-      price_id = ENV["STRIPE_PRICE_#{plan[:key].upcase}"].presence
       values = [plan[:key], plan[:name], plan[:amount_cents], "usd", "month", "{\"Everything in Leverage\"}",
-        plan[:support], plan[:position], true, price_id].map { |value| connection.quote(value) }
+        plan[:support], plan[:position], true, prices.fetch(plan[:key])].map { |value| connection.quote(value) }
       connection.execute <<~SQL
         INSERT INTO plans (key, name, amount_cents, currency, interval, includes, support, position, offered,
           stripe_price_id, created_at, updated_at)
@@ -78,6 +88,24 @@ class Plan < ApplicationRecord
         ON CONFLICT (key) DO NOTHING
       SQL
     end
+  end
+
+  # What db/seeds.rb and `accounts:seed_plans` run: the plans of
+  # seed_defaults! when there is no plan, and the plan features' defaults
+  # when there is no feature row. A database that has either is left as it
+  # is, so an admin's edits stand. Run it again and nothing changes.
+  def self.seed_empty_database!
+    seed_defaults! unless exists?
+    PlanFeature.seed_defaults! unless PlanFeature.exists?
+  end
+
+  # A message when only some of the three Price variables are set, since a
+  # plan created without a Price keeps billing off until an admin sets one.
+  def self.seed_price_warning
+    set = PRICE_VARIABLES.select { |name| ENV[name].present? }
+    return if set.empty? || set.size == PRICE_VARIABLES.size
+
+    "#{(PRICE_VARIABLES - set).join(', ')} not set; those plans are created with no Stripe Price"
   end
 
   # The caller holds the admin write lock and has checked both neighbors.

@@ -103,10 +103,8 @@ asked to leave.
   noticed until an admin saves the plan again. This is not verified beyond
   the save path above.
 - The migration's Price ids depend on the environment it runs in, so the
-  production migration must run where `STRIPE_PRICE_*` are set. A new
-  database loaded from `db/schema.rb` never runs the migration, so
-  `db/seeds.rb` creates the same plans, from the same code, when `db:prepare`
-  creates it and it has no plan. Without them the plans are created with no Price and billing stays off until an
+  production migration must run where `STRIPE_PRICE_*` are set. Without
+  them the plans are created with no Price and billing stays off until an
   admin sets each one.
 - Anything that read the old three-plan check or `Billing::PLANS` reads the
   table instead. New plans copy No subscription's feature rows

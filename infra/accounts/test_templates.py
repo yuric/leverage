@@ -232,6 +232,18 @@ class BillingReleaseTest(unittest.TestCase):
         self.assertIn("ecs run-task --cluster leverage-accounts-production", job)
         self.assertNotIn("describe-services", job)
 
+    def test_the_migrate_job_seeds_the_plans_of_an_empty_database(self):
+        # db:migrate loads schema.rb on an empty database and runs no seeds.
+        job = (HERE / "run-job.sh").read_text()
+        self.assertIn(
+            'migrate) task=WebTask; overrides=\'{"containerOverrides":[{"name":"web","command":'
+            '["sh","-ec","bin/rails db:migrate && bin/rails accounts:seed_plans"]}]}\'',
+            job,
+        )
+        tasks = (HERE.parent.parent / "accounts" / "lib" / "tasks" / "plans.rake").read_text()
+        self.assertIn("task seed_plans: :environment", tasks)
+        self.assertIn("Plan.seed_empty_database!", tasks)
+
     def test_the_steps_name_the_services_and_never_overlap_the_releases(self):
         self.assertIn("ServiceName: leverage-accounts-web", joined(self.resources["WebService"]))
         self.assertIn("ServiceName: leverage-accounts-worker", joined(self.resources["WorkerService"]))

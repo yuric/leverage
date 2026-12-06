@@ -305,8 +305,8 @@ and never put a live key in a test.
    `StripePricePlus` and `StripePricePro`. The stack refuses billing without
    all five. Wait for the web service to stabilize. The three Price ids
    seed the plans table once: by its migration on a database that existed
-   before it, or by `db/seeds.rb` when `db:prepare` creates a new database
-   with no plans. After that the
+   before it, or, on a database with no plan, by `accounts:seed_plans`, which
+   the `migrate` job of step 6 runs after `db:migrate`. After that the
    plans and their Prices are changed on the admin page's Plans page
    (AD-18 of the [admin page](../../docs/admin/PRD.md#requirements)), not
    through the stack.
