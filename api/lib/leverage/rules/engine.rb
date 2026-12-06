@@ -1,7 +1,7 @@
 module Leverage
   module Rules
     # The Leverage::Gating implementation the initializer sets once WP12
-    # names it (milestone 4 plan §2.1, RE-1): eight calls, each one line
+    # names it (milestone 4 plan §2.1, RE-1): nine calls, each one line
     # that calls the file of rules/ that owns it. It reads and plans; it
     # never writes (one_writer_test.rb).
     class Engine
