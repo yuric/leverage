@@ -26,17 +26,17 @@ which is a seat's claim on a task.
 
 ## Context
 
-The first review of pull request #312 (the follow-ups to #301, merged on
-4 December 2026 as `435eadb1`) left eight findings. The review was an
-adversarial Codex run on the pull request's head; its text was not posted
-to GitHub. Each needs two hosted accounts on one Mac, a released build's
-archive, or a storage fault. They were judged Medium and kept for one
-design instead of more patch rounds
-(tracker item P65). The Mac files they concern have not changed since
-`435eadb1`, apart from eight lines of `AppModel.swift` that touch none of
-them. All eight still hold on `main` at `97801265`. The line numbers below are the code as of this pull request (#412), except where a tag is named. In the scenarios below A is the account being deleted
-or signed out, and B another hosted account on the same Mac. Paths are
-under `mac/Sources/` unless they say otherwise.
+The first review of pull request #312 (the follow-ups to #301, merged on 4
+December 2026 as `435eadb1`) left eight findings. The review was an adversarial
+Codex run on the pull request's head; its text was not posted to GitHub. Each
+needs two hosted accounts on one Mac, a released build's archive, or a storage
+fault. They were judged Medium and kept for one design instead of more patch
+rounds (tracker item P65). The Mac files they concern have not changed since
+`435eadb1`, apart from eight lines of `AppModel.swift` that touch none of them.
+All eight still hold on `main` at `97801265`. The line numbers below are the
+code at the merge of #412, except where a tag is named. In the scenarios below A
+is the account being deleted or signed out, and B another hosted account on the
+same Mac. Paths are under `mac/Sources/` unless they say otherwise.
 
 **The record of revocations is not scoped to an account.**
 
@@ -47,7 +47,7 @@ under `mac/Sources/` unless they say otherwise.
    (line 310), `usableLease` refuses every workspace lease (line 348), and
    `revocationNames` names every stored workspace lease (line 786). When
    B's workspace lease is the one stored, `finishRevocation` queues B's
-   local token (line 758) and has the device API sign it out (line 775).
+   local token (line 758) and has the device API sign it out (line 776).
    B loses its offline access for A's fault.
 2. *A failed Keychain read deletes another account's hosted session.* When
    A's workspace was open and the Keychain read of the stored hosted
@@ -62,7 +62,7 @@ under `mac/Sources/` unless they say otherwise.
    record keeps its SHA-256, which cannot sign it out. If B's workspace
    lease is the one stored and the app quits first, the next process has
    no token to send. A's file still blocks every workspace lease, because
-   any lease file does (lines 314 to 318): `restore` returns no access for
+   any lease file does (lines 314 to 317): `restore` returns no access for
    B (line 832), and B must sign in online. That grant empties the record
    (lines 1022 and 1023), whose keep-list comes from memory alone, without
    the device API ever acknowledging A's local token. That device session
@@ -103,43 +103,41 @@ exception, a declined beta import, described below:
   beta's binding.
 
 So in one process B's sign-in to A's workspace is refused at the exchange
-(`HostedAccountAccess.swift:924`), before the hosted session is saved
-(lines 927 and 938): B's hosted session is never saved there, and it is
-revoked (line 948). With one account, finding 3 does not arise either: the
-next launch or sign-in finds A's own workspace lease stored, named by its
-lease file or `account-` file, and queues its token again
-(`finishRevocation`, lines 757 and 758, called first by `signIn`, lines 916 and 917, and by `restore`, line 820).
+(`HostedAccountAccess.swift:924`), before the hosted session is saved (lines 927
+and 938): B's hosted session is never saved there, and it is revoked (line 948).
+With one account, finding 3 does not arise either: the next launch or sign-in
+finds A's own workspace lease stored, named by its lease file or `account-`
+file, and queues its token again (`finishRevocation`, lines 757 and 758, called
+first by `signIn`, lines 916 and 917, and by `restore`, line 820).
 
-**The known exception: a declined beta import.** The public app and the
-Docker beta share one support folder (`InstalledBetaImport.swift:11` to
-13), and so the Keychain items. An owner who chose to start a new native
-workspace instead of importing the beta's (`InstalledBetaImport.decline`,
-`ManagedGuestServer.swift:213` to 215 and 234 to 236) has two workspaces
-in one folder and one Keychain item, and they may be bound to different
-accounts. AppLock keeps the two apps from running at once, so findings 1
-and 2, which need a second writer while A's deletion is under way, still
-do not arise. Finding 3's stranding does, and more broadly than with an
-account B: opening the beta at all after a declined import revokes A's
-pending token against the beta's own API and clears it. Every beta,
-`v0.1.0-beta.1` to `v0.1.0-beta.8`, finishes pending revocations when it
-opens (`restore` calls `finishRevocation`; `HostedAccountAccess.swift:194`
-to 199 at `v0.1.0-beta.1`, 748 to 755 and 816 at `v0.1.0-beta.8`, reached
-from `AppModel.openSession`, lines 274 to 281 there). The stored lease is
-A's, marked by the public app (`pendingRevocation`, lines 712 to 714), so
-its token is queued and sent to the beta's device API, which does not know
-it and answers 401 (`authenticate_owner!`, lines 22 to 24 of
-`api/app/controllers/concerns/authenticates_owner.rb` at `v0.1.0-beta.8`,
-which calls `authenticate!` and raises `Unauthenticated` at
-`application_controller.rb:153` and 154). `revokeKnown` takes a 401 as done (line 801, line 203
-at `v0.1.0-beta.1`) and `clearConfirmed` deletes A's lease from the
-Keychain (lines 807 to 810). No account B and no sign-in is needed. The
-public app then has no token of A's to send, and A's device session lasts
-until the device API's own expiry, 168 hours at most (`SESSION_LIFETIME`,
+**The known exception: a declined beta import.** The public app and the Docker
+beta share one support folder (`InstalledBetaImport.swift:11` to 13), and so the
+Keychain items. An owner who chose to start a new native workspace instead of
+importing the beta's (`InstalledBetaImport.decline`,
+`ManagedGuestServer.swift:213` to 215 and 234 to 236) has two workspaces in one
+folder and one Keychain item, and they may be bound to different accounts.
+AppLock keeps the two apps from running at once, so findings 1 and 2, which need
+a second writer while A's deletion is under way, still do not arise. Finding 3's
+stranding does, and more broadly than with an account B: opening the beta at all
+after a declined import revokes A's pending token against the beta's own API and
+clears it. Every beta, `v0.1.0-beta.1` to `v0.1.0-beta.8`, finishes pending
+revocations when it opens (`restore` calls `finishRevocation`;
+`HostedAccountAccess.swift:194` to 199 at `v0.1.0-beta.1`, 748 to 755 and 816 at
+`v0.1.0-beta.8`, reached from `AppModel.openSession`, lines 274 to 281 there).
+The stored lease is A's, marked by the public app (`pendingRevocation`, lines
+712 to 714), so its token is queued and sent to the beta's device API, which
+does not know it and answers 401 (`authenticate_owner!`, lines 22 to 24 of
+`api/app/controllers/concerns/authenticates_owner.rb` at `v0.1.0-beta.8`, which
+calls `authenticate!` and raises `Unauthenticated` at
+`application_controller.rb:153` and 154). `revokeKnown` takes a 401 as done
+(line 801, line 203 at `v0.1.0-beta.1`) and `clearConfirmed` deletes A's lease
+from the Keychain (lines 807 to 810). No account B and no sign-in is needed. The
+public app then has no token of A's to send, and A's device session lasts until
+the device API's own expiry, 168 hours at most (`SESSION_LIFETIME`,
 `api/lib/leverage/hosted_account.rb:19`). The same holds for any pending
-revocation of A's, not only a deletion. This was read from the code at the
-tags, not run. This ADR records the residual, which the coordinator of the
-delegated run accepted while the Docker beta is being retired, and changes
-nothing for it.
+revocation of A's, not only a deletion. This was read from the code at the tags,
+not run. This ADR records the residual, which the coordinator of the delegated
+run accepted while the Docker beta is being retired, and changes nothing for it.
 
 **A failed payment loses its invoice identity.** The subscription service
 names the failed invoice (`invoice_id`) since #309; payments kept before
@@ -200,27 +198,27 @@ removes its hosted sessions with it (FR-086).
    markers and a Keychain item per waiting token, was drafted in earlier
    revisions of #411 and set aside: its cost and its new failure modes buy
    nothing while the invariant holds.
-2. **The invariant is named, and guarded where a lease is written.**
-   *One hosted account per workspace and per running process*, with the
-   declined beta import as its known exception (Context). A granted
-   workspace lease is saved in two places: `accept` (line 1016) and the
-   placeholder `discardIssued` saves for a grant it gives up (lines 961 to 968). Each now checks first whether the stored workspace lease is of
-   another hosted account (`HostedAccountAccess.flagsAnotherAccount`). On
-   a mismatch it logs one warning through the Mac's `Log` (to
-   `logs/app.log` in the app, `Live.swift`), naming no account, token or
-   lease, calls `assertionFailure` for debug builds, and then goes on
-   exactly as today. The shipped log line carries the app log's component
-   prefix (`<time> app warning: …`), because `Live.swift:221` passes the
-   app's `Log` (`Log(component: "app", …)`, `Live.swift:283`; the format is
-   `Log.swift:36`). Release builds never stop on it. The other saves
-   rewrite the stored lease itself (`observe`, line 416) or only a lease of
-   the same account (`bind`, lines 424 and 431). A stored lease that cannot
-   be read passes the check, since whose it is cannot be said; it is read
-   as before by the code around it. A change that lets a grant for a
-   second account land over the first account's stored lease (a restore
-   into the folder, a binding that can be cleared, or more than one
-   workspace per folder) is then logged in every build and stops debug
-   builds and the tests, and must answer findings 1 to 3 first.
+2. **The invariant is named, and guarded where a lease is written.** *One hosted
+   account per workspace and per running process*, with the declined beta import
+   as its known exception (Context). A granted workspace lease is saved in two
+   places: `accept` (line 1016) and the placeholder `discardIssued` saves for a
+   grant it gives up (lines 961 to 968). Each now checks first whether the
+   stored workspace lease is of another hosted account
+   (`HostedAccountAccess.flagsAnotherAccount`). On a mismatch it logs one
+   warning through the Mac's `Log` (to `logs/app.log` in the app, `Live.swift`),
+   naming no account, token or lease, calls `assertionFailure` for debug builds,
+   and then goes on exactly as today. The shipped log line carries the app log's
+   component prefix (`<time> app warning: …`), because `Live.swift:221` passes
+   the app's `Log` (`Log(component: "app", …)`, `Live.swift:283`; the format is
+   `Log.swift:36`). Release builds never stop on it. The other saves rewrite the
+   stored lease itself (`observe`, line 416) or only a lease of the same account
+   (`bind`, lines 424 and 431). A stored lease that cannot be read passes the
+   check, since whose it is cannot be said; it is read as before by the code
+   around it. A change that lets a grant for a second account land over the
+   first account's stored lease (a restore into the folder, a binding that can
+   be cleared, or more than one workspace per folder) is then logged in every
+   build and stops debug builds and the tests, and must answer findings 1 to 3
+   first.
 
    **No path reaches it today, the declined import included.** Every lease
    this process saves follows an exchange its workspace accepted
@@ -248,13 +246,14 @@ removes its hosted sessions with it (FR-086).
      `grantRejected` (`HostedSessionClient.swift:206`). If the lease has
      expired, `restore` clears it (`HostedAccountAccess.swift:839` to 843)
      before the fresh exchange, which carries no renewing token (line 883).
-   - `signIn` first begins a revocation that names the stored lease and
-     marks it (`beginRevocation`, lines 470 to 479, called at 916), then
-     finishes it (line 917): the lease's token is queued (lines 757 and 758) and sent to this workspace's device API, which does not know it
-     and answers 401, which `revokeKnown` takes as done (line 801); the
-     stored lease is then cleared (`clearConfirmed`, lines 807 to 810).
-     Any other answer throws, and the sign-in ends before its grant. So
-     `accept` (line 939) finds no lease, or this process's own.
+   - `signIn` first begins a revocation that names the stored lease and marks it
+     (`beginRevocation`, lines 470 to 479, called at 916), then finishes it
+     (line 917): the lease's token is queued (lines 757 and 758) and sent to
+     this workspace's device API, which does not know it and answers 401, which
+     `revokeKnown` takes as done (line 801); the stored lease is then cleared
+     (`clearConfirmed`, lines 807 to 810). Any other answer throws, and the
+     sign-in ends before its grant. So `accept` (line 939) finds no lease, or
+     this process's own.
 
    The `assertionFailure` therefore stays on the only branch: no user flow
    reaches it. The guard sees only this process's saves; a lease of
@@ -266,14 +265,14 @@ removes its hosted sessions with it (FR-086).
 
    **The mirror residual, accepted with no change.** In a declined import,
    `restore`'s catch (`HostedAccountAccess.swift:894` to 907) falls back to
-   offline access when the exchange fails with `wrongOwner` or
-   `grantRejected`, because neither is `.rejected` (`HostedSessionClient.swift:206`
-   and 219). `AppModel.restoredAccess` (lines 328 to 340) then probes
-   `/v1/owner/health` with the beta's local token, which this workspace
-   answers 401, so nothing opens, and `openSession` begins a revocation and
-   clears that lease (`AppModel.swift:291` to 299). The cost is that the
-   beta's own device session is stranded for at most 168 hours. This is
-   recorded as accepted, and nothing changes for it.
+   offline access when the exchange fails with `wrongOwner` or `grantRejected`,
+   because neither is `.rejected` (`HostedSessionClient.swift:206` and 219).
+   `AppModel.restoredAccess` (lines 328 to 340) then probes `/v1/owner/health`
+   with the beta's local token, which this workspace answers 401, so nothing
+   opens, and `openSession` begins a revocation and clears that lease
+   (`AppModel.swift:291` to 299). The cost is that the beta's own device session
+   is stranded for at most 168 hours. This is recorded as accepted, and nothing
+   changes for it.
 
 ### The Sign in form keeps what the owner is doing (finding 8)
 
