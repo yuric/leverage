@@ -29,10 +29,8 @@ module Leverage
         ProviderRule.allowed?(task_id, provider)
       end
 
-      # Reads the rule once for all the tasks (ProviderRule.allowed_by_task),
-      # not through provider_allowed?: a subclass that overrides
-      # provider_allowed? overrides this as well, or claim-next does not see
-      # its answers.
+      # Reads the rule once for all the tasks; Gating asks a subclass that
+      # overrides only provider_allowed? task by task instead.
       def provider_allowed_by_task(task_ids:, provider:)
         ProviderRule.allowed_by_task(task_ids, provider)
       end
@@ -41,6 +39,8 @@ module Leverage
         ClaimFilter.call(seat_id: seat_id, kind: kind)
       end
 
+      # Reads the failed claim gates once for all the seats; Gating asks a
+      # subclass that overrides only claimable_filter seat by seat instead.
       def claimable_task_filters(seat_ids:)
         ClaimFilter.for_tasks(seat_ids)
       end

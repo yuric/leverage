@@ -61,7 +61,7 @@ module Leverage
         return {} if blocking.empty?
 
         rows = RuleCheck.where(workspace_id: workspace_id, hook: HOOK, subject_kind: "seat", subject_id: seat_ids,
-          result: "failed", overridden_at: nil, rule_version_id: blocking.keys)
+          result: "failed", overridden_at: nil, rule_version_id: blocking.keys).order(:id)
           .pluck(:task_id, :subject_id, :round, :input_hash, :rule_version_id)
         tasks = Task.where(id: rows.map(&:first)).index_by(&:id)
         actions = Scope.contract_actions(workspace_id, tasks.keys) if blocking.values.any? { |version| version.scope_kind == "action_kinds" }
@@ -82,7 +82,7 @@ module Leverage
 
         projects = Checkers::PauseProjectAtBudget.projects_at_budget(workspace_id)
         scope = Task.where(workspace_id: workspace_id, project_id: projects.select(:id))
-        tasks = scope.where(state: "ready").or(scope.where(id: expired_task_ids))
+        tasks = scope.where(state: "ready").or(scope.where(id: expired_task_ids)).order(:id)
         return tasks.ids if policy.version.scope_kind == "all_tasks"
 
         actions = Scope.contract_actions(workspace_id, tasks.select(:id)) if policy.version.scope_kind == "action_kinds"
