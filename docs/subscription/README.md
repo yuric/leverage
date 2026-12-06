@@ -33,6 +33,8 @@ scheduled for renewal becomes the plan whose payment is due, Change plan
 still marks the earlier plan as "Your plan".
 The [billing handoff](billing-handoff.md) covers the Stripe setup, service
 boundary, owner decisions and sandbox acceptance checks.
+The [sandbox acceptance record](sandbox-acceptance.md) holds the results of
+those checks run so far.
 
 Run the mock model tests from the repository root with
 `node --test docs/subscription/preview/mock-billing.test.cjs`. CI runs the
