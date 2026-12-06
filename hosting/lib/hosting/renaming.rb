@@ -54,7 +54,7 @@ module Hosting
         refuse!(app, owner)
         entry = @store.name(app["name"])
         raise Error.new(503, "unavailable", "the app has no name entry", headers: { "retry-after" => BUSY_RETRY }) unless entry
-        renamed = @store.rename!(app, entry, Ids.app_name(prefix, @deps.random), by: by, owner: owner,
+        renamed = @store.rename!(app, entry, Ids.app_name(prefix, @deps.random, rename: true), by: by, owner: owner,
                                                                                   sequence: sequence, rename_id: rename_id)
         raise Error.new(409, "app_busy") if renamed == :busy
         return renamed
