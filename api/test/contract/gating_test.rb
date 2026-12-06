@@ -137,6 +137,7 @@ class GatingTest < Minitest::Test
       provider_allowed?: [ [ :keyreq, :task_id ], [ :keyreq, :provider ] ],
       provider_allowed_by_task: [ [ :keyreq, :task_ids ], [ :keyreq, :provider ] ],
       claimable_filter: [ [ :keyreq, :seat_id ], [ :keyreq, :kind ] ],
+      claimable_task_filters: [ [ :keyreq, :seat_ids ] ],
       "implementation=": [ [ :req, :impl ] ],
       implementation: []
     }

@@ -18,6 +18,11 @@ class EligibilityTest < ActiveSupport::TestCase
     def claimable_filter(seat_id:, kind:)
       Leverage::Gating::ClaimFilter.new(excluded_task_ids: @tasks, excluded_review_ids: @reviews)
     end
+
+    # The same filter for many seats, as wait_cause asks it (Gating.claimable_task_filters).
+    def claimable_task_filters(seat_ids:)
+      seat_ids.to_h { |seat_id| [ seat_id, claimable_filter(seat_id: seat_id, kind: :task) ] }
+    end
   end
 
   setup do

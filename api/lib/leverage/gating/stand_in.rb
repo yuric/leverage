@@ -146,6 +146,10 @@ module Leverage
         end
       end
 
+      def claimable_task_filters(seat_ids:)
+        seat_ids.to_h { |seat_id| [ seat_id, claimable_filter(seat_id: seat_id, kind: :task) ] }
+      end
+
       private
 
       ACTION_HOOK = "action.requested".freeze

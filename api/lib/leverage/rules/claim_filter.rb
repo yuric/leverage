@@ -38,6 +38,23 @@ module Leverage
         Gating::ClaimFilter.new(excluded_task_ids: tasks, excluded_review_ids: reviews)
       end
 
+      # call(kind: :task) for many seats: the failed claim gates of all of
+      # them and each workspace's budget-filtered tasks read once (issue
+      # #379). Returns a Hash of each seat id to its Gating::ClaimFilter; a
+      # seat that does not exist skips nothing, as in call.
+      def for_tasks(seat_ids)
+        excluded = {}
+        Seat.where(id: seat_ids).pluck(:id, :workspace_id).group_by(&:last).each do |workspace_id, seats|
+          ids = seats.map(&:first)
+          failed = failed_builds(workspace_id, ids)
+          budget = budget_task_ids(workspace_id)
+          ids.each { |seat_id| excluded[seat_id] = failed.fetch(seat_id, []).to_a | budget }
+        end
+        seat_ids.to_h do |seat_id|
+          [ seat_id, Gating::ClaimFilter.new(excluded_task_ids: excluded.fetch(seat_id, []), excluded_review_ids: []) ]
+        end
+      end
+
       def failed_builds(workspace_id, seat_ids)
         blocking = Catalog.at(workspace_id, HOOK).map(&:version)
           .select { |version| version.on_fail == "block" }.index_by(&:id)

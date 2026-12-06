@@ -234,6 +234,18 @@ module GatingConformance
     refute_includes filter.excluded_task_ids, scenario[:overridden_task_id]
   end
 
+  # claimable_task_filters answers as claimable_filter(kind: :task), seat
+  # by seat, including for a seat that does not exist.
+  def test_conformance_the_task_claim_filters_of_many_seats_are_each_seats_claim_filter
+    scenario = build_scenario(:claim_gate_failed_and_overridden)
+    unknown = "00000000-0000-4000-8000-0000000003f9"
+    seat_ids = [ scenario[:seat_id], unknown ]
+    expected = seat_ids.to_h { |seat_id| [ seat_id, gating.claimable_filter(seat_id: seat_id, kind: :task) ] }
+
+    assert_equal expected, gating.claimable_task_filters(seat_ids: seat_ids)
+    assert_includes expected.fetch(scenario[:seat_id]).excluded_task_ids, scenario[:failed_task_id]
+  end
+
   def test_conformance_the_briefing_holds_covering_rules_and_marks_checker_decides
     scenario = build_scenario(:briefing)
     parts = gating.briefing_rules(task_id: scenario[:task_id], seat_id: scenario[:seat_id])
@@ -262,6 +274,7 @@ module GatingConformance
     end
     scenario = build_scenario(:claim_gate_failed_and_overridden)
     statements += writes_during { gating.claimable_filter(seat_id: scenario[:seat_id], kind: :task) }
+    statements += writes_during { gating.claimable_task_filters(seat_ids: [ scenario[:seat_id] ]) }
     scenario = build_scenario(:briefing)
     statements += writes_during { gating.briefing_rules(task_id: scenario[:task_id], seat_id: scenario[:seat_id]) }
     assert_empty statements

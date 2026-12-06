@@ -114,6 +114,14 @@ module Leverage
         implementation!.claimable_filter(seat_id: seat_id, kind: kind)
       end
 
+      # claimable_filter(kind: :task) for each of the seat ids, as one
+      # question: what the wait_ready cause asks of every builder under the
+      # workspace lock (issue #379). Returns a Hash of each seat id to its
+      # ClaimFilter.
+      def claimable_task_filters(seat_ids:)
+        implementation!.claimable_task_filters(seat_ids: seat_ids)
+      end
+
       # Sets the implementation every call goes to; nil unsets it.
       def implementation=(impl)
         @implementation = impl

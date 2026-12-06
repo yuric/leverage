@@ -40,6 +40,10 @@ module Leverage
       def claimable_filter(seat_id:, kind:)
         ClaimFilter.call(seat_id: seat_id, kind: kind)
       end
+
+      def claimable_task_filters(seat_ids:)
+        ClaimFilter.for_tasks(seat_ids)
+      end
     end
   end
 end

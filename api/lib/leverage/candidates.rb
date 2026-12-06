@@ -214,8 +214,9 @@ module Leverage
     # paused, not removed (that read), holding nothing with no approved
     # action waiting, standing for the task, the task's project running,
     # and not filtered out of the claim by gating. What every builder needs
-    # is read once, on the first call; gating is asked per seat, last, as
-    # Eligibility asks it.
+    # is read once, on the first call; gating is asked once for every
+    # builder (Gating.claimable_task_filters), the first time a seat passes
+    # the other checks, so that no read grows with the builders.
     class WaitEligibility
       def initialize(task, at, builders)
         @task = task
@@ -228,7 +229,8 @@ module Leverage
         return false if @paused_project || @busy.include?(seat.id)
         return false unless Eligibility.claim_standing?(seat, @task, builders: @builders, reviewed: @reviewed)
 
-        !Gating.claimable_filter(seat_id: seat.id, kind: :task).excluded_task_ids.include?(@task.id)
+        @filters ||= Gating.claimable_task_filters(seat_ids: @builders.map(&:id))
+        !@filters.fetch(seat.id).excluded_task_ids.include?(@task.id)
       end
 
       private
