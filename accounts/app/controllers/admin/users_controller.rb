@@ -113,8 +113,8 @@ module Admin
         render :confirmation, status: :service_unavailable
       when :checkout_live
         name = @user.first_name.presence || @user.email_address
-        flash.now[:alert] = "#{name} has a live Stripe checkout that this service, running on sandbox keys, can't close, so " \
-          "the account was not deleted. Try again once the service is back on live keys."
+        flash.now[:alert] = "#{name} has a live Stripe checkout that this service, without a live Stripe key, can't close, so " \
+          "the account was not deleted. Try again once the service is back on a live key."
         render :confirmation, status: :service_unavailable
       when :checkout_elsewhere
         name = @user.first_name.presence || @user.email_address

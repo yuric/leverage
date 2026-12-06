@@ -508,16 +508,15 @@ A Checkout is a row of `checkout_requests`, and then a row of
   answers `billing_unavailable`, which the owner can try again. A live
   service cannot expire a sandbox session, so a sandbox attempt or
   request also stops the deletion while its session may still be paid:
-  until the attempt's expiry (24 hours after the row for one without
-  it, a defensive fallback), or 24 hours and five minutes after the request was made or last
-  claimed. The rows are kept until then, and the deletion answers
-  `billing_unavailable` with a message and a Retry-After that say so.
-  A sandbox payment moves no money, and in live mode a sandbox
-  subscription does not count (ADR 0023), so the wait keeps those rows
-  only so that a go-live rolled back to the sandbox key within that day
-  can still expire the session; the Mac shows its general "try again"
-  message for it. The wait ends in about a day (a request can take up to
-  24 hours and five minutes).
+  until the attempt's expiry (24 hours after the row for one without it,
+  a defensive fallback), or 24 hours and five minutes after the request
+  was made or last claimed. The rows are kept until then, and the
+  deletion answers `billing_unavailable` with a message and a
+  Retry-After that say so. A sandbox payment moves no money, and in live
+  mode a sandbox subscription does not count (ADR 0023), so the wait
+  keeps those rows only so that a go-live rolled back to the sandbox key
+  within that day can still expire the session; the Mac shows its
+  general "try again" message for it. The wait ends in about a day.
 - The opposite case is refused on purpose: a service on sandbox keys (or
   with no key) cannot expire an owner's live open attempt or request, and
   a live session can take real money. The deletion answers `503` with

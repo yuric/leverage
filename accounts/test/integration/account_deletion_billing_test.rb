@@ -309,12 +309,28 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
         assert_equal "billing_unavailable", response.parsed_body.fetch("code")
         assert_equal User::LIVE_CHECKOUT_OPEN, response.parsed_body.fetch("error")
         assert_match(/live keys/, response.parsed_body.fetch("error"))
-        assert response.headers["Retry-After"].to_i.positive?
+        assert_equal "3600", response.headers["Retry-After"]
         assert User.exists?(@user.id)
       end
       ENV.update(StripeStub.environment)
       row.destroy!
     end
+  end
+
+  test "a Stripe failure while a sandbox-key service closes a sandbox Checkout still says a live Checkout waits for a live key" do
+    StripeCustomer.create!(user: @user, livemode: true, customer_id: "cus_live_1")
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    CheckoutAttempt.create!(user: @user, livemode: true, plan: "pro", stripe_session_id: "cs_live_1", expires_at: 1.day.from_now)
+    CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", stripe_session_id: "cs_test_1", expires_at: 1.day.from_now)
+    stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1"))
+    stub_stripe(:get, "/checkout/sessions/cs_live_1", { error: { type: "api_error", message: "made-up outage" } }, status: 500)
+    stub_stripe(:post, "/checkout/sessions/cs_test_1/expire", { error: { type: "api_error", message: "made-up outage" } }, status: 500)
+    delete_natively
+    assert_response :service_unavailable
+    assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+    assert_equal User::LIVE_CHECKOUT_OPEN, response.parsed_body.fetch("error")
+    assert User.exists?(@user.id)
+    assert_empty AccountDeletionNotice.all
   end
 
   test "a sandbox Checkout that is no longer open does not stop a live service's deletion" do
