@@ -370,6 +370,12 @@ class AdminPlansTest < ActionDispatch::IntegrationTest
     confirmation("starter")
     deliver_plan_change(keys.uniq.sole)
     assert_admin_plan_change
+    recent = SubscriptionReview.where(user: @target).pluck(:id)
+    assert_equal 2, recent.size
+    SubscriptionReview.create!(user: @target, livemode: false, actor: "admin:#{@admin.id}", terms: {},
+      consumed_at: Time.current, created_at: (StripeEvent::RETENTION + 1.minute).ago)
+    SubscriptionReview.prune
+    assert_equal recent.sort, SubscriptionReview.where(user: @target).pluck(:id).sort, "prune keeps recent reviews only"
     travel(StripeEvent::RETENTION + 1.minute) { SubscriptionReview.prune }
     assert_empty SubscriptionReview.where(user: @target)
   end

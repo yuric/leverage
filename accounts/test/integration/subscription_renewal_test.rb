@@ -121,6 +121,7 @@ class SubscriptionRenewalTest < ActionDispatch::IntegrationTest
     # Used up, and kept only so that a Stripe event of an earlier attempt
     # can still name its actor.
     assert_empty SubscriptionReview.outstanding.where(user: @user)
+    assert SubscriptionReview.where(user: @user).order(:created_at).last.consumed_at, "the re-checked review is kept, consumed"
 
     token = quote.call
     stub_stripe(:get, "/invoices", { object: "list", data: [invoice_object], has_more: false })
