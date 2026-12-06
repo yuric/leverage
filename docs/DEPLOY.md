@@ -191,6 +191,14 @@ The hosting service's first deployment is the release of
 one, and it is never rolled back below it
 ([The first release and rollback](../infra/hosted-apps/README.md#the-first-release-and-rollback)).
 
+An admin's Rename of an app sets a deploy order too (FR-206). Deploy the
+hosting service release that lets the worker role rename before turning
+renaming on, then turn on the hosting service's `RENAMES_ENABLED` and the
+account service's `HOSTING_RENAMES_ENABLED` together
+([Renaming an app](../accounts/README.md#renaming-an-app)). The account
+service's worker retries a rename the hosting service answers
+`403 forbidden` and gives it up after 24 hours.
+
 Share's change sequence sets a deploy order. The helper sends each Share's
 `share_sequence` to Set share
 ([hosting-api.md](hosted-apps/hosting-api.md#set-share)). A hosting

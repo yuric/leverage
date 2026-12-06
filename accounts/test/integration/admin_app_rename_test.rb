@@ -84,7 +84,7 @@ class AdminAppRenameTest < ActionDispatch::IntegrationTest
     assert_admin_called(:post, RENAME_PATH) { |request| JSON.parse(request.body) == { "prefix" => "birthday-sam", "rename_id" => id } }
     change = AdminChange.sole
     assert_equal [@admin.id, @owner.id, "rename"], [change.actor_id, change.target_id, change.field]
-    assert_equal %w[done birthday-sam-4x7m], HostingRename.sole.values_at(:state, :new_name)
+    assert_equal %w[done birthday-sam-4x7m], HostingRename.sole.values_at(:state, :outcome)
   end
 
   # A repeated submission of one confirmation is the same rename: it is
@@ -254,12 +254,12 @@ class AdminAppRenameTest < ActionDispatch::IntegrationTest
     stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
     stub_request(:post, "#{HostingStub::ADMIN_URL}#{RENAME_PATH}").to_return(status: 503)
     rename("birthday-sam")
-    travel 2.hours do
+    travel_to(HostingRename.sole.created_at + 2.hours) do
       io = StringIO.new
       HostingRename.report_backlog(io)
       line = JSON.parse(io.string)
       assert_equal ["hosting_rename_oldest_seconds", 1], line.values_at("metric", "pending")
-      assert_operator line["value"], :>=, 7200
+      assert_in_delta 7200, line["value"], 1 # travel_to drops the microseconds
     end
     travel_to(HostingRename.sole.created_at + HostingRename::GIVE_UP_AFTER + 1.second) do
       assert HostingRename.deliver_next

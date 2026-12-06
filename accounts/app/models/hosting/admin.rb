@@ -88,11 +88,16 @@ module Hosting
     # The refusals of a rename that trying again cannot change; any other
     # answer but 200 is tried again (hosting-api.md, "Rename an app").
     FINAL_STATUSES = [400, 403, 404, 409].freeze
+    # Refusals tried again all the same: a busy app, and a hosting service
+    # that does not yet let this role rename (a release behind the
+    # account service's switch).
+    RETRIED_CODES = %w[app_busy forbidden].freeze
 
     # POST /admin/v1/apps/{app_id}/rename with the admin's prefix and the
     # rename's ID: [:renamed, the answer], [:refused, the error code], or
-    # [:later, the seconds Retry-After asks for] while the app is busy
-    # (app_busy) or the service could not answer.
+    # [:later, [the seconds Retry-After asks for, the error code]] while
+    # the app is busy, the call is forbidden or the service could not
+    # answer.
     def rename(app_id, prefix, rename_id)
       raise ArgumentError, "not an app ID" unless APP_ID.match?(app_id.to_s)
 
@@ -100,9 +105,9 @@ module Hosting
       status, answer, response = request("POST", "/admin/v1/apps/#{app_id}/rename", body)
       code = answer.dig("error", "code").to_s
       return [:renamed, answer] if status == 200
-      return [:refused, code.presence || status.to_s] if FINAL_STATUSES.include?(status) && code != "app_busy"
+      return [:refused, code.presence || status.to_s] if FINAL_STATUSES.include?(status) && !RETRIED_CODES.include?(code)
 
-      [:later, response["retry-after"].to_s[/\A\d{1,5}\z/]&.to_i]
+      [:later, [response["retry-after"].to_s[/\A\d{1,5}\z/]&.to_i, code.presence || status.to_s]]
     end
 
     # POST /admin/v1/apps/{app_id}/take-down: the app's state, "removing"

@@ -7,6 +7,9 @@
   <span aria-hidden="true">›</span>
   <span aria-current="page"><%= @app["name"] %></span>
 </nav>
+<% if (rename_status = admin_rename_status(@rename)) %>
+  <p class="admin-status<%= " admin-status-warning" unless @rename.state == "pending" %>" role="status"><%= rename_status %></p>
+<% end %>
 
 <div class="profile-heading">
   <div>
