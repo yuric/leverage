@@ -243,10 +243,10 @@ paid period is lost. Otherwise deletion also removes the account's billing
 rows (its Stripe Customer binding, its subscription state and any Checkout
 attempt) in the same transaction. An open Checkout Session is expired in
 Stripe first, so a late payment cannot start an unlinked subscription. A
-Checkout attempt marked complete with no subscription row (a release before
-#206 could leave one) has its session read first, and its subscription is
-recorded and judged as above; until Stripe names it, deletion is refused to
-be tried again. Those are deletion's only Stripe calls: the Stripe
+Checkout attempt marked complete with no subscription row (a release
+before pull request #206 could leave one) has its session read first, and
+its subscription is recorded and judged as above; until Stripe names it,
+deletion is refused to be tried again. Those are deletion's only Stripe calls: the Stripe
 Customer, its payment records and receipts stay in Stripe under Stripe's
 retention, no longer linked to any account here. Encrypted database backups
 keep the deleted row until they expire. A restore from a backup taken before
