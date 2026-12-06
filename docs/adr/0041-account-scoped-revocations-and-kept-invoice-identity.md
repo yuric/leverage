@@ -11,7 +11,8 @@ the subscription file of FR-023, both on the owner's Mac. The account
 service does not change.
 
 The design has two halves that share no code and no data: the record of
-revocations (findings 1 to 3, with the Sign in notice of finding 8) and
+revocations (findings 1 and 3, with the Sign in notice of finding 8;
+finding 2 is held but practically unreachable and changes nothing) and
 the failed payment's identity (findings 4 to 7). The owner may accept one
 without the other; each would then be implemented in its own pull request.
 
@@ -51,6 +52,20 @@ on the same Mac. Paths are under `mac/Sources/` unless they say otherwise.
    ends before any sign-in stores another hosted session, so this needs a
    second writer to the same Keychain item (another copy of the app, or an
    earlier build). Then B's hosted session is deleted.
+
+   This holds in the code but is practically unreachable, and this ADR
+   changes nothing for it (Decision 5). The device API binds a workspace
+   to one hosted account and refuses any other
+   (`api/app/controllers/v1/owner/sessions_controller.rb:100` and 101). A
+   binding is set only while there is none
+   (`api/lib/leverage/transitions/entries/sign_in.rb:45` to 48), and
+   nothing on `main` clears it. The Keychain items' account key is taken
+   from the support folder's path (`LeverageApp/Live.swift:211` to 218,
+   `LeverageAppServices/SupportFolder.swift:25`), so a second copy of the
+   app that writes the same Keychain item also opens the same workspace,
+   bound to A.
+   B's sign-in there is refused at the exchange, and `signIn` then clears
+   B's hosted session if it was stored (`HostedAccountAccess.swift:943`).
 3. *A restart before the device API acknowledges strands the revocation.*
    A's local token is kept only in memory (`pendingTokens`, line 704); the
    record keeps its SHA-256, which cannot sign it out. If B's workspace
@@ -150,7 +165,19 @@ expiry writes its file first because the process may end in between
    `revocationNames`. Each answers present for a workspace lease of an
    account in the set, or for any workspace lease while the flag is set. A
    failed write during A's deletion therefore blocks A's workspace leases,
-   and every one only when A's could not be told from another's. With
+   and every one only when A's could not be told from another's. Each
+   writer of today's flag gives its failure a place:
+   `revokeDeleted`'s (lines 707, 720 and 725) goes to A, the deleted
+   account. `beginRevocation`'s (`recorded`, line 489) goes to the account
+   of each lease whose file failed: the lease in use (line 458) or the
+   stored one (line 470); a failed `pending` (line 461), which names no
+   lease, goes to the flag. A sign-out's (`recorded(marked || forgotten)`,
+   line 549) concerns whatever hosted session is stored, whose account is
+   not known, so it goes to the flag, as `session-unknown` covers every
+   bearer. A grant clears the set and the flag together, where `accept`
+   resets the flag today (line 997): its new lease replaces the one
+   stored, and `pendingTokens` and the Keychain items still hold every
+   token to send. With
    scoped files only, a stored workspace lease that cannot be read still
    answers unreadable, since whose it is cannot be said. This answers
    finding 1.
@@ -180,50 +207,24 @@ expiry writes its file first because the process may end in between
    lease files do today (line 996), and so does a marker whose lease file
    is gone. While the items cannot be listed, `accept` removes no lease
    file and no owner marker.
-5. **A deletion clears the Keychain's hosted session only when its owner
-   is known.** This changes `revokeDeleted` alone, the one place of
-   finding 2. On a failed Keychain read (today's `.failure where opened !=
-   nil`, lines 722 to 726), a confirmed deletion no longer clears the stored
-   hosted session. It writes `session-<SHA-256>` for every hosted session
-   it knows to be A's: the one the deletion was sent with (line 687, as
-   today), the opening's (line 725, as today) and the one A's stored
-   workspace lease was validated with (`theirs`, lines 715 to 717). A
-   `session-<SHA-256>` file blocks only that bearer, in `revocation(for:)`
-   (line 309) and in `signedOut` (line 629). A deletion writes no
-   `session-unknown`, today or under this design: its files are
-   `account-<SHA-256>` (line 686), its sessions' and its leases' (lines 687,
-   705, 720 and 725), so every hosted-session file a deletion writes is
-   scoped to one bearer, and the `accounted || forgotten` rule (line 547)
-   belongs to sign-out alone. A file of these that cannot be written puts
-   its SHA-256 in a set the process holds, which `revocation(for:)` and
-   `signedOut` read as they read the file, besides putting A in the set of
-   Decision 2. The next read that succeeds clears the stored hosted session
-   if it is one of them: at `restore` by today's path (line 828, then
-   `signedOut` and `finishHostedSignOut`, lines 596 and 597), and in
-   `finishRevocation`, which the app calls right after the confirmation
-   (`AppModel.swift:696` and 702) and which gains the same check. A sign-in
-   replaces it in place (line 934). Leaving A's hosted session stored after
-   a failed read takes no protection from an earlier build: the account
-   service removed it with the account (FR-086), so an earlier build run
-   again is refused when it validates it, and the bare lease files still
-   hold its workspace lease offline. This answers
-   finding 2: B's hosted session is never deleted for A.
-
-   **Sign-out does not change.** `signOut` writes `session-unknown` first
-   (line 523), reads the stored hosted session (line 532) and clears it
-   whatever that read returned (`forgetHostedSession`, line 544).
-   `session-unknown` covers every bearer (`signedOut`, line 629) and leaves
-   only when the stored session was named or the clear was confirmed (line
-   547). Sign-out keeps all of this exactly. Its clear protects an earlier
-   build, which reads the Keychain alone: a signed-out hosted session the
-   account service has not yet revoked is still valid online, and an
-   earlier build that found it stored would be given a fresh grant
-   (`restore`, lines 846 to 879). A sign-out signs out of whatever hosted
-   session is stored (lines 520 to 522), today and under this design.
-   `deleteAccount`'s
+5. **Deletion and sign-out keep today's clear of the hosted session.**
+   This design does not change how either clears the Keychain's hosted
+   session, so it takes no decision for finding 2 (see Context). A
+   confirmed deletion whose Keychain read fails still writes the opening's
+   `session-<SHA-256>` and clears the stored hosted session
+   (`revokeDeleted`, lines 722 to 726). That clear protects builds before
+   the record: `RevocationRecord.swift` arrived in #301, first tagged
+   `v0.1.0-beta.7`, so betas 1 to 6 never read the record, and offline they
+   are held back only by the stored lease's `pendingRevocation`, which is
+   written with `try? save` (line 710) and can be missing. Sign-out still
+   writes `session-unknown` first (line 523), clears the stored hosted
+   session whatever its read returned (`forgetHostedSession`, line 544),
+   and removes `session-unknown` only when the stored session was named or
+   the clear was confirmed (line 547). An earlier build that found a
+   signed-out hosted session stored would be given a fresh grant
+   (`restore`, lines 846 to 879), so that clear stays too. `deleteAccount`'s
    refused path (lines 656 to 660) and `restore`'s (lines 892 to 894) also
-   keep clearing as today: neither is a confirmed deletion, and neither is
-   one of the eight findings.
+   keep clearing as today.
 6. **The record's names stay free of secrets.** The folder holds names
    only, as today. The tokens are in the Keychain, never in a file.
 7. **A discarded grant writes no lease file, as today.** `discardIssued`
@@ -272,8 +273,10 @@ expiry writes its file first because the process may end in between
    would change under a claim already made, and the bytes do not. Two
    archives with the same bytes share one claim, which can only announce
    more, never less. A later named invoice that matches the same archive
-   is not known by it. The archive itself is never written, so its bytes,
-   and the key, do not change. This answers finding 6.
+   is not known by it. One claim per archive errs toward announcing an
+   invoice twice, never toward missing one: the safe side, as "Failing
+   closed" says. The archive itself is never written, so its bytes, and
+   the key, do not change. This answers finding 6.
 4. **An unreadable question stays with the payment it was found with.**
    The payment held when an unreadable question is found is the one it
    asks about. An incoming payment takes the question only if it is that
@@ -302,11 +305,10 @@ expiry writes its file first because the process may end in between
 - **An earlier build run again.** It ignores owner markers and the new
   Keychain items, and reads every lease file as blocking every workspace
   lease, as it does today. It is held off exactly as before this change:
-  nothing it relied on is taken away. A sign-out still clears the hosted
-  session it would read. A deleted account's hosted session left stored
-  after a failed read is refused by the account service, which removed it
-  with the account. It cannot send a token a new build kept in the
-  Keychain; the new build sends it when it runs again.
+  nothing it relied on is taken away. A sign-out and a deletion still
+  clear the hosted session it would read (Decision 5). It cannot send a
+  token a new build kept in the Keychain; the new build sends it when it
+  runs again.
 - **The subscription file.** It stays at version 3. `invoice_id` on a kept
   payment is already optional, so an earlier version 3 build reads a
   payment that took an id. Such a build writes back a top-level key it does
@@ -328,34 +330,48 @@ expiry writes its file first because the process may end in between
   the device API's own expiry. This residual is stated, not hidden.
 - The items cannot be listed: no token in them is sent, `accept` removes no
   lease file or marker, and nothing is written over. Unmarked lease files
-  then keep blocking every workspace lease, so each launch needs an online
-  sign-in until the Keychain answers.
+  then keep blocking every workspace lease, the new grant's included: in
+  the same process its first checkpoint fails (`usableLease`, line 344,
+  through `revocation(for:)`, lines 310 to 314), and each launch needs an
+  online sign-in. Nothing opens offline until the Keychain lists again.
 - An item that cannot be decoded, or whose `version` is later than this
   build's, is never written over or updated. Its token is not sent, its
   name keeps its lease file and owner marker in `accept`, and that file
-  keeps blocking as it says. It is not kept forever: once its Keychain
-  creation date (`kSecAttrCreationDate`) is more than 168 hours in the
-  past, the item is deleted, then its owner marker. The bare lease file
-  stays, now unmarked, and blocks every workspace lease, the safe side,
-  until the next online grant removes it (Decision 4: no item names it
-  any more). An item whose creation date cannot be read, or lies in the
-  future, is kept. The bound is the device session's longest life. The
-  device API ends a hosted device session at its `expires_at`
-  (`api/lib/leverage/tokens.rb:108` and 114 to 116), which a grant or a
-  renewal sets to 168 hours after it (`SESSION_LIFETIME`,
-  `api/lib/leverage/hosted_account.rb:19`; `new_hosted_lease`,
-  `tokens.rb:79`), the Mac's own maximum too (`maximumAge`,
-  `HostedAccountAccess.swift:197`). A renewal extends the same token
-  (`api/lib/leverage/transitions/entries/sign_in.rb:20` and 21), but none
-  comes after the item was added: the bare lease file is written before
-  the item and kept while the item lives (Decision 4), and while it is
-  there no build renews that workspace lease (`usableLease`, line 344;
-  `revocation(for:)`, lines 310 to 314, in this build and earlier ones).
-  So 168 hours after the item was added, its token's device session has
-  ended, and sending the token would do nothing. The device API runs on
-  the same Mac and reads the same wall clock: a clock set forward ends the
-  device session early as well, and a clock set back makes the creation
-  date look recent, which keeps the item longer.
+  keeps blocking as it says. It goes after a bound, and only while its
+  lease file is in the record: once its Keychain creation date
+  (`kSecAttrCreationDate`) is more than 168 hours in the past and the bare
+  lease file its name carries is there, the item is deleted, then its
+  owner marker. The bare lease file stays, now unmarked, and blocks every
+  workspace lease, the safe side, until the next online grant removes it
+  (Decision 4: no item names it any more). An item whose creation date
+  cannot be read or lies in the future is kept. So is an item with no
+  lease file: one whose file failed to be written, and every discarded
+  grant's, which has none (Decision 7). Nothing then shows the token was
+  never renewed, so the bound below does not hold for it; it stays until
+  a build that can read it sends its token. The bound is the device
+  session's longest life. The device API ends a hosted device session at
+  its `expires_at` (`api/lib/leverage/tokens.rb:108` and 114 to 116),
+  which a grant or a renewal sets to 168 hours after it
+  (`SESSION_LIFETIME`, `api/lib/leverage/hosted_account.rb:19`;
+  `new_hosted_lease`, `tokens.rb:79`), the Mac's own maximum too
+  (`maximumAge`, `HostedAccountAccess.swift:197`). A renewal extends the
+  same token (`api/lib/leverage/transitions/entries/sign_in.rb:20` and
+  21). This build, and every build from `v0.1.0-beta.7` (#301) on, renews
+  no workspace lease while a lease file is in the record (`usableLease`,
+  line 344; `revocation(for:)`, lines 310 to 314), and the file is written
+  before the item. So 168 hours after the item was added, while its file
+  is still there, its token's device session has ended in those builds'
+  hands, and sending the token would do nothing. Betas 1 to 6 do not read
+  the record: they are held off only by the stored lease's
+  `pendingRevocation` (lines 472 to 475), written with `try? save`. A beta
+  1 to 6 run after that mark failed to write could renew the token; the
+  bound does not cover it, as nothing today covers a token those betas
+  renew. A later version that writes these items must keep the order
+  (lease file, then item) and renew no token while its item exists, or
+  change this bound in the same ADR that changes either. The device API
+  runs on the same Mac and reads the same wall clock: a clock set forward
+  ends the device session early as well, and a clock set back makes the
+  creation date look recent, which keeps the item longer.
 - An item that is listed but whose secret cannot be read (the Keychain
   refuses, or the owner denies or does not answer its prompt) is neither
   decoded nor undecodable. Its token is not sent this time, its name keeps
@@ -366,11 +382,9 @@ expiry writes its file first because the process may end in between
   added (an add that finds it already there has succeeded) or deleted
   after its own acknowledgement, and no item is rewritten whole. An earlier
   build never touches these items.
-- A Keychain read of the hosted session that fails during a confirmed
-  deletion clears nothing, and records every hosted session it knows to be
-  the deleted account's (Decision 5). One that fails during a sign-out
-  still clears the stored hosted session and keeps `session-unknown`
-  until the clear is confirmed, exactly as today (lines 523, 544 and 547).
+- A Keychain read of the hosted session that fails during a sign-out or a
+  confirmed deletion still clears the stored hosted session, exactly as
+  today (lines 523, 544 and 547; lines 722 to 726).
 - An `archive_claims` value this build cannot read (not an object, a key
   that is not 64 lowercase hexadecimal characters, or a value that is not
   a non-empty string) is kept as it was written and written back unchanged
@@ -386,8 +400,7 @@ expiry writes its file first because the process may end in between
 
 ## Consequences
 
-- Two accounts on one Mac no longer revoke each other's offline access or
-  hosted session. A deleted or signed-out account's device sessions are
+- Two accounts on one Mac no longer revoke each other's offline access. A deleted or signed-out account's device sessions are
   signed out even across a restart, as long as the Keychain could hold
   their tokens.
 - An earlier build run again keeps every protection it has today.
@@ -454,19 +467,16 @@ In `mac/Tests/LeverageKitTests/HostedSessionInvariantsTests.swift`:
   process that can read the record opens B's.
 - Only owner-marked lease files in the record and a stored workspace lease
   that cannot be read: `revocation(for:)` answers unreadable.
-- A failed Keychain read during A's deletion, then a read that returns B's
-  hosted session: B's hosted session is still stored, and the record holds
-  `session-` files only for A's hosted sessions and no `session-unknown`; a
-  later read that returns A's, in `finishRevocation` and in a new
-  process's `restore`, clears it (finding 2).
-- The same with the `session-` file of A's hosted session failing to be
-  written: `revocation(for:)` answers present for A's bearer and absent for
-  B's in that process.
 - A failed Keychain read during a sign-out: the stored hosted session is
   cleared all the same, `session-unknown` is written and stays while the
   clear is not confirmed, and the in-memory Keychain, which is all an
-  earlier build reads, holds no hosted session (Decision 5, sign-out
-  unchanged).
+  earlier build reads, holds no hosted session (Decision 5).
+- A's lease file written but its owner marker not: the file blocks every
+  workspace lease, B's included, until the device API acknowledges A's
+  token or a grant removes it.
+- A failed write during sign-out, during `beginRevocation`'s `pending`, and
+  of one lease's file: the first two block every workspace lease, the
+  third only that lease's account, and a grant clears all three.
 - On each path that revokes a workspace lease (sign-out, expiry, refusal
   and deletion), the bare lease file is written. `pendingRevocation` goes
   only on the revoked workspace lease, and only when it is the one stored:
@@ -500,11 +510,13 @@ In `mac/Tests/LeverageKitTests/HostedAccountDeletionTests.swift`:
   added less than 168 hours ago: each is byte for byte as it was after a
   launch, a sign-out and a grant, its token is not sent, and a grant keeps
   its lease file and marker.
-- The same two items with a creation date more than 168 hours ago: a
-  launch deletes each item and then its marker, keeps the bare lease
-  file, which then blocks every workspace lease, and the next grant
-  removes it. With a creation date in the future, or one that cannot be
-  read, the item is kept.
+- The same two items with a creation date more than 168 hours ago and
+  their lease file present: a launch deletes each item and then its
+  marker, keeps the bare lease file, which then blocks every workspace
+  lease, and the next grant removes it. With a creation date in the
+  future, or one that cannot be read, the item is kept. With no lease file,
+  for a file that failed to be written and for a discarded grant's item,
+  the item is kept whatever its age.
 - An item that is listed but whose secret cannot be read: its token is not
   sent, a grant keeps its file and marker, it is not deleted whatever its
   creation date, and the next launch that can read it sends the token.
