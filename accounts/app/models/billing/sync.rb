@@ -34,7 +34,7 @@ module Billing
 
         if session.status == "complete" && session.subscription
           remote = subscription!(id_of(session.subscription), event: event, signup: attempt, binding: binding)
-          binding.user.with_lock { attempt.update!(status: "complete") } if remote && attempt
+          binding.user.with_lock { attempt.update!(status: "complete", stripe_subscription_id: remote.id) } if remote && attempt
           remote
         elsif session.status == "expired" && attempt
           binding.user.with_lock { attempt.update!(status: "expired") }
@@ -103,6 +103,15 @@ module Billing
           Subscription.where(id: row.id).update_all("sync_version = sync_version + 1")
           History.transitions!(row, previous, source: source || event&.id, actor: actor, actor_id: actor_id, event: event) unless historical
         end
+      end
+
+      # Whether Stripe would still charge a subscription it answered with, by
+      # the rule a recorded one is judged by (Subscription#still_billed?).
+      # A failed payment shows in the status: past_due or unpaid.
+      def still_billed?(remote)
+        item = remote[:items]&.data&.first
+        Subscription.new(status: remote.status, cancel_at_period_end: remote[:cancel_at_period_end] == true,
+          cancel_at: at(remote[:cancel_at]), current_period_end: at(item&.[](:current_period_end))).still_billed?
       end
 
       # A failed attempt sets the payment due, with its deadline at the first

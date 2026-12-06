@@ -41,6 +41,10 @@ module Billing
     MISSING_READS = 2
     ENDED = %w[canceled incomplete_expired].freeze
 
+    # Stripe would still charge a subscription of the owner's Customer
+    # (refuse_billed!). Account deletion answers subscription_running.
+    class Running < StandardError; end
+
     # Another Checkout call of the same owner changed the state between
     # this call's steps, or under each of the STEPS steps. The later
     # choice stands: this call undoes nothing of it. Everything written is
@@ -115,7 +119,7 @@ module Billing
       # from Stripe's list (close_request). The deletion then checks, under
       # its locks, that nothing is unsettled and no subscription would be
       # billed. A completion that wins the race is recorded, subscription
-      # first. Every completed attempt with no subscription row is read
+      # first. Every completed attempt that names no subscription is read
       # again first (settle_completion), so its subscription is recorded
       # before the deletion goes on; one recorded hides none of the others.
       def close(user)
@@ -154,16 +158,32 @@ module Billing
           .any? { |rows| rows.exists?(user_id: user.id, livemode: environments) }
       end
 
-      # Completed attempts in an environment where the owner has no
-      # subscription row. Today's sync writes the subscription before it
-      # marks the attempt complete, but a release before #206 marked a paid
-      # session complete when Stripe had not named its subscription yet, and
-      # Stripe may bill that subscription. Account deletion's close reads the
-      # session (settle_completion), as a Checkout call does, until its
-      # subscription is recorded or Stripe says it holds no such session.
+      # Completed attempts that name no subscription. Today's sync records
+      # the subscription and names it on the attempt as it marks the attempt
+      # complete, but a release before #206 marked a paid session complete
+      # when Stripe had not named its subscription yet, and Stripe may bill
+      # that subscription; a release before the attempt named it wrote
+      # none. Account deletion's close reads the session (settle_completion),
+      # as a Checkout call does, until its subscription is recorded or Stripe
+      # says it holds no such session. Whatever subscription rows the owner
+      # has, none hides an attempt.
       def unrecorded_completions(user)
-        CheckoutAttempt.where(user_id: user.id, status: "complete")
-          .where.not(livemode: Subscription.where(user_id: user.id).select(:livemode))
+        CheckoutAttempt.where(user_id: user.id, status: "complete", stripe_subscription_id: nil)
+      end
+
+      # Lists every subscription of the owner's Customer in the service's
+      # environment, ended ones too, and raises Running when Stripe would
+      # still charge any of them (Sync.still_billed?). The service records
+      # one subscription per environment, the newest that is still going, so
+      # an older one Stripe still bills may have no row: account deletion
+      # asks Stripe before it goes on (User.deleting), holding no lock. An
+      # owner with no Customer has nothing Stripe could bill here. A failed
+      # list raises, and the deletion is tried again.
+      def refuse_billed!(user)
+        binding = StripeCustomer.for(user)
+        return unless binding
+
+        each_subscription(binding) { |remote| raise Running, "Stripe still bills a subscription" if Sync.still_billed?(remote) }
       end
 
       # Whether the owner has a live session or request, or a live
@@ -450,9 +470,11 @@ module Billing
       # key: sandbox test data deleted, or a key of another Stripe account.
       # After a second such answer the session is taken as gone. Deletion
       # never cancels a subscription, so the Customer's subscriptions are
-      # listed and each that has not ended is recorded, which refuses the
-      # deletion while one bills; then the attempt is marked missing and no
-      # longer counts as unrecorded. Any other failure raises, as before.
+      # listed and each that has not ended is recorded. While Stripe would
+      # still charge any of them the deletion is refused (Running) and the
+      # attempt stays complete, to be listed again next time; otherwise it
+      # is marked missing and no longer counts as unrecorded. Any other
+      # failure raises, as before.
       def settle_completion(attempt)
         session = read_session(attempt)
         return settle(attempt, session) if session
@@ -472,20 +494,29 @@ module Billing
         nil
       end
 
-      # No subscription bills a Customer Stripe does not hold under this
-      # key, as after sandbox test data is deleted. That answer counts only
-      # while the key's account is the expected one (Billing.account_id):
-      # a key of another account would make every Customer look missing.
-      # Any other failed list, or an account that is not the expected one,
-      # unset or unreadable, raises.
+      # A completed attempt was made for the owner's Customer, and a Customer
+      # binding goes only with its account, so an attempt without one is a
+      # database to look into: the deletion refuses rather than guess.
       def record_running(attempt)
         binding = StripeCustomer.for(attempt.user)
         raise Busy, "Checkout attempt has no Stripe Customer" unless binding
 
-        Billing.client.v1.subscriptions.list({ customer: binding.customer_id, status: "all", limit: 100 })
-          .auto_paging_each do |remote|
-            Sync.subscription!(remote.id, binding: binding) unless ENDED.include?(remote.status)
-          end
+        listed = []
+        each_subscription(binding) { |remote| listed << remote }
+        listed.reject { |remote| ENDED.include?(remote.status) }.each { |remote| Sync.subscription!(remote.id, binding: binding) }
+        raise Running, "Stripe still bills a subscription" if listed.any? { |remote| Sync.still_billed?(remote) }
+      end
+
+      # Every subscription of the Customer, ended ones too, page by page. No
+      # subscription bills a Customer Stripe does not hold under this key, as
+      # after sandbox test data is deleted: that answer (resource_missing for
+      # the customer parameter) lists none, but only while the key's account
+      # is the expected one (Billing.account_id), since a key of another
+      # account would make every Customer look missing. Any other failed
+      # list, or an account that is not the expected one, unset or
+      # unreadable, raises.
+      def each_subscription(binding, &)
+        Billing.client.v1.subscriptions.list({ customer: binding.customer_id, status: "all", limit: 100 }).auto_paging_each(&)
       rescue Stripe::InvalidRequestError => error
         raise unless error.code == "resource_missing" && error.param == "customer"
         raise Busy, "Stripe key is not of the expected account" unless expected_account?

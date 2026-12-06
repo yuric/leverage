@@ -15,6 +15,7 @@ class AccountDeletionLocksTest < ActionDispatch::IntegrationTest
 
   def open_checkout(user)
     StripeCustomer.create!(user: user, livemode: false, customer_id: "cus_test_1")
+    stub_stripe(:get, "/subscriptions", { object: "list", url: "/v1/subscriptions", has_more: false, data: [] })
     CheckoutAttempt.create!(user: user, livemode: false, plan: "pro", stripe_session_id: "cs_test_1", expires_at: 1.day.from_now)
   end
 
@@ -33,7 +34,12 @@ class AccountDeletionLocksTest < ActionDispatch::IntegrationTest
     end.value
   end
 
+  # The deletion lists the Customer's subscriptions, holding no lock either.
   def stub_expiry(user)
+    stub_stripe(:get, "/subscriptions") do
+      assert_locks_free(user)
+      { object: "list", url: "/v1/subscriptions", has_more: false, data: [] }
+    end
     stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1"))
     stub_stripe(:post, "/checkout/sessions/cs_test_1/expire") do
       assert_locks_free(user)
@@ -60,6 +66,7 @@ class AccountDeletionLocksTest < ActionDispatch::IntegrationTest
       headers: { "Authorization" => "Bearer #{token}", "Accept" => "application/json" }
     assert_response :no_content
     assert_requested expire, times: 1
+    assert_requested :get, %r{/v1/subscriptions\?}, times: 1
     assert_not User.exists?(owner.id)
     assert_empty CheckoutAttempt.where(user_id: owner.id)
   ensure
@@ -76,6 +83,7 @@ class AccountDeletionLocksTest < ActionDispatch::IntegrationTest
     admin_delete "/admin/users/#{target.id}", typed_email: target.email_address
     assert_redirected_to "/admin/users"
     assert_requested expire, times: 1
+    assert_requested :get, %r{/v1/subscriptions\?}, times: 1
     assert_not User.exists?(target.id)
     assert AdminChange.exists?(actor_id: admin.id, target_id: target.id, field: "delete")
   ensure

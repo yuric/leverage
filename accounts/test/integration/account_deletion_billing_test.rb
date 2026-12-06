@@ -45,6 +45,19 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     assert_not_requested :any, /stripe\.com/
   end
 
+  # Stripe is asked for the Customer's subscriptions and nothing else.
+  def assert_deleted_after_listing(list)
+    assert_response :no_content
+    assert_empty User.all
+    assert_empty StripeCustomer.all
+    assert_empty Subscription.all
+    assert_empty CheckoutAttempt.all
+    assert_equal [EMAIL], AccountDeletionNotice.pluck(:email_address)
+    assert_requested list, times: 1
+    assert_not_requested :post, /stripe\.com/
+    assert_not_requested :delete, /stripe\.com/
+  end
+
   test "a running subscription refuses a native deletion with its own code, keeping every session and row" do
     [
       { status: "active" },
@@ -103,14 +116,16 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", stripe_session_id: "cs_test_1", expires_at: 1.day.from_now)
   end
 
-  test "an account with a Customer and no Checkout or subscription is deleted with its binding and no Stripe call" do
+  test "an account with a Customer and no Checkout or subscription is deleted with its binding once Stripe lists none it bills" do
     StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    list = customer_subscriptions
     delete_natively
-    assert_deleted_without_stripe
+    assert_deleted_after_listing(list)
   end
 
   test "an open Checkout Session is expired in Stripe, once and with its key, before the account goes" do
     attempt = open_checkout
+    customer_subscriptions
     stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1"))
     expire = stub_stripe(:post, "/checkout/sessions/cs_test_1/expire", checkout_object("cs_test_1", status: "expired"))
     delete_natively
@@ -140,6 +155,7 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
 
   test "a Checkout request whose session Stripe holds has that session expired before the account goes, and no other is asked for" do
     request = lose_an_answered_checkout
+    customer_subscriptions
     delete_natively
     assert_response :no_content
     assert_equal [request.idempotency_key], stripe_sessions.sent.map(&:first), "the deletion asked Stripe for a session"
@@ -158,6 +174,7 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
 
     # Stripe lists no session of it, and no create of it can still run.
     request.update_columns(updated_at: (Billing::Checkout::IN_FLIGHT + 1.second).ago)
+    customer_subscriptions
     delete_natively
     assert_response :no_content
     assert_empty stripe_sessions.sent
@@ -185,6 +202,7 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     assert User.exists?(@user.id)
     remove_request_stub(fails)
 
+    customer_subscriptions
     delete_natively
     assert_response :no_content
     assert_equal "expired", stripe_sessions.created.fetch("cs_test_1").fetch(:status)
@@ -431,6 +449,7 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     complete_without_subscription
     stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1", status: "complete", subscription: "sub_test_1"))
     stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(plan: "pro", status: "canceled"))
+    customer_subscriptions(subscription_object(plan: "pro", status: "canceled"))
     delete_natively
     assert_response :no_content
     assert_empty User.all
@@ -506,7 +525,8 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
       list = customer_subscriptions(*listed)
       delete_natively
       assert_requested session, times: 2
-      assert_requested list, times: 1
+      # Once to record what has not ended, once before the deletion goes on.
+      assert_requested list, times: 2
       assert_response :no_content
       assert_empty User.all
       assert_empty CheckoutAttempt.all
@@ -530,7 +550,8 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     assert_response :conflict
     assert_equal "subscription_running", response.parsed_body.fetch("code")
     assert_equal %w[sub_test_7 active], Subscription.sole.slice(:stripe_subscription_id, :status).values
-    assert_not_equal "complete", CheckoutAttempt.sole.status
+    # Kept complete, so the next deletion lists the subscriptions again.
+    assert_equal "complete", CheckoutAttempt.sole.status
     assert User.exists?(@user.id)
     assert_not_requested :post, /stripe\.com/
     assert_not_requested :delete, /stripe\.com/
@@ -555,7 +576,7 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
   test "a completed Checkout whose session and Customer the expected Stripe account does not hold lets the deletion go" do
     read, list = customer_missing
     delete_natively
-    assert_requested list, times: 1
+    assert_requested list, times: 2
     assert_requested read, at_least_times: 1
     assert_response :no_content
     assert_empty User.all
@@ -647,14 +668,18 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
       end
       subscribe(**attributes)
       CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", status: "expired", stripe_session_id: "cs_test_x")
+      list = customer_subscriptions(subscription_object("sub_test_false", period_end: PERIOD_END,
+        **attributes.slice(:status, :cancel_at_period_end, :cancel_at)))
 
       delete_natively
-      assert_deleted_without_stripe
+      assert_deleted_after_listing(list)
+      WebMock::RequestRegistry.instance.reset!
     end
   end
 
   test "the browser deletes an account whose subscription is set to end and signs out" do
     subscribe(cancel_at_period_end: true)
+    customer_subscriptions(subscription_object("sub_test_false", cancel_at_period_end: true))
     submit_form "/session/new", "/session", session: { email_address: EMAIL, password: PASSWORD }
     submit_form "/account_deletion/new", "/account_deletion", account_deletion: { password: PASSWORD, confirmation: "delete" }
     assert_redirected_to "/session/new"
@@ -675,5 +700,218 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     ENV["STRIPE_SECRET_KEY"] = "sk_" + "live_" + SecureRandom.alphanumeric(24)
     delete_natively
     assert_deleted_without_stripe
+  end
+
+  # The one row per environment holds the newest ongoing subscription
+  # (Billing::Sync), so the deletion lists every subscription of the
+  # Customer at Stripe and judges each as the row would be judged.
+  def list_subscriptions(*pages)
+    replies = pages.each_with_index.map do |data, index|
+      stripe_json({ object: "list", url: "/v1/subscriptions", has_more: index < pages.size - 1, data: data })
+    end
+    stub_request(:get, %r{\A#{Regexp.escape(StripeStub::API)}/subscriptions\?.*\z}).to_return(*replies)
+  end
+
+  def assert_refused_as_running
+    assert_response :conflict
+    assert_equal "subscription_running", response.parsed_body.fetch("code")
+    assert User.exists?(@user.id)
+    assert_empty AccountDeletionNotice.all
+    assert_not_requested :post, /stripe\.com/
+    assert_not_requested :delete, /stripe\.com/
+  end
+
+  test "an older subscription Stripe still bills refuses the deletion when the row holds a newer one set to end" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    Subscription.create!(user: @user, livemode: false, stripe_subscription_id: "sub_new", stripe_created_at: Time.utc(2026, 11, 20),
+      plan: "pro", status: "active", cancel_at_period_end: true, current_period_end: PERIOD_END)
+    list = list_subscriptions([subscription_object("sub_new", plan: "pro", created: Time.utc(2026, 11, 20), cancel_at_period_end: true),
+      subscription_object("sub_old", plan: "pro", created: Time.utc(2026, 11, 1))])
+    delete_natively
+    assert_requested list, times: 1
+    assert_refused_as_running
+    assert_equal "sub_new", Subscription.sole.stripe_subscription_id
+  end
+
+  test "the admin Delete lists the Customer's subscriptions and refuses while one Stripe lists still bills" do
+    admin = User.create!(email_address: "admin@example.test", password: PASSWORD, verified_at: Time.current, role: "admin")
+    session = UserSession.lookup(UserSession.issue(admin, "browser"), "browser")
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    list = list_subscriptions([subscription_object("sub_old", plan: "pro")])
+    assert_equal :subscription_running, AdminChange.delete!(session, @user, EMAIL)
+    assert_requested list, times: 1
+    assert User.exists?(@user.id)
+  end
+
+  test "every status Stripe may still bill refuses the deletion, on any page of the list" do
+    [
+      { status: "active" }, { status: "trialing" }, { status: "past_due" }, { status: "unpaid" }, { status: "paused" },
+      { status: "past_due", cancel_at_period_end: true }, { status: "unpaid", cancel_at_period_end: true },
+      { status: "active", cancel_at: PERIOD_END + 10.days, period_end: PERIOD_END }
+    ].each do |attributes|
+      StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+      list = list_subscriptions([subscription_object("sub_test_1", plan: "pro", status: "canceled")],
+        [subscription_object("sub_test_2", plan: "pro", **attributes)])
+      delete_natively
+      assert_requested list, times: 2
+      assert_refused_as_running
+      WebMock::RequestRegistry.instance.reset!
+      remove_request_stub(list)
+      StripeCustomer.delete_all
+    end
+  end
+
+  test "subscriptions Stripe lists as ended or set to end let the deletion go" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    list = list_subscriptions([subscription_object("sub_test_1", plan: "pro", status: "canceled"),
+      subscription_object("sub_test_2", plan: "pro", status: "incomplete_expired"),
+      subscription_object("sub_test_3", plan: "pro", status: "incomplete"),
+      subscription_object("sub_test_4", plan: "pro", cancel_at_period_end: true),
+      subscription_object("sub_test_5", plan: "pro", status: "trialing", cancel_at: PERIOD_END, period_end: PERIOD_END)])
+    delete_natively
+    assert_requested list, times: 1
+    assert_response :no_content
+    assert_empty User.all
+    assert_not_requested :post, /stripe\.com/
+  end
+
+  test "a list Stripe cannot answer refuses the deletion as retryable" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    [[{ error: { type: "api_error", message: "made-up outage" } }, 500],
+      [{ error: { type: "invalid_request_error", code: "parameter_invalid", message: "made-up refusal" } }, 400],
+      [{ error: { type: "invalid_request_error", code: "resource_missing", param: "id", message: "made-up" } }, 404]].each do |body, status|
+      list = stub_stripe(:get, "/subscriptions", body, status: status)
+      ENV["STRIPE_ACCOUNT_ID"] = "acct_test_1"
+      stub_stripe(:get, "/account", { id: "acct_test_1", object: "account" })
+      delete_natively
+      assert_requested list, at_least_times: 1
+      assert_response :service_unavailable
+      assert_equal User::BILLING_UNAVAILABLE, response.parsed_body.fetch("error")
+      assert User.exists?(@user.id)
+      remove_request_stub(list)
+    end
+  ensure
+    ENV.delete("STRIPE_ACCOUNT_ID")
+  end
+
+  # Review probe P1: the session is gone, and the older of two running
+  # subscriptions still bills while the newer one, which the row keeps, is
+  # set to end.
+  test "a session Stripe does not hold refuses while any listed subscription bills, not only the one the row keeps" do
+    complete_without_subscription
+    missing_session
+    billed = subscription_object("sub_old", plan: "pro", created: Time.utc(2026, 11, 1))
+    ending = subscription_object("sub_new", plan: "pro", created: Time.utc(2026, 11, 20), cancel_at_period_end: true)
+    list_subscriptions([billed, ending])
+    stub_stripe(:get, "/subscriptions/sub_old", billed)
+    stub_stripe(:get, "/subscriptions/sub_new", ending)
+    2.times do
+      delete_natively
+      assert_refused_as_running
+    end
+  end
+
+  # Review probe P2: a row the first deletion wrote must not hide the other
+  # completion, whose read failed, from the retry.
+  test "a completion recorded by a failed deletion does not hide another one from the retry" do
+    complete_without_subscription.update_columns(created_at: 2.minutes.ago)
+    second = CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", status: "complete", stripe_session_id: "cs_test_2",
+      expires_at: 1.day.from_now)
+    stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1", status: "complete", subscription: "sub_1"))
+    stub_stripe(:get, "/subscriptions/sub_1", subscription_object("sub_1", plan: "pro", status: "canceled"))
+    failed = stripe_json({ error: { type: "api_error", message: "made-up outage" } }, status: 500)
+    found = stripe_json(checkout_object("cs_test_2", status: "complete", subscription: "sub_2"))
+    up = false
+    read = stub_request(:get, %r{\A#{Regexp.escape(StripeStub::API)}/checkout/sessions/cs_test_2(\?.*)?\z})
+      .to_return { up ? found : failed }
+    stub_stripe(:get, "/subscriptions/sub_2", subscription_object("sub_2", plan: "pro"))
+    list_subscriptions([])
+    delete_natively
+    assert_response :service_unavailable
+    assert_equal "sub_1", CheckoutAttempt.find_by!(stripe_session_id: "cs_test_1").stripe_subscription_id
+    assert_nil second.reload.stripe_subscription_id
+    WebMock::RequestRegistry.instance.reset!
+
+    up = true
+    delete_natively
+    assert_requested read, at_least_times: 1
+    assert_refused_as_running
+    assert_equal "sub_2", second.reload.stripe_subscription_id
+  end
+
+  test "an ended subscription row does not hide a completion whose subscription the attempt does not name" do
+    subscribe(status: "canceled", ended_at: 1.day.ago, stripe_subscription_id: "sub_test_0")
+    CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", status: "complete", stripe_session_id: "cs_test_1",
+      expires_at: 1.day.from_now)
+    read = stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1", status: "complete").merge(customer: "cus_test_false"))
+    list_subscriptions([])
+    delete_natively
+    assert_requested read, at_least_times: 1
+    assert_response :service_unavailable
+    assert_equal User::BILLING_UNAVAILABLE, response.parsed_body.fetch("error")
+    assert User.exists?(@user.id)
+  end
+
+  test "a completion whose attempt names its subscription is not read again" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", status: "complete", stripe_session_id: "cs_test_1",
+      expires_at: 1.day.from_now, stripe_subscription_id: "sub_test_1")
+    list = list_subscriptions([subscription_object(plan: "pro", status: "canceled")])
+    delete_natively
+    assert_requested list, times: 1
+    assert_not_requested :get, %r{/checkout/sessions/}
+    assert_response :no_content
+  end
+
+  test "only a 404 resource_missing answer counts as a session Stripe does not hold" do
+    [
+      [404, { type: "invalid_request_error", message: "made-up not found" }],
+      [400, { type: "invalid_request_error", code: "resource_missing", param: "id", message: "made-up" }],
+      [400, { type: "invalid_request_error", code: "parameter_invalid", message: "made-up" }]
+    ].each do |status, error|
+      attempt = complete_without_subscription
+      read = stub_stripe(:get, "/checkout/sessions/cs_test_1", { error: error }, status: status)
+      list_subscriptions([])
+      delete_natively
+      assert_requested read, at_least_times: 1
+      assert_response :service_unavailable
+      assert_equal User::BILLING_UNAVAILABLE, response.parsed_body.fetch("error")
+      assert_equal "complete", attempt.reload.status
+      assert User.exists?(@user.id)
+      WebMock::RequestRegistry.instance.reset!
+      CheckoutAttempt.delete_all
+      StripeCustomer.delete_all
+    end
+  end
+
+  test "a missing Customer counts only when Stripe says the customer parameter names nothing" do
+    [
+      [400, { type: "invalid_request_error", code: "resource_missing", param: "price", message: "made-up" }],
+      [400, { type: "invalid_request_error", code: "parameter_invalid", param: "customer", message: "made-up" }]
+    ].each do |status, error|
+      _, list = customer_missing
+      remove_request_stub(list)
+      list = stub_stripe(:get, "/subscriptions", { error: error }, status: status)
+      assert_customer_missing_refused(list)
+      WebMock::RequestRegistry.instance.reset!
+      CheckoutAttempt.delete_all
+      StripeCustomer.delete_all
+    end
+  end
+
+  # Customer bindings are removed only with their account, so a completed
+  # attempt without one is a database nobody should have: refuse, and let an
+  # operator look, rather than guess that nothing bills.
+  test "a completed Checkout with no Customer binding refuses as retryable" do
+    CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", status: "complete", stripe_session_id: "cs_test_1",
+      expires_at: 1.day.from_now)
+    [-> { missing_session }, -> { stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1", status: "complete", subscription: "sub_test_1")) }].each do |answers|
+      answers.call
+      delete_natively
+      assert_response :service_unavailable
+      assert_equal User::BILLING_UNAVAILABLE, response.parsed_body.fetch("error")
+      assert_equal "complete", CheckoutAttempt.sole.status
+      assert User.exists?(@user.id)
+    end
   end
 end

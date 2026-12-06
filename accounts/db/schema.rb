@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_06_100000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_06_110000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -98,6 +98,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_100000) do
     t.datetime "updated_at", null: false
     t.string "stripe_price_id", limit: 255
     t.string "public_id", limit: 36
+    t.string "stripe_subscription_id", limit: 255
     t.index ["public_id"], name: "index_checkout_attempts_on_public_id", unique: true
     t.index ["stripe_session_id"], name: "index_checkout_attempts_on_stripe_session_id", unique: true
     t.index ["user_id", "livemode"], name: "index_checkout_attempts_one_open", unique: true, where: "((status)::text = 'open'::text)"
