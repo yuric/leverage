@@ -176,14 +176,90 @@ module Leverage
     # keeps for it is signed out; else nil. A seat that connects on its own
     # always counts as having one. Callers ask after their own rows are
     # written, so a seat that has just let the task go holds nothing.
+    #
+    # It runs under the workspace lock (issue #379), so it reads the
+    # builders, the workspace's credentials and the task's requirements
+    # once, judges every builder's candidates in memory, and asks whether a
+    # builder is eligible only until the answer is known: first among the
+    # builders a candidate clears (any eligible one makes the answer nil),
+    # then among the rest (any eligible one makes it credential_limit).
     def wait_cause(task, at)
-      seats = Seat.where(workspace_id: task.workspace_id, role: Roles.roles_acting_as("builder"), enabled: true, paused: false, removed_at: nil)
-        .order(:created_at, :id).select { |seat| eligible_but_for_accounts?(seat, task, at) }
-      return nil if seats.empty?
-      return nil if seats.any? { |seat| seat.credential_id.nil? || first_available(seat, task, at) }
-      return nil if seats.any? { |seat| any_signed_out?(seat, task) }
+      builders = Seat.where(workspace_id: task.workspace_id, role: Roles.roles_acting_as("builder"), enabled: true,
+        paused: false, removed_at: nil).order(:created_at, :id).to_a
+      return nil if builders.empty?
 
-      "credential_limit"
+      credentials = Credential.where(workspace_id: task.workspace_id).order(:position, :id).to_a
+      requirements = BuildPreview::Requirements.new(task.workspace_id, [ task.id ])
+      cleared, waiting = builders.partition { |seat| clears_wait?(seat, task, at, credentials, requirements) }
+      eligible = WaitEligibility.new(task, at, builders)
+      return nil if cleared.any? { |seat| eligible.call(seat) }
+
+      waiting.any? { |seat| eligible.call(seat) } ? "credential_limit" : nil
+    end
+
+    # Whether seat keeps task from waiting for a limit (HE-35): it connects
+    # on its own, or one of its candidates rule 3 keeps for task is
+    # available at at (first_available) or signed out (any_signed_out?).
+    def clears_wait?(seat, task, at, credentials, requirements)
+      return true if seat.credential_id.nil?
+
+      self.for(seat, credentials: credentials).any? do |credential|
+        (available?(credential, at) || credential.state == "signed_out") &&
+          passes_for_work?(seat, credential, task, requirements: requirements)
+      end
+    end
+
+    # What a claim asks of a builder besides its accounts (Eligibility,
+    # L545), for one task and the builders wait_cause read: enabled, not
+    # paused, not removed (that read), holding nothing with no approved
+    # action waiting, standing for the task, the task's project running,
+    # and not filtered out of the claim by gating. What every builder needs
+    # is read once, on the first call; gating is asked per seat, last, as
+    # Eligibility asks it.
+    class WaitEligibility
+      def initialize(task, at, builders)
+        @task = task
+        @at = at
+        @builders = builders
+      end
+
+      def call(seat)
+        read unless @read
+        return false if @paused_project || @busy.include?(seat.id)
+        return false unless Eligibility.claim_standing?(seat, @task, builders: @builders, reviewed: @reviewed)
+
+        !Gating.claimable_filter(seat_id: seat.id, kind: :task).excluded_task_ids.include?(@task.id)
+      end
+
+      private
+
+      # Eligibility.idle_for_claim? for every builder: one that holds a
+      # task or an open review (a General seat only while its lease is
+      # live, or a claimed job whose run is live), or has a Finishing task
+      # waiting for it (Finishing.waiting_for), is busy.
+      def read
+        @read = true
+        @paused_project = @task.project_id && Project.where(id: @task.project_id, paused: true).exists?
+        return if @paused_project
+
+        workspace_id = @task.workspace_id
+        ids = @builders.map(&:id)
+        general = @builders.select { |seat| seat.role == "general" }.map(&:id).to_set
+        @busy = Set.new
+        [ [ Task.where(workspace_id: workspace_id, holder_seat_id: ids), :holder_seat_id ],
+          [ Review.where(workspace_id: workspace_id, reviewer_seat_id: ids, verdict: nil), :reviewer_seat_id ] ]
+          .each do |scope, column|
+            live = Arel.sql(scope.klass.sanitize_sql_array([ "(lease_due_at IS NULL OR lease_due_at > ?)", @at ]))
+            scope.pluck(column, live).each { |seat_id, alive| @busy << seat_id if alive || !general.include?(seat_id) }
+          end
+        @busy.merge(Jobs.live_held_by(workspace_id, general.to_a, @at).pluck(:claimed_by_seat_id)) if general.any?
+        @busy.merge(Finishing.waiting_scope(Task.where(workspace_id: workspace_id, builder_seat_id: ids)).pluck(:builder_seat_id))
+        reviewed = if general.any?
+          Event.where(workspace_id: workspace_id, task_id: @task.id, type: "review.started", actor_kind: "seat", actor_id: ids)
+            .distinct.pluck(:actor_id).to_set
+        end
+        @reviewed = ->(seat, _task) { reviewed&.include?(seat.id) || false }
+      end
     end
 
     # Rule 2 and rule 3 together.
@@ -239,19 +315,7 @@ module Leverage
       Event.where(workspace_id: task.workspace_id, task_id: task.id).maximum(:effective_at)
     end
 
-    # What a claim asks of a builder besides its accounts (Eligibility,
-    # L545): enabled, not paused, not removed (the query above), holding
-    # nothing with no approved action waiting, strong enough for the task,
-    # the task's project running, and not filtered out of the claim by gating.
-    def eligible_but_for_accounts?(seat, task, at)
-      return false unless Eligibility.idle_for_claim?(seat, at: at)
-      return false unless Eligibility.claim_standing?(seat, task)
-      return false if task.project_id && Project.where(id: task.project_id, paused: true).exists?
-
-      !Gating.claimable_filter(seat_id: seat.id, kind: :task).excluded_task_ids.include?(task.id)
-    end
-
     private_class_method :usable?, :keeps_seat_choices?, :harness_does?, :task_of, :last_effective_at,
-      :eligible_but_for_accounts?
+      :clears_wait?
   end
 end
