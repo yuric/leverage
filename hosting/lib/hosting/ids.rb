@@ -41,16 +41,16 @@ module Hosting
     # The catalog entry's short name and four random letters and digits,
     # within the 63 characters of a DNS label, and never a reserved name.
     # The suffix keeps every name off the reserved list today; the check
-    # keeps it so if the form ever changes. Nor do the four characters
-    # complete a blocked word the short name did not hold (blocked_name?):
-    # that draw is drawn again.
-    def app_name(short_name, random = SecureRandom, reserved: RESERVED_NAMES)
+    # keeps it so if the form ever changes. rename: a rename's new name
+    # (HA-28), whose four characters never complete a blocked word
+    # (blocked_name?): that draw is drawn again. A new app's name is not
+    # checked for blocked words.
+    def app_name(short_name, random = SecureRandom, reserved: RESERVED_NAMES, rename: false)
       prefix = short_name || "app"
       raise ArgumentError, "bad short name" unless SHORT_NAME.match?(prefix)
-      blocked_prefix = blocked_name?(prefix)
       NAME_ATTEMPTS.times do
         name = "#{prefix}-#{token(4, NAME_SUFFIX, random)}"
-        return name unless reserved.include?(name) || (!blocked_prefix && blocked_name?(name))
+        return name unless reserved.include?(name) || (rename && blocked_name?(name))
       end
       raise ArgumentError, "only reserved names drawn"
     end
@@ -61,10 +61,11 @@ module Hosting
       name.sub(/-[a-z0-9]{4}\z/, "")
     end
 
-    # Words no new name may hold (HA-26, HA-28): Leverage's own, which would
-    # pass an app off as the service, and the commonest words of sign-in
-    # pages and of brands they imitate. A full brand check is the owner's
-    # decision.
+    # Words no rename's prefix may hold (HA-28): Leverage's own, which
+    # would pass an app off as the service, and the commonest words of
+    # sign-in pages and of brands they imitate. A new app's short name,
+    # which comes from Leverage's own catalog, is not checked. A full brand
+    # check is the owner's decision.
     BLOCKED_WORDS = %w[leverage ageoflever login signin verify account secure wallet bank paypal apple google microsoft
                        amazon stripe].freeze
     # Digits read as the letters they stand in for, before the other

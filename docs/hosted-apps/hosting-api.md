@@ -228,12 +228,10 @@ Request:
 ```
 
 - `catalog_entry` may be null. `short_name` matches
-  `^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$` and holds no blocked word
-  ([The name check](#the-name-check)); the app's name is it, a
+  `^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$`; the app's name is it, a
   hyphen and four random characters of `[a-z0-9]` (HA-26), or `app` and
   the four characters when `catalog_entry` is null. It is never one of
-  HA-26's reserved names, and the four characters never complete a
-  blocked word: such a draw is drawn again. `id` is at most 128
+  HA-26's reserved names. `id` is at most 128
   characters and `version` a positive integer; the admin page shows both.
 - `manifest.stack` is `web_app` or `static_site`. For `web_app`, `port` is
   an integer from 1024 to 65535, `health_check_path` starts with `/` and
@@ -787,16 +785,18 @@ names and who renamed it.
 
 ### The name check
 
-A rename's prefix and a new app's `short_name` hold no blocked word
-(HA-26, HA-28). The name is read in lower case; `0`, `1`, `3` and `5`
+A rename's prefix holds no blocked word (HA-28). A new app's
+`short_name`, from Leverage's own catalog, is not checked (the check
+limited to renames by the managing orchestrator, 2026-12-05). The name is read in lower case; `0`, `1`, `3` and `5`
 are read as `o`, `l`, `e` and `s`, before the hyphens and the other
 digits are dropped, so `paypa1` reads `paypal` and `lever-age` reads
 `leverage`. A name that then holds any of these words anywhere is
 refused: `leverage`, `ageoflever`, `login`, `signin`, `verify`,
 `account`, `secure`, `wallet`, `bank`, `paypal`, `apple`, `google`,
-`microsoft`, `amazon` and `stripe`. A rename's prefix is refused
-`400 invalid_name`, a push grant's `short_name` `400 invalid_request`. A
-full brand check is the owner's decision.
+`microsoft`, `amazon` and `stripe`, and the prefix is refused
+`400 invalid_name`. The four characters drawn after it never complete a
+blocked word: such a draw is drawn again. A full brand check is the
+owner's decision.
 
 ### Remove app
 
