@@ -22,6 +22,7 @@ until stopping
     UserSession.where("expires_at <= ?", Time.current).delete_all
     StripeEvent.where("created_at <= ?", StripeEvent::RETENTION.ago).delete_all
     SubscriptionRevocation.prune
+    SubscriptionReview.prune
     GateCode.prune
     HostingCallNonce.prune
     next_cleanup = 1.hour.from_now

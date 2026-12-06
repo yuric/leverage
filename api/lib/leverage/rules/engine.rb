@@ -1,7 +1,7 @@
 module Leverage
   module Rules
     # The Leverage::Gating implementation the initializer sets once WP12
-    # names it (milestone 4 plan §2.1, RE-1): seven calls, each one line
+    # names it (milestone 4 plan §2.1, RE-1): nine calls, each one line
     # that calls the file of rules/ that owns it. It reads and plans; it
     # never writes (one_writer_test.rb).
     class Engine
@@ -29,8 +29,20 @@ module Leverage
         ProviderRule.allowed?(task_id, provider)
       end
 
+      # Reads the rule once for all the tasks; Gating asks a subclass that
+      # overrides only provider_allowed? task by task instead.
+      def provider_allowed_by_task(task_ids:, provider:)
+        ProviderRule.allowed_by_task(task_ids, provider)
+      end
+
       def claimable_filter(seat_id:, kind:)
         ClaimFilter.call(seat_id: seat_id, kind: kind)
+      end
+
+      # Reads the failed claim gates once for all the seats; Gating asks a
+      # subclass that overrides only claimable_filter seat by seat instead.
+      def claimable_task_filters(seat_ids:)
+        ClaimFilter.for_tasks(seat_ids)
       end
     end
   end

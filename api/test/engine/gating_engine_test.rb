@@ -84,7 +84,8 @@ class GatingEngineTest < ActiveSupport::TestCase
     when :provider_rule_off, :provider_rule_on
       scenario.with_shipped_rules(off: name == :provider_rule_on ? [] : [ "different_provider_review" ])
       task = scenario.task(state: "in_review", builder: scenario.seat(credential: scenario.credential(provider: "claude")))
-      { task_id: task.id, provider: "claude_api", built_provider: "claude_api", other_provider: "codex" }
+      other = scenario.task(state: "in_review", builder: scenario.seat(credential: scenario.credential(provider: "codex")))
+      { task_id: task.id, provider: "claude_api", built_provider: "claude_api", other_provider: "codex", other_task_id: other.id }
     when :claim_gate_failed_and_overridden
       rule = model_gate("task.before_claim")
       seat = scenario.seat
@@ -95,6 +96,17 @@ class GatingEngineTest < ActiveSupport::TestCase
         override(row) if task == overridden
       end
       { seat_id: seat.id, failed_task_id: failed.id, overridden_task_id: overridden.id }
+    when :claim_gates_failed_for_several_seats
+      rule = model_gate("task.before_claim")
+      seats = Array.new(3) { scenario.seat }
+      tasks = Array.new(3) { scenario.task(state: "ready") }
+      fail_claim = lambda do |task, seat, current: true|
+        hash = current ? hash_for(task, "task.before_claim", subject: seat) : SecureRandom.hex(32)
+        scenario.rule_check(task, rule: rule, result: "failed", subject: seat, input_hash: hash)
+      end
+      seats.zip(tasks).each { |seat, task| fail_claim.call(task, seat) }
+      fail_claim.call(tasks[2], seats[1], current: false)
+      { seat_ids: seats.map(&:id), failed_task_ids: seats.zip(tasks).to_h { |seat, task| [ seat.id, [ task.id ] ] } }
     when :action_gate_pending
       approval = approval_policy
       action_gate

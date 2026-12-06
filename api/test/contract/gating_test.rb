@@ -10,7 +10,10 @@ class GatingTest < Minitest::Test
 
   TASK = "00000000-0000-4000-8000-0000000000a1".freeze
   OTHER_TASK = "00000000-0000-4000-8000-0000000000a2".freeze
+  THIRD_TASK = "00000000-0000-4000-8000-0000000000a3".freeze
   SEAT = "00000000-0000-4000-8000-0000000000b1".freeze
+  OTHER_SEAT = "00000000-0000-4000-8000-0000000000b2".freeze
+  THIRD_SEAT = "00000000-0000-4000-8000-0000000000b3".freeze
   RULE = "00000000-0000-4000-8000-0000000000c1".freeze
   OTHER_RULE = "00000000-0000-4000-8000-0000000000c2".freeze
   THIRD_RULE = "00000000-0000-4000-8000-0000000000c3".freeze
@@ -89,8 +92,8 @@ class GatingTest < Minitest::Test
     when :provider_rule_off, :provider_rule_on
       provider_rule = rule(hook: "review.assign", kind: "policy", checker: "app", on_fail: nil, route: nil,
         enabled: name == :provider_rule_on)
-      stand_in(rules: [ provider_rule ], built_by: { TASK => %w[claude] })
-      { task_id: TASK, provider: "claude_api", built_provider: "claude_api", other_provider: "codex" }
+      stand_in(rules: [ provider_rule ], built_by: { TASK => %w[claude], OTHER_TASK => %w[codex] })
+      { task_id: TASK, provider: "claude_api", built_provider: "claude_api", other_provider: "codex", other_task_id: OTHER_TASK }
     when :claim_gate_failed_and_overridden
       claim_rule = rule(hook: "task.before_claim")
       stand_in(rules: [ claim_rule ], claim_checks: [
@@ -98,6 +101,15 @@ class GatingTest < Minitest::Test
         { task_id: OTHER_TASK, seat_id: SEAT, rule_id: RULE, result: "failed", overridden: true, current: true }
       ])
       { seat_id: SEAT, failed_task_id: TASK, overridden_task_id: OTHER_TASK }
+    when :claim_gates_failed_for_several_seats
+      seats = [ SEAT, OTHER_SEAT, THIRD_SEAT ]
+      tasks = [ TASK, OTHER_TASK, THIRD_TASK ]
+      checks = seats.zip(tasks).map do |seat, task|
+        { task_id: task, seat_id: seat, rule_id: RULE, result: "failed", overridden: false, current: true }
+      end
+      checks << { task_id: THIRD_TASK, seat_id: OTHER_SEAT, rule_id: RULE, result: "failed", overridden: false, current: false }
+      stand_in(rules: [ rule(hook: "task.before_claim") ], claim_checks: checks)
+      { seat_ids: seats, failed_task_ids: seats.zip(tasks).to_h { |seat, task| [ seat, [ task ] ] } }
     when :action_gate_pending
       stand_in(rules: [ approval_policy, action_gate ])
       { request: action_request, approval_rule_id: APPROVAL_RULE }
@@ -135,7 +147,9 @@ class GatingTest < Minitest::Test
       briefing_rules: [ [ :keyreq, :task_id ], [ :keyreq, :seat_id ], [ :key, :review_id ] ],
       built_by_providers: [ [ :keyreq, :task_id ] ],
       provider_allowed?: [ [ :keyreq, :task_id ], [ :keyreq, :provider ] ],
+      provider_allowed_by_task: [ [ :keyreq, :task_ids ], [ :keyreq, :provider ] ],
       claimable_filter: [ [ :keyreq, :seat_id ], [ :keyreq, :kind ] ],
+      claimable_task_filters: [ [ :keyreq, :seat_ids ] ],
       "implementation=": [ [ :req, :impl ] ],
       implementation: []
     }

@@ -100,11 +100,37 @@ module Leverage
         implementation!.provider_allowed?(task_id: task_id, provider: provider)
       end
 
+      # provider_allowed? for each of the task ids, as one question: what
+      # review claim-next asks of every open review under the workspace lock
+      # (issue #369). Returns a Hash of each task id to true or false. An
+      # implementation that overrides provider_allowed? and not this is
+      # asked task by task (batched_by).
+      def provider_allowed_by_task(task_ids:, provider:)
+        impl = implementation!
+        if batched_by?(impl, :provider_allowed_by_task, :provider_allowed?)
+          return impl.provider_allowed_by_task(task_ids: task_ids, provider: provider)
+        end
+
+        task_ids.to_h { |task_id| [ task_id, impl.provider_allowed?(task_id: task_id, provider: provider) ] }
+      end
+
       # What claim-next must skip for this seat, read under the workspace lock
       # so the claim stays atomic (plan RC-19, RC-50). kind is :task or :review.
       # Returns a ClaimFilter.
       def claimable_filter(seat_id:, kind:)
         implementation!.claimable_filter(seat_id: seat_id, kind: kind)
+      end
+
+      # claimable_filter(kind: :task) for each of the seat ids, as one
+      # question: what the wait_ready cause asks of every builder under the
+      # workspace lock (issue #379). Returns a Hash of each seat id to its
+      # ClaimFilter. An implementation that overrides claimable_filter and
+      # not this is asked seat by seat (batched_by).
+      def claimable_task_filters(seat_ids:)
+        impl = implementation!
+        return impl.claimable_task_filters(seat_ids: seat_ids) if batched_by?(impl, :claimable_task_filters, :claimable_filter)
+
+        seat_ids.to_h { |seat_id| [ seat_id, impl.claimable_filter(seat_id: seat_id, kind: :task) ] }
       end
 
       # Sets the implementation every call goes to; nil unsets it.
@@ -120,6 +146,14 @@ module Leverage
 
       def implementation!
         @implementation || raise(NotConfigured, "Leverage::Gating.implementation is not set")
+      end
+
+      # Whether impl's batched call answers for its one-item call: it is
+      # defined where that call is, or in a subclass of it. A subclass that
+      # overrides only the one-item call (a test's stand-in, say) would
+      # otherwise be bypassed by a batched call that reads the rules itself.
+      def batched_by?(impl, batched, single)
+        impl.method(batched).owner <= impl.method(single).owner
       end
 
       def hashed_inputs(hook)

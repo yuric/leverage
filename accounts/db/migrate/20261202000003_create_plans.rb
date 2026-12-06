@@ -2,8 +2,8 @@
 # reads from GET /subscription/plans (owner, 2026-12-02). The three plans of
 # the earlier fixed list are created here with the Price ids that
 # STRIPE_PRICE_STARTER, STRIPE_PRICE_PLUS and STRIPE_PRICE_PRO held, so
-# billing goes on exactly as before; after this migration nothing reads
-# those variables. The fixed check on the plan columns becomes a foreign
+# billing goes on exactly as before. Nothing in this migration reads them
+# again; Plan.seed_defaults! reads them on an empty database (ADR 0039). The fixed check on the plan columns becomes a foreign
 # key to the plans, which are never deleted.
 class CreatePlans < ActiveRecord::Migration[8.1]
   SEED = [

@@ -22,8 +22,10 @@ class User < ApplicationRecord
     "Then delete your account.".freeze
   BILLING_UNAVAILABLE = "Leverage couldn't close your open Stripe checkout, so your account was not deleted. " \
     "Try again in a few minutes.".freeze
-  CHECKOUT_ELSEWHERE = "Your Stripe checkout from before Leverage's billing went live is still open, and Leverage can't " \
-    "close it, so your account was not deleted. Stripe closes it by itself within a day. Try again after that.".freeze
+  CHECKOUT_ELSEWHERE = "A checkout you opened in Leverage's test billing is still open, and Leverage can't close it, " \
+    "so your account was not deleted. Stripe closes it by itself in about a day. Try again after that.".freeze
+  LIVE_CHECKOUT_OPEN = "You have an open Stripe checkout that Leverage can't close right now, so your account was not " \
+    "deleted. Leverage is waiting for its payment service to be back on live keys. Try again later.".freeze
 
   generates_token_for :verify, expires_in: 24.hours do
     link_state
@@ -70,6 +72,8 @@ class User < ApplicationRecord
   # bill the account's subscription, :billing_unavailable when an open
   # Checkout Session could not be expired in Stripe, :checkout_elsewhere
   # while a live service keeps a sandbox Checkout that may still be paid,
+  # :checkout_live while a service on sandbox keys holds a live Checkout it
+  # cannot expire (a live session can take real money, so it waits),
   # :last_admin for the only verified, unlocked admin, or false for an
   # invalid credential.
   def self.delete_with_password(user_session, password)
@@ -105,7 +109,8 @@ class User < ApplicationRecord
   # account's own row. A payment that won the race shows as a subscription,
   # which the next step refuses. Returns the step's outcome, or
   # :billing_unavailable when Stripe fails or a session is still open after
-  # CHECKOUT_CLOSES expiries.
+  # CHECKOUT_CLOSES expiries, or :checkout_live when that session is a live
+  # one this service's sandbox key cannot expire.
   def self.deleting(user)
     outcome = yield
     CHECKOUT_CLOSES.times do
@@ -114,11 +119,16 @@ class User < ApplicationRecord
       Billing::Checkout.close(user)
       outcome = yield
     end
-    outcome == :checkout_open ? :billing_unavailable : outcome
+    outcome == :checkout_open ? unavailable(user) : outcome
   rescue Stripe::StripeError, Billing::NotConfigured, Billing::Sync::Stale, Billing::Checkout::Busy => error
     Rails.logger.warn("Account deletion could not expire its Checkout (#{error.class.name})")
-    :billing_unavailable
+    unavailable(user)
   end
+
+  def self.unavailable(user)
+    Billing::Checkout.live_unclosable?(user) ? :checkout_live : :billing_unavailable
+  end
+  private_class_method :unavailable
 
   # One deletion step, under the admin lock and the account's row lock,
   # with no call to Stripe. The block checks the caller's precondition and

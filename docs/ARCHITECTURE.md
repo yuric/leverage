@@ -1808,3 +1808,4 @@ missing from this list):
 - [0036. Run transcripts kept by Leverage](adr/0036-run-transcripts-kept-by-leverage.md)
 - [0037. Subscription plans in an admin-edited table of the account service](adr/0037-subscription-plans-in-an-admin-edited-table.md)
 - [0038. Swap the restored database in by rename](adr/0038-swap-the-restored-database-in-by-rename.md) (Proposed)
+- [0039. Seed the plans of an empty account service database](adr/0039-seed-the-plans-of-an-empty-accounts-database.md) (Proposed)

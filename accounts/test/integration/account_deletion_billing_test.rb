@@ -238,7 +238,7 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     [
       [-> { CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", stripe_session_id: "cs_test_1", expires_at: 1.hour.from_now) },
         ->(row) { row.update_columns(expires_at: 1.second.ago) }],
-      # A row an earlier release wrote has no expiry: its session opened before the row.
+      # Defensive fallback: attempts get an expiry when created, but a row without one still lapses a lifetime after it was recorded.
       [-> { CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", stripe_session_id: "cs_test_1") },
         ->(row) { row.update_columns(created_at: (lifetime + 1.second).ago) }],
       [-> { CheckoutRequest.create!(id: SecureRandom.uuid, user: @user, livemode: false, plan: "pro", params: { customer: customer.customer_id }) },
@@ -250,6 +250,7 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
       assert_equal "billing_unavailable", response.parsed_body.fetch("code")
       assert_equal User::CHECKOUT_ELSEWHERE, response.parsed_body.fetch("error")
       assert_operator response.headers["Retry-After"].to_i, :>, 60
+      assert_in_delta expected_wait(row, lifetime), response.headers["Retry-After"].to_i, 60
       assert User.exists?(@user.id)
       assert row.class.exists?(row.id), "the sandbox Checkout's row was deleted"
       assert_empty AccountDeletionNotice.all
@@ -265,6 +266,71 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
       @native = UserSession.issue(@user, "native")
       customer = StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
     end
+  end
+
+  def expected_wait(row, lifetime)
+    deadline = case row
+    when CheckoutAttempt then row.expires_at || row.created_at + lifetime
+    else row.updated_at + Billing::Checkout::IN_FLIGHT + lifetime
+    end
+    deadline - Time.current
+  end
+
+  test "a live service with a live and a sandbox open Checkout expires the live one, then refuses for the sandbox one" do
+    StripeCustomer.create!(user: @user, livemode: true, customer_id: "cus_live_1")
+    live = CheckoutAttempt.create!(user: @user, livemode: true, plan: "pro", stripe_session_id: "cs_live_1", expires_at: 1.day.from_now)
+    sandbox = CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", stripe_session_id: "cs_test_1", expires_at: 1.hour.from_now)
+    ENV["STRIPE_SECRET_KEY"] = "sk_" + "live_" + SecureRandom.alphanumeric(24)
+    stub_stripe(:get, "/checkout/sessions/cs_live_1", checkout_object("cs_live_1").merge(customer: "cus_live_1"))
+    expire = stub_stripe(:post, "/checkout/sessions/cs_live_1/expire",
+      checkout_object("cs_live_1", status: "expired").merge(customer: "cus_live_1"))
+    delete_natively
+    assert_requested expire, times: 1
+    assert_response :service_unavailable
+    assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+    assert_equal User::CHECKOUT_ELSEWHERE, response.parsed_body.fetch("error")
+    assert_equal "expired", live.reload.status
+    assert_equal "open", sandbox.reload.status
+    assert User.exists?(@user.id)
+    assert_empty AccountDeletionNotice.all
+  end
+
+  test "a service on a sandbox key says it waits for live keys when the owner's live Checkout is open, and keeps the code" do
+    customer = StripeCustomer.create!(user: @user, livemode: true, customer_id: "cus_live_1")
+    [
+      -> { CheckoutAttempt.create!(user: @user, livemode: true, plan: "pro", stripe_session_id: "cs_live_1", expires_at: 1.day.from_now) },
+      -> { CheckoutRequest.create!(id: SecureRandom.uuid, user: @user, livemode: true, plan: "pro", params: { customer: customer.customer_id }) }
+    ].each do |open_live_checkout|
+      row = open_live_checkout.call
+      [-> {}, -> { ENV.delete("STRIPE_SECRET_KEY") }].each do |key_state|
+        key_state.call
+        delete_natively
+        assert_response :service_unavailable
+        assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+        assert_equal User::LIVE_CHECKOUT_OPEN, response.parsed_body.fetch("error")
+        assert_match(/live keys/, response.parsed_body.fetch("error"))
+        assert_equal "3600", response.headers["Retry-After"]
+        assert User.exists?(@user.id)
+      end
+      ENV.update(StripeStub.environment)
+      row.destroy!
+    end
+  end
+
+  test "a Stripe failure while a sandbox-key service closes a sandbox Checkout still says a live Checkout waits for a live key" do
+    StripeCustomer.create!(user: @user, livemode: true, customer_id: "cus_live_1")
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    CheckoutAttempt.create!(user: @user, livemode: true, plan: "pro", stripe_session_id: "cs_live_1", expires_at: 1.day.from_now)
+    CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", stripe_session_id: "cs_test_1", expires_at: 1.day.from_now)
+    stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1"))
+    stub_stripe(:get, "/checkout/sessions/cs_live_1", { error: { type: "api_error", message: "made-up outage" } }, status: 500)
+    stub_stripe(:post, "/checkout/sessions/cs_test_1/expire", { error: { type: "api_error", message: "made-up outage" } }, status: 500)
+    delete_natively
+    assert_response :service_unavailable
+    assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+    assert_equal User::LIVE_CHECKOUT_OPEN, response.parsed_body.fetch("error")
+    assert User.exists?(@user.id)
+    assert_empty AccountDeletionNotice.all
   end
 
   test "a sandbox Checkout that is no longer open does not stop a live service's deletion" do

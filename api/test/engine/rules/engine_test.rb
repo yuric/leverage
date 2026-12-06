@@ -3,7 +3,7 @@ require_relative "rules_test_support"
 module Leverage
   module Rules
     # Rules::Engine (milestone 4 plan §2.1, RE-1, RT-2): the Leverage::Gating
-    # implementation, seven calls each passed to the file of rules/ that
+    # implementation, nine calls each passed to the file of rules/ that
     # owns it. With no rule row it answers as milestone 2's rule-free
     # gating did (Gating::NoRules, deleted when the engine became the
     # production gating), so the rule-free loop of milestones 2 and 3 is
@@ -12,7 +12,8 @@ module Leverage
     class EngineTest < ActiveSupport::TestCase
       include TestSupport
 
-      CALLS = %i[evaluate reenter reenter_action briefing_rules built_by_providers provider_allowed? claimable_filter].freeze
+      CALLS = %i[evaluate reenter reenter_action briefing_rules built_by_providers provider_allowed? provider_allowed_by_task
+                 claimable_filter claimable_task_filters].freeze
 
       def engine = Engine.new
 
@@ -25,7 +26,7 @@ module Leverage
           subject_kind: nil, subject_id: nil, requester_kind: "seat", requester_id: seat.id, command_key: "k", inputs: inputs_of(hook))
       end
 
-      test "it answers the seven calls of the gating interface with the interface's parameters" do
+      test "it answers the nine calls of the gating interface with the interface's parameters" do
         reference = Leverage::Gating::StandIn
         CALLS.each do |call|
           assert_equal reference.instance_method(call).parameters, Engine.instance_method(call).parameters, call
@@ -35,7 +36,8 @@ module Leverage
       test "each call is one line that calls the file that owns it" do
         source = Rails.root.join("lib/leverage/rules/engine.rb").read
         owners = { evaluate: "EvaluationBuilder", reenter: "Reentry", reenter_action: "Reentry", briefing_rules: "BriefingRules",
-                   built_by_providers: "ProviderRecord", provider_allowed?: "ProviderRule", claimable_filter: "ClaimFilter" }
+                   built_by_providers: "ProviderRecord", provider_allowed?: "ProviderRule", provider_allowed_by_task: "ProviderRule",
+                   claimable_filter: "ClaimFilter", claimable_task_filters: "ClaimFilter" }
         owners.each do |call, owner|
           body = source[/def #{Regexp.escape(call.to_s)}\(.*?\n(.*?)\n\s*end/m, 1]
           assert body, call
@@ -100,9 +102,47 @@ module Leverage
         engine.claimable_filter(seat_id: seat.id, kind: :task)
         engine.claimable_filter(seat_id: seat.id, kind: :review)
         engine.provider_allowed?(task_id: task.id, provider: "claude")
+        engine.provider_allowed_by_task(task_ids: [ task.id ], provider: "claude")
+        engine.claimable_task_filters(seat_ids: [ seat.id ])
         assert_empty statements
       ensure
         ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+      end
+
+      # An engine whose one-seat and one-task answers a test replaces.
+      class Overriding < Engine
+        def claimable_filter(seat_id:, kind:)
+          Leverage::Gating::ClaimFilter.new(excluded_task_ids: [ "made-up-#{seat_id}" ], excluded_review_ids: [])
+        end
+
+        def provider_allowed?(task_id:, provider:) = task_id.end_with?("allowed")
+      end
+
+      # ... and one that replaces the many-seat and many-task answers too.
+      class OverridingBoth < Overriding
+        def claimable_task_filters(seat_ids:) = seat_ids.to_h { |seat_id| [ seat_id, :both ] }
+
+        def provider_allowed_by_task(task_ids:, provider:) = task_ids.to_h { |task_id| [ task_id, :both ] }
+      end
+
+      # Issue #396's review: a subclass that replaces only the one-seat or
+      # one-task call is not bypassed by the batched call.
+      test "a subclass that overrides only claimable_filter or provider_allowed? answers the batched calls through them" do
+        seat = scenario.seat
+        task = scenario.task(state: "ready")
+        Leverage::Gating.implementation = Overriding.new
+
+        filters = Leverage::Gating.claimable_task_filters(seat_ids: [ seat.id ])
+        assert_equal [ "made-up-#{seat.id}" ], filters.fetch(seat.id).excluded_task_ids
+        allowed = Leverage::Gating.provider_allowed_by_task(task_ids: [ task.id, "made-up-allowed" ], provider: "claude")
+        assert_equal({ task.id => false, "made-up-allowed" => true }, allowed)
+      end
+
+      test "a subclass that overrides the batched calls too answers them itself" do
+        Leverage::Gating.implementation = OverridingBoth.new
+
+        assert_equal({ "s" => :both }, Leverage::Gating.claimable_task_filters(seat_ids: [ "s" ]))
+        assert_equal({ "t" => :both }, Leverage::Gating.provider_allowed_by_task(task_ids: [ "t" ], provider: "claude"))
       end
     end
   end

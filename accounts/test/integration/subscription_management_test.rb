@@ -273,6 +273,61 @@ class SubscriptionManagementTest < ActionDispatch::IntegrationTest
     assert_not_requested :any, /api\.stripe\.com/
   end
 
+  # -- A reviewed change whose answer Stripe lost --
+
+  def reviewed_remote(plan)
+    object = subscription_object(plan: plan)
+    object[:items][:data][0][:price].merge!(currency: "usd", unit_amount: plan == "pro" ? 10_000 : 2000,
+      recurring: { interval: "month", interval_count: 1 })
+    object
+  end
+
+  test "a customer's confirmation sent again after Stripe lost its answer leaves the change to the customer, in either order" do
+    [true, false].each do |event_first|
+      BillingActivity.delete_all
+      Subscription.delete_all
+      StripeCustomer.delete_all
+      bind_customer
+      @remote = reviewed_remote("plus")
+      Billing::Sync.apply!(Stripe::Subscription.construct_from(@remote))
+      stub_stripe(:get, "/subscriptions/sub_test_1") { @remote }
+      stub_stripe(:post, "/invoices/create_preview") do |request|
+        date = stripe_form(request).dig("subscription_details", "proration_date").to_i
+        preview_object.merge(lines: { has_more: false, data: [{ amount: 8000, currency: "usd", period: { start: date },
+          parent: { subscription_item_details: { subscription_item: "si_test_1", proration: true } } }] })
+      end
+      json_post "/subscription/review", { operation: "change", plan: "pro" }
+      assert_response :success
+      token = response.parsed_body.dig("review", "token")
+      keys = []
+      stub_request(:post, SUBSCRIPTION).to_return do |request|
+        keys << request.headers["Idempotency-Key"]
+        @remote = reviewed_remote("pro")
+        raise Net::ReadTimeout
+      end
+      json_post "/subscription/confirm", { token: token }
+      assert_response :bad_gateway
+
+      payload = JSON.parse(event_payload("customer.subscription.updated", @remote))
+      payload["request"] = { id: "req_lost", idempotency_key: keys.uniq.sole }
+      payload.fetch("data")["previous_attributes"] = { items: { data: [{ id: "si_test_1", price: { id: StripeStub::PRICES["plus"] } }] } }
+      if event_first
+        deliver JSON.generate(payload)
+        assert_response :ok
+      end
+      json_post "/subscription/confirm", { token: token }
+      assert_response :conflict
+      unless event_first
+        deliver JSON.generate(payload)
+        assert_response :ok
+      end
+
+      change = BillingActivity.where(kind: "plan_changed").sole
+      assert_equal ["customer", @user.id, "plus", "pro"], change.values_at(:actor, :actor_id, :previous_plan, :plan),
+        event_first ? "event first" : "event last"
+    end
+  end
+
   # -- Shared refusals --
 
   test "the new calls need a native session, answer 503 with billing off and 502 when Stripe fails" do

@@ -304,6 +304,92 @@ class AdminPlansTest < ActionDispatch::IntegrationTest
     User.where(id: [@admin.id, @target.id]).destroy_all
   end
 
+  # Stripe applies the update, and its answer is lost on the way back.
+  # Returns the idempotency keys of the requests that reached Stripe.
+  def lose_update_answer
+    keys = []
+    stub_request(:post, "#{StripeStub::API}/subscriptions/sub_test_1").to_return do |request|
+      keys << request.headers["Idempotency-Key"]
+      @remote = remote(plan: "pro")
+      raise Net::ReadTimeout
+    end
+    keys
+  end
+
+  # Stripe's signed event for that update, carrying the request's key.
+  def deliver_plan_change(key)
+    payload = JSON.parse(event_payload("customer.subscription.updated", @remote))
+    payload["request"] = { id: "req_lost", idempotency_key: key }
+    payload.fetch("data")["previous_attributes"] = { items: { data: [{ id: "si_test_1", price: { id: StripeStub::PRICES["plus"] } }] } }
+    deliver JSON.generate(payload)
+    assert_response :ok
+  end
+
+  def assert_admin_plan_change
+    change = BillingActivity.where(kind: "plan_changed").sole
+    assert_equal ["admin", @admin.id, "plus", "pro"], change.values_at(:actor, :actor_id, :previous_plan, :plan)
+  end
+
+  test "a confirmation sent again after Stripe lost its answer leaves the change to the admin when the event comes later" do
+    row = subscribe
+    price
+    auth = confirmation("pro")
+    keys = lose_update_answer
+    admin_patch @path, plan: "pro", confirmation: auth
+    assert_response :service_unavailable
+    sent = keys.size
+    admin_patch @path, plan: "pro", confirmation: auth
+    assert_response :conflict
+    assert_equal sent, keys.size, "the second confirmation wrote nothing to Stripe"
+    assert_equal "pro", row.reload.plan
+    deliver_plan_change(keys.uniq.sole)
+    assert_admin_plan_change
+  end
+
+  test "a confirmation sent again after Stripe lost its answer leaves the change to the admin when the event comes first" do
+    row = subscribe
+    price
+    auth = confirmation("pro")
+    keys = lose_update_answer
+    admin_patch @path, plan: "pro", confirmation: auth
+    assert_response :service_unavailable
+    deliver_plan_change(keys.uniq.sole)
+    admin_patch @path, plan: "pro", confirmation: auth
+    assert_response :conflict
+    assert_equal "pro", row.reload.plan
+    assert_admin_plan_change
+  end
+
+  test "a review of another plan after Stripe lost its answer leaves the change to the admin" do
+    subscribe
+    price
+    auth = confirmation("pro")
+    keys = lose_update_answer
+    admin_patch @path, plan: "pro", confirmation: auth
+    assert_response :service_unavailable
+    confirmation("starter")
+    deliver_plan_change(keys.uniq.sole)
+    assert_admin_plan_change
+    recent = SubscriptionReview.where(user: @target).pluck(:id)
+    assert_equal 2, recent.size
+    SubscriptionReview.create!(user: @target, livemode: false, actor: "admin:#{@admin.id}", terms: {},
+      consumed_at: Time.current, created_at: (StripeEvent::RETENTION + 1.minute).ago)
+    SubscriptionReview.prune
+    assert_equal recent.sort, SubscriptionReview.where(user: @target).pluck(:id).sort, "prune keeps recent reviews only"
+    travel(StripeEvent::RETENTION + 1.minute) { SubscriptionReview.prune }
+    assert_empty SubscriptionReview.where(user: @target)
+  end
+
+  test "a review replaced by a newer one can no longer be confirmed" do
+    subscribe
+    price
+    replaced = confirmation("pro")
+    confirmation("starter")
+    admin_patch @path, plan: "pro", confirmation: replaced
+    assert_response :conflict
+    assert_not_requested :post, "#{StripeStub::API}/subscriptions/sub_test_1"
+  end
+
   test "billing failures preserve the plan and the audit of each confirmed attempt" do
     row = subscribe
     price

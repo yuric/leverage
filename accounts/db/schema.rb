@@ -247,7 +247,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_000001) do
     t.string "actor", null: false
     t.jsonb "terms", null: false
     t.datetime "created_at", null: false
-    t.index ["user_id", "livemode", "actor"], name: "index_subscription_reviews_on_user_id_and_livemode_and_actor", unique: true
+    t.datetime "consumed_at"
+    t.index ["user_id", "livemode", "actor"], name: "index_subscription_reviews_outstanding", unique: true, where: "(consumed_at IS NULL)"
     t.index ["user_id"], name: "index_subscription_reviews_on_user_id"
   end
 

@@ -39,7 +39,7 @@ the deployment's secret store.
 | `ACCOUNTS_PROFILE_IMAGES_BUCKET` | Private S3 bucket for admin profile images. Set on the production web task. |
 | `STRIPE_SECRET_KEY` | Web and settlement worker. Stripe API key of one environment: a sandbox key (`sk_test_`, `rk_test_`) or, after go-live, a live key. A live key switches the service to live mode. |
 | `STRIPE_WEBHOOK_SECRET` | Web process only. Signing secret of that environment's webhook endpoint (`whsec_`). |
-| `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PLUS`, `STRIPE_PRICE_PRO` | Read only by the migration that creates the `plans` table, as the Price id of each of the three plans it creates. After it, an admin sets each plan's Price on the admin page's Plans. Not secret. |
+| `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PLUS`, `STRIPE_PRICE_PRO` | Read only when the three plans are created, as the Price id of each: by the migration that creates the `plans` table on a database that existed before it, or, on a database with no plan, by `bin/rails accounts:seed_plans` (the release job `infra/accounts/run-job.sh migrate` runs it after `db:migrate`) or `db/seeds.rb` (which `bin/rails db:prepare` runs). Neither changes a database that has plans. Set all three, each to a different Price: the seed warns about one that is missing and refuses a Price given twice. After that, an admin sets each plan's Price on the admin page's Plans. Not secret. |
 | `STRIPE_PORTAL_CONFIGURATION` | Optional customer portal configuration id. Stripe's default configuration is used without it. |
 | `BILLING_PURCHASE_ACCOUNTS` | Who may start a purchase (Checkout or a plan change from the app). Unset or empty: every account. `none`: no account. A comma-separated list of account UUIDs: only those. Any other value lets no account, with one log line at start. See [Purchase gate](#purchase-gate). |
 | `HOSTING_ADMIN_URL` | Web and worker. The hosting admin API's function URL, `https://<id>.lambda-url.us-east-1.on.aws`. Without it, hosted apps are off. |
@@ -62,7 +62,7 @@ their task role's credentials (SigV4 for the service `lambda`), from the
 ECS container credentials endpoint or, elsewhere, the standard
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`.
 
-Run `bin/rails db:prepare` as a release task before starting the web process.
+Run `bin/rails db:prepare` as a release task before starting the web process; on the production stack the release task is `infra/accounts/run-job.sh migrate`, which runs `bin/rails db:migrate` and then `bin/rails accounts:seed_plans`.
 The default command starts Puma on port 3000. Run `bin/mail-worker` in a second
 supervised process with the same image and configuration. It reads PostgreSQL
 mail requests, notices to former addresses and account deletion confirmations,
@@ -426,7 +426,11 @@ Every write to Stripe carries an idempotency key: the Customer's is derived
 from the account, a Checkout Session's from its Checkout request, its
 expiry's from the attempt row, a plan change's and a
 cancellation's from the subscription row and the moment it last changed,
-and each portal session has its own. The webhook verifies the signature with a 300-second tolerance,
+a reviewed change's from its review row (`subscription-review-<id>`),
+and each portal session has its own. A review that is confirmed again or
+replaced after Stripe's answer was lost is kept, marked consumed, so the
+signed event that carries its key still names the admin or customer who
+confirmed it, whether it arrives before or after. The webhook verifies the signature with a 300-second tolerance,
 refuses the other Stripe environment, records the event id before handling
 it, and settles to the Customer, subscription and invoice it fetches from
 Stripe. What it writes, and under which lock, is in
@@ -434,7 +438,7 @@ Stripe. What it writes, and under which lock, is in
 It handles `checkout.session.completed` and `.expired`,
 `customer.subscription.created`, `.updated` and `.deleted`, `invoice.paid`,
 `invoice.payment_failed` and `customer.updated`. The mail worker prunes
-event ids after 30 days. A Stripe failure answers 502 to the app and 503 to
+event ids, and reviews, after 30 days. A Stripe failure answers 502 to the app and 503 to
 Stripe, which delivers the event again.
 
 ### Checkout and subscription state
@@ -537,15 +541,22 @@ A Checkout is a row of `checkout_requests`, and then a row of
   answers `billing_unavailable`, which the owner can try again. A live
   service cannot expire a sandbox session, so a sandbox attempt or
   request also stops the deletion while its session may still be paid:
-  until the attempt's expiry (24 hours after the row for one without
-  it), or 24 hours and five minutes after the request was made or last
-  claimed. The rows are kept until then, and the deletion answers
-  `billing_unavailable` with a message and a Retry-After that say so.
-  A sandbox payment moves no money, and in live mode a sandbox
-  subscription does not count (ADR 0023), so the wait keeps those rows
-  only so that a go-live rolled back to the sandbox key within that day
-  can still expire the session; the Mac shows its general "try again"
-  message for it.
+  until the attempt's expiry (24 hours after the row for one without it,
+  a defensive fallback), or 24 hours and five minutes after the request
+  was made or last claimed. The rows are kept until then, and the
+  deletion answers `billing_unavailable` with a message and a
+  Retry-After that say so. A sandbox payment moves no money, and in live
+  mode a sandbox subscription does not count (ADR 0023), so the wait
+  keeps those rows only so that a go-live rolled back to the sandbox key
+  within that day can still expire the session; the Mac shows its
+  general "try again" message for it. The wait ends in about a day.
+- The opposite case is refused on purpose: a service on sandbox keys (or
+  with no key) cannot expire an owner's live open attempt or request, and
+  a live session can take real money. The deletion answers `503` with
+  `billing_unavailable`, a Retry-After of an hour and a message that says
+  Leverage is waiting for the service to be back on live keys, not
+  "try again in a few minutes". It waits as long as the service is on
+  sandbox keys.
 - `bin/rails accounts:close_checkout_requests` closes every request as a
   deletion does, with its owner's open session, and fails while one is
   left. It is run before a release that reads no request is started
