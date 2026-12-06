@@ -129,8 +129,10 @@ to 199 at `v0.1.0-beta.1`, 748 to 755 and 816 at `v0.1.0-beta.8`, reached
 from `AppModel.openSession`, lines 274 to 281 there). The stored lease is
 A's, marked by the public app (`pendingRevocation`, lines 708 to 710), so
 its token is queued and sent to the beta's device API, which does not know
-it and answers 401 (`api/app/controllers/application_controller.rb:105`
-at `v0.1.0-beta.8`). `revokeKnown` takes a 401 as done (line 797, line 203
+it and answers 401 (`authenticate_owner!`, lines 22 to 24 of
+`api/app/controllers/concerns/authenticates_owner.rb` at `v0.1.0-beta.8`,
+which calls `authenticate!` and raises `Unauthenticated` at
+`application_controller.rb:153` and 154). `revokeKnown` takes a 401 as done (line 797, line 203
 at `v0.1.0-beta.1`) and `clearConfirmed` deletes A's lease from the
 Keychain (lines 803 to 806). No account B and no sign-in is needed. The
 public app then has no token of A's to send, and A's device session lasts
@@ -210,7 +212,10 @@ removes its hosted sessions with it (FR-086).
    a mismatch it logs one warning through the Mac's `Log` (to
    `logs/app.log` in the app, `Live.swift`), naming no account, token or
    lease, calls `assertionFailure` for debug builds, and then goes on
-   exactly as today. Release builds never stop on it. The other saves
+   exactly as today. The shipped log line carries the app log's component
+   prefix (`<time> app warning: …`), because `Live.swift:221` passes the
+   app's `Log` (`Log(component: "app", …)`, `Live.swift:283`; the format is
+   `Log.swift:36`). Release builds never stop on it. The other saves
    rewrite the stored lease itself (`observe`, line 412) or only a lease of
    the same account (`bind`, lines 420 and 427). A stored lease that cannot
    be read passes the check, since whose it is cannot be said; it is read
@@ -240,6 +245,12 @@ removes its hosted sessions with it (FR-086).
      (`wrongOwner`, lines 851 to 854). With the lease's own account's, this
      workspace refuses the exchange, being bound to another account
      (lines 862 and 879), so neither `accept` nor `discardIssued` runs.
+     A native workspace bound to the same account, or with no owner yet,
+     also refuses the renewal: it answers 401 to the unknown renewing token
+     (`sessions_controller.rb:67` and 70 to 71), which the client reads as
+     `grantRejected` (`HostedSessionClient.swift:206`). If the lease has
+     expired, `restore` clears it (`HostedAccountAccess.swift:839` to 843)
+     before the fresh exchange, which carries no renewing token (line 883).
    - `signIn` first begins a revocation that names the stored lease and
      marks it (`beginRevocation`, lines 466 to 475, called at 912), then
      finishes it (line 913): the lease's token is queued (lines 753 and
@@ -256,6 +267,17 @@ removes its hosted sessions with it (FR-086).
    the beta at all after a declined import revokes A's pending token
    against the beta's own API and clears it (Context). A's device session
    then lasts until the device API's expiry, 168 hours at most.
+
+   **The mirror residual, accepted with no change.** In a declined import,
+   `restore`'s catch (`HostedAccountAccess.swift:894` to 907) falls back to
+   offline access when the exchange fails with `wrongOwner` or
+   `grantRejected`, because neither is `.rejected` (`HostedSessionClient.swift:206`
+   and 219). `AppModel.restoredAccess` (lines 328 to 340) then probes
+   `/v1/owner/health` with the beta's local token, which this workspace
+   answers 401, so nothing opens, and `openSession` begins a revocation and
+   clears that lease (`AppModel.swift:291` to 299). The cost is that the
+   beta's own device session is stranded for at most 168 hours. This is
+   recorded as accepted, and nothing changes for it.
 
 ### The Sign in form keeps what the owner is doing (finding 8)
 
