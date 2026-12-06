@@ -190,6 +190,15 @@ class BillingTest(unittest.TestCase):
         billing = (HERE.parent.parent / "accounts/app/models/billing.rb").read_text()
         self.assertIn('ENV["STRIPE_PORTAL_CONFIGURATION"]', billing)
 
+    def test_the_stripe_account_id_is_a_parameter_the_web_task_reads(self):
+        parameter = joined(blocks(self.text, "Parameters")["StripeAccountId"])
+        self.assertIn("Default: ''", parameter)
+        self.assertIn("AllowedPattern: '(acct_[A-Za-z0-9]+)?'", parameter)
+        web = joined(blocks(self.text, "Resources")["WebTask"])
+        self.assertIn("{Name: STRIPE_ACCOUNT_ID, Value: !Ref StripeAccountId}", web)
+        billing = (HERE.parent.parent / "accounts/app/models/billing.rb").read_text()
+        self.assertIn('ENV["STRIPE_ACCOUNT_ID"]', billing)
+
     def test_billing_on_requires_both_secrets_and_every_price(self):
         rule = joined(blocks(self.text, "Rules")["BillingNeedsPrices"])
         self.assertIn("RuleCondition: !Equals [!Ref EnableBilling, 'true']", rule)

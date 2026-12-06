@@ -319,7 +319,7 @@ subscription rows stay. Do not do this once the service runs on a live
 key: without the key it reads as the sandbox, so a live subscription and
 a live open Checkout are out of its sight.
 
-Two more service stack parameters belong to billing, both empty by
+Three more service stack parameters belong to billing, all empty by
 default:
 
 - `BillingPurchaseAccounts`, given to the web and worker tasks as
@@ -341,6 +341,17 @@ default:
   `STRIPE_PORTAL_CONFIGURATION`, names the customer portal configuration
   (`bpc_…`) the portal opens with. Empty uses Stripe's default
   configuration.
+- `StripeAccountId`, given to the web task as `STRIPE_ACCOUNT_ID`, names
+  the Stripe account (`acct_…`) the API key belongs to. When it is set,
+  every account deletion that lists a Customer's subscriptions relies on
+  the list, empty or not, only while `GET /v1/account` names this
+  account, read at most once per ten minutes per task; another account or
+  a failed read refuses the deletion, to be tried again. The key must be
+  able to read its account: a secret key, or a restricted key with the
+  Accounts Read permission; otherwise every deletion of an account with a
+  Stripe Customer refuses while the parameter is set. Empty, the list is
+  trusted, but a Customer Stripe no longer holds refuses the deletion,
+  so setting it is the way out after sandbox test data is deleted.
 
 ### Pausing purchases
 

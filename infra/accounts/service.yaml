@@ -56,6 +56,11 @@ Parameters:
     Default: ''
     AllowedPattern: '(bpc_[A-Za-z0-9]+)?'
     Description: The customer portal configuration the portal opens with. Empty uses Stripe's default configuration.
+  StripeAccountId:
+    Type: String
+    Default: ''
+    AllowedPattern: '(acct_[A-Za-z0-9]+)?'
+    Description: The Stripe account the API key belongs to. Account deletion trusts a missing Customer only on this account; empty trusts none.
   HostingAdminUrl:
     Type: String
     Default: ''
@@ -252,6 +257,7 @@ Resources:
             - {Name: STRIPE_PRICE_PLUS, Value: !Ref StripePricePlus}
             - {Name: STRIPE_PRICE_PRO, Value: !Ref StripePricePro}
             - {Name: STRIPE_PORTAL_CONFIGURATION, Value: !Ref StripePortalConfiguration}
+            - {Name: STRIPE_ACCOUNT_ID, Value: !Ref StripeAccountId}
             - {Name: BILLING_PURCHASE_ACCOUNTS, Value: !Ref BillingPurchaseAccounts}
             - {Name: HOSTING_ADMIN_URL, Value: !Ref HostingAdminUrl}
             - {Name: HOSTING_AWS_ACCOUNT_ID, Value: !Ref HostingAccountId}

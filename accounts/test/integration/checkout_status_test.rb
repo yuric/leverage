@@ -58,6 +58,17 @@ class CheckoutStatusTest < ActionDispatch::IntegrationTest
     assert_equal "complete", response.parsed_body.dig("checkout", "status")
   end
 
+  # Account deletion marks a paid attempt missing once Stripe no longer
+  # holds its session; the app knows no such status.
+  test "a missing attempt is complete" do
+    paid = attempt(status: "missing")
+
+    ask(plan: "plus", expires_at: paid.expires_at)
+
+    assert_equal "complete", response.parsed_body.dig("checkout", "status")
+    assert_not_requested :any, /api\.stripe\.com/
+  end
+
   test "past its expiry by the service's clock, an attempt still open in the row is read from Stripe, writing nothing" do
     late = attempt(expires_at: 1.minute.ago.change(usec: 0), session: "cs_test_late")
     late.update!(public_id: nil) # A waiting sheet from before public ids names the attempt by plan and expiry.

@@ -525,7 +525,7 @@ class BillingRaceTest < ActiveSupport::TestCase
     attempt = CheckoutAttempt.create!(user: @user, livemode: false, plan: "plus", stripe_session_id: "cs_test_1",
       expires_at: 1.day.from_now)
     Subscription.create!(user: @user, livemode: false, stripe_subscription_id: "sub_test_1", stripe_created_at: Time.current,
-      plan: "plus", status: "incomplete")
+      plan: "plus", status: "incomplete_expired")
     stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1", status: "complete", subscription: "sub_test_1"))
     writes = 0
     stub_stripe(:get, "/subscriptions/sub_test_1") do
@@ -550,7 +550,7 @@ class BillingRaceTest < ActiveSupport::TestCase
     assert_equal :billing_unavailable, User.deleting(User.find(@user.id)) { User.delete_now(User.find(@user.id)) { true } }
     assert_equal Billing::Sync::READS, writes
     assert_equal "open", fresh { attempt.reload.status }
-    assert_equal "incomplete", fresh { Subscription.find_by!(user: @user).status }
+    assert_equal "incomplete_expired", fresh { Subscription.find_by!(user: @user).status }
     assert User.exists?(@user.id)
   end
 end

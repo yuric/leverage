@@ -20,12 +20,14 @@ class User < ApplicationRecord
     "Cancel the subscription first: in Leverage for Mac, open Subscription and choose Cancel subscription, " \
     "which uses Stripe's customer portal. If a payment is due, pay it or wait until the subscription ends. " \
     "Then delete your account.".freeze
-  BILLING_UNAVAILABLE = "Leverage couldn't close your open Stripe checkout, so your account was not deleted. " \
+  BILLING_UNAVAILABLE = "Leverage couldn't check your subscriptions with Stripe, close your open Stripe checkout, or " \
+    "confirm the subscription of a checkout you completed, so your account was not deleted. " \
     "Try again in a few minutes.".freeze
   CHECKOUT_ELSEWHERE = "A checkout you opened in Leverage's test billing is still open, and Leverage can't close it, " \
     "so your account was not deleted. Stripe closes it by itself in about a day. Try again after that.".freeze
-  LIVE_CHECKOUT_OPEN = "You have an open Stripe checkout that Leverage can't close right now, so your account was not " \
-    "deleted. Leverage is waiting for its payment service to be back on live keys. Try again later.".freeze
+  LIVE_CHECKOUT_OPEN = "Leverage can't check your Stripe billing right now: your subscriptions, or a checkout that is " \
+    "open or whose subscription isn't recorded yet. So your account was not deleted. Leverage is waiting for its " \
+    "payment service to be back on live keys. Try again later.".freeze
 
   generates_token_for :verify, expires_in: 24.hours do
     link_state
@@ -91,8 +93,8 @@ class User < ApplicationRecord
   # when the password changed or the session ended since.
   def self.delete_confirmed(user_session, digest)
     user = user_session.user
-    deleting(user) do
-      delete_now(user) do |locked|
+    deleting(user) do |listed|
+      delete_now(user, listed: listed) do |locked|
         next false unless locked.password_digest == digest && UserSession.exists?(user_session.id)
         locked.last_usable_admin? ? :last_admin : true
       end
@@ -103,23 +105,35 @@ class User < ApplicationRecord
 
   CHECKOUT_CLOSES = 2
 
-  # Runs a deletion step until it no longer finds an open Checkout Session.
-  # Between steps the session is expired in Stripe with no lock held, so a
-  # slow Stripe never holds up admin actions, other deletions or the
-  # account's own row. A payment that won the race shows as a subscription,
-  # which the next step refuses. Returns the step's outcome, or
-  # :billing_unavailable when Stripe fails or a session is still open after
-  # CHECKOUT_CLOSES expiries, or :checkout_live when that session is a live
-  # one this service's sandbox key cannot expire.
+  # Runs a deletion step until it no longer finds an open Checkout Session
+  # and Stripe has listed the owner's subscriptions. The step is given
+  # whether Stripe has listed them in this deletion, and passes it to
+  # delete_now. Between steps the session is expired, or the subscriptions
+  # listed, in Stripe with no lock held, so a slow Stripe never holds up
+  # admin actions, other deletions or the account's own row. A payment that
+  # won the race shows as a subscription, which the next step refuses.
+  # Returns the step's outcome, :subscription_running when Stripe lists a
+  # subscription it would still charge, or :billing_unavailable when Stripe
+  # fails or a session is still open after CHECKOUT_CLOSES expiries, or
+  # :checkout_live when that session is a live one this service's sandbox
+  # key cannot expire.
   def self.deleting(user)
-    outcome = yield
-    CHECKOUT_CLOSES.times do
-      break unless outcome == :checkout_open
-
-      Billing::Checkout.close(user)
-      outcome = yield
+    listed = false
+    closes = 0
+    loop do
+      outcome = yield(listed)
+      if outcome == :checkout_open && closes < CHECKOUT_CLOSES
+        closes += 1
+        Billing::Checkout.close(user)
+      elsif outcome == :subscriptions_unlisted && !listed
+        Billing::Checkout.refuse_billed!(user)
+        listed = true
+      else
+        return %i[checkout_open subscriptions_unlisted].include?(outcome) ? unavailable(user) : outcome
+      end
     end
-    outcome == :checkout_open ? unavailable(user) : outcome
+  rescue Billing::Checkout::Running
+    :subscription_running
   rescue Stripe::StripeError, Billing::NotConfigured, Billing::Sync::Stale, Billing::Checkout::Busy => error
     Rails.logger.warn("Account deletion could not expire its Checkout (#{error.class.name})")
     unavailable(user)
@@ -135,8 +149,11 @@ class User < ApplicationRecord
   # answers true to go on. Returns :checkout_open while a Checkout Session
   # is open, for deleting to expire it and try again, and
   # :checkout_elsewhere while one of the sandbox, which a live service
-  # cannot expire, may still be paid.
-  def self.delete_now(user, by_admin: false)
+  # cannot expire, may still be paid. The account's row records one
+  # subscription per environment, so unless Stripe has listed every
+  # subscription of the owner's Customer in this deletion (listed, by
+  # deleting), it returns :subscriptions_unlisted for deleting to list them.
+  def self.delete_now(user, by_admin: false, listed: false)
     with_admin_access_lock do
       user.with_lock do
         precondition = yield(user)
@@ -144,6 +161,10 @@ class User < ApplicationRecord
         # Billing sync takes the same row lock, so no subscription changes
         # between this check and the delete.
         next :subscription_running if user.billed_subscription?
+        # A service not on live keys cannot list a live Customer's
+        # subscriptions, so the deletion waits for live keys, as for a live
+        # Checkout it cannot close.
+        next :checkout_live if !Billing.livemode? && StripeCustomer.exists?(user_id: user.id, livemode: true)
         # Checkout creation also takes the row lock, so no session opens
         # between this check and the delete: none can start a subscription
         # that no account here knows of. A request Stripe may have answered
@@ -152,6 +173,7 @@ class User < ApplicationRecord
         # A live service cannot expire a sandbox session, so its rows are
         # kept until Stripe has ended it.
         next :checkout_elsewhere if Billing::Checkout.sandbox_open_until(user)
+        next :subscriptions_unlisted if !listed && StripeCustomer.current_environment.exists?(user_id: user.id)
 
         AccountDeletionNotice.create!(email_address: user.email_address, available_at: Time.current, by_admin: by_admin)
         # The account's apps go too: the worker sends this teardown request

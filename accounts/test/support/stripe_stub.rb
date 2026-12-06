@@ -48,6 +48,7 @@ module StripeStub
     base.setup do
       @saved_environment = StripeStub.environment.keys.index_with { |key| ENV[key] }
       ENV.update(StripeStub.environment)
+      Billing.forget_account_checks
       StripeStub.seed_plans
       WebMock.disable_net_connect!
       stub_stripe(:get, "/billing_portal/configurations", { object: "list", has_more: false, data: [{

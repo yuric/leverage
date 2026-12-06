@@ -38,6 +38,9 @@ class Subscription < ApplicationRecord
   # at or before its period's end takes no further payment, so deleting the
   # account forfeits only the rest of the paid period (owner, 2026-11-30).
   def still_billed?
+    # Its first invoice can still be paid, for about 23 hours, and then it
+    # bills; otherwise Stripe ends it as incomplete_expired.
+    return true if status == "incomplete"
     return false unless ongoing?
     return true if payment_due? || %w[past_due unpaid].include?(status)
 

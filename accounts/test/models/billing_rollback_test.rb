@@ -98,7 +98,8 @@ class BillingRollbackTest < ActiveSupport::TestCase
   test "back on this release, deletion expires both sessions before the account goes" do
     PreviousRelease::Billing::Checkout.open(@user, "plus")
 
-    assert_equal :deleted, User.deleting(@user) { User.delete_now(@user) { true } }
+    stub_stripe(:get, "/subscriptions", { object: "list", url: "/v1/subscriptions", has_more: false, data: [] })
+    assert_equal :deleted, User.deleting(@user) { |listed| User.delete_now(@user, listed: listed) { true } }
     assert_equal({ "cs_test_1" => "expired", "cs_test_2" => "expired" }, statuses)
     assert_not User.exists?(@user.id)
     assert_equal [0, 0], [CheckoutAttempt.count, CheckoutRequest.count]
