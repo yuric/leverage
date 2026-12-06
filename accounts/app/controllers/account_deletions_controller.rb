@@ -35,6 +35,12 @@ class AccountDeletionsController < ApplicationController
       response.set_header("Retry-After", "60")
       return refuse(User::BILLING_UNAVAILABLE, "billing_unavailable", :service_unavailable)
     end
+    # A live Checkout a sandbox-key service cannot expire: no deadline is
+    # known, so the wait is a long one. The code is the Mac's.
+    if outcome == :checkout_live
+      response.set_header("Retry-After", "3600")
+      return refuse(User::LIVE_CHECKOUT_OPEN, "billing_unavailable", :service_unavailable)
+    end
     # The Mac shows its own message for billing_unavailable, as the PRD
     # asks of a checkout Stripe could not close.
     if outcome == :checkout_elsewhere

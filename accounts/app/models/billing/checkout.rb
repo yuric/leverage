@@ -140,12 +140,22 @@ module Billing
         [CheckoutAttempt.where(status: "open"), CheckoutRequest].any? { |rows| rows.exists?(user_id: user.id, livemode: environments) }
       end
 
+      # Whether the owner has a live session or request that this service
+      # cannot close because it runs on a sandbox key (or none). Its deletion
+      # waits for a service on live keys: the session can take real money.
+      def live_unclosable?(user)
+        return false if Billing.livemode?
+
+        [CheckoutAttempt.where(status: "open"), CheckoutRequest].any? { |rows| rows.exists?(user_id: user.id, livemode: true) }
+      end
+
       # While the service runs live: when the owner's last sandbox session
       # that may still be paid closes, or nil when none may. The live key
       # cannot expire a sandbox session, and no sandbox webhook reaches a
       # live service, so its rows stay open here. Stripe ends the session
-      # itself by its expiry: an attempt's, or SESSION_LIFETIME after the
-      # row, which an earlier release wrote without it, was recorded. A
+      # itself by its expiry: an attempt's, or, as a defensive fallback for
+      # a row without one (attempts get theirs in the transaction that
+      # creates them), SESSION_LIFETIME after the row was recorded. A
       # request's session was asked for at most IN_FLIGHT after the
       # request was made or last claimed.
       def sandbox_open_until(user)
