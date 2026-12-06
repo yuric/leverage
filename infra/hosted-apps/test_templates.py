@@ -966,6 +966,7 @@ class FailureAlarmsTest(unittest.TestCase):
                                "and the deploy goes on to its receipt (deployer.rb, settle_failure); a switch that "
                                "raised has logged deploy_error first, which is counted",
         "deploy_restored": "not a failure: a Waive put back the version that was live before a failed update (HA-11)",
+        "app_renamed": "not a failure: the owner or an admin renamed a live app (HA-28)",
         "removal_restarted": "not a failure: the next Remove app, Waive or Take down, or the hourly sweep, starts a "
                              "removal whose worker failed every attempt again",
         "deploy_stale": "the deploy is failed 16 minutes after its step began, on its owner's read or by the hourly "

@@ -93,23 +93,26 @@ module Hosting
       host.delete_suffix(".#{@deps.config.apps_domain}")
     end
 
-    # The name table, cached for at most 60 seconds (HA-15), except a route
-    # to a function version: that is read again (a strongly consistent
-    # read) before every call, so a route withdrawn from a version that
-    # runs another image (Store#withdraw_route!) is never served from this
-    # cache, whether or not the version's deletion went through.
+    # The name table, cached for at most 60 seconds (HA-15), except a live
+    # route: that is read again (a strongly consistent read) before every
+    # answer. So a route withdrawn from a version that runs another image
+    # (Store#withdraw_route!) is never served from this cache, whether or
+    # not the version's deletion went through, and a name its app has
+    # left (Store#rename!), whose entry is no longer live, answers as no
+    # app at once in every router, static site or web app (HA-28). Only
+    # an answer of no app is served from the cache.
     def lookup(host)
       name = name_of(host)
       cached = @names[name]
       now = @deps.now
-      return cached[:entry] if cached && now - cached[:at] < CACHE_SECONDS && !function_route?(cached[:entry])
+      return cached[:entry] if cached && now - cached[:at] < CACHE_SECONDS && !live_route?(cached[:entry])
       entry = @deps.store.name(name)
       @names[name] = { entry: entry, at: now }
       entry
     end
 
-    def function_route?(entry)
-      entry && entry["state"] == "live" && entry["kind"] != "static"
+    def live_route?(entry)
+      entry && entry["state"] == "live"
     end
 
     # Everything the router answers without the app.

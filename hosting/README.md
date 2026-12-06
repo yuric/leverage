@@ -12,12 +12,13 @@ resources are the templates in [infra/hosted-apps](../infra/hosted-apps/README.m
 | Path | What it is |
 | --- | --- |
 | `handlers.rb` | The Lambda entry points, `Hosting::Handlers.<name>`, which build the real adapters from the environment |
-| `lib/hosting/control_api.rb`, `limits.rb`, `hosting_token.rb` | The Mac's calls: push grants, deploys, a task's app, Share, Remove app and the public keys, with the per-address limit, the hosting token's local signature check and the memory of invalid bearers |
+| `lib/hosting/control_api.rb`, `limits.rb`, `hosting_token.rb` | The Mac's calls: push grants, deploys, a task's app, Share, Rename, Remove app and the public keys, with the per-address limit, the hosting token's local signature check and the memory of invalid bearers |
 | `lib/hosting/edge_sites.rb` | The edge's copy of the name table: which shared static sites CloudFront serves from the sites bucket |
-| `lib/hosting/admin_api.rb` | The account service's calls: apps, figures, Make private, Allow Share again, Take down, account states and teardowns |
+| `lib/hosting/admin_api.rb` | The account service's calls: apps, figures, Make private, Allow Share again, Rename, Take down, account states and teardowns |
 | `lib/hosting/router.rb`, `gate.rb` | The router: the name table, the gate and its cookie, waking, static sites and the request lines |
 | `lib/hosting/deployer.rb`, `app_database.rb` | The deploy worker's steps and each app's database and login |
 | `lib/hosting/site_unpacker.rb`, `layer_reader.rb` | The site unpacker: a static site's files copied from its image's layers, streamed, within the site's caps |
+| `lib/hosting/renaming.rb` | Renaming a live app, by its owner or an admin (HA-28) |
 | `lib/hosting/remover.rb` | Taking an app, one deploy or an account down |
 | `lib/hosting/jobs.rb` | The warm invoke, the daily wake of the database, the figures and the edge's reconciliation, the database guard, the visitor salt and the budget's stop |
 | `lib/hosting/jcs.rb`, `receipt.rb`, `scram.rb` | RFC 8785 canonical JSON, the signed receipt and the database verifier |

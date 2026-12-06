@@ -41,15 +41,51 @@ module Hosting
     # The catalog entry's short name and four random letters and digits,
     # within the 63 characters of a DNS label, and never a reserved name.
     # The suffix keeps every name off the reserved list today; the check
-    # keeps it so if the form ever changes.
+    # keeps it so if the form ever changes. Nor do the four characters
+    # complete a blocked word the short name did not hold (blocked_name?):
+    # that draw is drawn again.
     def app_name(short_name, random = SecureRandom, reserved: RESERVED_NAMES)
       prefix = short_name || "app"
       raise ArgumentError, "bad short name" unless SHORT_NAME.match?(prefix)
+      blocked_prefix = blocked_name?(prefix)
       NAME_ATTEMPTS.times do
         name = "#{prefix}-#{token(4, NAME_SUFFIX, random)}"
-        return name unless reserved.include?(name)
+        return name unless reserved.include?(name) || (!blocked_prefix && blocked_name?(name))
       end
       raise ArgumentError, "only reserved names drawn"
+    end
+
+    # The prefix of a name app_name made: the name without its hyphen and
+    # four drawn characters.
+    def prefix_of(name)
+      name.sub(/-[a-z0-9]{4}\z/, "")
+    end
+
+    # Words no new name may hold (HA-26, HA-28): Leverage's own, which would
+    # pass an app off as the service, and the commonest words of sign-in
+    # pages and of brands they imitate. A full brand check is the owner's
+    # decision.
+    BLOCKED_WORDS = %w[leverage ageoflever login signin verify account secure wallet bank paypal apple google microsoft
+                       amazon stripe].freeze
+    # Digits read as the letters they stand in for, before the other
+    # digits are dropped: "paypa1" is "paypal".
+    LOOKALIKES = %w[0135 oles].freeze
+
+    # Whether a name, read as a person would read it, holds a blocked word:
+    # in lower case, with the lookalike digits read as letters, then the
+    # hyphens and the other digits dropped.
+    def blocked_name?(name)
+      read = name.to_s.downcase.tr(*LOOKALIKES).delete("-0-9")
+      BLOCKED_WORDS.any? { |word| read.include?(word) }
+    end
+
+    # The prefix an owner or an admin types to rename an app (HA-28): the
+    # short name's form, with no two hyphens together (so no label reads as
+    # an IDNA "xn--" one) and no blocked word (blocked_name?). Leverage adds
+    # the hyphen and the four random characters (app_name), so a renamed
+    # app's name, like a new one's, never equals a reserved name.
+    def rename_prefix?(prefix)
+      prefix.is_a?(String) && SHORT_NAME.match?(prefix) && !prefix.include?("--") && !blocked_name?(prefix)
     end
   end
 end

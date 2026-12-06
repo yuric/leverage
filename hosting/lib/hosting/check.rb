@@ -39,6 +39,14 @@ module Hosting
       value.is_a?(String) && regex.match?(value) ? value : bad(name)
     end
 
+    # The prefix of an app's new name (HA-28), refused with a code of its
+    # own so the Mac and the admin page can say why.
+    def rename_prefix(value)
+      return value if Ids.rename_prefix?(value)
+      raise Error.new(400, "invalid_name", "prefix is not 1 to 42 lowercase letters, digits and single hyphens, " \
+                                           "starting and ending with a letter or digit, holding no blocked word")
+    end
+
     def account_id(value)
       pattern(value, ACCOUNT_ID, "account_id")
     end
@@ -48,6 +56,7 @@ module Hosting
       return nil if value.nil?
       bad("catalog_entry") unless value.is_a?(Hash) && (value.keys - %w[id version short_name]).empty?
       pattern(value["short_name"], Ids::SHORT_NAME, "catalog_entry.short_name")
+      bad("catalog_entry.short_name") if Ids.blocked_name?(value["short_name"])
       bad("catalog_entry.id") unless value["id"].nil? || (value["id"].is_a?(String) && (1..128).cover?(value["id"].length))
       bad("catalog_entry.version") unless value["version"].nil? || (value["version"].is_a?(Integer) && value["version"].positive?)
       value

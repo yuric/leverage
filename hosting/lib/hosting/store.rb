@@ -986,11 +986,14 @@ module Hosting
     def write_share(app, old, app_set:, name_set:, condition:, check_hold:)
       guarded = { exists: true }.merge(condition || {})
       # Not while the app is being removed (Remover): the name entry's state
-      # is then `removed`, so the same condition holds both records.
-      guarded[:not_in] = (guarded[:not_in] || {}).merge("state" => %w[removing removed])
+      # is then `removed`, so the same condition holds both records. Not to
+      # a name the app has left (HA-28): the entry is then `renamed`, and
+      # the app is written only while it still has the name read.
+      guarded[:not_in] = (guarded[:not_in] || {}).merge("state" => %w[removing removed] + [RENAMED])
+      named = guarded.merge(equals: (guarded[:equals] || {}).merge("name" => app["name"]))
       writes = [
         { update: :names, key: { "name" => app["name"] }, set: name_set, condition: guarded },
-        { update: :records, key: app_key(app["app_id"]), set: app_set, condition: guarded }
+        { update: :records, key: app_key(app["app_id"]), set: app_set, condition: named }
       ]
       writes << { check: :records, key: account_key(app["account_id"]), condition: unheld(app["account_id"]).last } if check_hold
       @kv.write_all(writes)
@@ -1014,6 +1017,158 @@ module Hosting
       entry = Store.applied(old || key, set: set, add: add)
       sync_edge(name, old, entry)
       entry
+    end
+
+    # --- Renaming (HA-28) ---------------------------------------------------
+
+    # A name entry an app has left: it keeps its app and account, says
+    # which name the app took (RENAMED_TO), when and by whom, and is never
+    # given out again or answered (the router and the gate take it for no
+    # app).
+    RENAMED = "renamed".freeze
+    RENAMED_TO = "renamed_to".freeze
+    # The app's earlier names, oldest first, each with when and by whom it
+    # was left ("owner" or "admin"), and how many renames it has had: at
+    # most RENAME_LIMIT in its lifetime.
+    PREVIOUS_NAMES = "previous_names".freeze
+    RENAMES = "renames".freeze
+    RENAME_LIMIT = 20
+    # The last owner's rename applied (its change sequence, which the
+    # Leverage API gives from Share's sequence space), and every rename's
+    # retry key with the name it gave (RENAME_KEYS: the owner's sequence
+    # or the admin's rename ID, the account service's), at most
+    # RENAME_LIMIT, so a retry, however late, is known and held to the
+    # prefix it was made with.
+    RENAME_SEQUENCE = "rename_sequence".freeze
+    RENAME_ID = "rename_id".freeze
+    RENAME_KEYS = "rename_keys".freeze
+    # The attributes of a name entry that its writers set. A rename copies
+    # the entry to its new name only while each is still as read, so a
+    # Share, a Make private, a Lock, a switch or a withdrawal that lands
+    # first refuses it, and it is made again from the entry as it then is.
+    ENTRY_FIELDS = (%w[app_id account_id account_state state stack kind target shared share_sequence admin_private
+                       gate_generation] + [EdgeSites::STALE]).freeze
+    # The account states in which no app is renamed.
+    NOT_RENAMED_IN = %w[disabled tearing_down torn_down].freeze
+
+    # Renames a live app (HA-28) in one transaction: the new name entry, a
+    # copy of the entry as read, written only if no entry has that name;
+    # the old entry retired (RENAMED), only while it is still as read; the
+    # app's name, earlier names and renames, only while the app still has
+    # the old name, is live with the same newest grant, is under the rename
+    # limit and, with sequence, has applied no newer owner's rename; its
+    # newest grant's deploy, as read, has ended (or none was started); and
+    # the account and the old entry are both active. owner: the owner's rename, which an admin's
+    # Make private of the app or hold of its account refuses.
+    #
+    # Returns the app as renamed, :busy while a deploy of the app is
+    # queued or running, or raises ConditionFailed (with the failed
+    # writes: 0 is the new name taken) or Busy, with nothing written. The
+    # edge is synced afterwards from both entries: the new name is
+    # published if it may be (a failure is logged and the site stays on
+    # the router), and the old one withdrawn, which fails the call if it
+    # fails, with the entry marked, so the retry withdraws it
+    # (resync_rename).
+    def rename!(app, entry, new_name, by:, owner:, sequence: nil, rename_id: nil)
+      grant_id = app["latest_grant_id"]
+      grant = grant_id && grant(grant_id)
+      deploy_id = grant && grant["deploy_id"]
+      deploy = deploy_id && deploy(deploy_id)
+      return :busy if deploy && UNFINISHED.include?(settle_deploy(deploy)["state"])
+
+      old_name = app["name"]
+      at = Time3339.format(@clock.call)
+      fresh = entry.reject { |attr, _| [EdgeSites::STALE, "name"].include?(attr) }.merge("name" => new_name)
+      retire = { "state" => RENAMED, "shared" => false, RENAMED_TO => new_name, "renamed_at" => at, "renamed_by" => by }
+      app_set = { "name" => new_name,
+                  PREVIOUS_NAMES => (app[PREVIOUS_NAMES] || []) + [{ "name" => old_name, "renamed_at" => at, "renamed_by" => by }] }
+      app_condition = { exists: true, below: { RENAMES => RENAME_LIMIT },
+                        equals: { "format" => FORMAT, "name" => old_name, "state" => "live", "latest_grant_id" => grant_id } }
+      if sequence
+        app_set[RENAME_SEQUENCE] = sequence
+        app_condition[:below][RENAME_SEQUENCE] = sequence
+      end
+      key = sequence ? { RENAME_SEQUENCE => sequence } : { RENAME_ID => rename_id }
+      app_set[RENAME_KEYS] = (app[RENAME_KEYS] || []) + [key.compact.merge("name" => new_name)]
+      app_condition[:not_in] = { "admin_private" => [true] } if owner
+      writes = [
+        { put: :names, item: fresh, condition: { absent: true } },
+        # The entry must also hold the account's state: one Unlock has not
+        # yet reached is copied locked to the new name, which Unlock, having
+        # listed the old one, then never writes.
+        { update: :names, key: { "name" => old_name }, set: retire,
+          condition: { exists: true, equals: ENTRY_FIELDS.to_h { |attr| [attr, entry[attr]] },
+                       not_in: { "account_state" => NOT_RENAMED_IN } } },
+        { update: :records, key: app_key(app["app_id"]), set: app_set, add: { RENAMES => 1 }, condition: app_condition },
+        { check: :records, key: account_key(app["account_id"]), condition: { not_in: { "state" => NOT_RENAMED_IN } } }
+      ]
+      writes << { check: :records, key: grant_key(grant_id), condition: { exists: true, equals: { "deploy_id" => deploy_id } } } if grant_id
+      writes << { check: :records, key: deploy_key(deploy_id), condition: { exists: true, not_in: { "state" => UNFINISHED } } } if deploy_id
+      writes << { check: :records, key: account_key(app["account_id"]), condition: unheld(app["account_id"]).last } if owner
+      @kv.write_all(writes)
+      @log.call({ "event" => "app_renamed", "app_id" => app["app_id"], "from" => old_name, "to" => new_name, "by" => by })
+      if @edge
+        sync_edge(new_name, nil, fresh)
+        sync_edge(old_name, entry, Store.applied(entry, set: retire, add: {}))
+      end
+      app(app["app_id"])
+    end
+
+    # A rename's retry, or a sequenced rename older than the last one
+    # applied: the edge is made to match the app's name and the name it
+    # last left, as their writes would, so a withdrawal that failed is made
+    # now (rename!).
+    def resync_rename(app)
+      return unless @edge
+      left = (app[PREVIOUS_NAMES] || []).last
+      resync_edge(left["name"]) if left
+      resync_edge(app["name"])
+    end
+
+    # An admin's change of an app and its name entry (Make private, Allow
+    # Share): both in one transaction, only while the entry is the app's
+    # and not one it has left, and the app still has that name, so a
+    # rename that lands after the app was read refuses it, and the caller
+    # reads the app again. The edge is synced from the entry as it was
+    # read and as written, as update_name syncs it. Returns the entry as
+    # written; ConditionFailed or Busy otherwise, with nothing written.
+    def write_app_and_name(app, name_set:, app_set:, name_add: {})
+      key = { "name" => app["name"] }
+      old = name(app["name"])
+      @kv.write_all([
+                     { update: :names, key: key, set: name_set, add: name_add,
+                       condition: { equals: { "app_id" => app["app_id"] }, not_in: { "state" => [RENAMED] } } },
+                     { update: :records, key: app_key(app["app_id"]), set: app_set,
+                       condition: { exists: true, equals: { "name" => app["name"] } } }
+                   ])
+      entry = Store.applied(old || key, set: name_set, add: name_add)
+      sync_edge(app["name"], old, entry) if @edge
+      entry
+    end
+
+    # The names of an account's apps that a change of the account (Lock,
+    # Unlock, a teardown) writes: those the names' by-account index lists,
+    # and each app's name now, read from its record. The index lags behind
+    # writes, so a name a rename made just before may be missing from it
+    # (HA-28); the records' index lists every app made before, and each
+    # record is read strongly. A name an app has left is written by none of
+    # them (write_account_name).
+    def account_names(account_id)
+      listed = names_for_account(account_id).to_h { |entry| [entry["name"], entry["app_id"]] }
+      apps_for_account(account_id).each do |item|
+        app = app(item["app_id"])
+        listed[app["name"]] = app["app_id"] if app && app["name"]
+      end
+      listed
+    end
+
+    # A change of the account written to one of its names, only while the
+    # name is not one an app has left. Returns the entry as written, or
+    # nil when it was left.
+    def write_account_name(name, set:, add: {})
+      update_name(name, set: set, add: add, condition: { exists: true, not_in: { "state" => [RENAMED] } })
+    rescue ConditionFailed
+      nil
     end
 
     # The switch of a deploy (Deployer#step_switch): the route, the app's
@@ -1041,11 +1196,11 @@ module Hosting
       old = name(app_name)
       @kv.write_all([
                      { update: :names, key: { "name" => app_name }, set: route,
-                       condition: { equals: { "app_id" => app_id }, not_in: { "state" => %w[removed] } } },
+                       condition: { equals: { "app_id" => app_id }, not_in: { "state" => ["removed", RENAMED] } } },
                      { update: :records, key: app_key(app_id), set: app_set.merge(LIVE_BEFORE => true), remove: [WITHDRAWN_BY],
                        condition: { exists: true,
-                                    equals: { "latest_grant_id" => deploy["grant_id"], "live_deploy_id" => live_deploy_id,
-                                              WAIVE_DROPPING => nil },
+                                    equals: { "name" => app_name, "latest_grant_id" => deploy["grant_id"],
+                                              "live_deploy_id" => live_deploy_id, WAIVE_DROPPING => nil },
                                     not_in: { "state" => %w[removing removed] } } },
                      { update: :records, key: deploy_key(deploy["deploy_id"]), set: replaced.merge("switched" => true),
                        condition: { exists: true, equals: { "switched" => nil }, not_in: { "state" => %w[succeeded failed] } } },
@@ -1124,7 +1279,7 @@ module Hosting
                      { update: :records, key: app_key(app_id),
                        set: live.compact.merge("state" => "live", "live_deploy_id" => previous.fetch("deploy_id")),
                        remove: live.select { |_, value| value.nil? }.keys + [WITHDRAWN_BY],
-                       condition: { equals: from } },
+                       condition: { equals: from.merge("name" => app["name"]) } },
                      { check: :records, key: deploy_key(deploy["deploy_id"]), condition: { not_in: { "previous_retired" => [true] } } },
                      { check: :records, key: deploy_key(previous["deploy_id"]),
                        condition: { exists: true, not_in: { "wrong_image" => [true] } } },
@@ -1173,7 +1328,7 @@ module Hosting
         # (AwsAdapters::Dynamo).
         { update: :records, key: app_key(app["app_id"]), set: set,
           remove: %w[live_version live_site_prefix live_digest live_deploy_id deployed_at],
-          condition: { equals: { "state" => "live", "live_deploy_id" => deploy["deploy_id"] } } }
+          condition: { equals: { "state" => "live", "live_deploy_id" => deploy["deploy_id"], "name" => app["name"] } } }
       ]
       writes << { update: :records, key: deploy_key(deploy["deploy_id"]), set: mark, condition: { exists: true } } if mark
       @kv.write_all(writes)

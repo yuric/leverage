@@ -44,7 +44,7 @@ module Hosting
 
     private
 
-    APP_PATH = %r{\A/v1/workspaces/([^/]+)/tasks/([^/]+)/app(/share|/remove)?\z}
+    APP_PATH = %r{\A/v1/workspaces/([^/]+)/tasks/([^/]+)/app(/share|/remove|/name)?\z}
 
     def route(request)
       method, path = request.method, request.path
@@ -345,7 +345,7 @@ module Hosting
       account_for!(request, read: true)
     end
 
-    # --- A task's app: read, Share, Remove app -----------------------------
+    # --- A task's app: read, Share, rename, Remove app ---------------------
 
     def app_call(request, method, workspace_id, task_id, suffix)
       raise Error.new(404, "not_found") unless Check::UUID.match?(workspace_id) && Check::UUID.match?(task_id)
@@ -361,6 +361,15 @@ module Hosting
         sequence = fields["share_sequence"].nil? ? nil : Check.sequence(fields, "share_sequence")
         app = bound_app!(account_id, workspace_id, task_id, Check.uuid(fields, "action_id"))
         set_share(app, Check.boolean(fields, "shared"), sequence)
+      when ["PUT", "/name"]
+        raise Error.new(404, "not_found") unless @deps.config.renames_enabled
+        fields = Http.body!(request, %w[action_id prefix rename_sequence])
+        account_id = account_for!(request)
+        sequence = Check.sequence(fields, "rename_sequence")
+        prefix = Check.rename_prefix(fields["prefix"])
+        app = bound_app!(account_id, workspace_id, task_id, Check.uuid(fields, "action_id"))
+        app = Renaming.new(@deps).owner(app, prefix, sequence)
+        Http.json(200, { "app" => view(app) })
       when ["POST", "/remove"]
         fields = Http.body!(request, %w[action_id grant_id])
         account_id = account_for_read!(request)
@@ -408,7 +417,12 @@ module Hosting
     # withdrawal that fails fails the call (EdgeSites): the records are
     # written and the name entry marked, so the retry, with a sequence or
     # without, writes again and withdraws it.
-    def set_share(app, shared, sequence = nil)
+    #
+    # Share writes only while the app still has the name it read (HA-28): a
+    # rename that lands in between refuses the write, and Share runs again
+    # on the app as it now is, so it reaches the new name, never the one
+    # the app left.
+    def set_share(app, shared, sequence = nil, tries: SHARE_TRIES)
       raise Error.new(409, "app_not_live") unless app["state"] == "live"
       entry = @store.name(app["name"])
       # The app as read may predate the newer Share its name entry shows.
@@ -433,15 +447,21 @@ module Hosting
       # name entry went, or, for Share on, an admin's Make private or hold
       # landed.
       current = @store.app(app["app_id"])
-      now = @store.name(app["name"])
-      raise Error.new(404, "not_found") if current.nil? || now.nil?
+      raise Error.new(404, "not_found") if current.nil?
       raise Error.new(409, "app_removed") if %w[removing removed].include?(current["state"])
+      return set_share(current, shared, sequence, tries: tries - 1) if current["name"] != app["name"] && tries > 1
+      now = @store.name(current["name"])
+      raise Error.new(404, "not_found") if now.nil?
       return Http.json(200, { "app" => view(current) }) if superseded?(current, now, sequence, shared)
       raise Error.new(409, "admin_private") if shared
       raise Error.new(503, "unavailable", "the app changed while Share ran", headers: { "retry-after" => BUSY_RETRY })
     rescue Busy
       raise Error.new(503, "unavailable", "another write of the app ran at once", headers: { "retry-after" => BUSY_RETRY })
     end
+
+    # Shares of one call, each on the app as read, before it is answered:
+    # one more for each rename that lands while it runs.
+    SHARE_TRIES = 3
 
     # The attribute of the app and of its name entry that holds the
     # sequence of the last sequenced Share written to it.

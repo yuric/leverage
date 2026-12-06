@@ -59,7 +59,7 @@ module Hosting
         read_app(Regexp.last_match(1))
       when %r{\A/admin/v1/hosts/([^/]+)\z}
         allow!(role, WEB, method, "GET")
-        find_host(Regexp.last_match(1))
+        find_host(Regexp.last_match(1), include_retired: include_retired?(request))
       when %r{\A/admin/v1/apps/([^/]+)/make-private\z}
         allow!(role, WEB, method, "POST")
         Http.body!(request, [])
@@ -68,6 +68,10 @@ module Hosting
         allow!(role, WEB, method, "POST")
         Http.body!(request, [])
         allow_share(Regexp.last_match(1))
+      when %r{\A/admin/v1/apps/([^/]+)/rename\z}
+        raise Error.new(404, "not_found") unless @deps.config.renames_enabled
+        allow!(role, WEB, method, "POST")
+        rename(Regexp.last_match(1), Http.body!(request, %w[prefix rename_id]))
       when %r{\A/admin/v1/apps/([^/]+)/take-down\z}
         allow!(role, WEB, method, "POST")
         Http.body!(request, [])
@@ -200,7 +204,8 @@ module Hosting
       per_day = (0..13).map { |back| (today - 13 + back).iso8601 }.map { |day| { "date" => day, "views" => days.dig(day, "views").to_i } }
       Http.json(200, {
                   "app_id" => app_id, "account_id" => app["account_id"], "name" => app["name"],
-                  "address" => @deps.config.address(app["name"]), "state" => app["state"], "stack" => app["stack"],
+                  "address" => @deps.config.address(app["name"]), "previous_names" => previous_names(app),
+                  "state" => app["state"], "stack" => app["stack"],
                   "shared" => app["shared"] == true, "shared_at" => app["shared_at"],
                   "admin_private" => admin_private?(app, @store.admin_hold?(app["account_id"])),
                   "catalog_entry" => app["catalog_entry"],
@@ -218,13 +223,50 @@ module Hosting
                 })
     end
 
-    def find_host(host)
+    # include_retired: for the admin page's search only, never the gate's
+    # lookup: a name an app has left (HA-28) is found too, with the host
+    # the app has now, so a report that names an old link still finds the
+    # app. The gate never resolves one.
+    def find_host(host, include_retired: false)
       suffix = ".#{@deps.config.apps_domain}"
       name = host.downcase.delete_suffix(suffix)
       entry = host.downcase.end_with?(suffix) && !name.include?(".") && @store.name(name)
+      if include_retired && entry && entry["state"] == Store::RENAMED && (app = @store.app(entry["app_id"]))
+        return Http.json(200, { "app_id" => entry["app_id"], "account_id" => entry["account_id"], "host" => host.downcase,
+                                "state" => Store::RENAMED, "current_host" => "#{app["name"]}#{suffix}" })
+      end
       raise Error.new(404, "not_found") unless entry && %w[reserved live].include?(entry["state"])
       Http.json(200, { "app_id" => entry["app_id"], "account_id" => entry["account_id"], "host" => host.downcase,
                        "state" => entry["state"] })
+    end
+
+    def include_retired?(request)
+      case request.query["include_retired"]
+      when nil, "false", "0" then false
+      when "true", "1" then true
+      else Check.bad("include_retired")
+      end
+    end
+
+    # An admin's rename (HA-28, AD-19): any live app, whatever an admin's
+    # Make private, with the prefix the admin typed. rename_id: the account
+    # service's ID of this rename, which makes a repeated one answer the
+    # app as it is.
+    def rename(app_id, fields)
+      rename_id = Check.uuid(fields, "rename_id")
+      prefix = Check.rename_prefix(fields["prefix"])
+      app = Renaming.new(@deps).admin(app!(app_id), prefix, rename_id)
+      left = (app[Store::PREVIOUS_NAMES] || []).last
+      Http.json(200, { "app_id" => app_id, "name" => app["name"], "address" => @deps.config.address(app["name"]),
+                       "previous_name" => left && left["name"] })
+    end
+
+    # The app's earlier names, oldest first (HA-28).
+    def previous_names(app)
+      (app[Store::PREVIOUS_NAMES] || []).map do |left|
+        { "name" => left["name"], "address" => @deps.config.address(left["name"]), "renamed_at" => left["renamed_at"],
+          "renamed_by" => left["renamed_by"] }
+      end
     end
 
     # Share off and a new gate generation, which ends every cookie (HA-15).
@@ -233,13 +275,34 @@ module Hosting
     # that lands while Share runs wins; and the account is held, so no app
     # of it, a new one included, may be shared until an admin allows it
     # (409 admin_private, AD-7).
+    #
+    # The app and its name entry are written together, only while the app
+    # still has the name read (Store#write_app_and_name): a rename that
+    # lands in between (HA-28) refuses the write, and the app is read again,
+    # so the flag reaches the name the app now has, never the one it left.
     def make_private(app_id)
-      app = app!(app_id)
-      entry = @store.update_name(app["name"], set: { "shared" => false, "admin_private" => true }, add: { "gate_generation" => 1 })
-      @store.update_app(app_id, set: { "shared" => false, "shared_at" => nil, "admin_private" => true })
-      @store.set_admin_hold(app["account_id"], true)
+      entry = with_current_name(app_id) do |app|
+        @store.write_app_and_name(app, name_set: { "shared" => false, "admin_private" => true }, name_add: { "gate_generation" => 1 },
+                                       app_set: { "shared" => false, "shared_at" => nil, "admin_private" => true })
+      end
+      @store.set_admin_hold(@store.app(app_id)["account_id"], true)
       Http.json(200, { "app_id" => app_id, "shared" => false, "admin_private" => true,
                        "gate_generation" => entry["gate_generation"] })
+    end
+
+    # Reads of the app, each followed by one write of it and its name
+    # entry, before the call is answered unavailable.
+    NAME_WRITE_TRIES = 3
+
+    # Yields the app as read, again after a write refused because the app
+    # was renamed (or its name entry changed) meanwhile.
+    def with_current_name(app_id, flagged_removed: false)
+      NAME_WRITE_TRIES.times do
+        return yield app!(app_id, flagged_removed: flagged_removed)
+      rescue ConditionFailed, Busy
+        next
+      end
+      raise Error.new(503, "unavailable", "the app kept changing", headers: { "retry-after" => "1" })
     end
 
     # Clears an admin's Make private of the app, and the account's hold
@@ -253,10 +316,11 @@ module Hosting
     # after the clear sees that app's flag, or its hold lands after the
     # clear.
     def allow_share(app_id)
-      app = app!(app_id, flagged_removed: true)
+      app = with_current_name(app_id, flagged_removed: true) do |read|
+        @store.write_app_and_name(read, name_set: { "admin_private" => false }, app_set: { "admin_private" => false })
+        read
+      end
       account_id = app["account_id"]
-      @store.update_app(app_id, set: { "admin_private" => false })
-      @store.update_name(app["name"], set: { "admin_private" => false })
       held = flagged_app?(account_id)
       unless held
         @store.set_admin_hold(account_id, false)
@@ -297,15 +361,18 @@ module Hosting
       Check.bad("version") unless version.is_a?(Integer) && version.positive?
       account = @store.set_account_state(account_id, state, version)
       applied = account["state_version"] == version && account["state"] == state
-      @store.names_for_account(account_id).each do |entry|
+      # Every name the account's apps have now, from the names' index and
+      # from the apps' records, which a rename just before cannot hide
+      # (Store#account_names); never a name an app has left (HA-28).
+      @store.account_names(account_id).each do |name, app_id|
         set = { "account_state" => account["state"] }
         add = {}
         if applied && state == "disabled"
           set["shared"] = false
           add["gate_generation"] = 1
         end
-        @store.update_name(entry["name"], set: set, add: add)
-        @store.update_app(entry["app_id"], set: { "shared" => false, "shared_at" => nil }) if set.key?("shared")
+        written = @store.write_account_name(name, set: set, add: add)
+        @store.update_app(app_id, set: { "shared" => false, "shared_at" => nil }) if written && set.key?("shared")
       end
       Http.json(200, { "account_id" => account_id, "state" => account["state"], "version" => account["state_version"] })
     end

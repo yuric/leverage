@@ -63,7 +63,7 @@ class World
         cluster_endpoint: "cluster.example.internal",
         receipt_keys: [{ "key_id" => "hosting-p256-1", "key_arn" => "arn:aws:kms:us-east-1:123456789012:key/current", "status" => "current" }],
         accounts_web_role_arn: WEB_ROLE, accounts_worker_role_arn: WORKER_ROLE,
-        hosting_token_keys: [World.token_key_entry], web_app_places: 420
+        hosting_token_keys: [World.token_key_entry], web_app_places: 420, renames_enabled: true
       ),
       store: @store, accounts: @accounts, registry: @registry, functions: @functions, database: @database,
       signer: @signer, sites: @sites, logs: @logs, metrics: @metrics,
