@@ -76,8 +76,10 @@ class PostgresToolTests(unittest.TestCase):
         (self.root / "lib").mkdir()
         (self.root / "lib/backup.rb").write_text(
             '# dropdb once did this\n  tool!(t, s, "vacuumdb", name)\n  run(File.join(@pg, "pg_isready"))\n'
-            '  "SELECT datname FROM pg_database"\n')
-        self.assertEqual(package.postgres_programs_called(self.root, ("lib",)), {"vacuumdb", "pg_isready"})
+            '  "SELECT datname FROM pg_database WHERE NOT rolcreatedb"\n  TOOLS = %w[pg_dumpall reindexdb]\n'
+            '  system("sh", "-c", "clusterdb -U x")\n')
+        self.assertEqual(package.postgres_programs_called(self.root, ("lib",)),
+                         {"vacuumdb", "pg_isready", "pg_dumpall", "reindexdb", "clusterdb"})
 
     def test_names_the_listed_programs_a_bundle_lacks(self):
         (self.root / "bin").mkdir()

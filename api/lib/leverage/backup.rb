@@ -82,6 +82,8 @@ module Leverage
     # While the restored copy takes the database's name, the database is
     # renamed <database>_before_restore_<hex>, and dropped after.
     SET_ASIDE = "_before_restore_".freeze
+    # The longest a statement comparing an earlier copy's events may run.
+    DIGEST_TIMEOUT = "20s".freeze
 
     class Failed < StandardError; end
     # A restore that would replace a log, without replace.
@@ -118,12 +120,12 @@ module Leverage
     # Before public-server startup, do not let db:prepare touch an unknown
     # schema. For an upgrade, keep a separate, private dump outside daily
     # pruning and prove it restores and replays with this candidate first.
-    def prepare_public_upgrade!(folder: FOLDER, target: Target.current)
+    def prepare_public_upgrade!(folder: FOLDER, target: Target.current, spawner: SPAWN)
       ReleasePermit.check!
       marker = File.join(folder, ".incompatible-#{ReleasePermit::BUILD}")
       return FileUtils.rm_f(marker) unless database_exists?(target)
 
-      clear_leftover_copies(target)
+      clear_leftover_copies(target, spawner: spawner)
       connected_to(target) do
         begin
           pending = pending_public_upgrade?
@@ -143,14 +145,14 @@ module Leverage
         partial = "#{path}.#{SecureRandom.hex(4)}#{PARTIAL}"
         staging = staging_target(target)
         begin
-          dump(target, partial, SPAWN)
+          dump(target, partial, spawner)
           File.chmod(0o600, partial)
-          restore_into(staging, partial, nil, SPAWN)
+          restore_into(staging, partial, nil, spawner)
           verified_staging = true
           File.rename(partial, path)
         ensure
           remove_quietly(partial)
-          drop_quietly(staging, SPAWN) if verified_staging
+          drop_quietly(staging, spawner) if verified_staging
         end
         ReleasePermit.check!
         migrate!
@@ -367,18 +369,26 @@ module Leverage
       asides = left.call(SET_ASIDE).map { |row| row["datname"] }
       staged = left.call(STAGING).select { |row| row["datallowconn"] == "t" }.map { |row| row["datname"] }
       live = rows.any? { |row| row["datname"] == target.database }
-      redundant = []
-      kept = left.call(EARLIER_STAGING).filter_map do |row|
-        reason = earlier_copy_kept_because(target, row, live: live)
-        unless reason
-          redundant << row["datname"]
-          next
-        end
-
-        "#{row['datname']} was left by a restore or upgrade of an earlier build and is kept, as it may be the " \
-          "only copy of the database (#{reason}): drop it by hand once it is not needed."
-      end
       changed = []
+      kept = []
+      digests = {}
+      left.call(EARLIER_STAGING).each do |row|
+        name = row["datname"]
+        reason = begin
+          why = earlier_copy_kept_because(target, row, live: live, digests: digests)
+          unless why
+            drop_database(target.with(database: name), spawner: spawner)
+            changed << "dropped #{name}, left by an earlier build: #{target.database} holds every event it holds"
+          end
+          why
+        rescue Failed => error
+          "it could not be checked or dropped: #{error.message}"
+        end
+        next unless reason
+
+        kept << "#{name} was left by a restore or upgrade of an earlier build and is kept, as it may be the " \
+                "only copy of the database (#{reason}): drop it by hand once it is not needed."
+      end
       unless rows.any? { |row| row["datname"] == target.database }
         if asides.size > 1
           raise Failed, "there is no database #{target.database}, and several set-aside copies: #{asides.join(', ')}. " \
@@ -399,22 +409,22 @@ module Leverage
         drop_database(target.with(database: name), spawner: spawner)
         changed << "dropped #{name}, left by an interrupted restore"
       end
-      redundant.each do |name|
-        drop_database(target.with(database: name), spawner: spawner)
-        changed << "dropped #{name}, left by an earlier build: #{target.database} holds every event it holds"
-      end
       [ changed, kept ]
     end
 
     # Why an earlier build's staging copy must be kept, or nil when it is
-    # redundant: the database under the live name exists, the copy takes
-    # connections and has none, holds events, and for each of its
-    # workspaces the live database holds the same events up to the copy's
-    # last one. Events are never changed or deleted, so a copy the live log
-    # has moved past still matches; restore gives events the transaction id
-    # 0, so xact_id is left out of the comparison.
-    def earlier_copy_kept_because(target, row, live:)
+    # redundant: its name is the database's own, the database under the
+    # live name exists, the copy takes connections and has none, holds
+    # events, and for each of its workspaces the live database holds the
+    # same events up to the copy's last one. Events are never changed or
+    # deleted, so a copy the live log has moved past still matches; restore
+    # gives events the transaction id 0, so xact_id is left out of the
+    # comparison. digests caches the live database's answers in one run.
+    def earlier_copy_kept_because(target, row, live:, digests: {})
       name = row["datname"]
+      unless beside_prefix(target, EARLIER_STAGING) == "#{target.database}#{EARLIER_STAGING}"
+        return "its name is too long to say which database it was copied from"
+      end
       return "there is no database #{target.database}" unless live
       return "it refuses connections" unless row["datallowconn"] == "t"
 
@@ -427,20 +437,26 @@ module Leverage
       return "it holds no events" if copy.empty?
 
       same = copy.all? do |workspace, (last, count, digest)|
-        event_digests(target, target.database, workspace: workspace, upto: last)[workspace] == [ last, count, digest ]
+        live_digest = digests[[ workspace, last ]] ||=
+          event_digests(target, target.database, workspace: workspace, upto: last)[workspace]
+        live_digest == [ last, count, digest ]
       end
-      same ? nil : "it holds events that #{target.database} does not"
+      same ? nil : "its events differ from those of #{target.database}"
     end
 
     # { workspace_id => [ last seq, count, digest ] } of the events in a
-    # database, all of them or one workspace's up to a seq.
+    # database, all of them or one workspace's up to a seq. Each row is
+    # hashed on its own, so the aggregate stays small for any log, and a
+    # statement that runs past DIGEST_TIMEOUT fails, so a start is never
+    # held up for long: the copy is then kept.
     def event_digests(target, database, workspace: nil, upto: nil)
       with_pg(target, database) do |pg|
+        pg.exec("SET statement_timeout = '#{DIGEST_TIMEOUT}'")
         next {} if pg.exec("SELECT to_regclass('public.events')").getvalue(0, 0).nil?
 
         filter = workspace ? "WHERE workspace_id = $1 AND seq <= $2" : ""
         sql = "SELECT workspace_id::text, max(seq)::text, count(*)::text, " \
-              "md5(string_agg((to_jsonb(e) - 'xact_id')::text, ',' ORDER BY seq)) FROM public.events e " \
+              "md5(string_agg(md5((to_jsonb(e) - 'xact_id')::text), '' ORDER BY seq)) FROM public.events e " \
               "#{filter} GROUP BY workspace_id"
         result = workspace ? pg.exec_params(sql, [ workspace, upto ]) : pg.exec(sql)
         result.values.to_h { |id, last, count, digest| [ id, [ last, count, digest ] ] }

@@ -33,7 +33,9 @@ PG_PROGRAMS = ("clusterdb", "createdb", "createuser", "dropdb", "dropuser", "ecp
                "pg_receivewal", "pg_recvlogical", "pg_resetwal", "pg_restore", "pg_rewind", "pg_test_fsync",
                "pg_test_timing", "pg_upgrade", "pg_verifybackup", "pg_waldump", "pg_walsummary", "pgbench",
                "postgres", "psql", "reindexdb", "vacuumdb")
-PG_PROGRAM_NAMED = re.compile(r"""["'/](%s)["']""" % "|".join(PG_PROGRAMS))
+# Any mention outside a comment counts: a quoted name, a %w[] list, a
+# symbol, a shell string or a path.
+PG_PROGRAM_NAMED = re.compile(r"(?<![\w-])(%s)(?![\w-])" % "|".join(PG_PROGRAMS))
 PG_TOOLS = json.loads((HERE / "postgres-tools.json").read_text())["bundled"]
 # What the native workspace runs: the API's library and commands, and the runtime.
 PG_CALLERS = ("api/lib", "api/bin", "scripts/runtime-prototype/native/runtime.rb")

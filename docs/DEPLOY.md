@@ -1164,8 +1164,8 @@ builds dropped the database before the rename. It is dropped only when
 the database under the name exists, nothing is connected to the copy, and
 for each of its workspaces the database holds the same events up to the
 copy's last one. Otherwise every run names it, with the reason, until it
-is dropped by hand. The native workspace does the same clean-up before
-each start, and writes each line to its log: builds up to v0.1.0-beta.9
+is dropped by hand. Each start of a workspace that already has a database
+does the same clean-up first, and writes each line to its log: builds up to v0.1.0-beta.9
 had no `dropdb` there and left the staging copy of every upgrade beside
 the database. Copies are dropped through `psql`, which the native
 workspace ships.

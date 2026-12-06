@@ -305,7 +305,8 @@ class BackupRestoreTest < CommittingTestCase
     id = on_database(@scratch) { Walk.new(seed: 606).run.workspace_id }
     psql!(@scratch, BEFORE_NEWEST_MIGRATION)
     on_database(@scratch) { assert_raises(B::Refused) { B.require_public_schema! } }
-    capture_io { B.prepare_public_upgrade!(folder: @folder, target: target(@scratch)) }
+    capture_io { B.prepare_public_upgrade!(folder: @folder, target: target(@scratch), spawner: BUNDLED_ONLY) }
+    assert_equal [ @scratch ], restoring_databases, "the verified staging copy is dropped with the bundled programs"
     dump = Dir[File.join(@folder, "before-upgrade-*.dump")].sole
     assert_equal 0o600, File.stat(dump).mode & 0o777
     on_database(@scratch) do
@@ -1242,11 +1243,20 @@ class BackupRestoreTest < CommittingTestCase
     behind = "#{@scratch}#{B::EARLIER_STAGING}4567abcd"
     ahead = "#{@scratch}#{B::EARLIER_STAGING}89abcdef"
     busy = "#{@scratch}#{B::EARLIER_STAGING}fedcba98"
+    changed = "#{@scratch}#{B::EARLIER_STAGING}0a0b0c0d"
+    empty = "#{@scratch}#{B::EARLIER_STAGING}1a1b1c1d"
+    held = "#{@scratch}#{B::EARLIER_STAGING}2a2b2c2d"
     lookalikes = [ "#{@scratch}#{B::EARLIER_STAGING}0123abc", "#{@scratch}#{B::EARLIER_STAGING}0123abcdx" ]
     copy.call(behind)
     on_database(@scratch) { Scenario.new.task(state: "backlog") }
-    [ redundant, ahead, busy, *lookalikes ].each { |name| copy.call(name) }
+    [ redundant, ahead, busy, changed, held, *lookalikes ].each { |name| copy.call(name) }
     on_database(ahead) { Walk.new(seed: 621).run }
+    # The same workspace and the same number of events, one of them changed.
+    psql!(changed, "ALTER TABLE events DISABLE TRIGGER ALL")
+    psql!(changed, "UPDATE events SET created_at = created_at + interval '1 second' " \
+                   "WHERE seq = (SELECT max(seq) FROM events WHERE workspace_id = '#{live}') AND workspace_id = '#{live}'")
+    create_database_from_schema(empty)
+    psql!("postgres", %(ALTER DATABASE "#{held}" ALLOW_CONNECTIONS false))
     before = on_database(@scratch) { log_figures }
     session = PG.connect(host: config[:host], port: config[:port], user: config[:username],
       password: config[:password], dbname: busy)
@@ -1256,14 +1266,44 @@ class BackupRestoreTest < CommittingTestCase
       session.close
     end
 
-    assert_equal [ @scratch, ahead, busy, *lookalikes ].sort, restoring_databases.sort
+    assert_equal [ @scratch, ahead, busy, changed, empty, held, *lookalikes ].sort, restoring_databases.sort
     assert_match(/dropped #{redundant}/, err)
     assert_match(/dropped #{behind}/, err)
-    assert_match(/#{ahead} .*holds events that #{@scratch} does not/, err)
+    assert_match(/#{ahead} .*its events differ from those of #{@scratch}/, err)
+    assert_match(/#{changed} .*its events differ from those of #{@scratch}/, err)
     assert_match(/#{busy} .*in use/, err)
+    assert_match(/#{empty} .*holds no events/, err)
+    assert_match(/#{held} .*refuses connections/, err)
     lookalikes.each { |name| refute_match(/#{Regexp.escape(name)}(?!\w)/, err) }
     assert_equal before, on_database(@scratch) { log_figures }, "the live database is as it was"
     assert_empty on_database(@scratch) { Leverage::Replay.diff(live) }
+    psql!("postgres", %(ALTER DATABASE "#{held}" ALLOW_CONNECTIONS true))
+  end
+
+  test "bin/restore drops an earlier staging copy whose events the live database holds, before refusing" do
+    path = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    create_database_from_schema(@scratch)
+    on_database(@scratch) { Walk.new(seed: 622).run }
+    redundant = "#{@scratch}#{B::EARLIER_STAGING}0123abcd"
+    psql!("postgres", %(CREATE DATABASE "#{redundant}" TEMPLATE "#{@scratch}"))
+    error = assert_raises(B::Refused) { B.restore(path, target: target(@scratch), spawner: BUNDLED_ONLY) }
+    assert_match(/dropped #{redundant}, left by an earlier build/, error.message)
+    assert_equal [ @scratch ], restoring_databases
+  end
+
+  # Past 44 bytes every database's copies share the prefix leverage_restoring_,
+  # so such a copy cannot be told apart from another database's, and is kept.
+  test "an earlier staging copy under the shared long-name prefix is never dropped" do
+    long = "#{@scratch}_#{'x' * (50 - @scratch.bytesize)}"
+    shared = "leverage#{B::EARLIER_STAGING}#{SecureRandom.hex(4)}"
+    create_database_from_schema(long)
+    on_database(long) { Walk.new(seed: 623).run }
+    psql!("postgres", %(CREATE DATABASE "#{shared}" TEMPLATE "#{long}"))
+    _out, err = capture_io { B.prepare_public_upgrade!(folder: @folder, target: target(long)) }
+    assert_match(/#{shared} .*too long to say which database/, err)
+    assert database_exists?(shared)
+  ensure
+    Open3.capture2e(tool_env, "dropdb", *tool_args, "--maintenance-db=postgres", "--if-exists", "--force", shared) if shared
   end
 
   test "bin/restore with no file, or a file that is not there, exits non-zero" do
