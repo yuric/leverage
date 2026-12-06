@@ -72,6 +72,12 @@ class PostgresToolTests(unittest.TestCase):
         self.assertEqual(sorted(called - set(package.PG_TOOLS)), [],
                          "programs the code runs but postgres-tools.json does not list")
 
+    def test_the_api_tests_bundle_the_same_programs(self):
+        source = (package.REPO / "api/test/integration/backup_restore_test.rb").read_text()
+        listed = package.re.search(r"BUNDLED_TOOLS = %w\[([^\]]*)\]", source)
+        self.assertIsNotNone(listed, "backup_restore_test.rb names BUNDLED_TOOLS")
+        self.assertEqual(sorted(listed.group(1).split()), sorted(package.PG_TOOLS))
+
     def test_the_scan_reads_code_and_leaves_out_comments(self):
         (self.root / "lib").mkdir()
         (self.root / "lib/backup.rb").write_text(

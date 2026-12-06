@@ -1291,6 +1291,19 @@ class BackupRestoreTest < CommittingTestCase
     assert_equal [ @scratch ], restoring_databases
   end
 
+  test "earlier staging copies not reached within the clean-up's time are kept for the next run" do
+    create_database_from_schema(@scratch)
+    on_database(@scratch) { Walk.new(seed: 624).run }
+    redundant = "#{@scratch}#{B::EARLIER_STAGING}0123abcd"
+    psql!("postgres", %(CREATE DATABASE "#{redundant}" TEMPLATE "#{@scratch}"))
+    changed, kept = B.recover_interrupted!(target(@scratch), B::SPAWN, budget: 0)
+    assert_empty changed
+    assert_match(/#{redundant} .*not checked this time/, kept.sole)
+    assert database_exists?(redundant)
+    B.recover_interrupted!(target(@scratch), B::SPAWN)
+    refute database_exists?(redundant), "the next run drops it"
+  end
+
   # Past 44 bytes every database's copies share the prefix leverage_restoring_,
   # so such a copy cannot be told apart from another database's, and is kept.
   test "an earlier staging copy under the shared long-name prefix is never dropped" do

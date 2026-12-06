@@ -84,6 +84,9 @@ module Leverage
     SET_ASIDE = "_before_restore_".freeze
     # The longest a statement comparing an earlier copy's events may run.
     DIGEST_TIMEOUT = "20s".freeze
+    # The longest the earlier copies are checked for in one run, in
+    # seconds; a copy not reached in time is kept until the next run.
+    EARLIER_COPIES_BUDGET = 60
 
     class Failed < StandardError; end
     # A restore that would replace a log, without replace.
@@ -363,7 +366,7 @@ module Leverage
     # stays. A copy with an earlier build's staging name may be the only one
     # left (that build dropped the database before the rename), so it is
     # dropped only once it is shown to be redundant (earlier_copy_kept_because).
-    def recover_interrupted!(target, spawner)
+    def recover_interrupted!(target, spawner, budget: EARLIER_COPIES_BUDGET)
       rows = with_pg(target, MAINTENANCE_DATABASE) { |pg| pg.exec("SELECT datname, datallowconn FROM pg_database").to_a }
       left = ->(mark) { rows.select { |row| row["datname"].match?(/\A#{Regexp.escape(beside_prefix(target, mark))}\h{8}\z/) } }
       asides = left.call(SET_ASIDE).map { |row| row["datname"] }
@@ -372,17 +375,22 @@ module Leverage
       changed = []
       kept = []
       digests = {}
+      started = monotonic
       left.call(EARLIER_STAGING).each do |row|
         name = row["datname"]
-        reason = begin
-          why = earlier_copy_kept_because(target, row, live: live, digests: digests)
-          unless why
-            drop_database(target.with(database: name), spawner: spawner)
-            changed << "dropped #{name}, left by an earlier build: #{target.database} holds every event it holds"
+        reason = if monotonic - started >= budget
+          "it was not checked this time, as the clean-up ran out of time"
+        else
+          begin
+            why = earlier_copy_kept_because(target, row, live: live, digests: digests)
+            unless why
+              drop_database(target.with(database: name), spawner: spawner)
+              changed << "dropped #{name}, left by an earlier build: #{target.database} holds every event it holds"
+            end
+            why
+          rescue Failed => error
+            "it could not be checked or dropped: #{error.message}"
           end
-          why
-        rescue Failed => error
-          "it could not be checked or dropped: #{error.message}"
         end
         next unless reason
 
