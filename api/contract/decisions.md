@@ -2341,17 +2341,32 @@ deploy". Each contract file is widened in place.
   so a read and a late rename result never write it twice. The renamer is
   the owner when one of the action's `rename_app` requests asked for the
   name's prefix, reported its step (so the helper may have called the
-  hosting service) and was never recorded: a new helper token interrupted
-  it, or its done was taken as failed because renaming was off or because
-  the timer had ended it and a newer change was asked for. A rename the
+  hosting service) and was never recorded: its done for that name was
+  taken as failed because renaming was off or because the timer had ended
+  it and a newer change was asked for, or its outcome is unknown. Unknown
+  is a new helper token interrupting it, or a failed result without
+  `rename_not_made`: the helper sets that only when it sent no rename
+  call or the hosting service answered its first call with a 4xx other
+  than 429, such as `409 admin_private`. Any 5xx, a `504` the helper does
+  not send again included, leaves the outcome unknown, so a rename whose
+  calls went unanswered or answered 5xx, or whose retry was refused or no
+  longer wanted after an earlier call was sent, may have been made and is
+  credited. A failed rename with no result yet (the timer ended it, with
+  no word since) is never credited. A rename the
   timer ended after its step with no word since is never credited: Read
   app name waits for that word. Nor is a rename followed by a rename
-  recorded done, which the hosting service's sequence holds it behind; a
-  later Share does not change that, as it writes no name. A rename
-  recorded done, one the helper reported failed or one that never
+  recorded done, which the hosting service's rename sequence holds it
+  behind. A later Share does not change that: the hosting service orders
+  renames, not Shares, by `rename_sequence`, so the lost rename may land
+  before or after the Share, which writes no name either way. A rename
+  recorded done, one the helper reported not made or one that never
   reported its step is not credited, so an admin's later rename to the
-  same prefix is the admin's. Alternative: a hosting field naming the
-  renamer, which the owner's app object does not carry.
+  same prefix is the admin's. Of the two ways to tell an unknown outcome
+  from a refusal, a result field the helper sets was chosen over reading
+  the failure from the helper's log or crediting every failed rename: an
+  outright refusal such as `admin_private` is common and is never the
+  owner's rename. Alternative: a hosting field naming the renamer, which
+  the owner's app object does not carry.
 - **Renaming off by default (HA-28).** `[shape]` The API refuses Rename
   app with `invalid_state` and the reason, and the card reports
   `rename_offered` false, unless `LEVERAGE_RENAMES_ENABLED` is `true`.

@@ -197,6 +197,10 @@ public struct HelperCheckResult: Codable, Equatable, Sendable {
 /// `appAddress`, for a finished rename_app or read_app_name: the app's name
 /// and address as the hosting service answered them; the server records an
 /// address other than the one it holds and writes app.renamed (FR-205).
+/// `renameNotMade`, for a failed rename_app: true when the hosting service
+/// did not rename the app (no call was sent, or the first call sent was
+/// refused for good); sent only then, so a failed rename that does not say
+/// so may have been made (FR-205).
 public struct HelperRequestResult: Codable, Equatable, Sendable {
     public let outcome: HelperRequestOutcome
     public let checks: [HelperCheckResult]
@@ -207,11 +211,12 @@ public struct HelperRequestResult: Codable, Equatable, Sendable {
     public let appLeft: String?
     public let appName: String?
     public let appAddress: String?
+    public let renameNotMade: Bool?
 
     public init(
         outcome: HelperRequestOutcome, checks: [HelperCheckResult], toolVersion: String?, plan: String? = nil,
         accountEmail: String? = nil, appFound: Bool? = nil, appLeft: String? = nil, appName: String? = nil,
-        appAddress: String? = nil
+        appAddress: String? = nil, renameNotMade: Bool? = nil
     ) {
         self.outcome = outcome
         self.checks = checks
@@ -222,6 +227,7 @@ public struct HelperRequestResult: Codable, Equatable, Sendable {
         self.appLeft = appLeft
         self.appName = appName
         self.appAddress = appAddress
+        self.renameNotMade = renameNotMade
     }
 
     enum CodingKeys: String, CodingKey {
@@ -232,6 +238,7 @@ public struct HelperRequestResult: Codable, Equatable, Sendable {
         case appLeft = "app_left"
         case appName = "app_name"
         case appAddress = "app_address"
+        case renameNotMade = "rename_not_made"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -245,6 +252,7 @@ public struct HelperRequestResult: Codable, Equatable, Sendable {
         try container.encodeIfPresent(appLeft, forKey: .appLeft)
         try container.encodeIfPresent(appName, forKey: .appName)
         try container.encodeIfPresent(appAddress, forKey: .appAddress)
+        try container.encodeIfPresent(renameNotMade, forKey: .renameNotMade)
     }
 }
 

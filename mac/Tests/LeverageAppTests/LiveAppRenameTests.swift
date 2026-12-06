@@ -281,6 +281,64 @@ struct LiveAppRenameTests {
         #expect(tries.value == 2)
     }
 
+    /// A change of the app withdraws the server's unfinished name read, and
+    /// a change that fails writes nothing about the deploy, so the card's
+    /// revision does not move: the card asks again for the same pair.
+    @Test("a name read a change withdrew is asked for again once no change is being made")
+    func askedAgainAfterAChange() async throws {
+        let read = Fixtures.app(address: Self.moved)
+        let (model, owner, _) = await loaded(Fixtures.live(renameOffered: true), app: .success(read))
+        owner.script { $0.setAppShare = { _, _, key in TaskScreenFixtures.plain(.setAppShare, key: key) } }
+        #expect(calls(owner, .readAppName).count == 1)
+
+        // The owner's Share on, on this card: the server withdraws the read.
+        // The Share failed before the card read the page again: the same
+        // revision, the same address read.
+        await model.perform(.shareOn)
+        #expect(calls(owner, .setAppShare).count == 1)
+        await model.update(page: Fixtures.live(renameOffered: true))
+        #expect(calls(owner, .readAppName).count == 2)
+        await model.update(page: Fixtures.live(renameOffered: true))
+        #expect(calls(owner, .readAppName).count == 2, "once again, not on every read")
+
+        // A change the card did not send, seen being made, withdrew it too.
+        await model.update(page: Fixtures.live(pending: .shareOff))
+        #expect(calls(owner, .readAppName).count == 2, "nothing is asked while a change is being made")
+        await model.update(page: Fixtures.live(renameOffered: true))
+        #expect(calls(owner, .readAppName).count == 3)
+    }
+
+    /// The timer ended a rename the helper had taken up: the server refuses
+    /// a read until the helper's word arrives (CHANGE_UNACKNOWLEDGED). A
+    /// late failure writes nothing about the deploy, so the revision stays.
+    @Test("a name read refused while the server waits for the helper's word is asked again once it arrives")
+    func askedAgainAfterAcknowledgment() async throws {
+        let tries = Locked(0)
+        let refuseFirst: @Sendable (UUID, IdempotencyKey) async throws -> PlainOutcome = { _, key in
+            let attempt = tries.update { $0 += 1; return $0 }
+            guard attempt > 1 else {
+                throw LeverageClientError.refused(Refusal(
+                    code: .invalidState, ruleID: nil,
+                    reason: "The helper has not yet said that the earlier change stopped, so nothing was done."))
+            }
+            return TaskScreenFixtures.plain(.readAppName, key: key)
+        }
+        let read = Fixtures.app(address: Self.moved)
+        // The card read the page just before the timer ended the rename.
+        let (model, owner, _) = await loaded(Fixtures.live(renameOffered: true), app: .success(read), readAppName: refuseFirst)
+        #expect(tries.value == 1)
+        #expect(model.failureLine == nil)
+
+        await model.update(page: Fixtures.live(awaitingChangeAcknowledgment: true))
+        #expect(tries.value == 1, "nothing is asked while the server waits for the helper's word")
+        // The helper's failure arrives, without rename_not_made: the same revision.
+        await model.update(page: Fixtures.live(renameOffered: true))
+        #expect(tries.value == 2)
+        #expect(calls(owner, .readAppName).count == 2)
+        await model.update(page: Fixtures.live(renameOffered: true))
+        #expect(tries.value == 2, "once again, not on every read")
+    }
+
     @Test("no name is read while a rename is still being made")
     func noReadWhilePending() async {
         let read = Fixtures.app(address: Self.moved)

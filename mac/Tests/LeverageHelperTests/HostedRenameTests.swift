@@ -37,6 +37,7 @@ struct HostedRenameTests {
         #expect(now.name != before.name && now.name.hasPrefix("birthday-sam-") && now.name.count == "birthday-sam-".count + 4)
         #expect(result.appName == now.name)
         #expect(result.appAddress == now.address)
+        #expect(result.renameNotMade == nil)
         let calls = hosted.service.renameCalls
         #expect(calls.count == 1)
         #expect(calls.first?["prefix"] == .string("birthday-sam"))
@@ -57,7 +58,73 @@ struct HostedRenameTests {
             hosted.request(.renameApp, prefix: "birthday-sam", renameSequence: 5)))
         #expect(result.outcome == .failed)
         #expect(result.appName == nil && result.appAddress == nil)
+        #expect(result.renameNotMade == true, "the first call sent was refused: the app was not renamed")
         #expect(hosted.service.app(task: hosted.task) == before)
+    }
+
+    @Test("a first rename call answered with a 5xx the helper does not send again may have been made",
+          arguments: [(504, "gateway_timeout"), (501, "not_implemented")])
+    func notRetriedServerError(status: Int, code: String) async throws {
+        let hosted = try await liveApp()
+        hosted.service.refuseRenames(status: status, code: code)
+        let result = try #require(await hosted.hosted.handle(
+            hosted.request(.renameApp, prefix: "birthday-sam", renameSequence: 5)))
+        #expect(result.outcome == .failed)
+        #expect(result.renameNotMade == nil, "a gateway's 5xx does not say the service refused the rename")
+        #expect(hosted.service.renameCalls.count == 1, "not sent again")
+    }
+
+    @Test("only a 4xx other than 429, or a call never sent, proves a rename was not made")
+    func refusedOutright() {
+        #expect(HostedApps.refusedOutright(.refused(status: 409, code: "admin_private")))
+        #expect(HostedApps.refusedOutright(.refused(status: 400, code: "invalid_request")))
+        #expect(HostedApps.refusedOutright(.refused(status: 404, code: "not_found")))
+        #expect(!HostedApps.refusedOutright(.refused(status: 429, code: "rate_limited")))
+        #expect(!HostedApps.refusedOutright(.refused(status: 504, code: "gateway_timeout")))
+        #expect(!HostedApps.refusedOutright(.refused(status: 500, code: "internal")))
+        #expect(!HostedApps.refusedOutright(.unreachable))
+        #expect(HostedApps.refusedOutright(.notSignedIn) && HostedApps.refusedOutright(.notConfigured))
+    }
+
+    @Test("a rename whose every answer was lost may have been made: failed, never said not made")
+    func answersLost() async throws {
+        let hosted = try await liveApp()
+        hosted.service.loseRenameAnswers(times: 100)
+        let result = try #require(await hosted.hosted.handle(
+            hosted.request(.renameApp, prefix: "birthday-sam", renameSequence: 5)))
+        #expect(result.outcome == .failed)
+        #expect(result.appName == nil)
+        #expect(result.renameNotMade == nil)
+        #expect(hosted.service.renameCalls.count == fastHosted.hostingAttempts, "the retries ran out")
+        #expect(hosted.service.app(task: hosted.task)?.name.hasPrefix("birthday-sam-") == true, "the first call landed")
+    }
+
+    @Test("a rename given up after a call that may have landed is never said not made",
+          arguments: ["no longer wanted", "refused on retry"])
+    func givenUpAfterASentCall(_ how: String) async throws {
+        let hosted = try await liveApp()
+        hosted.service.loseRenameAnswers(times: 1)
+        let service = hosted.service
+        hosted.rig.api.script {
+            $0.reportHostedProgress = { _, _, key in
+                // Once the first call has reached the service: renaming is
+                // turned off, or an admin makes the app private.
+                if !service.renameCalls.isEmpty {
+                    if how == "no longer wanted" {
+                        return .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value,
+                                        command: .reportRequestProgress)
+                    }
+                    service.refuseRenames(status: 409, code: "admin_private")
+                }
+                return .completed(.object([:]), key: key.value, command: .reportRequestProgress)
+            }
+        }
+        let result = try #require(await hosted.hosted.handle(
+            hosted.request(.renameApp, prefix: "birthday-sam", renameSequence: 5)))
+        #expect(result.outcome == .failed)
+        #expect(result.renameNotMade == nil)
+        #expect(hosted.service.renameCalls.count == (how == "no longer wanted" ? 1 : 2))
+        #expect(hosted.service.app(task: hosted.task)?.name.hasPrefix("birthday-sam-") == true)
     }
 
     @Test("the stand-in's own name check refuses a prefix that is not a name")
@@ -90,10 +157,12 @@ struct HostedRenameTests {
         let ended = try #require(await hosted.hosted.handle(
             hosted.request(.renameApp, prefix: "birthday-sam", renameSequence: 5)))
         #expect(ended.outcome == .failed && ended.appName == nil)
+        #expect(ended.renameNotMade == true, "no call was sent")
         #expect(hosted.service.renameCalls.isEmpty)
         hosted.rig.api.script { $0.reportHostedProgress = { _, _, _ in throw URLError(.notConnectedToInternet) } }
-        #expect(await hosted.hosted.handle(
-            hosted.request(.renameApp, prefix: "birthday-sam", renameSequence: 6))?.outcome == .failed)
+        let unasked = try #require(await hosted.hosted.handle(
+            hosted.request(.renameApp, prefix: "birthday-sam", renameSequence: 6)))
+        #expect(unasked.outcome == .failed && unasked.renameNotMade == true)
         #expect(hosted.service.renameCalls.isEmpty)
         #expect(hosted.service.app(task: hosted.task) == before)
     }
@@ -156,8 +225,10 @@ struct HostedRenameTests {
     @Test("with no hosting service, a rename and a read are failed")
     func noHosting() async throws {
         let hosted = try HostedRig(hasHosting: false)
-        #expect(await hosted.hosted.handle(
-            hosted.request(.renameApp, prefix: "birthday-sam", renameSequence: 5))?.outcome == .failed)
-        #expect(await hosted.hosted.handle(hosted.request(.readAppName))?.outcome == .failed)
+        let renamed = try #require(await hosted.hosted.handle(
+            hosted.request(.renameApp, prefix: "birthday-sam", renameSequence: 5)))
+        #expect(renamed.outcome == .failed && renamed.renameNotMade == true)
+        let read = try #require(await hosted.hosted.handle(hosted.request(.readAppName)))
+        #expect(read.outcome == .failed && read.renameNotMade == nil)
     }
 }

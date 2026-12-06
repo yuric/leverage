@@ -206,9 +206,14 @@ the Mac shows no Rename, and the API refuses Rename app with
 `invalid_state`. No rename whose step comes after it is off is made:
 the API refuses the step the helper reports before it calls the hosting
 service. A step accepted just before it went off can still reach the
-hosting service, also through the helper's resend of that call; the API
-records no rename result it receives while it is off, which opens Live
-app change failed, and the card's name read records the address later. A source build turns it on in `.env`, which
+hosting service, also through the helper's resend of that call. The API
+records no rename result it receives while it is off and takes it as
+failed: a result on time, or a done that arrives after the request's
+timeout with no newer change of the app asked for, opens Live app change
+failed; a failure that arrives after the timeout opens it again only
+while the timeout's item is still open; and a late result after a newer
+change opens nothing. The card's name read records the address later. A
+source build turns it on in `.env`, which
 `compose.yaml` passes to the API. The public app's native workspace
 (`scripts/runtime-prototype/native/runtime.rb`) starts the API with an
 environment of its own that never sets it, so renaming stays off in

@@ -3039,6 +3039,32 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
   end
 
+  # FR-205: a rename that fails or times out opens Live app change failed.
+  # A late done taken as failed because renaming is off is such a failure,
+  # so it opens the item even once the owner's Cancel closed the timer's,
+  # where a late failure of a Share or removal would open nothing.
+  test "a late rename done taken as failed while renaming is off opens Live app change failed after Cancel closed the timer's" do
+    live_in_finishing
+    asked = with_renames do
+      assert rename.completed?
+      taken = request("rename_app")
+      assert step(taken).completed?
+      silent(taken)
+      assert_equal [ taken.id ], timer.result.fetch("timed_out_request_ids")
+      taken
+    end
+    timed_out = change_items.sole
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    assert_equal [ "cancelled", "resolved", [] ], [ @task.reload.state, timed_out.reload.state, change_items.to_a ]
+    before = last_seq
+    assert report_name(asked).completed?
+    assert_not_includes events_since(before).map(&:type), "app.renamed"
+    assert_equal [ "failed", ADDRESS ], [ asked.reload.state, @action.reload.app_address ]
+    assert_equal [ { "action_id" => @action.id, "change" => "rename", "request_id" => asked.id } ], change_items.map(&:facts)
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
   test "a late rename result reported after renaming was turned off records nothing" do
     at(:done)
     asked = with_renames do
@@ -3079,13 +3105,83 @@ class HostedAppsTest < ActiveSupport::TestCase
       read_names("birthday-sam-zz99", "https://birthday-sam-zz99.apps.example"))
   end
 
-  test "an admin's rename to the prefix of an owner's rename the helper reported refused is the admin's" do
+  test "an admin's rename to the prefix of an owner's rename the helper reported failed before its step is the admin's" do
     at(:done)
     with_renames do
       assert rename.completed?
       assert finish(request("rename_app"), "failed").completed?
     end
     assert_equal "admin", read_names("birthday-sam-zz99", "https://birthday-sam-zz99.apps.example")["renamed_by"]
+  end
+
+  # A rename whose step was accepted and that the helper reported failed
+  # with no proof that the hosting service refused it may have been made:
+  # the helper gave up on a call the hosting service may have applied.
+  test "an owner's rename the helper reported failed once its retries ran out reads as the owner's" do
+    at(:done)
+    with_renames do
+      assert rename.completed?
+      asked = request("rename_app")
+      assert step(asked).completed?
+      assert finish(asked, "failed").completed?
+    end
+    assert_equal "owner", read_names("birthday-sam-4x7m", RENAMED)["renamed_by"]
+  end
+
+  test "an owner's rename that landed, lost its answer and was given up once renaming was off reads as the owner's" do
+    at(:done)
+    asked = with_renames do
+      assert rename.completed?
+      taken = request("rename_app")
+      assert step(taken).completed?
+      taken
+    end
+    assert_equal "invalid_state", refused(step(asked)), "the retry's step is refused while renaming is off"
+    before = last_seq
+    assert finish(asked, "failed").completed?
+    assert_not_includes events_since(before).map(&:type), "app.renamed"
+    assert_equal ADDRESS, @action.reload.app_address, "nothing is recorded while renaming is off"
+    assert_equal "owner", read_names("birthday-sam-4x7m", RENAMED)["renamed_by"]
+  end
+
+  test "an owner's rename the hosting service refused outright is not credited, so an admin's rename to its prefix is the admin's" do
+    at(:done)
+    with_renames do
+      assert rename.completed?
+      asked = request("rename_app")
+      assert step(asked).completed?
+      refused_outright = { "outcome" => "failed", "checks" => [], "rename_not_made" => true }
+      assert apply("report_request_result", @helper, { "id" => asked.id, "result" => refused_outright }).completed?
+    end
+    assert_equal "admin", read_names("birthday-sam-zz99", "https://birthday-sam-zz99.apps.example")["renamed_by"]
+  end
+
+  test "a late failure the helper says was not made, after the timer ended the rename, is not credited" do
+    at(:done)
+    with_renames do
+      assert rename.completed?
+      asked = request("rename_app")
+      assert step(asked).completed?
+      silent(asked)
+      assert_equal [ asked.id ], timer.result.fetch("timed_out_request_ids")
+      refused_outright = { "outcome" => "failed", "checks" => [], "rename_not_made" => true }
+      assert apply("report_request_result", @helper, { "id" => asked.id, "result" => refused_outright }).completed?
+      assert_equal true, asked.reload.result["rename_not_made"], "the late word is kept with what it says"
+    end
+    assert_equal "admin", read_names("birthday-sam-zz99", "https://birthday-sam-zz99.apps.example")["renamed_by"]
+  end
+
+  test "a rename the timer ended after its step, with no word since, is never the read's" do
+    at(:done)
+    with_renames do
+      assert rename.completed?
+      asked = request("rename_app")
+      assert step(asked).completed?
+      silent(asked)
+      assert_equal [ asked.id ], timer.result.fetch("timed_out_request_ids")
+      assert_equal [ "failed", nil ], asked.reload.values_at(:state, :result)
+      refute H.owner_rename_unrecorded?(asked, "birthday-sam-4x7m"), "no result is no word, whatever gate guards the read"
+    end
   end
 
   def new_helper
@@ -3135,8 +3231,10 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal "admin", read_names("birthday-sam-zz99", "https://birthday-sam-zz99.apps.example")["renamed_by"]
   end
 
-  # A Share writes no name: the lost rename may have been made before it,
-  # and one that came after it was held by the change sequence.
+  # A Share writes no name, so it says nothing of whose name a read shows.
+  # The hosting service orders renames, not Shares, by rename_sequence: the
+  # lost rename may have landed before the Share or after it, and either
+  # way the name read is the owner's.
   test "a lost rename followed by a recorded Share still reads as the owner's" do
     at(:done)
     with_renames do

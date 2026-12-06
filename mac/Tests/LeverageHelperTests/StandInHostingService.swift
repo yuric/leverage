@@ -53,6 +53,9 @@ final class StandInHostingService: @unchecked Sendable {
     private var appReadRefusal: (Int, String)?
     private var grantsExpired = false
     private var renameRefusal: (Int, String)?
+    /// How many renames from now on are made but answered `503`, as a
+    /// rename whose answer is lost on its way back.
+    private var renameAnswersLost = 0
     /// The last `rename_sequence` applied to each task's app, and the name
     /// it gave.
     private var renameApplied: [String: (sequence: Int, prefix: String)] = [:]
@@ -108,6 +111,9 @@ final class StandInHostingService: @unchecked Sendable {
     }
     /// Every rename from now on is refused with this code.
     func refuseRenames(status: Int, code: String) { lock.withLock { renameRefusal = (status, code) } }
+    /// The next `times` renames are made, and each is answered `503
+    /// unavailable`, as though its answer was lost.
+    func loseRenameAnswers(times: Int) { lock.withLock { renameAnswersLost = times } }
     /// The rename calls asked for so far, as the body each sent.
     var renameCalls: [[String: JSONValue]] {
         requests.filter { $0.method == "PUT" && $0.path.hasSuffix("/app/name") }.compactMap(\.body)
@@ -447,7 +453,7 @@ final class StandInHostingService: @unchecked Sendable {
         let sequence = Int(raw)
         if let applied = renameApplied[task], sequence <= applied.sequence {
             if sequence == applied.sequence, applied.prefix != prefix { return error(409, "rename_mismatch") }
-            return json(200, ["app": encoded(app)])
+            return answerRename(app)
         }
         let name = "\(prefix)-\(Self.id("", 4))"
         let renamed = HostedApp(
@@ -456,7 +462,16 @@ final class StandInHostingService: @unchecked Sendable {
             deployedAt: app.deployedAt)
         apps[task] = renamed
         renameApplied[task] = (sequence, prefix)
-        return json(200, ["app": encoded(renamed)])
+        return answerRename(renamed)
+    }
+
+    /// A rename's answer, or `503` while its answers are lost.
+    private func answerRename(_ app: HostedApp) -> StubURLProtocol.Answer {
+        guard renameAnswersLost == 0 else {
+            renameAnswersLost -= 1
+            return error(503, "unavailable")
+        }
+        return json(200, ["app": encoded(app)])
     }
 
     /// hosting-api.md, Remove app: a task with no app is `404 not_found`;

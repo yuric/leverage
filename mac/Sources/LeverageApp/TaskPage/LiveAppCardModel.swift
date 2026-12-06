@@ -101,7 +101,12 @@ final class LiveAppCardModel {
     /// in `app` nor is shown.
     @ObservationIgnored private var reading = 0
     /// The (card revision, address read) pairs the helper was already asked
-    /// to read the app's name for: each is asked once (FR-205, HA-28).
+    /// to read the app's name for: each is asked once (FR-205, HA-28). A
+    /// change of the app withdraws the server's unfinished read, and a
+    /// change that fails leaves the revision as it was, so the pairs are
+    /// forgotten when the card sees a change being made, or the server
+    /// waiting for the helper's word on one the timer ended, or sends a
+    /// command that may ask for one: the read is asked for again once none is.
     @ObservationIgnored private var askedName: Set<String> = []
 
     /// What a key is kept for: a command that answers a Needs you item,
@@ -131,6 +136,7 @@ final class LiveAppCardModel {
     /// first when the deploy can have made one.
     func update(page: TaskPage) async {
         self.page = page
+        if let live = page.liveApp, live.pending != nil || live.awaitingChangeAcknowledgment { askedName.removeAll() }
         if let known = app, appRevision != page.liveApp?.revision {
             // The deploy has a newer event, a confirmed Share among them:
             // an earlier read no longer says who can open the app.
@@ -167,10 +173,12 @@ final class LiveAppCardModel {
 
     /// When the hosting service's read gives an address other than the one
     /// recorded, asks the helper once to read the app's name, so the server
-    /// records it (FR-205, HA-28). Housekeeping: a refusal or failure shows
+    /// records it (FR-205, HA-28). Not while a change is being made, or the
+    /// server waits for the helper's word on one the timer ended, since it
+    /// refuses the read then. Housekeeping: a refusal or failure shows
     /// nothing and is not asked again for the same revision and address.
     private func askForName(live: LiveApp) async {
-        guard live.pending == nil, let revision = live.revision,
+        guard live.pending == nil, !live.awaitingChangeAcknowledgment, let revision = live.revision,
               let read = LiveAppCard.hostedAddress(of: live, app: app),
               askedName.insert("\(revision)|\(read.absoluteString)").inserted else { return }
         do {
@@ -380,6 +388,9 @@ final class LiveAppCardModel {
             // A command that waits for its checks is accepted; the read shows where it stands.
             try await send(key).acceptedWhilePending()
             keys[slot] = nil
+            // The command (a Share, Rename, Remove app or Waive among them)
+            // may have queued a change, which withdraws an unfinished name read.
+            askedName.removeAll()
             isBusy = false
             await onChanged()
         } catch {
