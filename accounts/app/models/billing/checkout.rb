@@ -109,8 +109,13 @@ module Billing
       # from Stripe's list (close_request). The deletion then checks, under
       # its locks, that nothing is unsettled and no subscription would be
       # billed. A completion that wins the race is recorded, subscription
-      # first.
+      # first. A completed attempt with no subscription row is read again
+      # first, so its subscription is recorded before the deletion goes on.
       def close(user)
+        unrecorded = unrecorded_completions(user).merge(CheckoutAttempt.current_environment)
+          .order(created_at: :desc, id: :desc).first
+        settle(unrecorded) if unrecorded
+
         attempt = CheckoutAttempt.open_for(user)
         if attempt
           close_attempt(attempt)
@@ -132,21 +137,38 @@ module Billing
       end
 
       # Whether Stripe holds, or may hold, a session of the owner's that
-      # could still be paid. A live one counts whatever environment the
-      # service runs in, as a live subscription does: without its Stripe key
-      # the service reads as the sandbox and could not expire it.
+      # could still be paid, or a paid one whose subscription the service
+      # has not recorded (unrecorded_completions). A live one counts
+      # whatever environment the service runs in, as a live subscription
+      # does: without its Stripe key the service reads as the sandbox and
+      # could not expire it.
       def unsettled?(user)
         environments = [true, Billing.livemode?].uniq
-        [CheckoutAttempt.where(status: "open"), CheckoutRequest].any? { |rows| rows.exists?(user_id: user.id, livemode: environments) }
+        [CheckoutAttempt.where(status: "open"), CheckoutRequest, unrecorded_completions(user)]
+          .any? { |rows| rows.exists?(user_id: user.id, livemode: environments) }
       end
 
-      # Whether the owner has a live session or request that this service
-      # cannot close because it runs on a sandbox key (or none). Its deletion
+      # Completed attempts in an environment where the owner has no
+      # subscription row. Today's sync writes the subscription before it
+      # marks the attempt complete, but a release before #206 marked a paid
+      # session complete when Stripe had not named its subscription yet, and
+      # Stripe may bill that subscription. Account deletion's close reads the
+      # session (settle), as a Checkout call does, until its subscription is
+      # recorded.
+      def unrecorded_completions(user)
+        CheckoutAttempt.where(user_id: user.id, status: "complete")
+          .where.not(livemode: Subscription.where(user_id: user.id).select(:livemode))
+      end
+
+      # Whether the owner has a live session or request, or a live
+      # unrecorded completion, that this service cannot close or read
+      # because it runs on a sandbox key (or none). Its deletion
       # waits for a service on live keys: the session can take real money.
       def live_unclosable?(user)
         return false if Billing.livemode?
 
-        [CheckoutAttempt.where(status: "open"), CheckoutRequest].any? { |rows| rows.exists?(user_id: user.id, livemode: true) }
+        [CheckoutAttempt.where(status: "open"), CheckoutRequest, unrecorded_completions(user)]
+          .any? { |rows| rows.exists?(user_id: user.id, livemode: true) }
       end
 
       # While the service runs live: when the owner's last sandbox session
