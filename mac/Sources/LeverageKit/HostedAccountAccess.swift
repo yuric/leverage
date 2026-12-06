@@ -957,17 +957,21 @@ public final class HostedAccountAccess {
     ) async {
         let wall = now()
         pendingTokens.insert(local.sessionToken)
-        if generation == expected || (try? loadLease()) == nil {
+        let stored = try? loadLease()
+        if generation == expected || stored == nil {
             let pending = HostedWorkspaceLease(accountID: accountID, localToken: local.sessionToken,
                 validatedAt: wall, expiresAt: wall, lastSeen: wall, pendingRevocation: true)
+            if Self.flagsAnotherAccount(stored: stored, granting: accountID, log: log) {
+                assertionFailure("a grant for another hosted account than the stored workspace lease's (ADR 0041)")
+            }
             try? save(pending)
         }
         await Task { try? await revokeKnown(local.sessionToken, using: revoking) }.value
     }
 
-    /// One hosted account per lease item and support folder (ADR 0041):
+    /// One hosted account per workspace and per running process (ADR 0041):
     /// the device API binds the workspace to one hosted account, so no path
-    /// grants a lease while another account's is stored. Answers whether
+    /// saves a granted lease while another account's is stored. Answers whether
     /// `stored` is of another account than `granting`, and logs that fact
     /// alone, with no account, token or lease value. The caller goes on as
     /// before: the guard only reports.

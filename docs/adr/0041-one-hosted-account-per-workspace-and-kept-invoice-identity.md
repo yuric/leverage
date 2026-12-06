@@ -10,7 +10,8 @@ owner's Mac. The record of revocations described under
 [Hosted workspace access](../ARCHITECTURE.md#hosted-workspace-access) does
 not change, and neither does the account service. The one code change that
 comes with this ADR is a guard that logs, and stops debug builds, if the
-invariant findings 1 to 3 rest on is ever broken (Decision 2).
+invariant findings 1 to 3 rest on is ever broken
+(Decision, One hosted account, item 2).
 
 The design has two halves that share no code and no data. The first is
 about hosted access: findings 1 to 3 are recorded as held in the code but
@@ -69,11 +70,11 @@ under `mac/Sources/` unless they say otherwise.
    then lasts until the device API's own expiry.
 
 **Findings 1 to 3 are held in the code but practically unreachable.** Each
-needs two hosted accounts in one workspace's Keychain items, which the
-product does not allow. Each needs B's
-workspace lease or hosted session in the Keychain items of a Mac on which
-A's workspace is open or was revoked. The invariant that keeps that from
-happening is *one hosted account per Keychain item and support folder*:
+needs B's workspace lease or hosted session in the Keychain items of a Mac
+on which A's workspace is open or was revoked, while the app that holds
+A's workspace runs. The invariant that keeps that from happening is *one
+hosted account per workspace and per running process*, with one known
+exception, a declined beta import, described below:
 
 - The device API binds a workspace to one hosted account and refuses any
   other (`api/app/controllers/v1/owner/sessions_controller.rb:100` and
@@ -97,7 +98,7 @@ happening is *one hosted account per Keychain item and support folder*:
   (`LeverageAppServices/ManagedGuestServer.swift:80` to 83); the candidate
   uses a support folder of its own (`Live.swift:266` to 268).
 - In the app, a restore runs only to import the Docker beta's workspace
-  into an empty native database (`InstalledBetaImport.swift:10` to 15);
+  into an empty native database (`InstalledBetaImport.swift:11` to 15);
   otherwise a restore is the maintainer's command
   ([DEPLOY.md](../DEPLOY.md#restoring)). An imported workspace keeps the
   beta's binding.
@@ -111,21 +112,34 @@ lease file or `account-` file, and queues its token again
 (`finishRevocation`, lines 753 and 754, called first by `signIn`, lines 912
 and 913, and by `restore`, line 816).
 
-One route remains, across builds. The public app and the Docker beta share
-one support folder (`InstalledBetaImport.swift:10` to 12), and so the
-Keychain items. An owner who chose to start a new native workspace instead
-of importing the beta's (`InstalledBetaImport.decline`,
-`ManagedGuestServer.swift:214` and 236) has two workspaces that may be
-bound to different accounts. AppLock keeps the two apps from running at
-once, which is what findings 1 and 2 need: a second writer while A's
-deletion is under way. Finding 3 can still arise in sequence: A's deletion
-confirmed in the public app, the app quits before the device API
-acknowledges, the beta is opened as B and stores B's workspace lease, and
-the public app then finds B's lease, not A's, and has no token of A's to
-send. A's device session then lasts until the device API's own expiry,
-168 hours at most (`SESSION_LIFETIME`, `api/lib/leverage/hosted_account.rb:19`),
-on a workspace locked to a deleted account. This ADR records that residual
-and changes nothing for it.
+**The known exception: a declined beta import.** The public app and the
+Docker beta share one support folder (`InstalledBetaImport.swift:11` to
+13), and so the Keychain items. An owner who chose to start a new native
+workspace instead of importing the beta's (`InstalledBetaImport.decline`,
+`ManagedGuestServer.swift:213` to 215 and 234 to 236) has two workspaces
+in one folder and one Keychain item, and they may be bound to different
+accounts. AppLock keeps the two apps from running at once, so findings 1
+and 2, which need a second writer while A's deletion is under way, still
+do not arise. Finding 3's stranding does, and more broadly than with an
+account B: opening the beta at all after a declined import revokes A's
+pending token against the beta's own API and clears it. Every beta,
+`v0.1.0-beta.1` to `v0.1.0-beta.8`, finishes pending revocations when it
+opens (`restore` calls `finishRevocation`; `HostedAccountAccess.swift:194`
+to 199 at `v0.1.0-beta.1`, 748 to 755 and 816 at `v0.1.0-beta.8`, reached
+from `AppModel.openSession`, lines 274 to 281 there). The stored lease is
+A's, marked by the public app (`pendingRevocation`, lines 708 to 710), so
+its token is queued and sent to the beta's device API, which does not know
+it and answers 401 (`api/app/controllers/application_controller.rb:105`
+at `v0.1.0-beta.8`). `revokeKnown` takes a 401 as done (line 797, line 203
+at `v0.1.0-beta.1`) and `clearConfirmed` deletes A's lease from the
+Keychain (lines 803 to 806). No account B and no sign-in is needed. The
+public app then has no token of A's to send, and A's device session lasts
+until the device API's own expiry, 168 hours at most (`SESSION_LIFETIME`,
+`api/lib/leverage/hosted_account.rb:19`). The same holds for any pending
+revocation of A's, not only a deletion. This was read from the code at the
+tags, not run. This ADR records the residual, which the coordinator of the
+delegated run accepted while the Docker beta is being retired, and changes
+nothing for it.
 
 **A failed payment loses its invoice identity.** The subscription service
 names the failed invoice (`invoice_id`) since #309; payments kept before
@@ -141,38 +155,37 @@ from a service deployed before #309. Whether one is still deployed was not
 verified for this ADR. Findings 4, 6 and 7 break FR-018's announcement
 (FR-017: Needs you gets one item); findings 4 and 5 break FR-140's notes.
 
-1. *An unnamed refresh forgets the id.* `keeping` merges A's notes into an
-   unnamed answer that matches A and keeps that answer, without A's id
-   (`Subscription.swift:616`). A later named invoice B, with the same plan
-   and amount and a decline within A's time to pay, matches the unnamed
-   snapshot. It takes A's notes and is taken as known, so it is not
-   announced.
-2. *Recovered notes go to whatever payment comes next.* Notes read from a
-   part that could not be decoded go to the next failed payment kept, once
-   (`LeverageAppServices/SubscriptionStore.swift:388` to 396), whichever
-   payment the part held. A part whose status says `active` but whose
-   nested payment is invoice A gives A's notes to invoice B.
-3. *A released build's archive vouches for more than one invoice.* A
-   payment in `subscription-v1.json` has no id, and `news` takes any
-   incoming payment it matches as known (`SubscriptionStore.swift:487`).
-   One archived payment can therefore keep two distinct named invoices
-   with the same plan, amount and currency, declined within 14 days of
-   each other, from being announced.
-4. *An unreadable question is given to the wrong payment.* When the
-   question kept for A cannot be read, the store gives it to whatever
-   payment arrives (`SubscriptionStore.swift:401` and 407). If the service
-   moves straight to B, which was announced before and is in `earlier`, B
-   is asked again; with no archive it is announced a second time.
+- **Finding 4.** *An unnamed refresh forgets the id.* `keeping` merges A's
+  notes into an unnamed answer that matches A and keeps that answer, without
+  A's id (`Subscription.swift:616`). A later named invoice B, with the same
+  plan and amount and a decline within A's time to pay, matches the unnamed
+  snapshot. It takes A's notes and is taken as known, so it is not announced.
+- **Finding 5.** *Recovered notes go to whatever payment comes next.* Notes
+  read from a part that could not be decoded go to the next failed payment
+  kept, once (`LeverageAppServices/SubscriptionStore.swift:388` to 396),
+  whichever payment the part held. A part whose status says `active` but whose
+  nested payment is invoice A gives A's notes to invoice B.
+- **Finding 6.** *A released build's archive vouches for more than one
+  invoice.* A payment in `subscription-v1.json` has no id, and `news` takes
+  any incoming payment it matches as known (`SubscriptionStore.swift:487`).
+  One archived payment can therefore keep two distinct named invoices with the
+  same plan, amount and currency, declined within 14 days of each other, from
+  being announced.
+- **Finding 7.** *An unreadable question is given to the wrong payment.* When
+  the question kept for A cannot be read, the store gives it to whatever
+  payment arrives (`SubscriptionStore.swift:401` and 407). If the service
+  moves straight to B, which was announced before and is in `earlier`, B is
+  asked again; with no archive it is announced a second time.
 
 **The Sign in form is reset by a late confirmation.**
 
-1. When the workspace locked before A's deletion was confirmed and no
-   session opened since, `deleteHostedAccount` calls `showAccountDeleted()`
-   (`LeverageApp/AppModel.swift:694`), which empties the email and
-   passwords, switches the mode and sets a failure state
-   (`LeverageApp/SignIn/SignInModel.swift:86` to 92). An owner already
-   typing credentials, or waiting on a sign-in, loses that input, and a
-   busy form is shown as failed. One account is enough to reach it.
+- **Finding 8.** When the workspace locked before A's deletion was confirmed
+  and no session opened since, `deleteHostedAccount` calls
+  `showAccountDeleted()` (`LeverageApp/AppModel.swift:694`), which empties the
+  email and passwords, switches the mode and sets a failure state
+  (`LeverageApp/SignIn/SignInModel.swift:86` to 92). An owner already typing
+  credentials, or waiting on a sign-in, loses that input, and a busy form is
+  shown as failed. One account is enough to reach it.
 
 The account service needs no change for any of them: deleting an account
 removes its hosted sessions with it (FR-086).
@@ -188,38 +201,45 @@ removes its hosted sessions with it (FR-086).
    revisions of #411 and set aside: its cost and its new failure modes buy
    nothing while the invariant holds.
 2. **The invariant is named, and guarded where a lease is written.**
-   *One hosted account per Keychain item and support folder.* `accept`,
-   the one place a granted workspace lease is saved, checks before it
-   saves whether the stored workspace lease is of another hosted account
-   (`HostedAccountAccess.flagsAnotherAccount`, in
-   `LeverageKit/HostedAccountAccess.swift`, called just before
-   `try save(lease)`). On a mismatch it logs one warning through the Mac's
-   `Log` (to `logs/app.log` in the app, `Live.swift`), naming no account,
-   token or lease, calls `assertionFailure` for debug builds, and then
-   goes on exactly as today. Release builds never stop on it. A change
-   that lets a grant for a second account land over the first account's
-   stored lease (a restore into the folder, a binding that can be cleared,
-   or more than one workspace per folder) is then logged in every build
-   and stops debug builds and the tests, and must answer findings 1 to 3
-   first.
+   *One hosted account per workspace and per running process*, with the
+   declined beta import as its known exception (Context). A granted
+   workspace lease is saved in two places: `accept` (line 989) and the
+   placeholder `discardIssued` saves for a grant it gives up (lines 956 to
+   959). Each now checks first whether the stored workspace lease is of
+   another hosted account (`HostedAccountAccess.flagsAnotherAccount`). On
+   a mismatch it logs one warning through the Mac's `Log` (to
+   `logs/app.log` in the app, `Live.swift`), naming no account, token or
+   lease, calls `assertionFailure` for debug builds, and then goes on
+   exactly as today. Release builds never stop on it. The other saves
+   rewrite the stored lease itself (`observe`, line 412) or only a lease of
+   the same account (`bind`, lines 420 and 427). A stored lease that cannot
+   be read passes the check, since whose it is cannot be said; it is read
+   as before by the code around it. A change that lets a grant for a
+   second account land over the first account's stored lease (a restore
+   into the folder, a binding that can be cleared, or more than one
+   workspace per folder) is then logged in every build and stops debug
+   builds and the tests, and must answer findings 1 to 3 first.
 
-   **No path reaches it today, finding 3's route across the beta
-   included.** Every lease this build saves follows a successful exchange
-   with the device API, so it is of the account the workspace is bound
-   to: `accept` (lines 883 and 935) and the placeholder of `discardIssued`
-   (lines 886, 937 and 957) both take the account of a grant the
-   workspace answered. A lease of another account can only come from
-   another build sharing the Keychain item, the Docker beta (Context),
-   which AppLock keeps from running while this app runs. When this app
-   next runs with that lease stored, neither path reaches `accept` with it
-   still there:
+   **No path reaches it today, the declined import included.** Every lease
+   this process saves follows an exchange its workspace accepted
+   (`accept` at lines 883 and 935, `discardIssued` at 886 and 937), so it
+   is of the account the workspace is bound to. That is one account per
+   process: the device API takes the setup lock before it binds the first
+   account and refuses any other after
+   (`api/app/controllers/v1/owner/sessions_controller.rb:53` to 61, 100 and
+   101). So `restore` for one account and `signIn` for another, however
+   they interleave in `AppModel`, cannot both get a grant, and neither
+   saves a lease of an account the workspace refuses. A lease of another
+   account can only come from the other workspace of a declined import,
+   saved by the beta, which AppLock keeps from running while this app
+   runs. When this app next runs with that lease stored, neither path
+   reaches a save with it still there:
 
    - `restore` reads it as `prior` (line 834). With a hosted session of
      another account than the lease's it refuses before any exchange
-     (`wrongOwner`, lines 851 to 854). With the lease's own account's, the
+     (`wrongOwner`, lines 851 to 854). With the lease's own account's, this
      workspace refuses the exchange, being bound to another account
-     (`api/app/controllers/v1/owner/sessions_controller.rb:100` and 101;
-     lines 862 and 879), so `accept` is never called.
+     (lines 862 and 879), so neither `accept` nor `discardIssued` runs.
    - `signIn` first begins a revocation that names the stored lease and
      marks it (`beginRevocation`, lines 466 to 475, called at 912), then
      finishes it (line 913): the lease's token is queued (lines 753 and
@@ -227,16 +247,15 @@ removes its hosted sessions with it (FR-086).
      and answers 401, which `revokeKnown` takes as done (line 797); the
      stored lease is then cleared (`clearConfirmed`, lines 803 to 806).
      Any other answer throws, and the sign-in ends before its grant. So
-     `accept` (line 935) finds no lease, or this build's own.
+     `accept` (line 935) finds no lease, or this process's own.
 
-   The guard sees only this build's grants: a second account's lease
-   written after the first's was cleared, or by the beta, passes it. The
-   device API's binding covers those, and its refusal of another account
-   is already pinned by its own test (see Context).
-3. **The route across the beta is recorded, not changed.** Finding 3 by a
-   declined import and a beta opened again (Context) leaves one deleted
-   account's device session on a workspace locked to that account until
-   the device API's expiry. It is stated as a residual.
+   The `assertionFailure` therefore stays on the only branch: no user flow
+   reaches it. The guard sees only this process's saves; a lease of
+   another account saved by the beta passes it and is handled as above.
+3. **The declined import's residual is recorded, not changed.** Opening
+   the beta at all after a declined import revokes A's pending token
+   against the beta's own API and clears it (Context). A's device session
+   then lasts until the device API's expiry, 168 hours at most.
 
 ### The Sign in form keeps what the owner is doing (finding 8)
 
@@ -321,9 +340,10 @@ removes its hosted sessions with it (FR-086).
 ## Consequences
 
 - Findings 1 and 2 stay in the code, unreachable while the invariant
-  holds. Finding 3 stays reachable across a declined beta import, with a
-  bounded residual. A change that breaks the invariant trips the guard in
-  tests.
+  holds. Finding 3's stranding stays reachable after a declined beta
+  import, by opening the beta at all, with a residual bounded at 168
+  hours. A change that breaks the invariant within one process is logged
+  in every build and trips the guard in debug builds and tests.
 - A deletion confirmed while the owner is at Sign in no longer erases what
   they typed.
 - In a rare ambiguous case, a failed payment can be announced twice
@@ -344,10 +364,12 @@ part of the change reverted.
 
 The guard ships with this ADR, with its test in
 `mac/Tests/LeverageKitTests/HostedSessionInvariantsTests.swift`: a stored
-lease of another account is flagged and logged once, the line names no
+lease of another account is flagged and logged once (the same check
+guards `accept` and `discardIssued`), the line names no
 account ID, local token, hosted session or its digest, and a stored lease
 of the same account, or none, is neither flagged nor logged. No test can
-reach the guard through `accept`, since no path does (Decision 2).
+reach the guard through `accept`, since no path does
+(Decision, One hosted account, item 2).
 
 In `mac/Tests/LeverageKitTests/SubscriptionTests.swift`:
 
