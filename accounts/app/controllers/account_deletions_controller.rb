@@ -1,5 +1,8 @@
 class AccountDeletionsController < ApplicationController
   CONFIRMATION = "delete".freeze
+  NO_PORTAL = "Leverage has no Stripe billing for this account to open.".freeze
+  GRANT_PORTAL = "The billing portal is unavailable during your complimentary upgrade. Contact support for help.".freeze
+  PORTAL_FAILED = "Leverage couldn't open Stripe's billing portal. Try again in a few minutes.".freeze
 
   def new
     return head :not_acceptable if native_request?
@@ -30,7 +33,8 @@ class AccountDeletionsController < ApplicationController
     if outcome == :last_admin
       return refuse("You are the only admin. Make another account an admin before deleting yours.", "last_admin", :forbidden)
     end
-    return refuse(User::SUBSCRIPTION_RUNNING, "subscription_running", :conflict) if outcome == :subscription_running
+    return refuse(User::SUBSCRIPTION_RUNNING, "subscription_running", :conflict, portal: true) if outcome == :subscription_running
+    return refuse(User::SUBSCRIPTION_PENDING, "subscription_running", :conflict) if outcome == :subscription_pending
     if outcome == :billing_unavailable
       response.set_header("Retry-After", "60")
       return refuse(User::BILLING_UNAVAILABLE, "billing_unavailable", :service_unavailable)
@@ -60,12 +64,42 @@ class AccountDeletionsController < ApplicationController
     end
   end
 
+  # Stripe's billing portal at its front page, offered when a running
+  # subscription refuses the deletion: it lists every subscription of the
+  # Customer, including one the service keeps no row of, which neither
+  # Cancel subscription nor the admin's End at period end can reach. The
+  # same portal session the app opens (Billing::Portal), with no flow;
+  # nothing is cancelled here. The form's POST is answered with this
+  # service's own page, which then opens the portal: the policy's
+  # form-action 'self' would refuse a redirect of the POST to Stripe.
+  def portal
+    return head :not_acceptable if native_request?
+    user = current_session&.user
+    return redirect_to new_session_path, status: :see_other unless user
+    return problem(PORTAL_FAILED, :service_unavailable) unless Billing.configured?
+
+    url = Billing::Portal.open(user, nil)
+    return problem(NO_PORTAL, :conflict) if url == :no_customer
+    return problem(GRANT_PORTAL, :conflict) if url == :grant_portal_unavailable
+    return problem(PORTAL_FAILED, :bad_gateway) unless url.is_a?(String) && url.start_with?("https://")
+
+    @portal_url = url
+    render :portal
+  rescue Stripe::StripeError, Billing::NotConfigured => error
+    Rails.logger.warn("Opening the billing portal from account deletion failed (#{error.class.name})")
+    problem(PORTAL_FAILED, :bad_gateway)
+  end
+
   private
 
-  # A refusal the Mac tells apart by its code.
-  def refuse(message, code, status)
+  # A refusal the Mac tells apart by its code. On the web, a running
+  # subscription refuses on the deletion page, which then offers the portal.
+  def refuse(message, code, status, portal: false)
     return render(json: { error: message, code: code }, status: status) if native_request?
+    return problem(message, status) unless portal
 
-    problem(message, status)
+    @user = current_session.user
+    @refusal = message
+    render :new, status: status
   end
 end

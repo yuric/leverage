@@ -15,7 +15,11 @@ namespace :accounts do
 
   desc "Close every Checkout request: expire its session if Stripe lists one, and remove it"
   task close_checkout_requests: :environment do
-    left = CheckoutRequest.none? ? 0 : Billing::Checkout.close_requests
+    left, failed = CheckoutRequest.none? ? [0, 0] : Billing::Checkout.close_requests
+    if failed.positive?
+      abort "Checkout requests could not be closed for #{failed} account#{'s' unless failed == 1}, and #{left} " \
+        "Checkout requests are still pending. Run this again in five minutes."
+    end
     abort "#{left} Checkout requests are still pending. Run this again in five minutes." if left.positive?
     puts "No Checkout request is pending"
   end

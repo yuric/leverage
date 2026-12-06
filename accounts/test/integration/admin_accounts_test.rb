@@ -224,6 +224,11 @@ class AdminAccountsTest < ActionDispatch::IntegrationTest
     admin_delete @path, typed_email: @ada.email_address
     assert_response :conflict
     assert_select "[role=status]", "Ada still has a running subscription. Choose End at period end first, then delete the account."
+    row.update!(status: "incomplete")
+    admin_delete @path, typed_email: @ada.email_address
+    assert_response :conflict
+    assert_select "[role=status]", "Ada's subscription is waiting for its first payment, so the account was not deleted. " \
+      "If it stays unpaid, Stripe ends it by itself in about a day. Try again after that."
     row.destroy!
     CheckoutAttempt.create!(user: @ada, livemode: false, plan: "plus", stripe_session_id: "cs_test_1", expires_at: 1.hour.from_now)
     ENV.delete("STRIPE_SECRET_KEY")

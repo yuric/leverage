@@ -13,7 +13,7 @@ class CrossSiteRequestTest < ActionDispatch::IntegrationTest
   # The browser's session cookie authenticates; Rails' token and Origin
   # check guard the request.
   BROWSER_FORMS = [
-    "POST /account_deletion", "POST /registration", "POST /session", "DELETE /session", "POST /logout",
+    "POST /account_deletion", "POST /account_deletion/portal", "POST /registration", "POST /session", "DELETE /session", "POST /logout",
     "POST /verification/resend", "POST /verification", "POST /password_reset", "POST /password_reset/complete",
     "POST /hosting/gate"
   ].freeze

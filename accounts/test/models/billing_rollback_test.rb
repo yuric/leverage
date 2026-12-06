@@ -129,4 +129,25 @@ class BillingRollbackTest < ActiveSupport::TestCase
     PreviousRelease::Billing::Checkout.close(@user)
     assert_equal({ "cs_test_1" => "expired" }, statuses)
   end
+
+  # One owner whose close fails (Busy here: Stripe names another Customer on
+  # a completed session) does not stop the others' requests from closing,
+  # and the step still fails, so the operator does not go on.
+  test "closing every Checkout request goes on past an owner whose close fails, and fails at the end" do
+    # The first id there is, so find_each reaches this owner first.
+    failing = User.create!(id: "00000000-0000-4000-8000-000000000001", email_address: "failing@example.test",
+      password: "example secure passphrase", verified_at: Time.current)
+    kept = CheckoutRequest.place!(failing, "pro", StripeCustomer.create!(user: failing, livemode: false, customer_id: "cus_test_9"))
+    CheckoutAttempt.create!(user: failing, livemode: false, plan: "pro", status: "complete", stripe_session_id: "cs_test_other",
+      expires_at: 1.day.from_now)
+    stub_stripe(:get, "/checkout/sessions/cs_test_other", checkout_object("cs_test_other", status: "complete", subscription: "sub_test_9"))
+
+    Rails.application.load_tasks unless Rake::Task.task_defined?("accounts:close_checkout_requests")
+    error = nil
+    _, err = capture_io { error = assert_raises(SystemExit) { Rake::Task["accounts:close_checkout_requests"].execute } }
+    assert_not error.success?
+    assert_match(/could not be closed for 1 account/, err)
+    assert_equal({ "cs_test_1" => "expired" }, statuses)
+    assert_equal [kept.id], CheckoutRequest.pluck(:id)
+  end
 end

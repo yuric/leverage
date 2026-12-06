@@ -69,20 +69,21 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
         failed_currency: "usd", first_failed_at: 2.days.ago, payment_due_by: 12.days.from_now },
       { status: "unpaid" },
       # Its first invoice can still be paid, for about 23 hours, and then it
-      # bills; it ends as incomplete_expired otherwise.
-      { status: "incomplete" },
+      # bills; it ends as incomplete_expired otherwise. Its message says so.
+      { status: "incomplete", message: User::SUBSCRIPTION_PENDING },
       # A cancellation date after the period ends leaves one more payment.
       { status: "active", cancel_at: PERIOD_END + 10.days }
     ].each do |attributes|
       Subscription.delete_all
       StripeCustomer.delete_all
+      message = attributes.delete(:message) || User::SUBSCRIPTION_RUNNING
       subscribe(**attributes)
 
       delete_natively
       assert_response :conflict, attributes.inspect
       body = response.parsed_body
       assert_equal "subscription_running", body.fetch("code")
-      assert_equal User::SUBSCRIPTION_RUNNING, body.fetch("error")
+      assert_equal message, body.fetch("error")
       assert_match(/Cancel/, body.fetch("error"))
       assert_kept
     end
@@ -1065,5 +1066,151 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     delete_natively
     assert_requested read, times: 2
     assert_deleted_after_listing(list)
+  end
+
+  # A match is kept for the key, but counts only while it is the account
+  # STRIPE_ACCOUNT_ID names now: a kept read of another account is read
+  # again, not trusted.
+  test "a kept account read counts only for the account expected now" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    read = expect_account("acct_test_1")
+    list_subscriptions([subscription_object(plan: "pro")])
+    delete_natively
+    assert_refused_as_running
+    assert_requested read, times: 1
+
+    ENV["STRIPE_ACCOUNT_ID"] = "acct_test_other"
+    delete_natively
+    assert_requested read, times: 2
+    assert_response :service_unavailable
+    assert_equal User::BILLING_UNAVAILABLE, response.parsed_body.fetch("error")
+    assert User.exists?(@user.id)
+  end
+
+  PORTAL_URL = "https://billing.stripe.com/p/session/test_deletion".freeze
+  PORTAL = "#{StripeStub::API}/billing_portal/sessions".freeze
+
+  # The row keeps the newer subscription, set to end; Stripe still bills an
+  # older one. Subscription's Cancel and the admin's End at period end act
+  # on the row, so the refusal says how to reach Stripe's billing portal.
+  def bill_an_older_subscription
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    Subscription.create!(user: @user, livemode: false, stripe_subscription_id: "sub_new", stripe_created_at: Time.utc(2026, 11, 20),
+      plan: "pro", status: "active", cancel_at_period_end: true, current_period_end: PERIOD_END)
+    list_subscriptions([subscription_object("sub_new", plan: "pro", created: Time.utc(2026, 11, 20), cancel_at_period_end: true),
+      subscription_object("sub_old", plan: "pro", created: Time.utc(2026, 11, 1))])
+  end
+
+  def portal_form
+    Nokogiri::HTML(response.body).css("form").find { |form| form["action"] == "/account_deletion/portal" }
+  end
+
+  def open_portal_from(form)
+    post "/account_deletion/portal", params: { authenticity_token: form.at_css('input[name="authenticity_token"]')["value"] }
+  end
+
+  test "the web refusal for a subscription only Stripe lists opens Stripe's billing portal at its front page" do
+    bill_an_older_subscription
+    @saved_environment["STRIPE_PORTAL_CONFIGURATION"] = ENV["STRIPE_PORTAL_CONFIGURATION"]
+    ENV["STRIPE_PORTAL_CONFIGURATION"] = "bpc_test_deletion"
+    stub_stripe(:post, "/billing_portal/sessions", { id: "bps_test_1", object: "billing_portal.session", url: PORTAL_URL })
+    submit_form "/session/new", "/session", session: { email_address: EMAIL, password: PASSWORD }
+    submit_form "/account_deletion/new", "/account_deletion", account_deletion: { password: PASSWORD, confirmation: "delete" }
+    assert_response :conflict
+    assert_select "[role=status]", User::SUBSCRIPTION_RUNNING
+    assert_not_requested :post, PORTAL
+    form = portal_form
+    assert form, "the refusal offers Stripe's billing portal"
+
+    open_portal_from(form)
+    assert_response :success
+    assert_select "meta[http-equiv=refresh][content=?]", "0;url=#{PORTAL_URL}"
+    assert_select "a[href=?]", PORTAL_URL
+    assert_requested(:post, PORTAL, times: 1) do |request|
+      fields = stripe_form(request)
+      fields == { "customer" => "cus_test_1", "return_url" => "https://accounts.example.test/subscription/return",
+        "configuration" => "bpc_test_deletion" } && request.headers["Idempotency-Key"].to_s.start_with?("portal-")
+    end
+    # Nothing is cancelled: the owner chooses in the portal.
+    assert_not_requested :post, %r{/subscriptions}
+    assert_not_requested :delete, /stripe\.com/
+    assert User.exists?(@user.id)
+    assert_equal "sub_new", Subscription.sole.stripe_subscription_id
+  end
+
+  test "the native refusal says that Stripe's billing portal opens from the web deletion page" do
+    bill_an_older_subscription
+    delete_natively
+    assert_refused_as_running
+    assert_equal User::SUBSCRIPTION_RUNNING, response.parsed_body.fetch("error")
+    assert_match(/billing portal/, User::SUBSCRIPTION_RUNNING)
+    assert_match(/Delete account/, User::SUBSCRIPTION_RUNNING)
+  end
+
+  test "the deletion page's portal needs a browser session, a Customer and Stripe, and says so" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    Subscription.create!(user: @user, livemode: false, stripe_subscription_id: "sub_test_1", stripe_created_at: Time.current,
+      plan: "plus", status: "active", current_period_end: PERIOD_END)
+    post "/account_deletion/portal", as: :json, headers: { "Authorization" => "Bearer #{@native}", "Accept" => "application/json" }
+    assert_response :not_acceptable
+
+    submit_form "/session/new", "/session", session: { email_address: EMAIL, password: PASSWORD }
+    submit_form "/account_deletion/new", "/account_deletion", account_deletion: { password: PASSWORD, confirmation: "delete" }
+    assert_response :conflict
+    form = portal_form
+
+    stub_stripe(:post, "/billing_portal/sessions", { error: { type: "api_error", message: "made-up outage" } }, status: 500)
+    open_portal_from(form)
+    assert_response :bad_gateway
+    assert_select "[role=status]", AccountDeletionsController::PORTAL_FAILED
+
+    StripeStub.environment.each_key { |name| ENV.delete(name) }
+    open_portal_from(form)
+    assert_response :service_unavailable
+    assert_select "[role=status]", AccountDeletionsController::PORTAL_FAILED
+
+    ENV.update(StripeStub.environment)
+    StripeCustomer.delete_all
+    open_portal_from(form)
+    assert_response :conflict
+    assert_select "[role=status]", AccountDeletionsController::NO_PORTAL
+    assert User.exists?(@user.id)
+
+    UserSession.where(kind: "browser").delete_all
+    open_portal_from(form)
+    assert_redirected_to "/session/new"
+  end
+
+  # A first payment that can still be made: the app shows no subscription
+  # to cancel, so the refusal says the subscription lapses if unpaid.
+  test "an incomplete subscription refuses with a message that says its first payment is pending" do
+    subscribe(status: "incomplete")
+    delete_natively
+    assert_response :conflict
+    assert_equal "subscription_running", response.parsed_body.fetch("code")
+    assert_equal User::SUBSCRIPTION_PENDING, response.parsed_body.fetch("error")
+    assert_match(/first payment/, User::SUBSCRIPTION_PENDING)
+    assert_match(/about a day/, User::SUBSCRIPTION_PENDING)
+    assert_kept
+
+    # Beside a subscription Stripe bills in full, the usual message stays.
+    Subscription.create!(user: @user, livemode: true, stripe_subscription_id: "sub_live_1", stripe_created_at: Time.current,
+      plan: "plus", status: "active", current_period_end: PERIOD_END)
+    delete_natively
+    assert_response :conflict
+    assert_equal User::SUBSCRIPTION_RUNNING, response.parsed_body.fetch("error")
+  end
+
+  test "the web and admin refusals for an incomplete subscription say its first payment is pending" do
+    subscribe(status: "incomplete")
+    submit_form "/session/new", "/session", session: { email_address: EMAIL, password: PASSWORD }
+    submit_form "/account_deletion/new", "/account_deletion", account_deletion: { password: PASSWORD, confirmation: "delete" }
+    assert_response :conflict
+    assert_select "[role=status]", User::SUBSCRIPTION_PENDING
+
+    admin = User.create!(email_address: "admin@example.test", password: PASSWORD, verified_at: Time.current, role: "admin")
+    session = UserSession.lookup(UserSession.issue(admin, "browser"), "browser")
+    assert_equal :subscription_pending, AdminChange.delete!(session, @user, EMAIL)
+    assert User.exists?(@user.id)
   end
 end

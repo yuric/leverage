@@ -241,7 +241,10 @@ ended, and a payment is due or another period follows), deletion is refused
 and nothing changes; the owner cancels the subscription first. An
 `incomplete` subscription counts as billed: its first invoice can still be
 paid for about 23 hours, and then it bills; Stripe ends it as
-`incomplete_expired` otherwise. A subscription set to end with its current
+`incomplete_expired` otherwise. When the only billed subscription the
+service records is `incomplete`, the refusal keeps its code but its message
+says that a first payment is pending and that Stripe ends the subscription
+in about a day if it stays unpaid. A subscription set to end with its current
 period does not stop deletion, and the rest of that paid period is lost.
 The service records one subscription per Stripe environment, the newest
 that has not ended, so a deletion of an account with a Stripe Customer in
@@ -281,7 +284,9 @@ counts only while the key's account is the one `STRIPE_ACCOUNT_ID` names,
 else deletion is refused to be tried again. Deletion cancels nothing. Those
 reads, the account read and the expiry are deletion's only Stripe calls: the Stripe Customer, its payment records
 and receipts stay in Stripe under Stripe's retention, no longer linked to
-any account here. Encrypted database backups
+any account here. Opening the billing portal from a refused deletion
+(below) makes one portal session, as the app's `POST /subscription/portal`
+does. Encrypted database backups
 keep the deleted row until they expire. A restore from a backup taken before
 a deletion brings the account back, so repeat the deletion after any restore.
 
@@ -310,6 +315,19 @@ could not be expired in Stripe, or when a live service keeps a sandbox
 Checkout that may still be paid. These refusals preserve the account. Only
 a wrong password uses the failure allowance. The browser form shows the
 same refusals.
+
+The `subscription_running` message also says where to cancel a
+subscription Stripe bills that the app's Subscription page does not show:
+the app's Cancel subscription, like the admin's End at period end, acts
+on the one subscription the service records. In the browser, the refusal
+is shown on the deletion page with Open Stripe's billing portal, a form
+that posts to `POST /account_deletion/portal` with the browser session.
+That opens a customer portal session at its front page, with no flow,
+through the same code as `POST /subscription/portal` (the configuration
+`STRIPE_PORTAL_CONFIGURATION` names, and the return page), and answers a
+page that opens the portal, since the pages' `form-action 'self'` would
+refuse a redirect of the form to Stripe. It cancels nothing. Native
+calls to it answer 406; the JSON refusal carries the message only.
 
 The `user` object contains `id` (UUID), `email_address` and `email_verified`
 (true). `GET /session` renews an active native session under the
@@ -597,7 +615,9 @@ A Checkout is a row of `checkout_requests`, and then a row of
   sandbox keys.
 - `bin/rails accounts:close_checkout_requests` closes every request as a
   deletion does, with its owner's open session, and fails while one is
-  left. It is run before a release that reads no request is started
+  left. When one owner's close fails (Stripe still bills a subscription,
+  or a Checkout answer does not match), it logs that without the
+  account, closes the other owners' requests, and fails at the end. It is run before a release that reads no request is started
   ([Releases that change billing writes](../infra/accounts/README.md#releases-that-change-billing-writes)).
 
 The subscription snapshot is one row of `subscriptions` per owner and

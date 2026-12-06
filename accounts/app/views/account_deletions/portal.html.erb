@@ -1,0 +1,8 @@
+<% content_for :head do %>
+  <meta http-equiv="refresh" content="0;url=<%= @portal_url %>">
+<% end %>
+<% content_for :title, "Opening Stripe's billing portal" %>
+<h1>Opening Stripe's billing portal</h1>
+<p>Cancel every subscription Stripe still bills there, then come back and delete your account.</p>
+<p><%= link_to "Continue to Stripe's billing portal", @portal_url %></p>
+<p><%= link_to "Back to deleting your account", new_account_deletion_path %></p>
