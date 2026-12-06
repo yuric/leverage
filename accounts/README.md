@@ -509,14 +509,22 @@ A Checkout is a row of `checkout_requests`, and then a row of
   service cannot expire a sandbox session, so a sandbox attempt or
   request also stops the deletion while its session may still be paid:
   until the attempt's expiry (24 hours after the row for one without
-  it), or 24 hours and five minutes after the request was made or last
+  it, a defensive fallback), or 24 hours and five minutes after the request was made or last
   claimed. The rows are kept until then, and the deletion answers
   `billing_unavailable` with a message and a Retry-After that say so.
   A sandbox payment moves no money, and in live mode a sandbox
   subscription does not count (ADR 0023), so the wait keeps those rows
   only so that a go-live rolled back to the sandbox key within that day
   can still expire the session; the Mac shows its general "try again"
-  message for it.
+  message for it. The wait ends in about a day (a request can take up to
+  24 hours and five minutes).
+- The opposite case is refused on purpose: a service on sandbox keys (or
+  with no key) cannot expire an owner's live open attempt or request, and
+  a live session can take real money. The deletion answers `503` with
+  `billing_unavailable`, a Retry-After of an hour and a message that says
+  Leverage is waiting for the service to be back on live keys, not
+  "try again in a few minutes". It waits as long as the service is on
+  sandbox keys.
 - `bin/rails accounts:close_checkout_requests` closes every request as a
   deletion does, with its owner's open session, and fails while one is
   left. It is run before a release that reads no request is started

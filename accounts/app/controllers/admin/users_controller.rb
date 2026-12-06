@@ -111,10 +111,15 @@ module Admin
       when :billing_unavailable
         flash.now[:alert] = "Stripe didn't answer, so the account was not deleted. Try again in a few minutes."
         render :confirmation, status: :service_unavailable
+      when :checkout_live
+        name = @user.first_name.presence || @user.email_address
+        flash.now[:alert] = "#{name} has a live Stripe checkout that this service, running on sandbox keys, can't close, so " \
+          "the account was not deleted. Try again once the service is back on live keys."
+        render :confirmation, status: :service_unavailable
       when :checkout_elsewhere
         name = @user.first_name.presence || @user.email_address
         flash.now[:alert] = "#{name} has a sandbox Stripe checkout that the live key can't close, so the account was not " \
-          "deleted. Stripe closes it by itself within about a day. Try again after that."
+          "deleted. Stripe closes it by itself in about a day. Try again after that."
         render :confirmation, status: :service_unavailable
       else
         head :not_found

@@ -244,4 +244,20 @@ class AdminAccountsTest < ActionDispatch::IntegrationTest
     assert CheckoutAttempt.exists?(attempt.id)
     assert_not_requested :any, /stripe\.com/
   end
+
+  test "admin deletion goes through once a sandbox Checkout has lapsed, with no Stripe call" do
+    sign_in(@admin)
+    attempt = CheckoutAttempt.create!(user: @ada, livemode: false, plan: "plus", stripe_session_id: "cs_test_1", expires_at: 1.hour.from_now)
+    ENV["STRIPE_SECRET_KEY"] = "sk_" + "live_" + SecureRandom.alphanumeric(24)
+    admin_delete @path, typed_email: @ada.email_address
+    assert_response :service_unavailable
+    assert User.exists?(@ada.id)
+
+    attempt.update_columns(expires_at: 1.second.ago)
+    admin_delete @path, typed_email: @ada.email_address
+    assert_response :see_other
+    assert_not User.exists?(@ada.id)
+    assert_not CheckoutAttempt.exists?(attempt.id)
+    assert_not_requested :any, /stripe\.com/
+  end
 end
