@@ -69,8 +69,9 @@ The [fresh signup rehearsal](https://github.com/yuric/leverage/pull/167#issuecom
 used the signed app. The login interruption, old-volume upgrade and
 paste-and-resume probes used beta.6 source with injected failures.
 The separate `ab256adb` panel probe delivered Command-Shift-C as a window
-event and read back the Copied accessibility text. Spoken VoiceOver and
-keyboard use in the signed window remain unverified. The upgrade and
+event and read back the Copied accessibility text. Keyboard use in the
+signed window remains unverified. The owner waived the spoken VoiceOver
+run on December 5, 2026, in the orchestration session. The upgrade and
 independent restore used the bundled API images, with config digests
 `sha256:cc8af36707dd9615c072b3741c484caf55ff32628f41fb8a454f995524bdbf8c`
 (beta.4) and

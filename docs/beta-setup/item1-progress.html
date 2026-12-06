@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Item 1 · Start Leverage without Docker · Progress</title>
+<style>
+  body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;max-width:860px;margin:32px auto;padding:0 20px;color:#1d2321;background:#fbfaf7}
+  h1{font-size:22px;margin:0 0 4px} h2{font-size:17px;margin:28px 0 10px}
+  .meta{color:#5d6662;font-size:13px}
+  .bar{height:10px;background:#e4e1d8;border-radius:5px;overflow:hidden;margin:10px 0 4px}
+  .bar>div{height:100%;background:#2f7d6d}
+  .task{border:1px solid #cfd8d4;background:#eaf4f1;border-radius:8px;padding:12px 14px;margin:10px 0}
+  .task.done{background:#e9f3e3;border-color:#b9d3a8}
+  .task.blocked{background:#fbf0e2;border-color:#e3c49a}
+  .row{display:flex;gap:10px;align-items:flex-start}
+  .box{flex:none;width:18px;height:18px;border:2px solid #2f7d6d;border-radius:4px;margin-top:2px;text-align:center;line-height:15px;font-weight:700;color:#fff}
+  .done .box{background:#2f7d6d}
+  .tag{font-size:12px;padding:1px 7px;border-radius:9px;background:#fff;border:1px solid #cfd8d4;margin-left:6px;white-space:nowrap}
+  .note{font-size:13.5px;color:#3d4642;margin:6px 0 0 28px}
+  ul.small{font-size:13.5px;margin:6px 0 0 8px}
+  code{font-size:12.5px;background:#f0eee8;padding:1px 4px;border-radius:3px}
+</style>
+</head>
+<body>
+<h1>Item 1 · Start Leverage without a separate Docker installation</h1>
+<div class="meta">Picked up from the Codex thread “Issac PRDs 7 items” (ran out of usage at 6:52 PM Arizona, Dec 4) · <b>Last updated: <span id="u">Dec 6, 7:30 AM (Arizona)</span></b></div>
+<div class="bar"><div style="width:100%"></div></div>
+<div class="meta">7 of 7 hand-off tasks done. Item 1 is <b>not finished</b>: its Docker-free release acceptance is still open (see Final audit).</div>
+
+<h2>What item 1 is</h2>
+<p>Today the public Mac beta needs Docker Desktop installed. The bundle runs PostgreSQL, the Rails API, the timer sweep and the daily backup through Docker Compose, and “Deploy a live app” uses Docker to build the image the owner approves. The goal: someone who downloads Leverage never installs or runs Docker. (Leverage’s own CI may still use Docker to build Leverage.)</p>
+<p>Two Docker-free runtimes were built and both signed installers exist in Downloads:</p>
+<ul class="small">
+  <li><b>Native</b> – bundled Ruby, Rails and PostgreSQL run directly on the Mac. 482 MB; sign-in in ~10 s. <code>Leverage-Native-Docker-free-2fb31ca7-arm64.dmg</code></li>
+  <li><b>Managed VM</b> – a small Linux VM (Apple Virtualization) runs the existing services. 996 MB; ~46 s cold start. <code>Leverage-Docker-free-381a2b1e-arm64.dmg</code></li>
+</ul>
+<p>Live-app builds use a signed, on-demand offline builder VM (merged in #323) instead of Docker in both cases.</p>
+
+<h2>Already done before hand-off (merged on main)</h2>
+<ul class="small">
+  <li>#316 migration staging · #317 build + push rehearsals · #319 helper builds and deploys a task’s own files · #320 installed-beta handoff and rollback</li>
+  <li>#323 on-demand offline image builder · #324 signed managed workspace launches from Finder</li>
+  <li>#326 helper restart recovery · #327 same-task recovery after image loss · #328 reviewer reads frozen snapshot</li>
+</ul>
+
+<h2>Remaining tasks</h2>
+<div id="tasks">
+<div class="task done"><div class="row"><div class="box">✓</div><div><b>1. Native runtime installer</b> <span class="tag">merged · 4d94fb93</span><br>Branch <code>codex/native-workspace-installer</code> (5 local commits, never pushed): bundled Ruby + PostgreSQL, launcher, sleep-aware lease clock, verified-backup upgrade step. Bring up to date with main, run API + Mac tests, push, open PR.</div></div></div>
+
+<div class="task done"><div class="row"><div class="box">✓</div><div><b>2. Bundled image builder packaging</b> <span class="tag">merged · c76c2952 (#335)</span><br>Uncommitted work in <code>codex/bundled-builder-packaging</code> (31 files): the helper picks the bundled builder instead of Docker for live-app builds. Review, test, commit, PR.</div></div></div>
+
+<div class="task done"><div class="row"><div class="box">✓</div><div><b>3. Upgrade an existing beta workspace through the installer</b> <span class="tag">merged · 7ca55f6d (#337), with a real-data rehearsal on beta.8</span><br>Server-side handoff is on main (#320). The Mac-side import of a Docker beta workspace is still unmerged in three leftover worktrees and targets the VM runtime only; the native runtime refuses Docker beta imports today. Land it for the chosen runtime and rehearse on a disposable copy.</div></div></div>
+
+<div class="task done"><div class="row"><div class="box">✓</div><div><b>4. Runtime decision record</b> <span class="tag">merged</span><br>#329 (measurements) merged. <a href="https://github.com/yuric/leverage/pull/336">#336</a> accepts ADR 0032: <b>native is the Docker-free default</b> (10 s vs 46 s to sign-in, 482 vs 996 MB, no idle VM — matters for 8 GB M1). Managed VM stays a private fallback.</div></div></div>
+
+<div class="task done"><div class="row"><div class="box">✓</div><div><b>5. Review and merge</b> <span class="tag">done · #334 #335 #336 #337 #339 #345 #346 merged</span><br>Opus 5.5 adversarial review on each PR, fix High/Critical findings, green CI, merge.</div></div></div>
+
+<div class="task done"><div class="row"><div class="box">✓</div><div><b>6. Wire the native runtime into the public build</b> <span class="tag">merged · cbd6c4a1 (#339) · follow-up PR for builder + SBOM</span><br>Today’s release script (<code>build_mac_release.sh</code> → <code>build_app.sh --bundle-image</code>) packs a Docker image, and the CAIO release check records Docker versions. The native runtime only exists as a “candidate” build flag with its own app name and folder. Make the normal <b>Leverage</b> build use the native runtime, package it in the release DMG, and change the CAIO check to require Docker to be absent.</div></div></div>
+
+<div class="task done"><div class="row"><div class="box">✓</div><div><b>7. Publish the Docker-free beta</b> <span class="tag">published · v0.1.0-beta.9 · b64b3a69 · build 2308dc9e</span><br>Released Dec 5, 1:25 PM Arizona: notarized and stapled. The CAIO receipt (Apple M4 Pro, macOS 26.5.2) records Docker absent, Gatekeeper accepted and the hosted sign-in screen. The publication receipt (Dec 5, 20:29 UTC) found this DMG’s digest at both ageoflever.com download links and the GitHub release. Original task: Notarize, rehearse the exact DMG on CAIO without Docker, then point the public updater at it. This reaches real users, so I’ll ask first.</div></div></div>
+</div>
+
+<h2>Final audit (Dec 6)</h2>
+<p>Checked against main, the published v0.1.0-beta.9 and the v0.1.0-beta.10 draft. The checklist on the <a href="index.html">beta-setup page</a> matches this.</p>
+<ul class="small">
+  <li><b>Done:</b> ADR 0032 (#336), the native workspace (#334), live-app builds with the bundled builder (#335, #345, #346), the public build without Docker (#339, #349), moving a Docker beta into the native workspace (#337), the push refusals in automated tests (#342), and beta.9 published with a Docker-free CAIO receipt.</li>
+  <li><b>Waived by the owner:</b> the physical 8 GB M1 check.</li>
+  <li><b>Accepted for the beta:</b> hosting does not refuse a grant before the Mac approval. #343 is needed before general availability or invitations beyond the beta.</li>
+  <li><b>Still open:</b>
+    <ul>
+      <li>Docker-free release acceptance on the public build. On a Mac without Docker, sign in, complete a stand-in task, then quit and relaunch. On the same Mac, build a live app and check the refusals and the registry digest on a disposable target. The beta.9 CAIO run stopped at the sign-in screen. This needs the owner’s sign-in on CAIO, plus a disposable hosting target.</li>
+      <li>On the native build: a failed migration, release permits, offline unlock, the sweep and the backup.</li>
+      <li>Idle and peak resource budgets on an idle Mac, and a clean macOS 14 run.</li>
+      <li>The v0.1.0-beta.10 draft (d687df6a) stopped in its CAIO check: CAIO did not show hosted sign-in.</li>
+    </ul></li>
+</ul>
+
+<h2>Log</h2>
+<ul class="small" id="log">
+  <li><b>7:55 PM</b> Read the Codex thread and the leftover worktrees. Broke the rest of item 1 into the six tasks above.</li>
+  <li><b>7:58 PM</b> Native branch merged with main; its runtime tests pass (5/5 with Ruby 3.4). Mac tests compiling. Code review of the branch: small, flag-gated, Linux release image unchanged.</li>
+  <li><b>7:58 PM</b> Docker Desktop on this Mac has a corrupted image store (I/O errors), so the API suite runs on GitHub CI instead of locally. Not resetting Docker without asking.</li>
+  <li><b>7:58 PM</b> Found unmerged existing-beta import work (beta → Docker-free) spread over three leftover worktrees. Added to task 3.</li>
+  <li><b>8:00 PM</b> Native installer tests pass: Mac 19/19, runtime 5/5. Pushed to <a href="https://github.com/yuric/leverage/pull/334">PR #334</a>; CI is running.</li>
+  <li><b>8:00 PM</b> Another Claude session (“Leverage worktrees cleanup and Isaac PRDs”) merged #329, #331 and #332 at 7:53 PM and opened #334. I've messaged it to split the work so we don't collide.</li>
+  <li><b>8:04 PM</b> You confirmed I own item 1. Picked native as the default and recorded it in ADR 0032 (PR #336). A subagent is building the Docker-beta → native workspace import on a branch stacked on #334.</li>
+  <li><b>8:04 PM</b> PR checks here skip the API and Swift suites (#325), so I started the full CI manually on #334. An independent Opus 5.5 max-effort review of #334 is running.</li>
+  <li><b>8:06 PM</b> The orchestrator split the work. The “Leverage worktrees cleanup and Isaac PRDs” session owns #334 (native installer) and #335 (bundled builder): reviews, fixes and merges. This session owns #336 (the decision), moving existing Docker beta workspaces into the native runtime, and wiring the native runtime into the public build. I stopped my duplicate builder agent and my #334 review.</li>
+  <li><b>8:07 PM</b> The merge owner (“Leverage orchestration task review”) fixed #336’s rules check and turned on auto-merge. It will squash-merge #334 once that PR’s review is clean. The import branch will then merge main; no rebase.</li>
+  <li><b>8:08 PM</b> You’re away and said the orchestrator decides. Standing plan: each PR merges (squash) after a clean Opus review, green CI and the merge owner’s OK. I’ll take the Docker-free beta to a staged, release-ready build. The release owner decides whether it goes to the beta channel. Started the public-build wiring agent (branch <code>codex/public-native-runtime</code>, stacked on #334).</li>
+  <li><b>8:11 PM</b> #334 (native installer) is merged into main as 4d94fb93. Told the import and wiring agents to merge main and point their PRs at main.</li>
+  <li><b>8:20 PM</b> <a href="https://github.com/yuric/leverage/pull/337">PR #337</a> is open against main: it moves a Docker beta workspace into the native runtime (19 files) and reuses the merged handoff code. Its native tests pass (13 runs, 34 assertions). The Swift tests, a full CI run (47472717815) and an Opus max-effort review are running.</li>
+  <li><b>8:23 PM</b> #337’s Mac tests pass: the full app-services target, including the two new import suites. Two Docker-path supervisor tests timed out while other builds ran in parallel. Run alone, that suite passes 23 of 23, and #337 doesn’t touch it. The Opus review and full CI are still running.</li>
+  <li><b>8:25 PM</b> #336 is merged: ADR 0032 accepted, with native as the Docker-free default. #337’s full CI is still running (API, end-to-end and Linux lanes).</li>
+  <li><b>8:26 PM</b> The cleanup session handed over: #335 (bundled builder) merged as c76c2952, and it has no more item 1 PRs. I added the merged results and what’s still open to the main <a href="index.html">beta-setup checklist</a>. Main CI on c76c2952 is running.</li>
+  <li><b>8:35 PM</b> <a href="https://github.com/yuric/leverage/pull/339">PR #339</a> is open against main: the public Leverage build runs the native runtime. Its full CI is running. The Opus review comes next.</li>
+  <li><b>8:40 PM</b> The cleanup session took the ADR 0032 refusal checks on a disposable target: refusing a push before approval, a different digest, a grant before approval, and a push to another repository. These are part of the Docker-free release checks, and they don’t overlap #337 or #339. It reports results here.</li>
+  <li><b>8:45 PM</b> Waiting on CI. #337: the API and end-to-end jobs are still running, nothing has failed, and the Opus review is running. #339: the marketing self-test failed on the old Docker build line. It’s fixed locally and will be pushed once the API and end-to-end jobs finish.</li>
+  <li><b>8:48 PM</b> The Opus review of #337 found no path that loses data and no point where both runtimes write. It asked for changes. Two High issues: (1) CI never builds the new code (it sits behind a build flag) and the Docker side has no tests; (2) an interrupted move can’t be cancelled without Docker, so the owner is locked out. Five Medium issues: stale reply file, Quit during export, unclear error messages, the deploy check blocking too much, and beta app copy that could undo the fence. Sent back to the agent to fix.</li>
+  <li><b>9:00 PM</b> GitHub’s API rate limit for the account is used up; every session shares it. CI status checks are paused until it resets, usually within the hour. #339’s head is ffc775dd (11 commits).</li>
+  <li><b>9:05 PM</b> #337: the review fixes are written and the local tests are running; it gets pushed when they pass, then goes back for review. #339: waiting for CI results, with GitHub calls held back to stay under the shared limit.</li>
+  <li><b>9:06 PM</b> Refusal checks (#342, waiting on full CI). An early push, a different digest and an upload to another app's repository are all refused in automated tests. <b>Open:</b> hosting doesn’t refuse a grant before approval, because approval stays on the Mac by your Dec 4 decision. The orchestrator accepted that for the beta pending your review. #343 tracks the fix before general availability.</li>
+  <li><b>9:22 PM</b> <b>#339: the public Leverage build now runs the native workspace with no Docker.</b> Signed local DMG <code>Leverage-0.1.0-macOS-arm64-unnotarized.dmg</code> (518 MB, not notarized). I re-checked its digest and signature. With Docker blocked, its workspace started in 7.1 s and reopened in 4.6 s. The CAIO release check now requires Docker to be absent. Still to fix in #339: public live-app builds still fall back to Docker (now fixable since #335 merged), and the SBOM still describes the Docker image. The agent is on both. Then an Opus review.</li>
+  <li><b>9:22 PM</b> Orchestrator decision: merge #339 first, then #337. Nobody changes CAIO while you’re away: no removing Docker and no new users or VMs. The goal is #339 and #337 merged and a signed DMG staged, with every check green except the CAIO rehearsal. The beta won’t ship until that rehearsal passes on a Docker-free CAIO, which is <b>your decision</b>.</li>
+  <li><b>9:25 PM</b> Agents are working on #339 (make live-app builds use the bundled builder in the public app, fix the SBOM) and #337 (the review fixes). Nothing merged since the last update.</li>
+  <li><b>9:26 PM</b> <b>#339 merged (cbd6c4a1): the public Leverage app now runs its workspace natively, without Docker.</b> Its last two fixes (live-app builds with the bundled builder, SBOM) missed the merge. They move to a follow-up PR, together with notarization proof for the bundled PostgreSQL and Ruby. Public Mac releases are frozen until #337 lands. #337 needs a redesign: its code compiled out after #339, the Docker beta and the native workspace now share one support folder, and the import must be offered over a new empty native workspace too. Sent to its agent with the earlier review fixes.</li>
+  <li><b>9:45 PM</b> A second Opus review of #337 (by the merge owner) agrees with the redesign: switch to the public-release flag, handle the shared support folder (no second lock, no accounts copy, test the case where both folders are the same), and check again for an in-flight deploy once writes stop. The agent is reworking it and waiting on CI. The follow-up PR for live-app builds with the bundled builder, the SBOM and notarization is in progress.</li>
+  <li><b>10:01 PM</b> Follow-up <a href="https://github.com/yuric/leverage/pull/345">PR #345</a> is open (public live-app builds use the bundled builder, SBOM for the native stack, notarization proof). Full CI 47480651194 is running. #337 is waiting on its macOS CI job.</li>
+  <li><b>10:05 PM</b> Both open PRs are waiting on CI: #345 (run 47480651194) and #337 (macOS job). No change since the last update.</li>
+  <li><b>10:25 PM</b> #337’s redesign is pushed (6bfe2d5b): in the public app, the Docker beta workspace moves in place, and nothing uses the removed candidate flag. It’s waiting on the queued macOS CI job. Then the merge owner re-reviews it. #345 is still waiting on CI.</li>
+  <li><b>10:45 PM</b> #337’s macOS Swift job is running. #345’s CI is still running. The macOS runners on GitHub are slow tonight.</li>
+  <li><b>10:50 PM</b> The Opus review of #345 says merge, once its full CI is green. Two Medium findings go to a follow-up PR before the release freeze lifts: (1) the SBOM leaves out libraries bundled inside gems (libpq, OpenSSL, Kerberos, libxml2 and libxslt); (2) the public build should accept only the hosting service’s HTTPS registry, so a bad grant can’t send the registry credential over plain HTTP. The re-review of #337 is running.</li>
+  <li><b>10:51 PM</b> The re-review of #337 confirmed every earlier fix but blocked on one new High: Reopen Beta could set aside a native workspace that already has data, so the next launch opens empty. Nothing is deleted, but the app gives no way back. <b>Escalation:</b> this is #337’s third bounce, so by your rule I stopped the Opus agent and gave a fresh <b>Fable 5.2</b> agent a written handoff: the High, two Medium usability fixes, and the password moved out of process arguments.</li>
+  <li><b>10:51 PM</b> The Fable 5.2 agent stopped right away: the Fable usage limit is reached until <b>Dec 6, 11 PM</b>. Nothing was changed. The fix went instead to a fresh Opus 5.5 agent at <b>max effort</b> (the strongest tier available now) with the same written handoff.</li>
+  <li><b>11:05 PM</b> #345 is approved and waiting for full CI to finish before it merges. Its follow-up (SBOM lists bundled libraries, HTTPS-only registry) is built locally and passes the bundle check. It opens once #345 merges. The Opus max-effort agent is fixing #337.</li>
+  <li><b>11:25 PM</b> #342 (refusal checks) is merged. #345 is still open, waiting for its full CI. The Opus agent has uncommitted changes for #337 in progress. The main checklist now shows #339 and #342 as merged.</li>
+  <li><b>11:45 PM</b> #345’s full CI is on its last job (the end-to-end run). The fix for #337 is still in progress.</li>
+<li><b>12:06 AM</b> #345’s full CI has passed every job except the Swift build and tests, which is still running. The fix for #337 is committed (08da676e) and is being checked before it goes back for review.</li>
+<li><b>12:26 AM</b> #345 is still waiting on its Swift build and tests job, which is slow on GitHub’s macOS runner. For #337, the fix is pushed (08da676e): one CI run on it has passed and the full run (47490730508) is still in progress.</li>
+<li><b>12:46 AM</b> #345 is merged (b52563dd), after a clean review and a green full CI run. The follow-up, <a href="https://github.com/yuric/leverage/pull/346">#346</a>, makes the release’s list of bundled software include the libraries inside gems and the real Bundler version, and restricts the public build to Amazon’s HTTPS image registry. I checked it myself, its review is running, and its full CI run (47494950349) is in progress. #337 is at 08da676e, with full CI (47490730508) running; the fix agent hasn’t reported back yet.</li>
+<li><b>1:06 AM</b> #346’s review came back clean, and it will merge once its full CI run passes. #337 conflicted with main after #345 merged, so main has been merged into it (d7395560); its tests are being rerun.</li>
+<li><b>1:26 AM</b> #337 no longer conflicts with main (d7395560). Its pull request checks passed, and its full CI run (47496242117) is in progress. #346 is waiting on its full CI run, which is slow on GitHub’s macOS runner.</li>
+<li><b>1:46 AM</b> #346’s full CI hit a known, unrelated failure: a rule-checks end-to-end test timed out waiting for a stopped seat, the same failure #345 had once. I’ll rerun that job once its Swift tests finish. #337’s full CI (47496242117) is still running.</li>
+<li><b>1:49 AM</b> Docker has been uninstalled on CAIO, so its beta.8 workspace is gone. The approved replacement: install the beta.8 Docker build on this Mac in a disposable workspace, fill it with realistic data, then import it with #337 and check that everything carries over. An agent has started it. With CAIO now Docker-free, the CAIO release rehearsal (task 7) can go ahead once the orchestrator schedules it.</li>
+<li><b>2:07 AM</b> In #346’s full CI, the Swift build and tests passed; only the flaky end-to-end job is being rerun. #337’s full CI is still running. The beta.8 real-data import rehearsal is in progress.</li>
+<li><b>2:18 AM</b> <b>The beta.8 real-data rehearsal found two blockers in #337.</b> (1) The native workspace fails to start, because of a one-character argument bug that no test exercised. (2) Every real beta.8 workspace is refused, because it is one database migration behind the candidate and no Docker beta exists to upgrade to first. With both worked around, everything carried over: 214 events identical, the log replays clean, the owner signs in, nothing is stuck, and two interrupted imports both recovered. Both fixes are being made, tests first; the rehearsal will then be rerun on the fixed head.</li>
+<li><b>2:27 AM</b> #346’s rerun of the flaky job is still going. The fixes for #337’s two blockers are in progress, each with a new test: one that actually starts the native runtime in CI, and one that imports a workspace at exactly beta.8’s schema.</li>
+<li><b>2:47 AM</b> #346’s flaky job passed on rerun, so it is ready to merge once the run completes. The fixes for #337 are still in progress.</li>
+<li><b>3:07 AM</b> The fixes for #337 are pushed (3786da48): the native runtime starts on its listener again, a beta one migration behind is now moved and migrated forward, and the folders a killed app left behind are now cleaned up. They are waiting on the agent’s report, my own check and a second run of the beta.8 rehearsal. #346’s rerun is redoing its Swift tests.</li>
+<li><b>3:28 AM</b> #346 is merged (cbdfb50d), and so is #348, which fixed the flaky end-to-end test. On #337’s fixed head (3786da48), the pull request checks pass and the full CI run is in progress. The beta.8 rehearsal is being rerun on that head, this time with no workarounds.</li>
+<li><b>3:39 AM</b> <b>The beta.8 rehearsal now passes on #337’s fixed head.</b> A real beta.8 workspace was moved and migrated forward with no workarounds, every row carried over, the log replays clean, the owner signs in, nothing is stuck, and both interrupted imports recovered. One fix remains: the new app writes its release record where the beta also reads it, which stops the beta from answering if the owner goes back to it. That fix is in progress.</li>
+<li><b>3:48 AM</b> The release-record fix for #337 is being written. It is now general: every public native build keeps its own record and never writes in the beta’s folder.</li>
+<li><b>4:08 AM</b> The release-record fix for #337 is pushed (head 897ae0a1), and I’ve checked its diff: every public build now keeps its record in its own native-release-status folder, with tests that the beta’s folder is left untouched. The pull request checks pass, and the full CI run (47512555338) is in progress. A short rehearsal on this head is confirming that the beta still answers after Reopen Beta.</li>
+<li><b>4:17 AM</b> The rehearsal on 897ae0a1 passed. The beta’s own files stay byte-identical and the beta answers normally after Reopen Beta. A real beta.8 workspace moved in 23 s with every row carried over and the log replaying clean. The evidence is now in the #337 pull request, and every rehearsal container and image has been removed. Next: the agent’s final report, the full CI run, then the orchestrator’s review.</li>
+<li><b>4:28 AM</b> #337’s full CI on 897ae0a1 is on its last job, the end-to-end run; every job so far has passed, the Swift tests included.</li>
+<li><b>5:41 AM</b> <b>#337’s full CI is green on its final head, 897ae0a1.</b> The orchestrator’s Opus re-review is running; #337 merges once it comes back clean.</li>
+<li><b>5:42 AM</b> <b>#337 is merged (7ca55f6d)</b>, after a clean final review and green full CI, so task 3 is done. The real-data rehearsal caught three blockers before merge. Still to go: Apple notarization of the native build has never been done. It only runs inside the release pipeline, which is the orchestrator’s or owner’s call. Meanwhile a pre-check is auditing every bundled program for what Apple would reject. Then comes the clean-machine install on CAIO, which is now Docker-free.</li>
+<li><b>5:47 AM</b> The pre-notarization audit found one problem Apple would likely reject: 126 unsigned build leftovers (object files and debug symbols) ship inside the bundled Ruby. Everything else passed: hardened runtime and secure timestamp on all 184 signed programs, no debugging entitlement, and the deep signature check. The fix is <a href="https://github.com/yuric/leverage/pull/349">#349</a>, with a test that fails without it; its full CI is running. The release pipeline waits for it.</li>
+<li><b>6:02 AM</b> #349’s pull request checks pass, and its full CI has two jobs left: the API tests and the end-to-end run. Main’s CI on 7ca55f6d is also still running. The orchestrator reviews #349 next.</li>
+<li><b>6:22 AM</b> #349’s full CI is on its last job, the end-to-end run; everything else, the API tests included, has passed. Main’s CI on 7ca55f6d is still running.</li>
+<li><b>7:23 AM</b> <b>#349 is merged (b64b3a69)</b> after green full CI. Main’s CI on 7ca55f6d is green, and main’s CI on b64b3a69 is running. Everything that can be done without the release pipeline is done. Left for the orchestrator or owner: the signing and notarization run to a staged draft, then on CAIO the notary log, the stapler and Gatekeeper checks, and the clean-machine install, before promoting.</li>
+<li><b>Dec 6, 7:30 AM</b> Final audit for the orchestrator. #337 merged on Dec 5 and v0.1.0-beta.9 shipped with it. Item 1’s release acceptance is still open; see Final audit above. This page and the checklist were updated in a docs pull request.</li>
+</ul>
+</body>
+</html>
