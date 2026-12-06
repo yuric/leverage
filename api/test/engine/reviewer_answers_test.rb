@@ -94,12 +94,19 @@ class ReviewerAnswersTest < ActiveSupport::TestCase
   end
 
   # Each seat is judged as the earlier per-seat may_review? judges it, with
-  # one ReviewFacts shared by all of them.
+  # one ReviewFacts shared by all of them; and for a seat the app runs,
+  # Candidates.first_available for the review, given those facts and their
+  # credentials, picks the account it picks reading them itself.
   def assert_seats_judged(review, seats, at, message)
     facts = E::ReviewFacts.new(review)
     seats.each do |seat|
       assert_equal before_may_review?(seat, review, at), E.may_review?(seat, review, at: at, check_give_back: false, facts: facts),
         "#{message}: #{seat.provider} #{seat.role}"
+      next unless seat.credential_id
+
+      batched = Leverage::Candidates.first_available(seat, review, at, credentials: facts.credentials_for(seat), review_facts: facts)
+      assert_equal [ Leverage::Candidates.first_available(seat, review, at)&.id ], [ batched&.id ],
+        "#{message}: first_available, #{seat.provider} #{seat.role}"
     end
   end
 
@@ -246,6 +253,150 @@ class ReviewerAnswersTest < ActiveSupport::TestCase
     assert_rule_without_reviewer nil, "the rule off, signed out"
     @provider_rule.update!(enabled: true)
     assert_rule_without_reviewer RE::PROVIDER_RULE, "the rule on, signed out"
+  end
+
+  # Reviewers the app runs (a seat with a credential): may_review? reads
+  # each one's candidates from the workspace's credentials, read once for
+  # the review, and asks rule 3 with the review's task and provider rule
+  # answers from the same ReviewFacts (issue #369). The task was built on
+  # a claude login, so the provider rule refuses claude and claude_api.
+
+  def app_run(role: "reviewer", provider: "codex", **columns)
+    @scenario.seat(role: role, credential: @scenario.credential(provider: provider, **columns))
+  end
+
+  test "an app-run reviewer whose only account is limited is not eligible until a later login is available" do
+    limited = app_run
+    @scenario.limit_credential(Credential.find(limited.credential_id), reset_at: @scenario.database_now + 3600)
+    assert_equal [ false ], judged(@review, [ limited ])
+    assert_rule_without_reviewer RE::PROVIDER_RULE, "its account is limited"
+
+    @scenario.limit_credential(Credential.find(app_run(provider: "gemini").credential_id), reset_at: nil)
+    assert_rule_without_reviewer RE::PROVIDER_RULE, "every account is limited, one with no reset time"
+
+    @scenario.credential(provider: "grok")
+    assert_equal [ true ], judged(@review, [ limited ])
+    assert_rule_without_reviewer nil, "a later grok login is available to both"
+  end
+
+  test "an app-run reviewer whose limit has reset is eligible" do
+    reviewer = app_run
+    @scenario.limit_credential(Credential.find(reviewer.credential_id), reset_at: @scenario.database_now - 60)
+    assert_equal [ true ], judged(@review, [ reviewer ])
+    assert_rule_without_reviewer nil, "the reset time has passed"
+  end
+
+  test "an app-run reviewer on an available account is eligible unless the provider rule refuses it" do
+    claude = app_run(provider: "claude")
+    assert_equal [ false ], judged(@review, [ claude ])
+    assert_rule_without_reviewer RE::PROVIDER_RULE, "on the builder's provider"
+
+    codex = app_run
+    assert_equal [ false, true ], judged(@review, [ claude, codex ])
+    assert_rule_without_reviewer nil, "a codex login"
+
+    provider_rule_off
+    assert_equal [ true, true ], judged(@review, [ claude, codex ])
+    assert_rule_without_reviewer nil, "the rule off"
+  end
+
+  # Its run belongs on the first available login, the claude one after its
+  # own: the provider rule refuses it, though the review could run on the
+  # grok login after it.
+  test "an app-run reviewer whose login is signed out is judged on the next available one" do
+    reviewer = app_run
+    @scenario.sign_out_credential(Credential.find(reviewer.credential_id), seat: reviewer)
+    @scenario.credential(provider: "claude")
+    @scenario.credential(provider: "grok")
+    assert_equal [ false ], judged(@review, [ reviewer.reload ])
+    assert_rule_without_reviewer RE::PROVIDER_RULE, "its run belongs on the claude login"
+
+    provider_rule_off
+    assert_equal [ true ], judged(@review, [ reviewer ])
+    assert_rule_without_reviewer nil, "the rule off"
+  end
+
+  test "an app-run General seat whose harness cannot review is not eligible" do
+    limited = app_run(role: "general")
+    @scenario.limit_credential(Credential.find(limited.credential_id), reset_at: @scenario.database_now + 3600)
+    gemini = app_run(role: "general", provider: "gemini")
+    assert_equal [ false, false ], judged(@review, [ limited, gemini ])
+    assert_rule_without_reviewer RE::PROVIDER_RULE, "Antigravity cannot review, and the limited seat's run moves to it"
+
+    provider_rule_off
+    assert_equal [ false, false ], judged(@review, [ limited, gemini ])
+    assert_rule_without_reviewer nil, "the rule off: no rule to name"
+
+    @provider_rule.update!(enabled: true)
+    general = app_run(role: "general")
+    assert_equal [ false, false, true ], judged(@review, [ limited, gemini, general ])
+    assert_rule_without_reviewer nil, "a General seat on a codex login"
+  end
+
+  test "an app-run reviewer whose credential is still being added has no account" do
+    adding = app_run(added: false)
+    assert_equal [ false ], judged(@review, [ adding ])
+    assert_rule_without_reviewer RE::PROVIDER_RULE, "its own is still being added"
+
+    reviewer = app_run(provider: "gemini")
+    @scenario.limit_credential(Credential.find(reviewer.credential_id), reset_at: @scenario.database_now + 3600)
+    @scenario.credential(provider: "codex", added: false)
+    assert_equal [ false, false ], judged(@review, [ adding, reviewer ])
+    assert_rule_without_reviewer RE::PROVIDER_RULE, "the only later login is still being added"
+
+    # Rule 1 counts the positions after the seat's own login, added or
+    # not, so the grok login is a candidate of both.
+    @scenario.credential(provider: "grok")
+    assert_equal [ true, true ], judged(@review, [ adding, reviewer ])
+    assert_rule_without_reviewer nil, "a later grok login is added"
+  end
+
+  test "an app-run reviewer on a token with no model or no ceiling has no account" do
+    no_model = @scenario.seat(role: "reviewer", credential: @scenario.token_credential(model: nil, run_spend_ceiling: 5))
+    no_ceiling = @scenario.seat(role: "reviewer", credential: @scenario.token_credential(model: "gpt-made-up", run_spend_ceiling: nil))
+    assert_equal [ false, false ], judged(@review, [ no_model, no_ceiling ])
+    assert_rule_without_reviewer RE::PROVIDER_RULE, "no token runs"
+
+    ready = @scenario.token_credential(model: "gpt-made-up", run_spend_ceiling: 5)
+    assert_equal [ true, true ], judged(@review, [ no_model, no_ceiling ])
+    assert_rule_without_reviewer nil, "a later token with both"
+    assert_equal ready.id, Leverage::Candidates.first_available(no_model, @review, @scenario.database_now)&.id
+  end
+
+  # Rule 3 (FR-072): the task's minimum strength rank passes over a
+  # login of another provider group ranked below it, never one of the
+  # seat's own group. The codex seat's own login is limited, so its run
+  # belongs on the gemini login after it, but rule 3 passes that over for
+  # the review, which would go to the grok one: it is not placed for it.
+  test "an app-run reviewer whose first account rule 3 passes over is not eligible" do
+    @task.update_columns(minimum_strength_rank: 3)
+    reviewer = app_run(strength_rank: 1)
+    @scenario.limit_credential(Credential.find(reviewer.credential_id), reset_at: @scenario.database_now + 3600)
+    @scenario.credential(provider: "gemini", strength_rank: 1)
+    @scenario.credential(provider: "grok", strength_rank: 3)
+    assert_equal [ false ], judged(@review, [ reviewer ])
+    assert_rule_without_reviewer RE::PROVIDER_RULE, "rule 3 passes the gemini login over"
+
+    own_group = app_run(strength_rank: 1)
+    credential_reads = 0
+    count = ->(*, payload) { credential_reads += 1 if payload[:sql].start_with?('SELECT "credentials".* FROM "credentials"') }
+    asked = spy_on(Leverage::Gating, :provider_allowed?) do
+      ActiveSupport::Notifications.subscribed(count, "sql.active_record") do
+        assert_equal [ false, true ], judged(@review, [ reviewer, own_group ])
+      end
+    end
+    # The provider rule reads the builders' logins itself, by id, once per
+    # provider; the seats' candidates come from one read of the rows.
+    assert_equal 1, credential_reads, "the seats' candidates come from one read of the credentials"
+    assert_rule_without_reviewer nil, "a login of the seat's own group is never passed over"
+    # Rule 3 asks the review's ReviewFacts, so the seats share one answer
+    # per provider rather than asking per seat and per candidate.
+    providers = asked.map { |call| call.keywords[:provider] }
+    assert_equal providers.uniq, providers, "the provider rule was asked again for a provider"
+
+    @task.update_columns(minimum_strength_rank: nil)
+    assert_equal [ true, true ], judged(@review, [ reviewer, own_group ])
+    assert_rule_without_reviewer nil, "no minimum"
   end
 
   test "the give-back rule leaves the review with none when only the seats it released may take it" do

@@ -10,11 +10,12 @@ require "test_helper"
 # that may take the review ("No reviewer is eligible", SM-42). When none
 # may, submit and change_seat ask every connected reviewer, but read the
 # task's builders and the provider rule once for the review
-# (Eligibility::ReviewFacts). So claim_review asks no more of the database
-# with more open reviews, and submit and change_seat no more with more
-# reviewers that connect on their own, whether one may take the review or
-# none. A reviewer the app runs still reads its own candidates
-# (Candidates.first_available), which these tests do not cover. The rules
+# (Eligibility::ReviewFacts), with, for reviewers the app runs, the
+# workspace's credentials their candidates come from. So claim_review asks
+# no more of the database with more open reviews, and submit and
+# change_seat no more with more reviewers, whether they connect on their
+# own or the app runs them, and whether one may take the review or none.
+# The rules
 # engine reads the workspace's enabled rules once per command
 # (Rules::Catalog.caching), not once per question it asks of them.
 class LockHoldQueriesTest < ActiveSupport::TestCase
@@ -120,15 +121,23 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
   # SM-42): the builder and every reviewer are of one provider, so the
   # provider rule refuses each of them and the item's check asks of every
   # connected reviewer before it opens the item.
-  def no_reviewer_eligible(reviewers:)
+  #
+  # app_run: makes every reviewer one the app runs, on a claude login of
+  # its own: each then has every later login as a candidate too
+  # (Candidates.for), and its run belongs on its first, which the provider
+  # rule refuses.
+  def no_reviewer_eligible(reviewers:, app_run: false)
     scenario = Scenario.new
     scenario.with_shipped_rules(off: [ "specific_details" ])
-    seats = Array.new(reviewers) { scenario.seat(role: "reviewer", provider: "claude") }
+    seats = Array.new(reviewers) do
+      app_run ? scenario.seat(role: "reviewer", credential: scenario.credential(provider: "claude")) :
+        scenario.seat(role: "reviewer", provider: "claude")
+    end
     [ scenario, seats ]
   end
 
-  def no_eligible_submit_statements(reviewers:)
-    scenario, = no_reviewer_eligible(reviewers: reviewers)
+  def no_eligible_submit_statements(reviewers:, app_run: false)
+    scenario, = no_reviewer_eligible(reviewers: reviewers, app_run: app_run)
     builder = scenario.seat(role: "builder", provider: "claude")
     scenario.task(state: "ready")
     claimed = seat_command(scenario, builder, "claim").result.deep_stringify_keys
@@ -148,8 +157,8 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
 
   # The owner renames a reviewer while a review waits that no reviewer may
   # take: change_seat re-evaluates every waiting review (REEVALUATED_BY).
-  def no_eligible_change_seat_statements(reviewers:)
-    scenario, seats = no_reviewer_eligible(reviewers: reviewers)
+  def no_eligible_change_seat_statements(reviewers:, app_run: false)
+    scenario, seats = no_reviewer_eligible(reviewers: reviewers, app_run: app_run)
     scenario.task(state: "in_review", builder: scenario.seat(role: "builder", provider: "claude"))
     params = { "id" => seats.first.id, "name" => "Renamed made-up reviewer" }
     sent = statements do
@@ -177,6 +186,20 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
     many = no_eligible_change_seat_statements(reviewers: 8)
 
     assert_equal few.size, many.size, "change_seat sent #{few.size} statements with 2 ineligible reviewers and #{many.size} with 8"
+  end
+
+  test "submit asks no more of the database with more app-run reviewers when none is eligible" do
+    few = no_eligible_submit_statements(reviewers: 2, app_run: true)
+    many = no_eligible_submit_statements(reviewers: 8, app_run: true)
+
+    assert_equal few.size, many.size, "submit sent #{few.size} statements with 2 ineligible app-run reviewers and #{many.size} with 8"
+  end
+
+  test "change_seat asks no more of the database with more app-run reviewers when none is eligible" do
+    few = no_eligible_change_seat_statements(reviewers: 2, app_run: true)
+    many = no_eligible_change_seat_statements(reviewers: 8, app_run: true)
+
+    assert_equal few.size, many.size, "change_seat sent #{few.size} statements with 2 ineligible app-run reviewers and #{many.size} with 8"
   end
 
   test "the next command reads the enabled rules again" do

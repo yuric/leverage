@@ -1866,8 +1866,14 @@ Statements sent, with the shipped rules on and every reviewer on the
 builder's provider, with 2 and with 8 reviewers that connect on their
 own: submit 83 and 113 to 78 and 78, change_seat 51 and 81 to 46 and 46.
 `api/test/engine/lock_hold_queries_test.rb` holds both. Reviewers that the
-app runs still read their own candidates, two statements each
-(`Candidates.first_available`): such a submit sent 82 and 94. Review
+app runs read their own candidates, two statements each
+(`Candidates.first_available`), until ReviewFacts also read the
+workspace's credentials and the review's task once, and rule 3 took the
+provider rule's answers from it: with every reviewer on a claude login of
+its own, submit 82 and 94 to 79 and 79, change_seat 50 and 62 to 47 and
+47. The same file holds those, and
+`api/test/engine/reviewer_eligibility_property_test.rb` holds the answers
+to the per-seat reading in 150 random worlds. Review
 claim-next asks the provider rule once for all open reviews
 (`Gating.provider_allowed_by_task`), and the rule reads an action-scoped
 scope's actions once: claim_review 65 to 64.
