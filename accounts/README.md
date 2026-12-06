@@ -41,7 +41,7 @@ the deployment's secret store.
 | `STRIPE_WEBHOOK_SECRET` | Web process only. Signing secret of that environment's webhook endpoint (`whsec_`). |
 | `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PLUS`, `STRIPE_PRICE_PRO` | Read only when the three plans are created, as the Price id of each: by the migration that creates the `plans` table on a database that existed before it, or, on a database with no plan, by `bin/rails accounts:seed_plans` (the release job `infra/accounts/run-job.sh migrate` runs it after `db:migrate`) or `db/seeds.rb` (which `bin/rails db:prepare` runs). Neither changes a database that has plans. Set all three, each to a different Price: the seed warns about one that is missing and refuses a Price given twice. After that, an admin sets each plan's Price on the admin page's Plans. Not secret. |
 | `STRIPE_PORTAL_CONFIGURATION` | Optional customer portal configuration id. Stripe's default configuration is used without it. |
-| `STRIPE_ACCOUNT_ID` | Web process only. The id (`acct_…`) of the Stripe account `STRIPE_SECRET_KEY` belongs to. Account deletion trusts Stripe's answer that it holds no Customer only while `GET /v1/account` names this account; unset, or another account, refuses that deletion to be tried again. Not secret. |
+| `STRIPE_ACCOUNT_ID` | Web process only. The id (`acct_…`) of the Stripe account `STRIPE_SECRET_KEY` belongs to. When set, account deletion relies on a list of the Customer's subscriptions, and on Stripe's answer that it holds no Customer, only while `GET /v1/account` names this account (a match is kept ten minutes per process); another account or a failed read refuses the deletion, to be tried again. The key must be able to read its account: a secret key, or a restricted key with the Accounts Read permission. Otherwise every deletion of an account with a Stripe Customer refuses while this is set. Unset, a list is trusted and a missing Customer refuses. Not secret. |
 | `BILLING_PURCHASE_ACCOUNTS` | Who may start a purchase (Checkout or a plan change from the app). Unset or empty: every account. `none`: no account. A comma-separated list of account UUIDs: only those. Any other value lets no account, with one log line at start. See [Purchase gate](#purchase-gate). |
 | `HOSTING_ADMIN_URL` | Web and worker. The hosting admin API's function URL, `https://<id>.lambda-url.us-east-1.on.aws`. Without it, hosted apps are off. |
 | `HOSTING_AWS_ACCOUNT_ID` | Web. The apps account whose roles call `/hosting/v1/`. Without it, no call is accepted. |
@@ -238,15 +238,25 @@ as its target.
 
 While Stripe would still bill any subscription of the account (it has not
 ended, and a payment is due or another period follows), deletion is refused
-and nothing changes; the owner cancels the subscription first. A
-subscription set to end with its current period does not stop deletion, and
-the rest of that paid period is lost. The service records one subscription
-per Stripe environment, the newest that has not ended, so a deletion of an
-account with a Stripe Customer in the service's environment, the admin
-Delete included, lists every subscription of that Customer in Stripe
-(`status: all`, every page) before it goes on, holding no lock, and judges
-each one by that rule. A list that fails refuses the deletion, to be tried
-again. Otherwise deletion also removes the account's billing rows (its
+and nothing changes; the owner cancels the subscription first. An
+`incomplete` subscription counts as billed: its first invoice can still be
+paid for about 23 hours, and then it bills; Stripe ends it as
+`incomplete_expired` otherwise. A subscription set to end with its current
+period does not stop deletion, and the rest of that paid period is lost.
+The service records one subscription per Stripe environment, the newest
+that has not ended, so a deletion of an account with a Stripe Customer in
+the service's environment, the admin Delete included, lists every
+subscription of that Customer in Stripe (`status: all`, every page) before
+it goes on, holding no lock, and judges each one by that rule. A list that
+fails refuses the deletion, to be tried again. While `STRIPE_ACCOUNT_ID` is
+set, a list is relied on, empty or not, only after `GET /v1/account` names
+that account for the key in use: another account, or a failed read (a 403
+for a restricted key without Accounts Read included), refuses the deletion
+to be tried again. A match is kept in the process for ten minutes for that
+key; a mismatch or a failure is read again next time. Unset, a list is
+trusted and the account is not read. A service that is not on live keys
+cannot list a live Customer, so an account with a live Customer binding
+waits for live keys, as for a live Checkout (below). Otherwise deletion also removes the account's billing rows (its
 Stripe Customer binding, its subscription state and any Checkout attempt)
 in the same transaction. An open Checkout Session is expired in Stripe
 first, so a late payment cannot start an unlinked subscription.
@@ -269,7 +279,7 @@ database needs looking into. If Stripe holds no such Customer (a 400 with
 `resource_missing` for the `customer` parameter), it lists none; that answer
 counts only while the key's account is the one `STRIPE_ACCOUNT_ID` names,
 else deletion is refused to be tried again. Deletion cancels nothing. Those
-are deletion's only Stripe calls: the Stripe Customer, its payment records
+reads, the account read and the expiry are deletion's only Stripe calls: the Stripe Customer, its payment records
 and receipts stay in Stripe under Stripe's retention, no longer linked to
 any account here. Encrypted database backups
 keep the deleted row until they expire. A restore from a backup taken before
@@ -579,7 +589,8 @@ A Checkout is a row of `checkout_requests`, and then a row of
   general "try again" message for it. The wait ends in about a day.
 - The opposite case is refused on purpose: a service on sandbox keys (or
   with no key) cannot expire an owner's live open attempt or request, and
-  a live session can take real money. The deletion answers `503` with
+  a live session can take real money. Nor can it list a live Customer's
+  subscriptions, so any live Customer binding waits the same way. The deletion answers `503` with
   `billing_unavailable`, a Retry-After of an hour and a message that says
   Leverage is waiting for the service to be back on live keys, not
   "try again in a few minutes". It waits as long as the service is on

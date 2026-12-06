@@ -342,10 +342,16 @@ default:
   (`bpc_…`) the portal opens with. Empty uses Stripe's default
   configuration.
 - `StripeAccountId`, given to the web task as `STRIPE_ACCOUNT_ID`, names
-  the Stripe account (`acct_…`) the API key belongs to. An account
-  deletion that finds a completed Checkout whose session and Customer
-  Stripe no longer holds goes ahead only while `GET /v1/account` names
-  this account; empty or another account refuses it, to be tried again.
+  the Stripe account (`acct_…`) the API key belongs to. When it is set,
+  every account deletion that lists a Customer's subscriptions relies on
+  the list, empty or not, only while `GET /v1/account` names this
+  account, read at most once per ten minutes per task; another account or
+  a failed read refuses the deletion, to be tried again. The key must be
+  able to read its account: a secret key, or a restricted key with the
+  Accounts Read permission; otherwise every deletion of an account with a
+  Stripe Customer refuses while the parameter is set. Empty, the list is
+  trusted, but a Customer Stripe no longer holds refuses the deletion,
+  so setting it is the way out after sandbox test data is deleted.
 
 ### Pausing purchases
 
