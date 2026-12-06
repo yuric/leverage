@@ -50,7 +50,7 @@ module Leverage
       # owner's answers and controls; its timer is among TIMERS.
       HOSTED_APPS = %w[
         record_work_snapshot report_snapshot_failed retry_snapshot record_image_digest report_build_unavailable
-        retry_build record_deploy_receipt report_deploy_failed retry_deploy set_app_share remove_app
+        retry_build record_deploy_receipt report_deploy_failed retry_deploy set_app_share remove_app rename_app read_app_name
       ].freeze
       COMMANDS = (TASK_LOOP + TIMERS + SIGN_IN + ACCOUNTS + HANDOFF + OWNER_CONTROLS + RULES + CHECKS + JOBS +
         FINISHING + QUESTIONS + PROJECTS + WORKSPACE + CREDENTIALS + HOSTED_APPS + TAGS + CHAT + VIEWS).freeze

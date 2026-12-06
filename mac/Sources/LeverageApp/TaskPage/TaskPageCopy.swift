@@ -116,6 +116,7 @@ enum TaskPageCopy: OwnerFacingCopy {
     case logHoldSnapshotFailed, logHoldBuildUnavailable, logHoldDeployFailed, logChoseTryAgainDeploy
     case logHoldNoImageTool
     case logShareOn, logShareOff, logAppRemoved
+    case logAppRenamedByOwner, logAppRenamedByAdmin, logAppRenamedByOwnerAlone, logAppRenamedByAdminAlone
 
     var text: String {
         switch self {
@@ -466,6 +467,10 @@ enum TaskPageCopy: OwnerFacingCopy {
         case .logShareOn: "You turned Share on, so anyone with the link can open the app."
         case .logShareOff: "You turned Share off, so only you can open the app."
         case .logAppRemoved: "You removed the app, its database and its images."
+        case .logAppRenamedByOwner: "You renamed the app to {address}."
+        case .logAppRenamedByAdmin: "An admin renamed the app to {address}."
+        case .logAppRenamedByOwnerAlone: "You renamed the app."
+        case .logAppRenamedByAdminAlone: "An admin renamed the app."
         }
     }
 

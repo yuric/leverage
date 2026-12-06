@@ -1,8 +1,9 @@
 module Leverage
-  # Hosted apps on the server (PRD FR-170 to FR-188; api/contract
+  # Hosted apps on the server (PRD FR-170 to FR-188, FR-205; api/contract
   # decisions.md, Hosted apps and its re-review): the outward action Deploy
   # a live app (kind deploy), the helper requests that carry it out
-  # (snapshot_work, build_image, deploy_app, set_share, remove_app), the
+  # (snapshot_work, build_image, deploy_app, set_share, rename_app,
+  # remove_app, read_app_name), the
   # three holds they open (snapshot_failed, build_unavailable,
   # deploy_failed) and what the log says about a live app.
   #
@@ -18,11 +19,19 @@ module Leverage
     DEPLOY_APP = "deploy_app".freeze
     SET_SHARE = "set_share".freeze
     REMOVE_APP = "remove_app".freeze
+    RENAME_APP = "rename_app".freeze
+    READ_APP_NAME = "read_app_name".freeze
     IMAGE_UNAVAILABLE = "approved_image_unavailable".freeze
     # The requests the helper answers through its own hosted calls.
     WORK_KINDS = [ SNAPSHOT, BUILD, DEPLOY_APP ].freeze
     # The owner's changes to an app, answered through report_request_result.
-    CHANGE_KINDS = [ SET_SHARE, REMOVE_APP ].freeze
+    CHANGE_KINDS = [ SET_SHARE, REMOVE_APP, RENAME_APP ].freeze
+    # The changes whose change sequence the hosting service holds later ones
+    # to: Share and rename share one sequence space (FR-187, FR-205).
+    # The changes a new helper token fails, opening Live app change failed;
+    # a removal is queued again instead (issue_helper_token).
+    RESTARTED_CHANGES = [ SET_SHARE, RENAME_APP ].freeze
+    SEQUENCED_KINDS = { SET_SHARE => "share_sequence", RENAME_APP => "rename_sequence" }.freeze
     # The requests whose silence the timer measures (timers.json).
     TIMED_KINDS = (WORK_KINDS + CHANGE_KINDS).freeze
     UNFINISHED = %w[queued picked_up].freeze
@@ -183,7 +192,17 @@ module Leverage
       id.is_a?(String) && unfinished(task, kind, action: action).find_by(id: id)
     end
 
+    # FR-205: a change of an app (CHANGE_KINDS) withdraws the action's
+    # unfinished read_app_name requests, as a new read does. A read is no
+    # change and never waits for one; a name it reads while a change is
+    # made could be the name from before that change, so a read the helper
+    # still holds can no longer be reported (record_name_read).
     def queue(ctx, kind, params)
+      if CHANGE_KINDS.include?(kind)
+        HelperRequest.where(workspace_id: params.fetch("workspace_id"), kind: READ_APP_NAME, state: UNFINISHED)
+          .where("params->>'task_id' = ? AND params->>'action_id' = ?", params.fetch("task_id"), params.fetch("action_id"))
+          .order(:requested_at, :id).each { |read| finish(ctx, read, state: "failed") }
+      end
       SeatRuns.queue(ctx, kind, credential_id: nil, params: params)
     end
 
@@ -274,21 +293,140 @@ module Leverage
                               "shared" => shared, "share_sequence" => share_sequence(ctx, task, action) })
     end
 
-    # FR-187: the change sequence of a new Share of the action's app, which
-    # the hosting service keeps and holds later Shares to, so an older
-    # Share that arrives after a newer one never lands. The request's time
-    # in microseconds, or one more than the largest sequence of the
-    # action's set_share requests in this database when that is not
-    # smaller. Read under the workspace lock, it is greater than every
-    # sequence this database has given the action, also when the clock
-    # stepped back. Sequences given after a backup that was then restored
-    # are not in this database: a new one passes them only once the clock
-    # has passed them, which holds when they were their requests' times. A
-    # microsecond count stays below 2^53, so the JSON number is exact.
+    # FR-205: Rename app asks the helper to rename the app with the prefix
+    # the owner typed, under a change sequence from Share's sequence space.
+    def queue_rename(ctx, task, action, prefix)
+      queue(ctx, RENAME_APP, { "task_id" => task.id, "action_id" => action.id, "workspace_id" => task.workspace_id,
+                               "prefix" => prefix, "rename_sequence" => share_sequence(ctx, task, action) })
+    end
+
+    # FR-205: the card read an address other than the one recorded, so the
+    # helper is asked to read the app's name. A read is no change: nothing
+    # waits on it, and a new one takes the place of one still unfinished.
+    def queue_name_read(ctx, task, action)
+      withdraw(ctx, task, READ_APP_NAME, action: action)
+      queue(ctx, READ_APP_NAME, { "task_id" => task.id, "action_id" => action.id, "workspace_id" => task.workspace_id })
+    end
+
+    # FR-187, FR-205: the change sequence of a new Share or rename of the
+    # action's app, which the hosting service keeps and holds later changes
+    # to, so an older one that arrives after a newer one never lands. The
+    # request's time in microseconds, or one more than the largest sequence
+    # of the action's set_share and rename_app requests in this database
+    # when that is not smaller. Read under the workspace lock, it is
+    # greater than every sequence this database has given the action, also
+    # when the clock stepped back. Sequences given after a backup that was
+    # then restored are not in this database: a new one passes them only
+    # once the clock has passed them, which holds when they were their
+    # requests' times. A microsecond count stays below 2^53, so the JSON
+    # number is exact.
     def share_sequence(ctx, task, action)
-      last = requests(task, SET_SHARE).where("params->>'action_id' = ?", action.id)
-        .maximum(Arel.sql("(params->>'share_sequence')::bigint"))
+      last = SEQUENCED_KINDS.filter_map do |kind, field|
+        requests(task, kind).where("params->>'action_id' = ?", action.id).maximum(Arel.sql("(params->>'#{field}')::bigint"))
+      end.max
       [ (ctx.at.to_r * 1_000_000).to_i, last.to_i + 1 ].max
+    end
+
+    # --- renaming (FR-205, HA-28) -------------------------------------------
+
+    # Renaming stays off until the owner turns it on (HA-28): this server
+    # accepts Rename app, and its card offers Rename, only while its
+    # LEVERAGE_RENAMES_ENABLED setting is "true" (docs/DEPLOY.md). The
+    # hosting service's RENAMES_ENABLED gates the rename itself.
+    def renames_enabled? = ENV.fetch("LEVERAGE_RENAMES_ENABLED", nil) == "true"
+
+    RENAMING_OFF = "Renaming apps is off on this server, so nothing was done.".freeze
+
+    # FR-205, HA-28: a rename_app request while renaming is off. Its step is
+    # refused, so the helper asks the hosting service for nothing more, and
+    # a result it reports, on time or late, is taken as failed and records
+    # no rename: such a result comes from a call made while renaming was
+    # on, and Leverage records no rename while it is off. The request then
+    # opens Live app change failed as any failed rename does. Should the
+    # hosting service have renamed the app all the same, the card's read
+    # shows the address and Read app name records it (record_name_read).
+    def rename_off?(request) = request.kind == RENAME_APP && !renames_enabled?
+
+    # HA-28: a prefix of 1 to 42 lowercase letters, digits and single
+    # hyphens, starting and ending with a letter or digit, holding no
+    # blocked word as a person reads it: in lower case, with 0, 1, 3 and 5
+    # read as o, l, e and s, then the hyphens and other digits dropped. The
+    # hosting service checks the same (hosting/lib/hosting/ids.rb).
+    PREFIX = /\A[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?\z/
+    BLOCKED_WORDS = %w[leverage ageoflever login signin verify account secure wallet bank paypal apple google microsoft
+                       amazon stripe].freeze
+
+    def prefix_problem(prefix)
+      unless prefix.is_a?(String) && PREFIX.match?(prefix) && !prefix.include?("--")
+        return "The name must be 1 to 42 lowercase letters, digits and single hyphens, starting and ending with a letter or digit."
+      end
+      read = prefix.tr("0135", "oles").delete("-0-9")
+      word = BLOCKED_WORDS.find { |blocked| read.include?(blocked) }
+      "The name can't contain \"#{word}\"." if word
+    end
+
+    # An app's address as the helper reports it from the hosting service: a
+    # web address with a host only, as the app.renamed payload takes it.
+    ADDRESS = %r{\Ahttps?://[^\s/?#@]{1,253}/?\z}
+
+    # FR-205: records a name the helper read from the hosting service, as a
+    # rename's result or a read's: an address other than the one recorded
+    # becomes the app's, and app.renamed names it with the earlier one and
+    # who renamed it. Nothing is written for the address already recorded,
+    # for no live app, or for an address that is not one.
+    def record_name(ctx, task, action, result, renamed_by:)
+      address = result.is_a?(Hash) ? result["app_address"] : nil
+      return unless address.is_a?(String) && address.length <= 300 && ADDRESS.match?(address)
+      return if !live_app?(action) || address == action.app_address
+
+      previous = action.app_address
+      action.update!(app_address: address)
+      ctx.emit("app.renamed", task: task, subject: action,
+        payload: { address: address, previous_address: previous, renamed_by: renamed_by }, **as_caller(ctx))
+    end
+
+    # The helper's result of a read_app_name request. A read is ignored
+    # when a change of the action was asked for after it: the name it read
+    # may be the one from before that change (queue withdraws such a read,
+    # so this holds also for a read that was not withdrawn). Otherwise the
+    # owner renamed the app when one of the action's rename_app requests
+    # asked for the prefix of the name read and may have been made by the
+    # hosting service although it was never recorded
+    # (owner_rename_unrecorded?), and no rename of the action asked for
+    # after it was recorded done; otherwise an admin did (HA-28). A rename
+    # recorded done, or one the helper reported failed, is not the read's.
+    def record_name_read(ctx, request)
+      task, action = change_target(request)
+      return unless action && request.state == "finished"
+
+      of_action = ->(kinds) { requests(task, kinds).where("params->>'action_id' = ?", action.id) }
+      return if of_action.call(CHANGE_KINDS).where("requested_at > ?", request.requested_at).exists?
+
+      name = request.result["app_name"].to_s
+      prefix = name.sub(/-[a-z0-9]{4}\z/, "")
+      owners = of_action.call(RENAME_APP).where("params->>'prefix' = ?", prefix).where(state: "failed")
+      last_done = of_action.call(RENAME_APP).where(state: "finished").maximum(:requested_at)
+      owners = owners.where("requested_at > ?", last_done) if last_done
+      owner = owners.any? { |rename| owner_rename_unrecorded?(rename, name) }
+      record_name(ctx, task, action, request.result, renamed_by: owner ? "owner" : "admin")
+    end
+
+    # A failed rename_app request whose rename may still have been made:
+    # its step was accepted, which the helper reports as its last step
+    # before it calls the hosting service (report_request_progress), and
+    # either a new helper token interrupted it, before or after the timer
+    # ended it, so its result was lost, or it reported the rename made with
+    # this name and the result was taken as failed, because renaming was
+    # off by then (rename_off?) or because the timer had ended it and a
+    # newer change of the action was asked for (late_change_accepted?). A
+    # rename whose step was never accepted was never sent. One the timer
+    # ended after its step, with no word since, is never the read's: Read
+    # app name waits for that word (CHANGE_UNACKNOWLEDGED).
+    def owner_rename_unrecorded?(rename, name)
+      return false if rename.progress.empty?
+
+      result = rename.result.to_h
+      result == ::HelperRequest::INTERRUPTED_RESULT || result.values_at("outcome", "app_name") == [ "finished", name ]
     end
 
     # The catalog entry a build or deploy names, or nil for a task not from
@@ -473,6 +611,13 @@ module Leverage
 
     def remove_offered?(task, action, pending:) = changeable?(action, pending) && accepts?("remove_app", task, action)
 
+    # FR-205: Rename is offered where Rename app is accepted, which is where
+    # Share off is, while no change is being made, and never while renaming
+    # is off.
+    def rename_offered?(task, action, pending:)
+      renames_enabled? && changeable?(action, pending) && accepts?("rename_app", task, action)
+    end
+
     # --- what Set app share and Remove app refuse beyond the state table ------
 
     # FR-181, FR-187: asking for a change writes no event, so two cards
@@ -560,7 +705,9 @@ module Leverage
     # follows it (share_offered?, make_private_offered?, remove_offered?).
     def change_refusal(ctx, task, action)
       request = ctx.request
-      reason = if pending_change(task, action)
+      reason = if request.command == "rename_app" && !renames_enabled?
+        RENAMING_OFF
+      elsif pending_change(task, action)
         CHANGE_PENDING
       elsif change_unacknowledged?(action)
         CHANGE_UNACKNOWLEDGED
@@ -661,13 +808,14 @@ module Leverage
     # The change a set_share or remove_app request asks for.
     def change_of(request)
       return "remove" if request.kind == REMOVE_APP
+      return "rename" if request.kind == RENAME_APP
 
       request.params["shared"] == true ? "share_on" : "share_off"
     end
 
     # The change the helper is still making for the action, or nil.
     def pending_change(task, action)
-      request = unfinished(task, [ SET_SHARE, REMOVE_APP ], action: action).order(:requested_at, :id).last
+      request = unfinished(task, CHANGE_KINDS, action: action).order(:requested_at, :id).last
       request && change_of(request)
     end
 
@@ -686,12 +834,16 @@ module Leverage
       change = change_of(request)
       open = change_items(action)
       if finished
-        event = if change != "remove"
+        event = if change == "rename"
+          record_name(ctx, task, action, request.result, renamed_by: "owner")
+        elsif change != "remove"
           ctx.emit("app.share_set", task: task, subject: action, payload: { shared: change == "share_on" }, **as_caller(ctx))
         elsif !superseded_removal?(request, action)
           ctx.emit("app.removed", task: task, subject: action, payload: {}, **as_caller(ctx))
         end
-        answered = if change != "remove"
+        answered = if change == "rename"
+          open.select { |item| item.facts["change"] == "rename" }
+        elsif change != "remove"
           open.select { |item| SHARE_CHANGES.include?(item.facts["change"]) }
         elsif request.params["scope"] == "app" || request.result["app_left"] == "removed" || request.result["app_found"] == false
           open
@@ -823,7 +975,7 @@ module Leverage
       DEPLOY_APP => [ "finishing", %w[approved started] ]
     }.freeze
     # The command of the owner's that asks for each change.
-    CHANGE_COMMANDS = { SET_SHARE => "set_app_share", REMOVE_APP => "remove_app" }.freeze
+    CHANGE_COMMANDS = { SET_SHARE => "set_app_share", REMOVE_APP => "remove_app", RENAME_APP => "rename_app" }.freeze
 
     # The task states a set_share or remove_app request can be outstanding
     # in, the same for both kinds: every state whose state-table row
@@ -933,7 +1085,8 @@ module Leverage
                   "Leverage app, then choose again.".freeze
     CARD_COMMANDS = { "approve_action" => :action, "stop_action" => :action, "waive_action" => :action,
                       "retry_build" => :action, "retry_deploy" => :action, "set_app_share" => :action,
-                      "remove_app" => :action, "retry_snapshot" => :task, "return_for_rework" => :task }.freeze
+                      "remove_app" => :action, "rename_app" => :action, "read_app_name" => :action,
+                      "retry_snapshot" => :task, "return_for_rework" => :task }.freeze
 
     def card_revision(action)
       holds = Hold.where(workspace_id: action.workspace_id, task_id: action.task_id)
@@ -983,7 +1136,8 @@ module Leverage
         address: action.app_address, shared: shared, share_unconfirmed: unconfirmed, pending: pending, awaiting_change_acknowledgment: change_unacknowledged?(action),
         share_offered: share_offered?(task, action, shared: shared, pending: pending),
         make_private_offered: make_private_offered?(task, action, shared: shared, pending: pending, unconfirmed: unconfirmed),
-        remove_offered: remove, remove_retry_item_id: retry_item&.id }
+        remove_offered: remove, remove_retry_item_id: retry_item&.id,
+        rename_offered: rename_offered?(task, action, pending: pending) }
     end
 
     def card_step(task, action, hold)

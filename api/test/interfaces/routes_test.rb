@@ -46,11 +46,12 @@ class RoutesTest < ActiveSupport::TestCase
     report_reading
   ].freeze
 
-  # Hosted apps (PRD FR-170 to FR-188): the helper's eight and the owner's
-  # five.
+  # Hosted apps (PRD FR-170 to FR-188, FR-205): the helper's eight and the
+  # owner's seven.
   HOSTED_APPS = %w[
     record_work_snapshot report_snapshot_failed record_image_digest report_build_unavailable start_deploy stop_deploy
     record_deploy_receipt report_deploy_failed retry_snapshot retry_build retry_deploy set_app_share remove_app
+    rename_app read_app_name
   ].freeze
 
   JOIN_OPERATIONS = {

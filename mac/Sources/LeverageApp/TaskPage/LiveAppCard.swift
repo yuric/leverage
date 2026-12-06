@@ -26,7 +26,7 @@ struct LiveAppDetails: Equatable, Sendable {
     /// read says the app is shared: the card says it cannot tell (FR-187).
     var shareUnconfirmed: Bool = false
     var databaseFull: Bool
-    /// A Share on, Share off or Remove app the helper has not yet reported (FR-187).
+    /// A Share on, Share off, Rename or Remove app the helper has not yet reported (FR-187, FR-205).
     var pending: LiveApp.Pending? = nil
 }
 
@@ -53,6 +53,8 @@ enum LiveAppButton: CaseIterable, Hashable, Sendable {
     case approveDeploy, stop, waive, tryAgain, returnForRework, open, copyLink, shareOn, shareOff
     /// Share off, offered beside the toggle when it does not already offer it (FR-187).
     case makePrivate
+    /// Rename, offered exactly when the server says so (FR-205).
+    case rename
     case removeApp
 }
 
@@ -95,6 +97,8 @@ struct LiveAppCard: Equatable, Sendable {
     let shareOffered: Bool
     var makePrivateOffered: Bool = false
     let removeOffered: Bool
+    /// Whether the server offers Rename (FR-205): off unless it says so.
+    var renameOffered: Bool = false
     /// The Needs you item each button answers, at the revision read, so the
     /// server refuses a click on a card whose item has since closed or moved
     /// on. A button with no open item to name has none.
@@ -125,7 +129,7 @@ struct LiveAppCard: Equatable, Sendable {
             taskID: page.task.id, actionID: live.actionID, state: state,
             offersReturnForRework: rework, shared: shared(live, app: app),
             shareOffered: live.shareOffered, makePrivateOffered: live.makePrivateOffered,
-            removeOffered: live.removeOffered,
+            removeOffered: live.removeOffered, renameOffered: live.renameOffered,
             bindings: bindings(of: live, state: state, in: page), revision: live.revision)
     }
 
@@ -215,7 +219,7 @@ struct LiveAppCard: Equatable, Sendable {
             let full = app?.state == .live && app?.databaseFull == true
             let hosted = app?.state == .live && app?.shared == true
             return .live(LiveAppDetails(
-                address: live.address.flatMap(URL.init(string:)), shared: shared(live, app: app),
+                address: address(of: live, app: app), shared: shared(live, app: app),
                 shareUnconfirmed: live.shareUnconfirmed && !hosted, databaseFull: full, pending: live.pending))
         case .failed:
             let holds = Set(page.holds.filter { $0.closedAt == nil }.map(\.reason))
@@ -238,6 +242,23 @@ struct LiveAppCard: Equatable, Sendable {
         }
     }
 
+    /// The app's address: the one `live_app` records, or, when the hosting
+    /// service's read of the live app answers another, that one, as after an
+    /// admin's rename the server has not yet recorded (FR-205, HA-28).
+    static func address(of live: LiveApp, app: HostedApp?) -> URL? {
+        let recorded = live.address.flatMap(URL.init(string:))
+        guard recorded != nil, let read = hostedAddress(of: live, app: app) else { return recorded }
+        return read
+    }
+
+    /// The address the hosting service's read gives when it is another one
+    /// than `live_app` records, for a live card with an address (HA-28).
+    static func hostedAddress(of live: LiveApp, app: HostedApp?) -> URL? {
+        guard live.step == .live, let recorded = live.address, let app, app.state == .live,
+              !app.address.isEmpty, app.address != recorded, let url = URL(string: app.address) else { return nil }
+        return url
+    }
+
     /// The image digest the approval binds: the one Record image digest
     /// wrote for this action (FR-174, FR-176).
     static func digest(of actionID: UUID, in page: TaskPage) -> String? {
@@ -253,7 +274,7 @@ struct LiveAppCard: Equatable, Sendable {
         switch helperStep {
         case .startDatabase?: .database
         case .healthCheck?: .check
-        case .upload?, .snapshot?, .build?, .share?, .remove?, nil: .upload
+        case .upload?, .snapshot?, .build?, .share?, .rename?, .remove?, nil: .upload
         }
     }
 
@@ -355,6 +376,7 @@ struct LiveAppCard: Equatable, Sendable {
         var buttons = otherButtons
         if shareOffered { buttons.append(shared ? .shareOff : .shareOn) }
         if makePrivateOffered, !buttons.contains(.shareOff) { buttons.append(.makePrivate) }
+        if renameOffered { buttons.append(.rename) }
         if removeOffered { buttons.append(.removeApp) }
         return buttons
     }
@@ -477,6 +499,7 @@ enum LiveAppWords {
         switch pending {
         case .shareOn: LiveAppCopy.makingShared.text
         case .shareOff: LiveAppCopy.makingPrivate.text
+        case .rename: LiveAppCopy.renaming.text
         case .remove: LiveAppCopy.removing.text
         }
     }
@@ -492,6 +515,7 @@ enum LiveAppWords {
         case .copyLink: (shared ? LiveAppCopy.copyLink : .copy).text
         case .shareOn, .shareOff: LiveAppCopy.share.text
         case .makePrivate: LiveAppCopy.makePrivate.text
+        case .rename: LiveAppCopy.rename.text
         case .removeApp: LiveAppCopy.removeApp.text
         }
     }
@@ -507,6 +531,7 @@ enum LiveAppWords {
         case .copyLink: LiveAppCopy.copyHint.text
         case .shareOn, .shareOff: (shared ? LiveAppCopy.shareIsOn : .shareIsOff).text
         case .makePrivate: LiveAppCopy.makePrivateHint.text
+        case .rename: LiveAppCopy.renameHint.text
         case .removeApp: LiveAppCopy.removeAppHint.text
         }
     }

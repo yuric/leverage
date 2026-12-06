@@ -78,7 +78,7 @@ final class HelperRuntime: Sendable {
         case .installTool: result = await installer.handle(request)
         case .openSignIn: result = await checks.signInAgain(request)
         case .readUsage: result = await usageRead.run(request)
-        case .snapshotWork, .buildImage, .deployApp, .setShare, .removeApp:
+        case .snapshotWork, .buildImage, .deployApp, .setShare, .removeApp, .renameApp, .readAppName:
             // The first three answer through their own commands: no result.
             guard let answered = await hostedApps.handle(request) else { return nil }
             result = answered

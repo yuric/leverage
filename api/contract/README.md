@@ -1352,6 +1352,33 @@ question 36).
 - `needs_you.json`: the `no_image_tool` item's choices and closing say
   that an agent the app runs on such a harness declares it.
 
+## What Rename app added
+
+The owner's Rename on a live app's card (FR-205, HA-28), following Set
+app share (FR-187).
+
+- `registry.json`: the commands `rename_app` and `read_app_name`, owner
+  operations `POST /v1/owner/actions/{id}/rename` and
+  `POST /v1/owner/actions/{id}/read-app-name`, the helper request kinds
+  `rename_app` and `read_app_name`, the event type `app.renamed`
+  (important), the guards `renaming_off` and `app_name_changed`, and the
+  list `app_renamers` (`owner`, `admin`).
+- `payloads/app.renamed.v1.json`: the new `address`, the
+  `previous_address` and `renamed_by`, written with the app as actor.
+- `state_machine.json`: the derived group `hosted_app_rename`, whose rows
+  accept both commands where Share off is accepted; Rename app's refusal
+  guards add `renaming_off` (the API's `LEVERAGE_RENAMES_ENABLED`, off
+  unless `true`) to the two of Set app share, and `report_request_progress`
+  refuses a rename's step under it; `report_request_result`
+  writes `app.renamed` when a rename is done or a name read shows another
+  address.
+- `openapi.json`: `RenameAppRequest` (`prefix`, `live_app_revision`),
+  `ReadAppNameRequest`, the parameters `prefix` and `rename_sequence`, the
+  results `app_name` and `app_address`, the step `rename`, the pending
+  change `rename` and the card's required `rename_offered`.
+- `needs_you.json`: Live app change failed names `rename` among its
+  changes. `timers.json`: the hosted request timeout covers `rename_app`.
+
 ## What the task page's Time in Ideas split added
 
 The task page's Timing section splits Time in Ideas as the analytics read

@@ -37,6 +37,13 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
     /// Share of the action's, which the hosting service holds later Shares
     /// to (FR-187). Nil from a server that queues none.
     public let shareSequence: Int?
+    /// A rename_app request's change sequence, from the same sequence space
+    /// as Share's, which the helper sends to the hosting service's rename
+    /// as `rename_sequence` (FR-205).
+    public let renameSequence: Int?
+    /// A rename_app request's prefix, as the owner typed it; the hosting
+    /// service adds a hyphen and four random characters (HA-28, FR-205).
+    public let prefix: String?
     /// A build_image or deploy_app request's Imaginarium catalog entry, or
     /// nil for a task not from the gallery (FR-174, FR-177, HA-26).
     public let catalogEntry: HostedCatalogEntry?
@@ -55,7 +62,7 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
         harness: Harness? = nil, runSpendCeiling: String? = nil, actionID: UUID? = nil,
         snapshotHash: String? = nil, imageDigest: String? = nil, workspaceID: UUID? = nil, shared: Bool? = nil,
         catalogEntry: HostedCatalogEntry? = nil, grantID: String? = nil, scope: RemoveAppScope? = nil,
-        workReference: String? = nil, shareSequence: Int? = nil
+        workReference: String? = nil, shareSequence: Int? = nil, renameSequence: Int? = nil, prefix: String? = nil
     ) {
         self.provider = provider
         self.credentialKind = credentialKind
@@ -72,6 +79,8 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
         self.workspaceID = workspaceID
         self.shared = shared
         self.shareSequence = shareSequence
+        self.renameSequence = renameSequence
+        self.prefix = prefix
         self.catalogEntry = catalogEntry
         self.grantID = grantID
         self.scope = scope
@@ -79,7 +88,7 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case provider, role, model, effort, harness, shared
+        case provider, role, model, effort, harness, shared, prefix
         case actionID = "action_id"
         case snapshotHash = "snapshot_hash"
         case imageDigest = "image_digest"
@@ -89,6 +98,7 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
         case scope
         case workReference = "work_reference"
         case shareSequence = "share_sequence"
+        case renameSequence = "rename_sequence"
         case taskID = "task_id"
         case reviewID = "review_id"
         case credentialKind = "credential_kind"
@@ -183,7 +193,10 @@ public struct HelperCheckResult: Codable, Equatable, Sendable {
 /// too: the state the hosting service reported the app in once the removal
 /// was done (`reserved`, `live` or `removed`), so the server can tell a
 /// removal that took down an earlier deploy only from one that took the
-/// app (FR-187); sent only when the service named an app.
+/// app (FR-187); sent only when the service named an app. `appName` and
+/// `appAddress`, for a finished rename_app or read_app_name: the app's name
+/// and address as the hosting service answered them; the server records an
+/// address other than the one it holds and writes app.renamed (FR-205).
 public struct HelperRequestResult: Codable, Equatable, Sendable {
     public let outcome: HelperRequestOutcome
     public let checks: [HelperCheckResult]
@@ -192,10 +205,13 @@ public struct HelperRequestResult: Codable, Equatable, Sendable {
     public let accountEmail: String?
     public let appFound: Bool?
     public let appLeft: String?
+    public let appName: String?
+    public let appAddress: String?
 
     public init(
         outcome: HelperRequestOutcome, checks: [HelperCheckResult], toolVersion: String?, plan: String? = nil,
-        accountEmail: String? = nil, appFound: Bool? = nil, appLeft: String? = nil
+        accountEmail: String? = nil, appFound: Bool? = nil, appLeft: String? = nil, appName: String? = nil,
+        appAddress: String? = nil
     ) {
         self.outcome = outcome
         self.checks = checks
@@ -204,6 +220,8 @@ public struct HelperRequestResult: Codable, Equatable, Sendable {
         self.accountEmail = accountEmail
         self.appFound = appFound
         self.appLeft = appLeft
+        self.appName = appName
+        self.appAddress = appAddress
     }
 
     enum CodingKeys: String, CodingKey {
@@ -212,6 +230,8 @@ public struct HelperRequestResult: Codable, Equatable, Sendable {
         case accountEmail = "account_email"
         case appFound = "app_found"
         case appLeft = "app_left"
+        case appName = "app_name"
+        case appAddress = "app_address"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -223,6 +243,8 @@ public struct HelperRequestResult: Codable, Equatable, Sendable {
         try container.encode(accountEmail, forKey: .accountEmail)
         try container.encodeIfPresent(appFound, forKey: .appFound)
         try container.encodeIfPresent(appLeft, forKey: .appLeft)
+        try container.encodeIfPresent(appName, forKey: .appName)
+        try container.encodeIfPresent(appAddress, forKey: .appAddress)
     }
 }
 

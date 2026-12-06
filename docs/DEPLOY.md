@@ -199,6 +199,25 @@ account service's `HOSTING_RENAMES_ENABLED` together
 service's worker retries a rename the hosting service answers
 `403 forbidden` and gives it up after 24 hours.
 
+The owner's Rename on a live app's card (FR-205) has a switch of its own
+in the API: `LEVERAGE_RENAMES_ENABLED`, off unless it is `true`. While it
+is off the task page's Live app card reports `rename_offered` false, so
+the Mac shows no Rename, and the API refuses Rename app with
+`invalid_state`. No rename whose step comes after it is off is made:
+the API refuses the step the helper reports before it calls the hosting
+service. A step accepted just before it went off can still reach the
+hosting service, also through the helper's resend of that call; the API
+records no rename result it receives while it is off, which opens Live
+app change failed, and the card's name read records the address later. A source build turns it on in `.env`, which
+`compose.yaml` passes to the API. The public app's native workspace
+(`scripts/runtime-prototype/native/runtime.rb`) starts the API with an
+environment of its own that never sets it, so renaming stays off in
+every public build. Turn it on only after the hosting service's
+`RENAMES_ENABLED` is on: until then the hosting service answers the
+helper's rename `404`, which the card shows as a failed rename. The
+card's read of a renamed app (`read_app_name`) is not behind the switch,
+since an admin's rename can change an app's address while it is off.
+
 Share's change sequence sets a deploy order. The helper sends each Share's
 `share_sequence` to Set share
 ([hosting-api.md](hosted-apps/hosting-api.md#set-share)). A hosting

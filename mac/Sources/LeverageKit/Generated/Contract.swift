@@ -163,6 +163,8 @@ public enum CommandName: String, Codable, CaseIterable, Sendable {
     case retryDeploy = "retry_deploy"
     case setAppShare = "set_app_share"
     case removeApp = "remove_app"
+    case renameApp = "rename_app"
+    case readAppName = "read_app_name"
 }
 
 /// registry.json `event_types`.
@@ -213,6 +215,7 @@ public enum EventType: String, Codable, CaseIterable, Sendable {
     case actionImageRecorded = "action.image_recorded"
     case appShareSet = "app.share_set"
     case appRemoved = "app.removed"
+    case appRenamed = "app.renamed"
     case checkQueued = "check.queued"
     case checkStarted = "check.started"
     case checkFinished = "check.finished"
@@ -520,6 +523,12 @@ public enum ActorKind: String, Codable, CaseIterable, Sendable {
     case app
 }
 
+/// registry.json `lists.app_renamers`.
+public enum AppRenamer: String, Codable, CaseIterable, Sendable {
+    case owner
+    case admin
+}
+
 /// registry.json `lists.brief_entry_kinds`.
 public enum BriefEntryKind: String, Codable, CaseIterable, Sendable {
     case rule
@@ -698,6 +707,8 @@ public enum HelperRequestKind: String, Codable, CaseIterable, Sendable {
     case deployApp = "deploy_app"
     case setShare = "set_share"
     case removeApp = "remove_app"
+    case renameApp = "rename_app"
+    case readAppName = "read_app_name"
 }
 
 /// registry.json `lists.helper_request_states`.
@@ -1123,7 +1134,7 @@ public enum ContractLists {
     /// registry.json `lists.general_tested_providers`. The login providers whose tool's default model passed both eval suites run as a General seat (GA-11). It refuses nothing: the app says "Not tested for checking tasks." beside a General seat of every other provider.
     public static let generalTestedProviders: [Provider] = [.claude, .codex, .gemini]
     /// registry.json `lists.important_event_types`. The event types shown by the Important filter in Activity.
-    public static let importantEventTypes: [EventType] = [.taskCreated, .taskClaimed, .taskSubmitted, .taskReassigned, .taskReturnedForRework, .taskDone, .taskCancelled, .reviewPassed, .reviewFailed, .actionApproved, .actionStopped, .actionStarted, .actionReportedDone, .actionMarkedDone, .actionWaived, .actionWithdrawn, .actionRevoked, .actionOverturnRecorded, .actionBuildRequested, .actionImageRecorded, .appShareSet, .appRemoved, .questionAnswered, .questionOverturned, .inboxOpened, .checkOverridden, .credentialLimitReached, .credentialSignedOut, .credentialSwitched, .projectCreated, .projectPaused, .projectResumed, .projectBudgetChanged, .ruleChanged, .ruleEnabled, .ruleDisabled, .ruleReverted, .ruleRemoved, .seatConnected, .seatRemoved, .workspaceSettingsChanged, .contentDeleted]
+    public static let importantEventTypes: [EventType] = [.taskCreated, .taskClaimed, .taskSubmitted, .taskReassigned, .taskReturnedForRework, .taskDone, .taskCancelled, .reviewPassed, .reviewFailed, .actionApproved, .actionStopped, .actionStarted, .actionReportedDone, .actionMarkedDone, .actionWaived, .actionWithdrawn, .actionRevoked, .actionOverturnRecorded, .actionBuildRequested, .actionImageRecorded, .appShareSet, .appRemoved, .appRenamed, .questionAnswered, .questionOverturned, .inboxOpened, .checkOverridden, .credentialLimitReached, .credentialSignedOut, .credentialSwitched, .projectCreated, .projectPaused, .projectResumed, .projectBudgetChanged, .ruleChanged, .ruleEnabled, .ruleDisabled, .ruleReverted, .ruleRemoved, .seatConnected, .seatRemoved, .workspaceSettingsChanged, .contentDeleted]
 }
 
 /// The methods the contract allows.
@@ -1308,6 +1319,8 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case retryDeploy = "retry_deploy"
     case setAppShare = "set_app_share"
     case removeApp = "remove_app"
+    case renameApp = "rename_app"
+    case readAppName = "read_app_name"
 
     /// The operation's method, path template, caller and tag.
     public var info: (method: HTTPMethod, path: String, caller: OperationCaller, tag: OperationTag) {
@@ -1486,6 +1499,8 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .retryDeploy: return (.post, "/v1/owner/actions/{id}/retry-deploy", .owner, .owner)
         case .setAppShare: return (.post, "/v1/owner/actions/{id}/share", .owner, .owner)
         case .removeApp: return (.post, "/v1/owner/actions/{id}/remove-app", .owner, .owner)
+        case .renameApp: return (.post, "/v1/owner/actions/{id}/rename", .owner, .owner)
+        case .readAppName: return (.post, "/v1/owner/actions/{id}/read-app-name", .owner, .owner)
         }
     }
 

@@ -172,7 +172,7 @@ public struct DeployReceipt: Codable, Equatable, Sendable {
 }
 
 /// `HostedRequestProgress`: the step a snapshot_work, build_image,
-/// deploy_app, set_share or remove_app request is on, sent at least every
+/// deploy_app, set_share, rename_app or remove_app request is on, sent at least every
 /// 30 seconds while the helper works on it (FR-173, FR-175, FR-180,
 /// FR-187).
 public struct HostedRequestProgress: Codable, Equatable, Sendable {
@@ -182,6 +182,8 @@ public struct HostedRequestProgress: Codable, Equatable, Sendable {
         case healthCheck = "health_check"
         /// set_share's one step.
         case share
+        /// rename_app's one step (FR-205).
+        case rename
         /// remove_app's one step.
         case remove
     }
@@ -319,16 +321,23 @@ public struct LiveApp: Codable, Equatable, Sendable {
     public let removeOffered: Bool
     /// The failed teardown the server selected for Remove app.
     public let removeRetryItemID: UUID?
+    /// Whether the card offers Rename: the server's renaming setting is on
+    /// and Rename app would be accepted now, from the checks Rename app
+    /// makes (FR-205). An older server, which sends none, reads as false, so
+    /// the card never offers Rename unless the server says so.
+    public let renameOffered: Bool
     /// The seq of the last event about the deploy, its own and its holds'.
     /// Each card command sends it back as `live_app_revision`, so the server
     /// refuses a click on a card that has since changed (FR-176, FR-187).
     /// An older server, which sends none, reads as nil.
     public let revision: Int?
 
-    /// `LiveApp.pending`: a Share on, Share off or Remove app still being made.
+    /// `LiveApp.pending`: a Share on, Share off, Rename or Remove app still
+    /// being made.
     public enum Pending: String, Codable, Equatable, Sendable, CaseIterable {
         case shareOn = "share_on"
         case shareOff = "share_off"
+        case rename
         case remove
     }
 
@@ -336,8 +345,10 @@ public struct LiveApp: Codable, Equatable, Sendable {
         actionID: UUID, workspaceID: UUID, step: Step, helperStep: HostedRequestProgress.Step? = nil,
         cause: String? = nil, address: String? = nil, shared: Bool = false, shareUnconfirmed: Bool = false,
         pending: Pending? = nil, awaitingChangeAcknowledgment: Bool = false, shareOffered: Bool = false, makePrivateOffered: Bool = false,
-        removeOffered: Bool = false, removeRetryItemID: UUID? = nil, revision: Int? = nil
+        removeOffered: Bool = false, removeRetryItemID: UUID? = nil, revision: Int? = nil,
+        renameOffered: Bool = false
     ) {
+        self.renameOffered = renameOffered
         self.shareUnconfirmed = shareUnconfirmed
         self.makePrivateOffered = makePrivateOffered
         self.revision = revision
@@ -363,6 +374,7 @@ public struct LiveApp: Codable, Equatable, Sendable {
         case makePrivateOffered = "make_private_offered"
         case removeOffered = "remove_offered"
         case removeRetryItemID = "remove_retry_item_id"
+        case renameOffered = "rename_offered"
         case actionID = "action_id"
         case workspaceID = "workspace_id"
         case helperStep = "helper_step"
@@ -385,6 +397,7 @@ public struct LiveApp: Codable, Equatable, Sendable {
         removeOffered = try container.decodeIfPresent(Bool.self, forKey: .removeOffered) ?? false
         shareUnconfirmed = try container.decodeIfPresent(Bool.self, forKey: .shareUnconfirmed) ?? false
         makePrivateOffered = try container.decodeIfPresent(Bool.self, forKey: .makePrivateOffered) ?? false
+        renameOffered = try container.decodeIfPresent(Bool.self, forKey: .renameOffered) ?? false
         revision = try container.decodeIfPresent(Int.self, forKey: .revision)
     }
 
@@ -405,5 +418,6 @@ public struct LiveApp: Codable, Equatable, Sendable {
         try container.encode(removeRetryItemID, forKey: .removeRetryItemID)
         try container.encode(shareUnconfirmed, forKey: .shareUnconfirmed)
         try container.encode(makePrivateOffered, forKey: .makePrivateOffered)
+        try container.encode(renameOffered, forKey: .renameOffered)
     }
 }

@@ -152,6 +152,7 @@ LIST_NAMES = {
     "inbox_choices": "InboxChoice",
     "helper_request_kinds": "HelperRequestKind",
     "helper_request_states": "HelperRequestState",
+    "app_renamers": "AppRenamer",
     "snapshot_failure_causes": "SnapshotFailureCause",
     "build_unavailable_causes": "BuildUnavailableCause",
     "deploy_stop_causes": "DeployStopCause",

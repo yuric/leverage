@@ -59,9 +59,9 @@ module Leverage
             next requeue_removal(ctx, request) if request.kind == HostedApps::REMOVE_APP
 
             request.update!(state: "failed", finished_at: ctx.at, result: ::HelperRequest::INTERRUPTED_RESULT, updated_at: ctx.at)
-            # FR-187: a Share the earlier helper did not finish is a
-            # change that failed, and says so in Needs you.
-            next HostedApps.record_change(ctx, request, finished: false) if request.kind == HostedApps::SET_SHARE
+            # FR-187, FR-205: a Share or rename the earlier helper did not
+            # finish is a change that failed, and says so in Needs you.
+            next HostedApps.record_change(ctx, request, finished: false) if HostedApps::RESTARTED_CHANGES.include?(request.kind)
             next unless request.kind == "run_add_checks" && request.credential_id
 
             # Token inputs are lost on restart. Login setup remains recoverable.

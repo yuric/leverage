@@ -44,15 +44,21 @@ protocol HostedSessionSource: Sendable {
 }
 
 /// The helper's part of Hosted apps (FR-173 to FR-180, FR-187): the
-/// requests `snapshot_work`, `build_image`, `deploy_app`, `set_share` and
-/// `remove_app`. Each reports its step at least every 30 seconds while the
-/// helper works on it, so the server's 120-second timer measures silence.
+/// requests `snapshot_work`, `build_image`, `deploy_app`, `set_share`,
+/// `remove_app`, `rename_app` and `read_app_name`. Each but the last
+/// reports its step at least every 30 seconds while the helper works on
+/// it, so the server's 120-second timer measures silence.
 /// The first three are answered by their own commands, each naming the
 /// request; the server refuses a result for them, so none is sent. A
 /// refused or lost command is logged, and the timer takes it from there.
-/// Share and Remove app answer a result as the other requests do: the
-/// server writes app.share_set or app.removed only from a finished one,
-/// and a failed one opens Live app change failed (FR-187).
+/// Share, Remove app, Rename app and Read app name answer a result as the
+/// other requests do: the server writes app.share_set, app.removed or
+/// app.renamed only from a finished one, and a failed change opens Live
+/// app change failed (FR-187, FR-205). A rename reports its step and has
+/// it accepted before each call to the hosting service, and a finished
+/// rename or read answers the app's `app_name` and `app_address`. Reading
+/// the name changes nothing: it reports no step, takes no turn of the
+/// task and asks nobody whether it is still wanted.
 struct HostedApps: Sendable {
     let api: any HelperAPI
     let hosting: (any HostingAPI)?
@@ -106,11 +112,13 @@ struct HostedApps: Sendable {
 
     /// Does the request; nil for the three that answer themselves.
     func handle(_ request: HelperRequest) async -> HelperRequestResult? {
-        let (finished, removal) = await performReporting(request)
+        let done = await performReporting(request)
         if Self.answersItself(request.kind) { return nil }
+        let named = done.finished ? done.app : nil
         return HelperRequestResult(
-            outcome: finished ? .finished : .failed, checks: [], toolVersion: nil,
-            appFound: removal.flatMap(Self.appFound), appLeft: removal.flatMap(Self.appLeft))
+            outcome: done.finished ? .finished : .failed, checks: [], toolVersion: nil,
+            appFound: done.removal.flatMap(Self.appFound), appLeft: done.removal.flatMap(Self.appLeft),
+            appName: named?.name, appAddress: named?.address)
     }
 
     /// Does the request; true when it reached its end (the snapshot, the
@@ -140,21 +148,31 @@ struct HostedApps: Sendable {
     }
 
     /// `perform`, with how a removal ended (nil for any other kind).
-    private func performReporting(_ request: HelperRequest) async -> (finished: Bool, removal: RemovalOutcome?) {
+    private func performReporting(
+        _ request: HelperRequest
+    ) async -> (finished: Bool, removal: RemovalOutcome?, app: HostedApp?) {
         // Clean-ups left from earlier requests come first, while this one
-        // already reports its first step, so they never make it silent.
-        if await hasLeftovers() {
+        // already reports its first step, so they never make it silent. A
+        // read of the app's name reports no step (the server refuses one),
+        // so it leaves them to the next request.
+        if request.kind != .readAppName, await hasLeftovers() {
             try? await withHeartbeat(request, Self.firstStep(of: request.kind)) { await cleanUpLeftovers() }
         }
         switch request.kind {
-        case .snapshotWork: return (await snapshot(request), nil)
-        case .buildImage: return (await build(request), nil)
-        case .deployApp: return (await deploy(request), nil)
-        case .setShare: return (await setShare(request), nil)
+        case .snapshotWork: return (await snapshot(request), nil, nil)
+        case .buildImage: return (await build(request), nil, nil)
+        case .deployApp: return (await deploy(request), nil, nil)
+        case .setShare: return (await setShare(request), nil, nil)
         case .removeApp:
             let outcome = await removal(request)
-            return (outcome != .failed, outcome)
-        default: return (false, nil)
+            return (outcome != .failed, outcome, nil)
+        case .renameApp:
+            let app = await rename(request)
+            return (app != nil, nil, app)
+        case .readAppName:
+            let app = await readName(request)
+            return (app != nil, nil, app)
+        default: return (false, nil, nil)
         }
     }
 
@@ -165,6 +183,7 @@ struct HostedApps: Sendable {
         case .buildImage: .build
         case .setShare: .share
         case .removeApp: .remove
+        case .renameApp: .rename
         default: .upload
         }
     }
@@ -646,6 +665,62 @@ struct HostedApps: Sendable {
         }
         await tasks.end(taskID)
         return made
+    }
+
+    // MARK: - rename_app and read_app_name (FR-205)
+
+    /// Renames the task's app, in the task's turn, as Share is set: the last
+    /// thing before each call to the hosting service is the server's word
+    /// that this request is still the one being made, and the turn is held
+    /// to the call's end. The request's change sequence goes with the call,
+    /// so one that reaches the service after a newer one never lands. The
+    /// app the service answers, or nil for a refusal, a request no longer
+    /// wanted, or no answer.
+    func rename(_ request: HelperRequest) async -> HostedApp? {
+        let params = request.params
+        guard let hosting, let actionID = params.actionID, let taskID = params.taskID,
+              let workspaceID = params.workspaceID, let prefix = params.prefix,
+              let sequence = params.renameSequence else {
+            log.warning("a rename_app request names too little to be made")
+            return nil
+        }
+        await tasks.begin(taskID)
+        let renamed: HostedApp?
+        do {
+            renamed = try await withHeartbeat(request, .rename) {
+                try await callHosting {
+                    guard await stillWanted(request, .rename) else { throw NoLongerWanted() }
+                    return try await hosting.renameApp(
+                        workspaceID: workspaceID, taskID: taskID, actionID: actionID, prefix: prefix,
+                        sequence: sequence)
+                }
+            }
+        } catch is NoLongerWanted {
+            log.warning("the rename of task \(taskID.contractString) is no longer wanted; nothing was changed")
+            renamed = nil
+        } catch {
+            log.warning("the app of task \(taskID.contractString) was not renamed: \(Self.describe(error))")
+            renamed = nil
+        }
+        await tasks.end(taskID)
+        return renamed
+    }
+
+    /// Reads the task's app, for its name and address: nil when the hosting
+    /// service refuses or does not answer. It changes nothing, so it reports
+    /// no step and takes no turn.
+    func readName(_ request: HelperRequest) async -> HostedApp? {
+        let params = request.params
+        guard let hosting, let taskID = params.taskID, let workspaceID = params.workspaceID else {
+            log.warning("a read_app_name request names too little to be made")
+            return nil
+        }
+        do {
+            return try await callHosting { try await hosting.readApp(workspaceID: workspaceID, taskID: taskID) }
+        } catch {
+            log.warning("the app of task \(taskID.contractString) could not be read: \(Self.describe(error))")
+            return nil
+        }
     }
 
     /// A request the server no longer counts as being made.

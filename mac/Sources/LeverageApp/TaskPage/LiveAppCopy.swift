@@ -28,7 +28,7 @@ enum LiveAppCopy: OwnerFacingCopy {
     case livePrivate, liveShared, liveNoDetails, databaseFull, addressLabel, qrLabel
     case goneRemoved, goneWaived, goneCancelled, unknownStep
     // A Share or Remove app the helper has not yet reported (FR-187).
-    case makingShared, makingPrivate, removing
+    case makingShared, makingPrivate, removing, renaming
     // A Share change that ended with no confirmed result (FR-187).
     case liveUnconfirmed, makePrivate, makePrivateHint
 
@@ -37,6 +37,10 @@ enum LiveAppCopy: OwnerFacingCopy {
     case approveDeployHint, stopHint, waiveHint, tryAgainHint, returnForReworkHint, openHint, copyHint
     case shareIsOff, shareIsOn, removeAppHint
     case removeQuestion, removeExplanation, keepApp
+    // Rename (FR-205, HA-28).
+    case rename, renameHint, renameQuestion, renameNameLabel, renameNameHint, renameAddressLabel, renameAddressNote
+    case renameWarning, renameConfirm, renameCancel
+    case renameEmpty, renameTooLong, renameBadCharacters, renameBadEnds, renameDoubleHyphen, renameBlocked
 
     var text: String {
         switch self {
@@ -115,6 +119,7 @@ enum LiveAppCopy: OwnerFacingCopy {
         case .makingShared: "Making it shared…"
         case .makingPrivate: "Making it private…"
         case .removing: "Removing the app…"
+        case .renaming: "Renaming the app…"
         case .liveUnconfirmed: "Online. Leverage couldn't confirm who can open it. Make it private to be sure."
         case .makePrivate: "Make private"
         case .makePrivateHint: "Make the app private, so only you can open it"
@@ -142,6 +147,23 @@ enum LiveAppCopy: OwnerFacingCopy {
         case .removeQuestion: "Remove this app?"
         case .removeExplanation: "The app, its database and its images are taken down. This can't be undone."
         case .keepApp: "Keep app"
+
+        case .rename: "Rename"
+        case .renameHint: "Rename the app, which gives it a new address"
+        case .renameQuestion: "Rename this app?"
+        case .renameNameLabel: "New name"
+        case .renameNameHint: "1 to 42 lowercase letters, digits and hyphens"
+        case .renameAddressLabel: "The new address"
+        case .renameAddressNote: "Leverage adds a hyphen and four random letters and digits to your name."
+        case .renameWarning: "The old address and its QR code stop working and are never used again."
+        case .renameConfirm: "Rename app"
+        case .renameCancel: "Keep name"
+        case .renameEmpty: "Type a name."
+        case .renameTooLong: "Use 42 characters or fewer."
+        case .renameBadCharacters: "Use only lowercase letters, digits and hyphens."
+        case .renameBadEnds: "Start and end with a letter or a digit."
+        case .renameDoubleHyphen: "Use one hyphen at a time."
+        case .renameBlocked: "This name can't be used. Choose another."
         }
     }
 }

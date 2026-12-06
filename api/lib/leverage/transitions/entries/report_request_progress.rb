@@ -24,7 +24,12 @@ module Leverage
       # updated_at, which resets hosted_request_timeout, so that the 120
       # seconds measure silence, not how long a removal takes (FR-187). A
       # step of another request kind, or a check of a hosted request, is
-      # 422 invalid.
+      # 422 invalid. A rename_app request's step is refused invalid_state
+      # while renaming is off (FR-205, HA-28): the helper reports it, and
+      # has it accepted, as its last step before each call to the hosting
+      # service, so no rename whose step comes after renaming is turned
+      # off is made. A step accepted just before can still reach the
+      # hosting service, also through the helper's resend of that call.
       #
       # Params of a hosted request: "id" and "step".
       class ReportRequestProgress < Entry
@@ -33,7 +38,8 @@ module Leverage
         INSTALL_STATES = %w[waiting_for_install failed].freeze
         STEPS = { HostedApps::SNAPSHOT => %w[snapshot], HostedApps::BUILD => %w[build],
                   HostedApps::DEPLOY_APP => %w[upload start_database health_check],
-                  HostedApps::SET_SHARE => %w[share], HostedApps::REMOVE_APP => %w[remove] }.freeze
+                  HostedApps::SET_SHARE => %w[share], HostedApps::REMOVE_APP => %w[remove],
+                  HostedApps::RENAME_APP => %w[rename] }.freeze
 
         def load(ctx)
           params = ctx.request.params
@@ -55,6 +61,9 @@ module Leverage
           causes = [ state_refusal(nil) ]
           known = KINDS.include?(@request.kind) || STEPS.key?(@request.kind)
           causes << Refusal.new(code: "invalid_state") unless known && UNFINISHED.include?(@request.state)
+          if @request.kind == HostedApps::RENAME_APP && !HostedApps.renames_enabled?
+            causes << Refusal.new(code: "invalid_state", reason: HostedApps::RENAMING_OFF)
+          end
           causes.compact
         end
 

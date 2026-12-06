@@ -38,6 +38,10 @@ final class FakeHosting: HostingAPI, @unchecked Sendable {
         -> HostedRemoval {
         throw HostingError.notConfigured
     }
+    func renameApp(workspaceID: UUID, taskID: UUID, actionID: UUID, prefix: String, sequence: Int) async throws
+        -> HostedApp {
+        throw HostingError.notConfigured
+    }
 }
 
 /// Made-up values the Live app card's tests share: one task with Deploy a
@@ -98,14 +102,14 @@ enum LiveAppFixtures {
         _ step: LiveApp.Step, helperStep: HostedRequestProgress.Step? = nil, cause: String? = nil,
         address: String? = nil, shared: Bool = false, pending: LiveApp.Pending? = nil, awaitingChangeAcknowledgment: Bool = false,
         shareOffered: Bool = false, removeOffered: Bool = false, revision: Int? = revision,
-        shareUnconfirmed: Bool = false, makePrivateOffered: Bool = false
+        shareUnconfirmed: Bool = false, makePrivateOffered: Bool = false, renameOffered: Bool = false
     ) -> LiveApp {
         LiveApp(
             actionID: actionID, workspaceID: workspaceID, step: step, helperStep: helperStep, cause: cause,
             address: address, shared: shared, shareUnconfirmed: shareUnconfirmed, pending: pending,
             awaitingChangeAcknowledgment: awaitingChangeAcknowledgment,
             shareOffered: shareOffered, makePrivateOffered: makePrivateOffered,
-            removeOffered: removeOffered, revision: revision)
+            removeOffered: removeOffered, revision: revision, renameOffered: renameOffered)
     }
 
     static let criterion = Criterion(
@@ -125,10 +129,11 @@ enum LiveAppFixtures {
     }
 
     static func app(
-        _ state: HostedApp.State = .live, shared: Bool = false, databaseFull: Bool = false
+        _ state: HostedApp.State = .live, shared: Bool = false, databaseFull: Bool = false,
+        address: String = address, name: String = "pocket-to-do-7k2q"
     ) -> HostedApp {
         HostedApp(
-            appID: "k7q2m4x9a3bd", name: "pocket-to-do-7k2q", address: address, state: state, shared: shared,
+            appID: "k7q2m4x9a3bd", name: name, address: address, state: state, shared: shared,
             databaseFull: databaseFull, liveImageDigest: digest, deployedAt: "2026-12-01T10:15:30.250Z")
     }
 
@@ -246,13 +251,15 @@ enum LiveAppFixtures {
     static func live(
         address: String? = address, shared: Bool = false, pending: LiveApp.Pending? = nil, awaitingChangeAcknowledgment: Bool = false,
         shareOffered: Bool? = nil, removeOffered: Bool? = nil,
-        shareUnconfirmed: Bool = false, makePrivateOffered: Bool = false, state: TaskState = .done
+        shareUnconfirmed: Bool = false, makePrivateOffered: Bool = false, renameOffered: Bool = false,
+        liveRevision: Int? = revision, state: TaskState = .done
     ) -> TaskPage {
         page(
             liveApp(
                 .live, address: address, shared: shared, pending: pending, awaitingChangeAcknowledgment: awaitingChangeAcknowledgment,
                 shareOffered: shareOffered ?? (pending == nil), removeOffered: removeOffered ?? (pending == nil),
-                shareUnconfirmed: shareUnconfirmed, makePrivateOffered: makePrivateOffered),
+                revision: liveRevision, shareUnconfirmed: shareUnconfirmed, makePrivateOffered: makePrivateOffered,
+                renameOffered: renameOffered && pending == nil),
             action: action(.done), state: state,
             events: [event(.actionReportedDone, seq: 10, at: 200)], started: true)
     }

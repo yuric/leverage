@@ -10,7 +10,7 @@ class StateTableHostedAppsTest < ActiveSupport::TestCase
   H = Leverage::HostedApps
   COMMANDS = (T::Table::HOSTED_APPS + %w[hosted_request_timeout]).freeze
   HASH = ("cd" * 32).freeze
-  OWNER_COMMANDS = %w[retry_snapshot retry_build retry_deploy set_app_share remove_app].freeze
+  OWNER_COMMANDS = %w[retry_snapshot retry_build retry_deploy set_app_share remove_app rename_app read_app_name].freeze
   TASK_COMMANDS = %w[record_work_snapshot report_snapshot_failed retry_snapshot].freeze
   KEY_ID = "hosting-state-table-key".freeze
   KEY = OpenSSL::PKey::EC.generate("prime256v1")
@@ -27,7 +27,15 @@ class StateTableHostedAppsTest < ActiveSupport::TestCase
     @guard = kase.guard
     build(kase)
     before = Event.where(workspace_id: @scenario.workspace_id).maximum(:seq)
-    outcome = Leverage::DeployReceipts.with_keys(KEY_ID => KEY.public_to_pem) { T.apply(request) }
+    # Rename app's rows are the server's with renaming on; renaming_off is
+    # its refusal guard, which the engine tests cover (FR-205).
+    renames = ENV.fetch("LEVERAGE_RENAMES_ENABLED", nil)
+    ENV["LEVERAGE_RENAMES_ENABLED"] = "true"
+    outcome = begin
+      Leverage::DeployReceipts.with_keys(KEY_ID => KEY.public_to_pem) { T.apply(request) }
+    ensure
+      ENV["LEVERAGE_RENAMES_ENABLED"] = renames
+    end
     written = Event.where(workspace_id: @scenario.workspace_id).where("seq > ?", before).order(:seq).pluck(:type)
     if kase.command == "hosted_request_timeout" && kase.invalid_state?
       # The sweep's timer reads no state: a request of a task in any other
@@ -249,6 +257,7 @@ class StateTableHostedAppsTest < ActiveSupport::TestCase
     when "record_deploy_receipt" then { "id" => id, "receipt" => receipt }
     # A cancelled task's app is only ever made private (FR-187).
     when "set_app_share" then { "id" => id, "shared" => @kase.from != "cancelled" }
+    when "rename_app" then { "id" => id, "prefix" => "birthday-sam" }
     else { "id" => id }
     end
   end

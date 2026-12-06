@@ -252,6 +252,13 @@ public protocol OwnerAPI: Sendable {
         -> PlainOutcome
     /// `remove_app`: takes the app, its database and its images down (FR-187).
     func removeApp(actionID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome
+    /// `rename_app`: gives a live app a new name from `prefix`; the hosting
+    /// service adds four random characters (FR-205, HA-28).
+    func renameApp(actionID: UUID, prefix: String, liveAppRevision: Int?, key: IdempotencyKey) async throws
+        -> PlainOutcome
+    /// `read_app_name`: asks the helper to read a live app's name, after the
+    /// card read an address other than the one recorded (FR-205).
+    func readAppName(actionID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome
     /// `change_workspace_settings`.
     func changeWorkspaceSettings(_ request: ChangeWorkspaceSettingsRequest, key: IdempotencyKey) async throws
         -> CommandOutcome<WorkspaceSettings>

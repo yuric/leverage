@@ -641,6 +641,7 @@ enum NeedsYouWords {
         let failed: NeedsYouCopy? = switch item.facts["change"]?.stringValue {
         case "share_on"?: .appChangeFailedShareOn
         case "share_off"?: .appChangeFailedShareOff
+        case "rename"?: .appChangeFailedRename
         case "remove"?: .appChangeFailedRemove
         // A change this version does not know: say only what to do.
         default: nil

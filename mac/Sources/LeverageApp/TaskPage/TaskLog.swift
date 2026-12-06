@@ -498,6 +498,13 @@ enum TaskLog {
         case .appShareSet:
             return (event.payload["shared"]?.boolValue == true ? TaskPageCopy.logShareOn : .logShareOff).text
         case .appRemoved: return TaskPageCopy.logAppRemoved.text
+        // Rename app (FR-205): the owner's, or an admin's from the admin page (HA-28).
+        case .appRenamed:
+            let admin = event.payload["renamed_by"]?.stringValue == "admin"
+            guard let address = event.payload["address"]?.stringValue, !address.isEmpty else {
+                return (admin ? TaskPageCopy.logAppRenamedByAdminAlone : .logAppRenamedByOwnerAlone).text
+            }
+            return (admin ? TaskPageCopy.logAppRenamedByAdmin : .logAppRenamedByOwner).filled(["address": address])
         case .taskSnapshotRecorded: return TaskPageCopy.logSnapshotRecorded.text
         case .actionMarkedDone: return TaskPageCopy.logActionMarkedDone.text
         case .actionWaived: return TaskPageCopy.logActionWaived.text
