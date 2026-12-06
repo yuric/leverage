@@ -341,8 +341,11 @@ module Leverage
     # refused, so the helper asks the hosting service for nothing more, and
     # a result it reports, on time or late, is taken as failed and records
     # no rename: such a result comes from a call made while renaming was
-    # on, and Leverage records no rename while it is off. The request then
-    # opens Live app change failed as any failed rename does. Should the
+    # on, and Leverage records no rename while it is off. A result on time,
+    # or a late done with no newer change of the action, then opens Live
+    # app change failed as a rename's failure on time does, also once the
+    # timeout's item was closed; a late failure is the helper's word that
+    # it stopped (acknowledge_change). Should the
     # hosting service have renamed the app all the same, the card's read
     # shows the address and Read app name records it (record_name_read).
     def rename_off?(request) = request.kind == RENAME_APP && !renames_enabled?
@@ -394,7 +397,7 @@ module Leverage
     # hosting service although it was never recorded
     # (owner_rename_unrecorded?), and no rename of the action asked for
     # after it was recorded done; otherwise an admin did (HA-28). A rename
-    # recorded done, or one the helper reported failed, is not the read's.
+    # recorded done, or one the helper reported not made, is not the read's.
     def record_name_read(ctx, request)
       task, action = change_target(request)
       return unless action && request.state == "finished"
@@ -414,19 +417,27 @@ module Leverage
     # A failed rename_app request whose rename may still have been made:
     # its step was accepted, which the helper reports as its last step
     # before it calls the hosting service (report_request_progress), and
-    # either a new helper token interrupted it, before or after the timer
-    # ended it, so its result was lost, or it reported the rename made with
-    # this name and the result was taken as failed, because renaming was
-    # off by then (rename_off?) or because the timer had ended it and a
-    # newer change of the action was asked for (late_change_accepted?). A
-    # rename whose step was never accepted was never sent. One the timer
-    # ended after its step, with no word since, is never the read's: Read
-    # app name waits for that word (CHANGE_UNACKNOWLEDGED).
+    # either it reported the rename made with this name and the result was
+    # taken as failed, because renaming was off by then (rename_off?) or
+    # because the timer had ended it and a newer change of the action was
+    # asked for (late_change_accepted?), or its outcome is not known: a new
+    # helper token interrupted it, before or after the timer ended it, or
+    # the helper reported it failed without saying that the hosting service
+    # did not rename the app (rename_not_made), as when its calls went
+    # unanswered through the last retry, or a retry was refused or no longer
+    # wanted after an earlier call was sent. One the helper says was not
+    # made (no call sent, or the first refused outright, such as 409
+    # admin_private) is not the read's, nor is one whose step was never
+    # accepted, which was never sent. One the timer ended after its step,
+    # with no word since, is never the read's either: Read app name waits
+    # for that word (CHANGE_UNACKNOWLEDGED).
     def owner_rename_unrecorded?(rename, name)
       return false if rename.progress.empty?
 
       result = rename.result.to_h
-      result == ::HelperRequest::INTERRUPTED_RESULT || result.values_at("outcome", "app_name") == [ "finished", name ]
+      return result["app_name"] == name if result["outcome"] == "finished"
+
+      result["rename_not_made"] != true
     end
 
     # The catalog entry a build or deploy names, or nil for a task not from

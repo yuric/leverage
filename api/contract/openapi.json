@@ -20306,6 +20306,13 @@
             ],
             "maxLength": 300,
             "description": "For a finished rename_app or read_app_name: the app's address as the hosting service answers it. When it is not the address the server records, the server records it as the app's and writes app.renamed (FR-205)."
+          },
+          "rename_not_made": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "For a failed rename_app: true when the hosting service did not rename the app, because the helper sent no rename call or the first call it sent was refused with an answer it does not send again (a 4xx other than 429, such as 409 admin_private, 400 invalid_request or 404 not_found); absent or null when the rename may have been made: a call sent got no answer, or 429 or 5xx through the last retry, or a retry was refused or no longer wanted after an earlier call was sent, and from an earlier helper. Kept on the request row, never in an event. A failed rename whose step was accepted and that does not say true may be named the owner's by a later name read (FR-205)."
           }
         },
         "required": [
