@@ -1,9 +1,10 @@
 # Subscription sandbox acceptance record
 
 **Scope: P11, P18, P21 and P29 were verified locally against the Stripe
-sandbox. This is not production acceptance. P1 (the public plan listing) and
-the URL half of P24 were verified against production's public endpoints. The
-repository part of P22 is a read-only scan.**
+sandbox. This is not production acceptance. For P1 the public plan listing
+was read from production. For P24 the return URL was read from code, and only
+the 200 on the production return page was observed. The repository part of
+P22 is a read-only scan.**
 
 This is the record for tracker item P26. It follows the sandbox checks in the
 [billing handoff](billing-handoff.md#owner-decisions-and-sandbox-acceptance).
@@ -25,9 +26,10 @@ credentials the run did not have.
 
 - The accounts service ran on localhost from origin/main
   `8d5f0eed31592b60276965d68e15a3d8143c4cbb`, built from
-  `accounts/Dockerfile`. This record was written later, on a branch cut from
-  `977bd06d`; the code under test is `8d5f0eed`. It ran with its own Postgres 17.12 on a private
-  network, in the development environment, published only on `127.0.0.1`.
+  `accounts/Dockerfile`. The code under test is `8d5f0eed`. This record was
+  written later, on a branch cut from `977bd06d`, which was main at the time
+  of writing. The service ran with its own Postgres 17.12 on a private
+  network, in the development environment, published on localhost only.
   No worker was needed: every behaviour below runs in the web process or a
   `bin/rails` task.
 - The Stripe key was a sandbox key. A check confirmed it was a test-mode key
@@ -35,12 +37,13 @@ credentials the run did not have.
   `metadata[run]=orchestrator-p-track-20261205`. The webhook secret was a
   random local-only value, not the sandbox's own.
 - Webhook deliveries were simulated. Stripe cannot reach localhost, so each
-  event was a minimal body with an `evt_local_` id, signed with the local
-  secret in Stripe's scheme. A body with a bad signature was answered 400.
-- The simulated events still prove the state. `Billing::Webhook` treats an
-  event only as a signal. The sync code re-fetches the named object from
-  Stripe, so every state written came from the real sandbox, not from the
-  event body.
+  event was a minimal body signed with the local secret in Stripe's scheme.
+  A body with a bad signature was answered 400.
+- The simulated events show that the sync code writes state fetched from
+  Stripe: `Billing::Webhook` treats an event only as a signal, and the sync
+  code re-fetches the named object from the sandbox. Real delivery by
+  Stripe, Stripe's own signatures, event ordering and retries are untested
+  here.
 - Plans were seeded by calling the plans migration's own `seed_plans` with the
   three sandbox Price ids, because a fresh database loads `db/schema.rb` and
   the migration never runs (see F1). `Billing.configured?` was true and
@@ -72,10 +75,10 @@ sandbox Price (livemode false) on an active Product.
 
 | Plan | Amount in cents | Sandbox Price |
 | --- | --- | --- |
-| Starter | 700 | `price_1UiJD0EMeVGDFzcquemNx7dv` |
-| Plus | 2000 | `price_1UiJDHEMeVGDFzcqHMHbKzGz` |
-| Pro | 10000 | `price_1UiJDSEMeVGDFzcqP0ohjryG` |
-| AI Studio | 40000 | `price_1UidRxEMeVGDFzcquIdTP6eU` |
+| Starter | 700 | `price_…(Starter)` |
+| Plus | 2000 | `price_…(Plus)` |
+| Pro | 10000 | `price_…(Pro)` |
+| AI Studio | 40000 | `price_…(AI Studio)` |
 
 The `stripe_price_id` of each plan shows only on `/admin/plans`, which needs
 the owner's signed-in browser. The local run used the first three Prices.
@@ -92,10 +95,10 @@ The Mac app sends `X-Leverage-Billing-Review: 1` on every billing call
 endpoint of older builds and answers 409 to this header.
 
 The key lacks `billing_clock_write`, so no test clock was possible. Instead,
-subscription `sub_1UjPk6EMeVGDFzcqpgOKNE6l` was created on Starter with
+subscription `sub_…(B)` was created on Starter with
 `billing_cycle_anchor` set 12 minutes ahead. Its paid period ran 20:39:38 to
 20:51:36 UTC, so the real period end arrived in real time. The first invoice,
-`in_1UjPk6EMeVGDFzcqyUPMZPnT`, was paid for $0.00 because the 12-minute
+`in_…(B)`, was paid for $0.00 because the 12-minute
 proration rounds to zero.
 
 Steps, on Customer `cus_…(B)`:
@@ -118,8 +121,8 @@ Steps, on Customer `cus_…(B)`:
    `ended_at: 1796503896` (the period end), `canceled_at` at the confirm
    time. The local row, before any event, was still `active` with
    `cancel_at_period_end=true`.
-7. `customer.subscription.deleted` was delivered (`evt_local_af18c57ffa4d2861bf90`,
-   200). The row became `canceled`, `ended_at 2026-12-05T20:51:36Z`. The
+7. `customer.subscription.deleted` was delivered (200). The row became
+   `canceled`, `ended_at 2026-12-05T20:51:36Z`. The
    activity log showed `started`, `cancellation_requested actor=customer` and
    `ended`.
 8. `GET /subscription` with the review header answered status `none` with
@@ -135,8 +138,8 @@ before any `GET`, so that path was not exercised.
 Result: PASS. The Price change ran in a second local database, as explained
 below.
 
-Customer `cus_…(A)` held subscription `sub_1UjPk4EMeVGDFzcqlGoFucwU`, created
-on Starter. Its first invoice, `in_1UjPk4EMeVGDFzcqmpOVrJYu`, was paid at
+Customer `cus_…(A)` held subscription `sub_…(A)`, created
+on Starter. Its first invoice, `in_…(A)`, was paid at
 $7.00. `customer.subscription.created` was delivered (200).
 
 1. Visible. `/admin/users/<A>/plans`, signed in as the admin, shows the
@@ -148,7 +151,7 @@ $7.00. `customer.subscription.created` was delivered (200).
    `POST` (quote: "Plus costs $20 per month", estimated next-invoice
    adjustment $13 USD), then `PATCH` with the signed confirmation. It
    answered 303 to the plans page with "Subscription updated."
-   - Stripe: the item's price is `price_1UiJDHEMeVGDFzcqHMHbKzGz` (Plus) and
+   - Stripe: the item's price is `price_…(Plus)` (Plus) and
      `metadata.plan=plus`.
    - Service: plan `plus`, amount 2000. The activity `plan_changed
      starter→plus actor=admin` and an `AdminChange` of kind `plan` were
@@ -164,10 +167,10 @@ $7.00. `customer.subscription.created` was delivered (200).
    - So the check ran in a second local database on the same Postgres. Its
      plans were seeded with the Pro Price empty. A local admin was added.
      `PATCH /admin/plans/plus` with `stripe_price_id =
-     price_1UiJDSEMeVGDFzcqP0ohjryG` (a sandbox Price, read from Stripe and
+     price_…(Pro)` (a sandbox Price, read from Stripe and
      never modified) answered 303 "Saved the Plus plan."
    - The plan row then held that Price, with
-     `former_stripe_price_ids = [price_1UiJDHEMeVGDFzcqHMHbKzGz]` and amount
+     `former_stripe_price_ids = [price_…(Plus)]` and amount
      10000. `AdminChange` rows `plan_stripe_price_id` and
      `plan_amount_cents` were recorded.
    - `GET /subscription/plans` showed `plus=2000 usd` before and
@@ -206,11 +209,22 @@ in-process, as in P29:
 
 ## P22. Repository privacy scan (repository part)
 
-Result: PARTIAL. The repository part is done and found no real secret or
-customer data. The logs and the Stripe event log are owner items.
+Result: PARTIAL. The repository part is done: no secret; one personal
+address in commit metadata (524 commits). The logs and the Stripe event log
+are owner items.
 
 Scope: `origin/main` at `8d5f0eed31592b60276965d68e15a3d8143c4cbb`, 3135
 tracked files and 1450 commits of history, read-only.
+
+Method: regular expressions, no dedicated scanner. The current tree was
+searched with `git grep -n -I -E '<pattern>' origin/main -- .`. History was
+searched per pattern with `git log origin/main --all -G'<pattern>'`, and each
+hit was located with `git show <commit>`. Digit runs of 13 to 19 digits were
+passed through a Luhn check. Committer and author fields were read with
+`git log --format`. The patterns covered Stripe secret, restricted and
+publishable keys, webhook secrets, AWS key ids and secret keys, card numbers,
+security codes, Stripe Customer and PaymentMethod ids, Stripe-hosted receipt,
+invoice, checkout and portal URLs, and email addresses.
 
 | Class | Verdict |
 | --- | --- |
@@ -232,15 +246,17 @@ artefacts outside git. These are owner items.
 
 ## P24. Return URLs
 
-Result: PARTIAL. The URL half is verified. The hand-sent receipt was waived
-by the owner and is unproven.
+Result: PARTIAL. The return URL was read from code, and the production return
+page was observed to answer 200. The hand-sent receipt was waived by the owner
+and is unproven.
 
 Checkout's `success_url` and `cancel_url`
 (`accounts/app/models/checkout_request.rb:32-33`) and the portal's
 `return_url` (`billing/portal.rb:38`) all come from `Billing.return_url`,
 which is `https://accounts.ageoflever.com/subscription/return`. The value is
-built from the `default_url_options` in `production.rb:13`. The production
-page answers 200.
+built from the `default_url_options` in `production.rb:13`. Only the 200 from
+the production return page was observed; the URLs were not captured from a
+real Checkout or portal session.
 
 The sandbox receipt, sent by hand from the Dashboard and received by email,
 was waived by the owner (2026-12-05) and was not run.
@@ -263,7 +279,7 @@ simulates a read timeout after Stripe accepted the change.
 2. `PATCH change_plan` with the answer lost returned 503 "Stripe could not
    confirm the result. Check the subscription and review again."
    - Stripe had applied it: the item's price was
-     `price_1UiJD0EMeVGDFzcquemNx7dv` (Starter) and `metadata.plan=starter`.
+     `price_…(Starter)` (Starter) and `metadata.plan=starter`.
    - The local row still showed plus/2000. The transaction rolled back and
      the review was still stored.
 3. The same confirmation was re-submitted, with no simulated failure. It
@@ -339,9 +355,9 @@ in the owner list.
 | Customer B | `cus_…(B)` | deleted (`deleted: true` on read-back) |
 | PaymentMethod on A, from a Visa test card (succeeds) | `pm_…(A)` | removed with Customer A |
 | PaymentMethod on B, from a Visa test card (succeeds) | `pm_…(B)` | removed with Customer B |
-| Subscription A | `sub_1UjPk4EMeVGDFzcqlGoFucwU` | cancelled by `DELETE`, status canceled |
-| Subscription B | `sub_1UjPk6EMeVGDFzcqpgOKNE6l` | ended at period end, status canceled |
-| Invoices, Stripe-created and untagged | `in_1UjPk4EMeVGDFzcqmpOVrJYu` (A, $7 paid), `in_1UjPk6EMeVGDFzcqyUPMZPnT` (B, $0 paid) | kept by Stripe, on deleted Customers |
+| Subscription A | `sub_…(A)` | cancelled by `DELETE`, status canceled |
+| Subscription B | `sub_…(B)` | ended at period end, status canceled |
+| Invoices, Stripe-created and untagged | `in_…(A)` (A, $7 paid), `in_…(B)` (B, $0 paid) | kept by Stripe, on deleted Customers |
 | Proration invoice items, Stripe-created | 4 pending items on A from the two plan changes | removed with Customer A |
 | Checkout Sessions | none created | |
 
@@ -349,21 +365,13 @@ Afterwards, a Customer search by the run tag returned 0, and both tagged
 subscriptions read as canceled. The existing Products, Prices and the portal
 configuration were only read, never modified.
 
-Simulated local events: `evt_local_c0125474d54366cf97ec` (subscription
-created, A), `evt_local_55e96685f39189a967d2` (subscription created, B),
-`evt_local_c0f9e60a30ab6e18dfea` (subscription updated, A),
-`evt_local_dbd685895af0debeed21` (customer updated, A) and
-`evt_local_af18c57ffa4d2861bf90` (subscription deleted, B).
+Simulated local events: subscription created (A), subscription created (B),
+subscription updated (A), customer updated (A) and subscription deleted (B).
 
 Local teardown: the compose project is down. Its containers, network, volume
 (both local databases) and the built image were removed. The local signing
 secret, env file, key config and bearer files were deleted. Nothing from
 the run was committed.
-
-## Other results
-
-- L7 is fixed in PR #356 (merged as `b7565a9a`). An independent review found
-  no issues of medium severity or higher.
 
 ## Waived by the owner, not proven
 
