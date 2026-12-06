@@ -378,13 +378,14 @@ transition.
     two labels once"; `mac/Tests/LeverageAppTests/SavedViewsFlowTests.swift`
     `openingUsesTheServerTasksAndTheSameDistinctCountWithoutWriting`.)
   - A committed change shows in the list and the counts within 5 seconds.
-    (Proven: `mac/Tests/LeverageAppTests/SavedViewsFlowTests.swift`
-    `viewsFollowCommittedEventsAndTimeThresholdsWithoutAnEvent`; against the
-    real API,
+    (Proven, for the 5 seconds, only against the real API:
     `mac/Tests/LeverageAppTests/SavedViewsRefreshIntegrationTests.swift`
-    `realRefreshCadence`, run on a Mac by
+    `realRefreshCadence`, run by hand on a Mac by
     `scripts/e2e_workspace_export_erasure.sh --saved-view-refresh` and not by
-    CI.)
+    CI. `mac/Tests/LeverageAppTests/SavedViewsFlowTests.swift`
+    `viewsFollowCommittedEventsAndTimeThresholdsWithoutAnEvent` proves that
+    the committed event, not the timer, brings the read; it does not time
+    it.)
   - With no new event, a task enters No change for a day within one minute of
     reaching 24 hours.
     (Proven: `api/test/interfaces/label_view_calls_test.rb` "the view

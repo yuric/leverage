@@ -105,7 +105,7 @@ struct SavedViewsFlowTests {
         // must happen, so it takes the run's patience.
         #expect(await ShellFixtures.eventually(timeout: .seconds(5)) {
             feed.revision != 0 && model.selected?.view.count == 1 && otherCount() == 11
-        }, "tasks and count follow a committed event (FR-153)")
+        }, "the committed event, not the timer, brings the read")
         #expect(tasksReads() == readsBeforeEvent + 1, "one event, one read")
         #expect(feed.revision == 1)
         #expect(model.views.first?.count == 1)
