@@ -294,6 +294,9 @@ module Leverage
     def passes_for_work?(seat, credential, work, requirements: nil, review_facts: nil)
       return true unless work
 
+      # Facts made for another review, or given with work that is not a
+      # review, are not this work's answers: read them afresh.
+      review_facts = nil unless work.is_a?(Review) && review_facts&.task&.id == work.task_id
       task = review_facts ? review_facts.task : task_of(work)
       minimum = task.minimum_strength_rank
       rank = credential.strength_rank

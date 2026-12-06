@@ -279,6 +279,24 @@ class ReviewerAnswersTest < ActiveSupport::TestCase
     assert_rule_without_reviewer nil, "a later grok login is available to both"
   end
 
+  test "first_available ignores ReviewFacts made for another review" do
+    claude = app_run(provider: "claude")
+    at = @scenario.database_now
+    assert_nil Leverage::Candidates.first_available(claude, @review, at), "the provider rule refuses claude on a claude-built task"
+
+    codex_builder = @scenario.seat(role: "builder", credential: @scenario.credential(provider: "codex"))
+    other = Review.find_by!(task_id: @scenario.task(state: "in_review", builder: codex_builder).id)
+    other_facts = E::ReviewFacts.new(other)
+    assert_equal Credential.find(claude.credential_id), Leverage::Candidates.first_available(claude, other, at, review_facts: other_facts),
+      "the other review allows claude"
+
+    claude_login = Credential.find(claude.credential_id)
+    refute_equal claude_login, Leverage::Candidates.first_available(claude, @review, at, review_facts: other_facts),
+      "facts for another review's task are not this review's answers"
+    assert_equal Leverage::Candidates.first_available(claude, @review, at),
+      Leverage::Candidates.first_available(claude, @review, at, review_facts: other_facts)
+  end
+
   test "an app-run reviewer whose limit has reset is eligible" do
     reviewer = app_run
     @scenario.limit_credential(Credential.find(reviewer.credential_id), reset_at: @scenario.database_now - 60)
