@@ -80,21 +80,52 @@ class ReviewerAnswersTest < ActiveSupport::TestCase
   # Asserts the answer equals the earlier code's, and is expected (a rule
   # key, or nil when a reviewer may take the review); and that each seat
   # is judged as the earlier per-seat may_review? judges it.
-  def assert_rule_without_reviewer(expected, message)
+  def assert_rule_without_reviewer(expected, message, review: @review)
     at = @scenario.database_now
     seats = reviewers
     provider = provider_rule_on
     give_back = GiveBack.blocking(@scenario.workspace_id)
-    found = RE.send(:rule_without_reviewer, @review, seats, at, provider, give_back)
+    found = RE.send(:rule_without_reviewer, review, seats, at, provider, give_back)
 
-    assert_equal [ before_rule_without_reviewer(@review, seats, at, provider, give_back)&.id ], [ found&.id ], message
+    assert_equal [ before_rule_without_reviewer(review, seats, at, provider, give_back)&.id ], [ found&.id ], message
     found_key = found && Rule.find(found.id).key
     expected ? assert_equal(expected, found_key, message) : assert_nil(found_key, message)
-    facts = E::ReviewFacts.new(@review)
+    assert_seats_judged(review, seats, at, message)
+  end
+
+  # Each seat is judged as the earlier per-seat may_review? judges it, with
+  # one ReviewFacts shared by all of them.
+  def assert_seats_judged(review, seats, at, message)
+    facts = E::ReviewFacts.new(review)
     seats.each do |seat|
-      assert_equal before_may_review?(seat, @review, at), E.may_review?(seat, @review, at: at, check_give_back: false, facts: facts),
+      assert_equal before_may_review?(seat, review, at), E.may_review?(seat, review, at: at, check_give_back: false, facts: facts),
         "#{message}: #{seat.provider} #{seat.role}"
     end
+  end
+
+  # may_review? with one ReviewFacts shared by the seats given, in order.
+  def judged(review, seats)
+    at = @scenario.database_now
+    facts = E::ReviewFacts.new(review)
+    seats.map { |seat| E.may_review?(seat, review, at: at, check_give_back: false, facts: facts) }
+  end
+
+  # A task In review whose builder claims are by the seats given, in
+  # order (task.claimed with each seat's own credential, or credential:),
+  # and its waiting review.
+  def review_built_by(first, *others)
+    task = @scenario.task(state: "in_review", builder: first)
+    others.each { |seat| claimed(task, seat) }
+    Review.find_by!(task_id: task.id)
+  end
+
+  def claimed(task, seat, credential_id: seat.credential_id)
+    @scenario.append("task.claimed", task: task, actor_kind: "seat", actor_id: seat.id,
+      payload: { seat_id: seat.id, credential_id: credential_id, model: nil })
+  end
+
+  def provider_rule_off
+    @provider_rule.update!(enabled: false)
   end
 
   def release(seat, review = @review)
@@ -135,6 +166,88 @@ class ReviewerAnswersTest < ActiveSupport::TestCase
     assert_rule_without_reviewer RE::PROVIDER_RULE, "it built the task"
   end
 
+  # The "built the task" check alone (L455): with the provider rule off,
+  # nothing else keeps these reviewers from the review.
+  test "with the provider rule off a reviewer that built the task is still not eligible" do
+    provider_rule_off
+    codex = @scenario.seat(role: "reviewer", provider: "codex")
+    claimed(@task, codex)
+    assert_rule_without_reviewer nil, "the rule off, the only reviewer built the task"
+    assert_equal [ false ], judged(@review, [ codex ])
+
+    other = @scenario.seat(role: "reviewer", provider: "codex")
+    assert_equal [ false, true ], judged(@review, [ codex, other ])
+    assert_rule_without_reviewer nil, "the rule off, another reviewer did not build it"
+  end
+
+  test "a reviewer that was the first of two builders is not eligible" do
+    provider_rule_off
+    reviewer = @scenario.seat(role: "reviewer", provider: "codex")
+    other = @scenario.seat(role: "reviewer", provider: "gemini")
+    review = review_built_by(reviewer, @scenario.seat(role: "builder", provider: "grok"))
+
+    assert_equal [ false, true ], judged(review, [ reviewer, other ])
+    assert_rule_without_reviewer nil, "the first builder", review: review
+  end
+
+  test "a reviewer that was the second of two builders is not eligible" do
+    provider_rule_off
+    reviewer = @scenario.seat(role: "reviewer", provider: "codex")
+    other = @scenario.seat(role: "reviewer", provider: "gemini")
+    review = review_built_by(@scenario.seat(role: "builder", provider: "grok"), reviewer)
+
+    assert_equal [ false, true ], judged(review, [ reviewer, other ])
+    assert_rule_without_reviewer nil, "the second builder", review: review
+  end
+
+  # A General seat built the task on its claude login, which is now
+  # limited: its review would run on its codex candidate, a provider the
+  # rule allows, so only having built the task keeps it from the review.
+  test "a builder whose review would run on another provider's account is not eligible" do
+    claude = @scenario.credential(provider: "claude")
+    codex = @scenario.credential(provider: "codex")
+    general = @scenario.seat(role: "general", credential: claude)
+    review = review_built_by(general)
+    at = @scenario.database_now
+    @scenario.limit_credential(claude, reset_at: at + 3600)
+    general.reload
+
+    assert_equal codex.id, Leverage::Candidates.first_available(general, review, at)&.id
+    assert Leverage::Gating.provider_allowed?(task_id: review.task_id, provider: "codex")
+    assert_equal [ false ], judged(review, [ general ])
+    assert_rule_without_reviewer RE::PROVIDER_RULE, "its review account's provider is allowed", review: review
+
+    other = @scenario.seat(role: "reviewer", credential: @scenario.credential(provider: "gemini"))
+    assert_equal [ false, true ], judged(review, [ general, other ])
+    assert_rule_without_reviewer nil, "another reviewer may", review: review
+  end
+
+  # A review read before any builder claim (a Review row not saved): no
+  # seat built the task, so every reviewer is judged on the rest.
+  test "with no builder claim on the task no reviewer built it" do
+    provider_rule_off
+    task = @scenario.task(state: "ready")
+    review = Review.new(workspace_id: task.workspace_id, task_id: task.id, round: task.round)
+    seats = [ @scenario.seat(role: "reviewer", provider: "claude"), @scenario.seat(role: "reviewer", provider: "codex") ]
+
+    refute(seats.any? { |seat| E::ReviewFacts.new(review).built_by?(seat) })
+    assert_equal [ true, true ], judged(review, seats)
+    assert_seats_judged(review, seats, @scenario.database_now, "no builder claim")
+  end
+
+  test "a reviewer whose only account is signed out is not eligible" do
+    provider_rule_off
+    gemini = @scenario.credential(provider: "gemini")
+    reviewer = @scenario.seat(role: "reviewer", credential: gemini)
+    Credential.where(workspace_id: @scenario.workspace_id).where.not(id: gemini.id).find_each { |row| @scenario.sign_out_credential(row) }
+    @scenario.sign_out_credential(gemini, seat: reviewer)
+
+    assert_equal [ false ], judged(@review, [ reviewer.reload ])
+    assert_rule_without_reviewer nil, "the rule off, signed out"
+    @provider_rule.update!(enabled: true)
+    assert_rule_without_reviewer RE::PROVIDER_RULE, "the rule on, signed out"
+  end
+
   test "the give-back rule leaves the review with none when only the seats it released may take it" do
     codex = @scenario.seat(role: "reviewer", provider: "codex")
     @scenario.seat(role: "reviewer", provider: "claude")
@@ -146,7 +259,7 @@ class ReviewerAnswersTest < ActiveSupport::TestCase
   end
 
   test "with the provider rule off any reviewer not released may take the review" do
-    @provider_rule.update!(enabled: false)
+    provider_rule_off
     @scenario.seat(role: "reviewer", provider: "claude")
     assert_rule_without_reviewer nil, "the rule off"
 

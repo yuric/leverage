@@ -84,7 +84,8 @@ class GatingEngineTest < ActiveSupport::TestCase
     when :provider_rule_off, :provider_rule_on
       scenario.with_shipped_rules(off: name == :provider_rule_on ? [] : [ "different_provider_review" ])
       task = scenario.task(state: "in_review", builder: scenario.seat(credential: scenario.credential(provider: "claude")))
-      { task_id: task.id, provider: "claude_api", built_provider: "claude_api", other_provider: "codex" }
+      other = scenario.task(state: "in_review", builder: scenario.seat(credential: scenario.credential(provider: "codex")))
+      { task_id: task.id, provider: "claude_api", built_provider: "claude_api", other_provider: "codex", other_task_id: other.id }
     when :claim_gate_failed_and_overridden
       rule = model_gate("task.before_claim")
       seat = scenario.seat

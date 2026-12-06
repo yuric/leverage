@@ -29,6 +29,10 @@ module Leverage
         ProviderRule.allowed?(task_id, provider)
       end
 
+      # Reads the rule once for all the tasks (ProviderRule.allowed_by_task),
+      # not through provider_allowed?: a subclass that overrides
+      # provider_allowed? overrides this as well, or claim-next does not see
+      # its answers.
       def provider_allowed_by_task(task_ids:, provider:)
         ProviderRule.allowed_by_task(task_ids, provider)
       end

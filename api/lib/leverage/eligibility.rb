@@ -32,9 +32,9 @@ module Leverage
       end
 
       # Whether the seat was ever given a builder lease on the review's
-      # task: Eligibility.built_by(seat) for the task.
+      # task: Eligibility.built_by(seat) for the task, from the same grants.
       def built_by?(seat)
-        @builders ||= Event.where(workspace_id: @review.workspace_id, type: Leases::BUILDER_GRANT, task_id: @review.task_id)
+        @builders ||= Eligibility.builder_grants(@review.workspace_id).where(task_id: @review.task_id)
           .pluck(Arel.sql("payload ->> 'seat_id'")).to_set
         seat.workspace_id == @review.workspace_id && @builders.include?(seat.id)
       end
@@ -399,8 +399,13 @@ module Leverage
 
     # The tasks the seat ever had a builder lease on (L455).
     def built_by(seat)
-      Event.where(workspace_id: seat.workspace_id, type: Leases::BUILDER_GRANT)
-        .where("payload ->> 'seat_id' = ?", seat.id).select(:task_id)
+      builder_grants(seat.workspace_id).where("payload ->> 'seat_id' = ?", seat.id).select(:task_id)
+    end
+
+    # The workspace's builder grants (task.claimed), each naming its seat in
+    # payload seat_id: what built_by and ReviewFacts read.
+    def builder_grants(workspace_id)
+      Event.where(workspace_id: workspace_id, type: Leases::BUILDER_GRANT)
     end
 
     # Whether the seat held the task when it was cancelled (PRD Terms,
