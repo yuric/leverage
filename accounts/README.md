@@ -39,7 +39,7 @@ the deployment's secret store.
 | `ACCOUNTS_PROFILE_IMAGES_BUCKET` | Private S3 bucket for admin profile images. Set on the production web task. |
 | `STRIPE_SECRET_KEY` | Web and settlement worker. Stripe API key of one environment: a sandbox key (`sk_test_`, `rk_test_`) or, after go-live, a live key. A live key switches the service to live mode. |
 | `STRIPE_WEBHOOK_SECRET` | Web process only. Signing secret of that environment's webhook endpoint (`whsec_`). |
-| `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PLUS`, `STRIPE_PRICE_PRO` | Read only by the migration that creates the `plans` table, as the Price id of each of the three plans it creates. After it, an admin sets each plan's Price on the admin page's Plans. Not secret. |
+| `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PLUS`, `STRIPE_PRICE_PRO` | Read only when the three plans are created, as the Price id of each: by the migration that creates the `plans` table on a database that existed before it, or, on a database with no plan, by `bin/rails accounts:seed_plans` (the release job `infra/accounts/run-job.sh migrate` runs it after `db:migrate`) or `db/seeds.rb` (which `bin/rails db:prepare` runs). Neither changes a database that has plans. Set all three, each to a different Price: the seed warns about one that is missing and refuses a Price given twice. After that, an admin sets each plan's Price on the admin page's Plans. Not secret. |
 | `STRIPE_PORTAL_CONFIGURATION` | Optional customer portal configuration id. Stripe's default configuration is used without it. |
 | `BILLING_PURCHASE_ACCOUNTS` | Who may start a purchase (Checkout or a plan change from the app). Unset or empty: every account. `none`: no account. A comma-separated list of account UUIDs: only those. Any other value lets no account, with one log line at start. See [Purchase gate](#purchase-gate). |
 | `HOSTING_ADMIN_URL` | Web and worker. The hosting admin API's function URL, `https://<id>.lambda-url.us-east-1.on.aws`. Without it, hosted apps are off. |
@@ -61,7 +61,7 @@ their task role's credentials (SigV4 for the service `lambda`), from the
 ECS container credentials endpoint or, elsewhere, the standard
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`.
 
-Run `bin/rails db:prepare` as a release task before starting the web process.
+Run `bin/rails db:prepare` as a release task before starting the web process; on the production stack the release task is `infra/accounts/run-job.sh migrate`, which runs `bin/rails db:migrate` and then `bin/rails accounts:seed_plans`.
 The default command starts Puma on port 3000. Run `bin/mail-worker` in a second
 supervised process with the same image and configuration. It reads PostgreSQL
 mail requests, notices to former addresses and account deletion confirmations,

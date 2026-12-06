@@ -115,4 +115,85 @@ class PlanTest < ActiveSupport::TestCase
   ensure
     saved&.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
   end
+
+  test "the seeds create the three plans on an empty database from the environment's Prices, once, and leave edited plans alone" do
+    PlanFeature.delete_all
+    Plan.delete_all
+    saved = %w[STRIPE_PRICE_STARTER STRIPE_PRICE_PLUS STRIPE_PRICE_PRO].index_with { |key| ENV[key] }
+    ENV["STRIPE_PRICE_PRO"] = "price_seed_pro"
+    ENV["STRIPE_PRICE_STARTER"] = "price_seed_starter"
+    ENV["STRIPE_PRICE_PLUS"] = "price_seed_plus"
+    load Rails.root.join("db/seeds.rb")
+    assert_equal [["pro", "price_seed_pro"], ["starter", "price_seed_starter"], ["plus", "price_seed_plus"]],
+      Plan.ordered.pluck(:key, :stripe_price_id)
+    assert_equal [10_000, 700, 2000], Plan.ordered.pluck(:amount_cents)
+    assert_equal 4 * 6, PlanFeature.count, "No subscription and each seeded plan have their features"
+
+    Plan.find_by!(key: "pro").update!(name: "Professional", stripe_price_id: "price_admin_pro")
+    ENV["STRIPE_PRICE_PRO"] = "price_changed_pro"
+    load Rails.root.join("db/seeds.rb")
+    assert_equal 3, Plan.count
+    assert_equal ["Professional", "price_admin_pro"], Plan.where(key: "pro").pick(:name, :stripe_price_id)
+
+    PlanFeature.where.not(plan_key: [nil, "pro"]).delete_all
+    Plan.where.not(key: "pro").delete_all
+    load Rails.root.join("db/seeds.rb")
+    assert_equal ["pro"], Plan.pluck(:key), "a database that has plans is not given the others back"
+  ensure
+    saved&.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
+  end
+
+  def with_price_env(**values)
+    saved = Plan::PRICE_VARIABLES.index_with { |key| ENV[key] }
+    Plan::PRICE_VARIABLES.each { |key| ENV.delete(key) }
+    values.each { |name, value| ENV["STRIPE_PRICE_#{name.upcase}"] = value }
+    PlanFeature.delete_all
+    Plan.delete_all
+    yield
+  ensure
+    saved&.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
+  end
+
+  test "the model's plans and the migration's frozen copy agree" do
+    assert_equal CreatePlans::SEED, Plan::SEED
+  end
+
+  test "one Price id for two plans is refused with a message, and nothing is created" do
+    with_price_env(pro: "price_same", plus: "price_same", starter: "price_other") do
+      error = assert_raises(ArgumentError) { Plan.seed_defaults! }
+      assert_match(/price_same is set for more than one of STRIPE_PRICE_PRO, STRIPE_PRICE_STARTER, STRIPE_PRICE_PLUS/, error.message)
+      assert_equal 0, Plan.count
+    end
+  end
+
+  test "only some of the three Price variables set is warned about, and all or none is not" do
+    with_price_env(pro: "price_a") do
+      io = StringIO.new
+      logger = Rails.logger
+      Rails.logger = ActiveSupport::Logger.new(io)
+      begin
+        Plan.seed_defaults!
+      ensure
+        Rails.logger = logger
+      end
+      assert_match(/STRIPE_PRICE_STARTER, STRIPE_PRICE_PLUS not set; those plans are created with no Stripe Price/, io.string)
+      assert_equal 3, Plan.count
+      assert_nil Plan.where(key: "plus").pick(:stripe_price_id)
+    end
+    with_price_env { assert_nil Plan.seed_price_warning }
+    with_price_env(pro: "a", starter: "b", plus: "c") { assert_nil Plan.seed_price_warning }
+  end
+
+  test "accounts:seed_plans seeds an empty database once and then changes nothing" do
+    Rails.application.load_tasks unless Rake::Task.task_defined?("accounts:seed_plans")
+    with_price_env(pro: "price_a", starter: "price_b", plus: "price_c") do
+      out, = capture_io { Rake::Task["accounts:seed_plans"].execute }
+      assert_equal "Plans: 0 before, 3 after; plan features: 24\n", out
+      Plan.find_by!(key: "plus").update!(name: "Plus+")
+      ENV["STRIPE_PRICE_PLUS"] = "price_changed"
+      out, = capture_io { Rake::Task["accounts:seed_plans"].execute }
+      assert_equal "Plans: 3 before, 3 after; plan features: 24\n", out
+      assert_equal ["Plus+", "price_c"], Plan.where(key: "plus").pick(:name, :stripe_price_id)
+    end
+  end
 end
