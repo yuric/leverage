@@ -27,6 +27,7 @@ class AdminApiTest < Minitest::Test
     assert_equal [200, app_id], [status, body["app_id"]]
     assert_equal ["forbidden", 403], refusal(@w.admin_call("POST", "/admin/v1/apps/#{app_id}/make-private", {}, role: World::WORKER_ROLE))
     assert_equal ["forbidden", 403], refusal(@w.admin_call("POST", "/admin/v1/apps/#{app_id}/take-down", {}, role: World::WORKER_ROLE))
+    assert_equal ["forbidden", 403], refusal(@w.admin_call("GET", "/admin/v1/hosts/x.apps.example", role: World::WORKER_ROLE))
   end
 
   # The hosted account ID is the account service's user UUID, in lower case
