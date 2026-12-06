@@ -397,7 +397,11 @@ Every write to Stripe carries an idempotency key: the Customer's is derived
 from the account, a Checkout Session's from its Checkout request, its
 expiry's from the attempt row, a plan change's and a
 cancellation's from the subscription row and the moment it last changed,
-and each portal session has its own. The webhook verifies the signature with a 300-second tolerance,
+a reviewed change's from its review row (`subscription-review-<id>`),
+and each portal session has its own. A review that is confirmed again or
+replaced after Stripe's answer was lost is kept, marked consumed, so the
+signed event that carries its key still names the admin or customer who
+confirmed it, whether it arrives before or after. The webhook verifies the signature with a 300-second tolerance,
 refuses the other Stripe environment, records the event id before handling
 it, and settles to the Customer, subscription and invoice it fetches from
 Stripe. What it writes, and under which lock, is in
@@ -405,7 +409,7 @@ Stripe. What it writes, and under which lock, is in
 It handles `checkout.session.completed` and `.expired`,
 `customer.subscription.created`, `.updated` and `.deleted`, `invoice.paid`,
 `invoice.payment_failed` and `customer.updated`. The mail worker prunes
-event ids after 30 days. A Stripe failure answers 502 to the app and 503 to
+event ids, and reviews, after 30 days. A Stripe failure answers 502 to the app and 503 to
 Stripe, which delivers the event again.
 
 ### Checkout and subscription state

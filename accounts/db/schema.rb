@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_03_200012) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -229,7 +229,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_200012) do
     t.string "actor", null: false
     t.jsonb "terms", null: false
     t.datetime "created_at", null: false
-    t.index ["user_id", "livemode", "actor"], name: "index_subscription_reviews_on_user_id_and_livemode_and_actor", unique: true
+    t.datetime "consumed_at"
+    t.index ["user_id", "livemode", "actor"], name: "index_subscription_reviews_outstanding", unique: true, where: "(consumed_at IS NULL)"
     t.index ["user_id"], name: "index_subscription_reviews_on_user_id"
   end
 

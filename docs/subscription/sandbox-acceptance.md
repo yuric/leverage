@@ -343,7 +343,11 @@ not cancelled now.
   usual case, it is attributed to the admin. Observed locally: with minimal
   simulated events that carry no `previous_attributes`, the plus to starter
   change has no `plan_changed` row at all. Part of that comes from the
-  simulation, since real events carry `previous_attributes`.
+  simulation, since real events carry `previous_attributes`. Fixed since:
+  the re-submit, or a newer review, marks the review consumed and keeps it,
+  so the event names the admin or customer in either order. The tests are
+  in `admin_plans_test.rb` and `subscription_management_test.rb`, with
+  Stripe stubbed; the sandbox run was not repeated.
 
 The key's missing `billing_clock_write` permission is recorded under P11 and
 in the owner list.
