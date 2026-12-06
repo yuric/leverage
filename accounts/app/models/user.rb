@@ -30,6 +30,19 @@ class User < ApplicationRecord
     "your Leverage account, choose Delete account, and open the portal from this message there. If you pay " \
     "it, cancel the subscription first: in Leverage for Mac, open Subscription and choose Cancel " \
     "subscription.".freeze
+  # The web deletion page shows these two instead: it already has the
+  # button and, under the message, the portal button, so they point there
+  # instead of telling the owner to sign in and choose Delete account.
+  SUBSCRIPTION_RUNNING_WEB = "Your Leverage subscription is still running, so your account was not deleted. " \
+    "Cancel the subscription first: in Leverage for Mac, open Subscription and choose Cancel subscription, " \
+    "which uses Stripe's customer portal. If a payment is due, pay it or wait until the subscription ends. " \
+    "If Stripe bills a subscription that Subscription doesn't show, cancel it in Stripe's billing portal, which " \
+    "you can open below. Then delete your account.".freeze
+  SUBSCRIPTION_PENDING_WEB = "Your Leverage subscription is waiting for its first payment, so your account was not " \
+    "deleted. If the payment isn't made, Stripe ends the subscription by itself in about a day. If deletion is " \
+    "still refused after that, open Stripe's billing portal below to see every subscription. If you pay " \
+    "it, cancel the subscription first: in Leverage for Mac, open Subscription and choose Cancel " \
+    "subscription.".freeze
   BILLING_UNAVAILABLE = "Leverage couldn't check your subscriptions with Stripe, close your open Stripe checkout, or " \
     "confirm the subscription of a checkout you completed, so your account was not deleted. " \
     "Try again in a few minutes.".freeze

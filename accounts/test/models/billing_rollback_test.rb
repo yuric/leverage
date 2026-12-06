@@ -178,4 +178,49 @@ class BillingRollbackTest < ActiveSupport::TestCase
     assert_match(/Stripe::\w+/, logged.string)
     assert_no_match(/example\.test|#{failing.id}/, logged.string)
   end
+
+  # A refused key fails every owner the same way, so waiting five minutes
+  # cannot help: the operator is told to check the key, and no account is
+  # named.
+  test "closing every Checkout request says the Stripe key was refused when every failure was a refusal of it" do
+    failing = User.create!(id: "00000000-0000-4000-8000-000000000001", email_address: "refused-key@example.test",
+      password: "example secure passphrase", verified_at: Time.current)
+    CheckoutRequest.place!(failing, "pro", StripeCustomer.create!(user: failing, livemode: false, customer_id: "cus_test_9"))
+    CheckoutAttempt.create!(user: failing, livemode: false, plan: "pro", status: "complete", stripe_session_id: "cs_test_other",
+      expires_at: 1.day.from_now)
+    stub_stripe(:get, "/checkout/sessions/cs_test_other", { error: { type: "invalid_request_error", message: "Invalid API Key provided" } },
+      status: 401)
+
+    Rails.application.load_tasks unless Rake::Task.task_defined?("accounts:close_checkout_requests")
+    error = nil
+    _, err = capture_io { error = assert_raises(SystemExit) { Rake::Task["accounts:close_checkout_requests"].execute } }
+    assert_not error.success?
+    assert_match(/Stripe key was refused/, err)
+    assert_match(/check/i, err)
+    assert_no_match(/five minutes/, err)
+    assert_no_match(/example\.test|#{failing.id}/, err)
+  end
+
+  test "closing every Checkout request still says to run it again when a refusal of the key is mixed with another failure" do
+    refused = User.create!(id: "00000000-0000-4000-8000-000000000001", email_address: "refused-key@example.test",
+      password: "example secure passphrase", verified_at: Time.current)
+    CheckoutRequest.place!(refused, "pro", StripeCustomer.create!(user: refused, livemode: false, customer_id: "cus_test_9"))
+    CheckoutAttempt.create!(user: refused, livemode: false, plan: "pro", status: "complete", stripe_session_id: "cs_test_refused",
+      expires_at: 1.day.from_now)
+    stub_stripe(:get, "/checkout/sessions/cs_test_refused", { error: { type: "invalid_request_error", message: "Invalid API Key provided" } },
+      status: 401)
+    outage = User.create!(id: "00000000-0000-4000-8000-000000000002", email_address: "outage@example.test",
+      password: "example secure passphrase", verified_at: Time.current)
+    CheckoutRequest.place!(outage, "pro", StripeCustomer.create!(user: outage, livemode: false, customer_id: "cus_test_8"))
+    CheckoutAttempt.create!(user: outage, livemode: false, plan: "pro", status: "complete", stripe_session_id: "cs_test_outage",
+      expires_at: 1.day.from_now)
+    stub_stripe(:get, "/checkout/sessions/cs_test_outage", { error: { type: "api_error", message: "made-up outage" } }, status: 500)
+
+    Rails.application.load_tasks unless Rake::Task.task_defined?("accounts:close_checkout_requests")
+    error = nil
+    _, err = capture_io { error = assert_raises(SystemExit) { Rake::Task["accounts:close_checkout_requests"].execute } }
+    assert_not error.success?
+    assert_match(/five minutes/, err)
+    assert_no_match(/Stripe key was refused/, err)
+  end
 end

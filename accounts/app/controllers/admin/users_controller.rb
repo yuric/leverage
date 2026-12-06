@@ -111,7 +111,8 @@ module Admin
       when :subscription_pending
         name = @user.first_name.presence || @user.email_address
         flash.now[:alert] = "#{name}'s subscription is waiting for its first payment, so the account was not deleted. " \
-          "If it stays unpaid, Stripe ends it by itself in about a day. Try again after that."
+          "If it stays unpaid, Stripe ends it by itself in about a day. If deletion is still refused after that, the owner can " \
+          "see every subscription in Stripe's billing portal."
         render :confirmation, status: :conflict
       when :billing_unavailable
         flash.now[:alert] = "Stripe didn't answer, so the account was not deleted. Try again in a few minutes."

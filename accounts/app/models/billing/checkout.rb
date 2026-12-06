@@ -144,14 +144,15 @@ module Billing
       # release that reads no request is started (infra/accounts/README.md,
       # "Releases that change billing writes").
       def close_requests
-        failed = 0
+        failed = refused = 0
         User.where(id: CheckoutRequest.current_environment.select(:user_id)).find_each do |user|
           close(user)
         rescue Running, Busy, Stripe::StripeError => error
           failed += 1
+          refused += 1 if error.is_a?(Stripe::AuthenticationError) || error.is_a?(Stripe::PermissionError)
           Rails.logger.warn("Closing an account's Checkout request failed (#{error.class.name})")
         end
-        [CheckoutRequest.current_environment.count, failed]
+        [CheckoutRequest.current_environment.count, failed, refused]
       end
 
       # Whether Stripe holds, or may hold, a session of the owner's that

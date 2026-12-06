@@ -616,8 +616,12 @@ A Checkout is a row of `checkout_requests`, and then a row of
 - `bin/rails accounts:close_checkout_requests` closes every request as a
   deletion does, with its owner's open session, and fails while one is
   left. When one owner's close fails (Stripe still bills a subscription,
-  or a Checkout answer does not match), it logs that without the
-  account, closes the other owners' requests, and fails at the end. It is run before a release that reads no request is started
+  a Checkout answer does not match, or Stripe returns an error), it logs
+  that without the account, closes the other owners' requests, and fails
+  at the end. When every failure was Stripe refusing the key
+  (authentication or permission), the failure says the key was refused
+  and must be checked, not to run it again in five minutes. It is run before a release that
+  reads no request is started
   ([Releases that change billing writes](../infra/accounts/README.md#releases-that-change-billing-writes)).
 
 The subscription snapshot is one row of `subscriptions` per owner and
