@@ -1368,7 +1368,8 @@ app share (FR-187).
 - `state_machine.json`: the derived group `hosted_app_rename`, whose rows
   accept both commands where Share off is accepted; Rename app's refusal
   guards add `renaming_off` (the API's `LEVERAGE_RENAMES_ENABLED`, off
-  unless `true`) to the two of Set app share; `report_request_result`
+  unless `true`) to the two of Set app share, and `report_request_progress`
+  refuses a rename's step under it; `report_request_result`
   writes `app.renamed` when a rename is done or a name read shows another
   address.
 - `openapi.json`: `RenameAppRequest` (`prefix`, `live_app_revision`),

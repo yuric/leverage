@@ -327,6 +327,16 @@ module Leverage
 
     RENAMING_OFF = "Renaming apps is off on this server, so nothing was done.".freeze
 
+    # FR-205, HA-28: a rename_app request while renaming is off. Its step is
+    # refused, so the helper asks the hosting service for nothing more, and
+    # a result it reports, on time or late, is taken as failed and records
+    # no rename: such a result comes from a call made while renaming was
+    # on, and Leverage records no rename while it is off. The request then
+    # opens Live app change failed as any failed rename does. Should the
+    # hosting service have renamed the app all the same, the card's read
+    # shows the address and Read app name records it (record_name_read).
+    def rename_off?(request) = request.kind == RENAME_APP && !renames_enabled?
+
     # HA-28: a prefix of 1 to 42 lowercase letters, digits and single
     # hyphens, starting and ending with a letter or digit, holding no
     # blocked word as a person reads it: in lower case, with 0, 1, 3 and 5
@@ -366,9 +376,11 @@ module Leverage
     end
 
     # The helper's result of a read_app_name request. The owner renamed the
-    # app when one of the action's rename_app requests asked for the
-    # prefix of the name read, and its result was lost (a timeout, or a
-    # new helper token); otherwise an admin did (HA-28).
+    # app when one of the action's rename_app requests, asked for before
+    # the read, asked for the prefix of the name read and was never
+    # recorded although the hosting service may have made it
+    # (owner_rename_unrecorded?); otherwise an admin did (HA-28). A rename
+    # recorded done, or one the helper reported failed, is not the read's.
     def record_name_read(ctx, request)
       task, action = change_target(request)
       return unless action && request.state == "finished"
@@ -376,7 +388,19 @@ module Leverage
       name = request.result["app_name"].to_s
       prefix = name.sub(/-[a-z0-9]{4}\z/, "")
       owners = requests(task, RENAME_APP).where("params->>'action_id' = ?", action.id).where("params->>'prefix' = ?", prefix)
-      record_name(ctx, task, action, request.result, renamed_by: owners.exists? ? "owner" : "admin")
+        .where(state: "failed").where("requested_at < ?", request.requested_at)
+      owner = owners.any? { |rename| owner_rename_unrecorded?(rename, name) }
+      record_name(ctx, task, action, request.result, renamed_by: owner ? "owner" : "admin")
+    end
+
+    # A failed rename_app request whose rename may still have been made: its
+    # result was lost (the timer ended it and no word came, or a new helper
+    # token interrupted it), or the helper reported it made with this name
+    # while renaming was off (rename_off?).
+    def owner_rename_unrecorded?(rename, name)
+      result = rename.result
+      result.nil? || result == ::HelperRequest::INTERRUPTED_RESULT ||
+        (result["outcome"] == "finished" && result["app_name"] == name)
     end
 
     # The catalog entry a build or deploy names, or nil for a task not from
@@ -888,7 +912,7 @@ module Leverage
       CHANGE_KINDS.include?(request.kind) && request.state == "failed" && request.result.nil? && request.finished_at.present?
     end
 
-    def late_change_accepted?(request) = late_change?(request) && !newer_change?(request)
+    def late_change_accepted?(request) = late_change?(request) && !newer_change?(request) && !rename_off?(request)
 
     def newer_change?(request)
       peers = HelperRequest.where(workspace_id: request.workspace_id, kind: CHANGE_KINDS).where.not(id: request.id)

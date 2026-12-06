@@ -24,7 +24,11 @@ module Leverage
       # updated_at, which resets hosted_request_timeout, so that the 120
       # seconds measure silence, not how long a removal takes (FR-187). A
       # step of another request kind, or a check of a hosted request, is
-      # 422 invalid.
+      # 422 invalid. A rename_app request's step is refused invalid_state
+      # while renaming is off (FR-205, HA-28): the helper reports it, and
+      # has it accepted, as its last step before each call to the hosting
+      # service, so a rename asked for while renaming was on is never made
+      # after it is turned off.
       #
       # Params of a hosted request: "id" and "step".
       class ReportRequestProgress < Entry
@@ -56,6 +60,9 @@ module Leverage
           causes = [ state_refusal(nil) ]
           known = KINDS.include?(@request.kind) || STEPS.key?(@request.kind)
           causes << Refusal.new(code: "invalid_state") unless known && UNFINISHED.include?(@request.state)
+          if @request.kind == HostedApps::RENAME_APP && !HostedApps.renames_enabled?
+            causes << Refusal.new(code: "invalid_state", reason: HostedApps::RENAMING_OFF)
+          end
           causes.compact
         end
 

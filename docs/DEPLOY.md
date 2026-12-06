@@ -203,7 +203,10 @@ The owner's Rename on a live app's card (FR-205) has a switch of its own
 in the API: `LEVERAGE_RENAMES_ENABLED`, off unless it is `true`. While it
 is off the task page's Live app card reports `rename_offered` false, so
 the Mac shows no Rename, and the API refuses Rename app with
-`invalid_state`. A source build turns it on in `.env`, which
+`invalid_state`. A rename asked for while it was on is not made once it
+is off: the API refuses the step the helper reports before it calls the
+hosting service, and records no rename result it receives then, which
+opens Live app change failed. A source build turns it on in `.env`, which
 `compose.yaml` passes to the API. The public app's native workspace
 (`scripts/runtime-prototype/native/runtime.rb`) starts the API with an
 environment of its own that never sets it, so renaming stays off in

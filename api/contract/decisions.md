@@ -2332,14 +2332,27 @@ deploy". Each contract file is widened in place.
   being made, and a new read withdraws an unfinished one. Its result
   writes `app.renamed` only for an address other than the one recorded,
   so a read and a late rename result never write it twice. The renamer is
-  the owner when one of the action's `rename_app` requests asked for the
-  name's prefix, else an admin. Alternative: a hosting field naming the
+  the owner when one of the action's `rename_app` requests, asked for
+  before the read, asked for the name's prefix and was never recorded
+  although the hosting service may have made it: it failed with its result
+  lost (the timer, or a new helper token's interrupted result) or with a
+  done reported while renaming was off. A rename recorded done, or one the
+  helper reported failed, is not credited, so an admin's later rename to
+  the same prefix is the admin's. Alternative: a hosting field naming the
   renamer, which the owner's app object does not carry.
 - **Renaming off by default (HA-28).** `[shape]` The API refuses Rename
   app with `invalid_state` and the reason, and the card reports
   `rename_offered` false, unless `LEVERAGE_RENAMES_ENABLED` is `true`.
-  Read app name is not behind it, since an admin's rename changes an
-  address while it is off.
+  While it is off the API also refuses a `rename_app` request's `rename`
+  step, the helper's last word before each call to the hosting service, so
+  a rename queued while it was on is never made after it is turned off,
+  and takes a rename result reported then, on time or late, as failed,
+  recording no rename. Of the two ways to stop a queued rename, this one
+  was chosen over failing every unfinished `rename_app` request when the
+  setting turns off: the API reads the setting per command and has no
+  moment at which it turns off, and the step refusal covers a request
+  whatever state it is in. Read app name is not behind it, since an
+  admin's rename changes an address while it is off.
 
 ## Run transcripts
 

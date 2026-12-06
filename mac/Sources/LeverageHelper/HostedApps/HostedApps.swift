@@ -562,26 +562,12 @@ struct HostedApps: Sendable {
         }
         let grant: PushGrant
         do {
-            func ask(_ entry: HostedCatalogEntry?) async throws -> PushGrant {
-                try await withHeartbeat(request, .upload) {
-                    try await callHosting {
-                        try await hosting.requestPushGrant(PushGrantRequest(
-                            workspaceID: workspaceID, taskID: taskID, actionID: actionID, imageDigest: digest,
-                            catalogEntry: entry, manifest: manifest))
-                    }
+            grant = try await withHeartbeat(request, .upload) {
+                try await callHosting {
+                    try await hosting.requestPushGrant(PushGrantRequest(
+                        workspaceID: workspaceID, taskID: taskID, actionID: actionID, imageDigest: digest,
+                        catalogEntry: params.catalogEntry, manifest: manifest))
                 }
-            }
-            do {
-                grant = try await ask(params.catalogEntry)
-            } catch HostingError.refused(let status, let code) where status == 400 && code == "invalid_request" {
-                // The hosting service does not take this catalog short name
-                // for an app's name: the app is named "app" instead (HA-28).
-                guard let entry = params.catalogEntry, entry.shortName != "app" else {
-                    throw HostingError.refused(status: status, code: code)
-                }
-                log.warning(
-                    "the push grant for task \(taskID.contractString) was refused for its short name; asking again as \"app\"")
-                grant = try await ask(HostedCatalogEntry(id: entry.id, version: entry.version, shortName: "app"))
             }
         } catch {
             log.warning("no push grant for task \(taskID.contractString): \(Self.describe(error))")

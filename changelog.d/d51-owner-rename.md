@@ -6,8 +6,3 @@
   on, which is off in every public build (FR-205).
 - The card records a live app's new address after an admin renamed it,
   and the task log says who renamed it (FR-205).
-
-### Fixed
-
-- A deploy whose catalog short name the hosting service refuses falls
-  back to the short name `app` instead of failing.

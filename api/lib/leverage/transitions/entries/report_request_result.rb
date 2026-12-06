@@ -79,7 +79,8 @@ module Leverage
           # unless it is a done still to be recorded.
           return HostedApps.acknowledge_change(ctx, @request, stored_result) if HostedApps.late_change?(@request) && !late_change_done?
 
-          finished = @report["outcome"] == "finished" && (@request.kind != "run_add_checks" || all_passed?)
+          finished = @report["outcome"] == "finished" && (@request.kind != "run_add_checks" || all_passed?) &&
+            !HostedApps.rename_off?(@request)
           @request.update!(state: finished ? "finished" : "failed", finished_at: ctx.at,
             result: stored_result, updated_at: ctx.at)
           case @request.kind
@@ -87,7 +88,7 @@ module Leverage
           when "run_add_checks" then add_checks(ctx)
           when "verify", "open_sign_in" then verify(ctx)
           when *HostedApps::CHANGE_KINDS
-            HostedApps.record_change(ctx, @request, finished: @report["outcome"] == "finished")
+            HostedApps.record_change(ctx, @request, finished: finished)
           when HostedApps::READ_APP_NAME then HostedApps.record_name_read(ctx, @request)
           end
         end

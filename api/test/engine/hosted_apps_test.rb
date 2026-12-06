@@ -2966,10 +2966,13 @@ class HostedAppsTest < ActiveSupport::TestCase
       renamed.payload)
     assert_equal "https://party-plan-9qz2.apps.example", card[:address]
 
-    # The owner's rename whose result was lost reads as the owner's.
+    # The owner's rename whose result was lost (the timer ended it) reads
+    # as the owner's.
     with_renames do
       assert rename.completed?
-      assert finish(request("rename_app"), "failed").completed?
+      lost = request("rename_app")
+      silent(lost)
+      assert_equal [ lost.id ], timer.result.fetch("timed_out_request_ids")
     end
     assert apply("read_app_name", @owner, { "id" => @action.id }).completed?
     before = last_seq
@@ -3008,5 +3011,139 @@ class HostedAppsTest < ActiveSupport::TestCase
       assert offered.call, "shared"
     end
     refute card[:rename_offered], "renaming off"
+  end
+
+  # --- renaming turned off after a rename was asked for (FR-205, HA-28) -------
+
+  test "a rename asked for while renaming was on is not made or recorded once it is off" do
+    at(:done)
+    asked = with_renames do
+      assert rename.completed?
+      request("rename_app")
+    end
+    before = last_seq
+    step = apply("report_request_progress", @helper, { "id" => asked.id, "step" => "rename" })
+    assert_equal [ "invalid_state", H::RENAMING_OFF ], [ refused(step), step.refusal&.reason ],
+      "the helper's last step before the hosting call is refused, so it calls nothing"
+    assert_equal [], asked.reload.progress
+    assert report_name(asked).completed?
+    assert_not_includes events_since(before).map(&:type), "app.renamed"
+    assert_equal [ "failed", ADDRESS ], [ asked.reload.state, @action.reload.app_address ]
+    assert_equal [ "rename" ], change_items.map { |item| item.facts["change"] }
+    assert_equal [ ADDRESS, false ], card.values_at(:address, :rename_offered)
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "a late rename result reported after renaming was turned off records nothing" do
+    at(:done)
+    asked = with_renames do
+      assert rename.completed?
+      taken = request("rename_app")
+      assert apply("report_request_progress", @helper, { "id" => taken.id, "step" => "rename" }).completed?
+      silent(taken)
+      assert_equal [ taken.id ], timer.result.fetch("timed_out_request_ids")
+      taken
+    end
+    before = last_seq
+    assert report_name(asked).completed?
+    assert_not_includes events_since(before).map(&:type), "app.renamed"
+    assert_equal [ "failed", "finished", ADDRESS ], [ asked.reload.state, asked.result["outcome"], @action.reload.app_address ]
+    assert_equal false, card[:awaiting_change_acknowledgment], "the late word acknowledges the change"
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  # --- who renamed the app (FR-205, FR-206) ------------------------------------
+
+  def read_names(name, address)
+    assert apply("read_app_name", @owner, { "id" => @action.id }).completed?
+    before = last_seq
+    assert report_name(request("read_app_name"), name: name, address: address).completed?
+    events_since(before).find { |event| event.type == "app.renamed" }&.payload
+  end
+
+  test "an admin's rename to the prefix of the owner's earlier recorded rename is the admin's" do
+    at(:done)
+    with_renames do
+      assert rename.completed?
+      assert report_name(request("rename_app")).completed?
+    end
+    assert_equal({ "address" => "https://birthday-sam-zz99.apps.example", "previous_address" => RENAMED, "renamed_by" => "admin" },
+      read_names("birthday-sam-zz99", "https://birthday-sam-zz99.apps.example"))
+  end
+
+  test "an admin's rename to the prefix of an owner's rename the helper reported refused is the admin's" do
+    at(:done)
+    with_renames do
+      assert rename.completed?
+      assert finish(request("rename_app"), "failed").completed?
+    end
+    assert_equal "admin", read_names("birthday-sam-zz99", "https://birthday-sam-zz99.apps.example")["renamed_by"]
+  end
+
+  test "an owner's rename a new helper token interrupted reads as the owner's" do
+    at(:done)
+    with_renames { assert rename.completed? }
+    assert apply("issue_helper_token", @owner, { "name" => "Made-up helper" }).completed?
+    @helper = ::Helper.where(workspace_id: @workspace_id).order(:created_at).last
+    @helper.update!(last_reported_at: Time.current)
+    assert_equal "owner", read_names("birthday-sam-4x7m", RENAMED)["renamed_by"]
+  end
+
+  # --- guards ---------------------------------------------------------------------
+
+  test "Read app name is refused while a change of the app is being made" do
+    at(:done)
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
+    outcome = apply("read_app_name", @owner, { "id" => @action.id })
+    assert_equal [ "invalid_state", H::CHANGE_PENDING ], [ refused(outcome), outcome.refusal&.reason ]
+    assert_nil request("read_app_name")
+  end
+
+  test "Rename app waits for the helper's word on a taken-up rename the timer ended" do
+    at(:done)
+    with_renames do
+      assert rename.completed?
+      asked = request("rename_app")
+      assert apply("report_request_progress", @helper, { "id" => asked.id, "step" => "rename" }).completed?
+      silent(asked)
+      assert_equal [ asked.id ], timer.result.fetch("timed_out_request_ids")
+      outcome = rename("party-plan")
+      assert_equal [ "invalid_state", H::CHANGE_UNACKNOWLEDGED ], [ refused(outcome), outcome.refusal&.reason ]
+      assert_equal [ false, true ], card.values_at(:rename_offered, :awaiting_change_acknowledgment)
+      assert finish(asked, "failed").completed?
+      assert rename("party-plan").completed?
+    end
+  end
+
+  test "renames and Shares draw their change sequences from one space" do
+    at(:done)
+    with_renames do
+      assert rename.completed?
+      first = request("rename_app")
+      ahead = first.params.fetch("rename_sequence") + 10**12
+      first.update!(params: first.params.merge("rename_sequence" => ahead))
+      assert finish(first, "failed").completed?
+      assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
+      share = request("set_share")
+      assert_equal ahead + 1, share.params.fetch("share_sequence"), "a Share passes a rename's sequence"
+      share.update!(params: share.params.merge("share_sequence" => ahead + 10))
+      assert finish(share).completed?
+      assert rename("party-plan").completed?
+      assert_equal ahead + 11, request("rename_app").params.fetch("rename_sequence"), "a rename passes a Share's sequence"
+    end
+  end
+
+  test "each blocked word is refused, read as a person reads it (HA-28)" do
+    at(:done)
+    with_renames do
+      H::BLOCKED_WORDS.each do |word|
+        assert_raises(Leverage::Transitions::Invalid, word) { rename("my-#{word}-app") }
+        assert_includes H.prefix_problem(word.tr("oles", "0135")).to_s, word, "lookalike digits"
+      end
+      assert_nil request("rename_app")
+      assert rename("my-party-app").completed?
+    end
   end
 end

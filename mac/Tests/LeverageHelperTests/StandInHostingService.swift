@@ -53,9 +53,6 @@ final class StandInHostingService: @unchecked Sendable {
     private var appReadRefusal: (Int, String)?
     private var grantsExpired = false
     private var renameRefusal: (Int, String)?
-    /// While set, a push grant whose catalog short name is not "app" is
-    /// refused `400 invalid_request`, as a service that takes no other.
-    private var onlyAppShortName = false
     /// The last `rename_sequence` applied to each task's app, and the name
     /// it gave.
     private var renameApplied: [String: (sequence: Int, prefix: String)] = [:]
@@ -111,16 +108,9 @@ final class StandInHostingService: @unchecked Sendable {
     }
     /// Every rename from now on is refused with this code.
     func refuseRenames(status: Int, code: String) { lock.withLock { renameRefusal = (status, code) } }
-    /// A push grant naming a catalog short name other than "app" is refused
-    /// `400 invalid_request`.
-    func takeOnlyAppShortName(_ only: Bool = true) { lock.withLock { onlyAppShortName = only } }
     /// The rename calls asked for so far, as the body each sent.
     var renameCalls: [[String: JSONValue]] {
         requests.filter { $0.method == "PUT" && $0.path.hasSuffix("/app/name") }.compactMap(\.body)
-    }
-    /// The push grant calls asked for so far, as the body each sent.
-    var grantCalls: [[String: JSONValue]] {
-        requests.filter { $0.path == "/v1/push-grants" }.compactMap(\.body)
     }
     /// How many removals were asked for so far.
     var removalCalls: Int { requests.filter { $0.method == "DELETE" }.count }
@@ -282,10 +272,6 @@ final class StandInHostingService: @unchecked Sendable {
               let action = string(body, "action_id"), let workspace = string(body, "workspace_id"),
               case .object(let manifest)? = body["manifest"], case .string(let stack)? = manifest["stack"],
               body["catalog_entry"] != nil else { return error(400, "invalid_request") }
-        if onlyAppShortName, case .object(let entry)? = body["catalog_entry"], case .string(let short)? = entry["short_name"],
-           short != "app" {
-            return error(400, "invalid_request")
-        }
         let digest = grantDigest ?? asked
         if let bound = bindings[task] {
             if bound.action != action { return error(409, "binding_mismatch") }
