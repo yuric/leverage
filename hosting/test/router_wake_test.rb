@@ -65,7 +65,8 @@ class RouterWakeTest < Minitest::Test
     assert_equal [500, "database connect timed out"], [response.status, response.body]
 
     client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
-    client.stub_responses(:invoke, ["TooManyRequestsException", { status_code: 200, payload: StringIO.new(ERROR) }])
+    # The router asks again twice after a throttle; a third is the wake.
+    client.stub_responses(:invoke, ["TooManyRequestsException"] * 3 + [{ status_code: 200, payload: StringIO.new(ERROR) }])
     @w.deps.functions = Hosting::AwsAdapters::Functions.new(client: client)
     assert waking_page?(@w.visit("GET", @host, "/", headers: PAGE)), "the throttle is a wake"
     response = @w.visit("GET", @host, "/other", headers: PAGE)

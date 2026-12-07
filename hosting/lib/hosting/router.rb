@@ -6,6 +6,7 @@ module Hosting
     CACHE_SECONDS = 60
     GET_WAIT = 5
     OTHER_WAIT = 30
+    THROTTLE_RETRIES = 2
     MAX_REQUEST_BODY = 4 * 1024 * 1024
     MAX_STATIC_BODY = 4 * 1024 * 1024
     MAX_RESPONSE_BODY = 6 * 1024 * 1024
@@ -170,8 +171,7 @@ module Hosting
                              headers: headers, cookies: Gate.strip_request(request.cookies), body: request.body.to_s,
                              source_ip: request.source_ip.to_s, now: @deps.now)
       read = %w[GET HEAD].include?(request.method)
-      result = @deps.functions.invoke(Deployer.function_name(entry["app_id"]), entry["target"], event,
-                                      timeout: read ? GET_WAIT : OTHER_WAIT)
+      result = invoke_app(entry, event, read ? GET_WAIT : OTHER_WAIT)
       return [page(502, "Something went wrong", "The app could not answer."), false] if result[:function_error]
       return [page(502, "Too large", "The app's answer is too large."), false] if result[:payload].to_s.bytesize > MAX_RESPONSE_BODY
       app = AppEvents.response(result[:payload]) or return [page(502, "Something went wrong", "The app could not answer."), false]
@@ -180,6 +180,24 @@ module Hosting
                           body: request.method == "HEAD" ? "" : app[:body]), false]
     rescue InvokeTimeout
       [waiting(request), true]
+    end
+
+    # The SDK sends an invoke once (its retries are off, so a wait is the
+    # wait); a throttle is retried here instead, at most THROTTLE_RETRIES
+    # times after a pause of 100 to 300 ms. A throttled invoke never ran, so
+    # any method is safe to send again. A timeout is never retried: the app
+    # may be running. Worst case, two pauses (0.6 s) and a last invoke of at
+    # most OTHER_WAIT, far inside the function's 35 s.
+    def invoke_app(entry, event, wait)
+      retries = 0
+      begin
+        @deps.functions.invoke(Deployer.function_name(entry["app_id"]), entry["target"], event, timeout: wait)
+      rescue InvokeThrottled
+        raise if retries >= THROTTLE_RETRIES
+        retries += 1
+        @deps.sleeper.call(Deployer.throttle_pause(@deps.random))
+        retry
+      end
     end
 
     # HA-17: a page visit gets "Waking up"; anything else 503 and Retry-After.

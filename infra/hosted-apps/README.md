@@ -1492,7 +1492,13 @@ repository.
   four wakes and on the third in the fifth. A to-do saved before each
   pause was there after each wake. The "Waking up" answer came later
   than on 2 December, when the service stack was not deployed (6.1 to
-  6.5 seconds, [Timeouts](#timeouts)); why is not established. It bears
+  6.5 seconds, [Timeouts](#timeouts)); why is not established. A likely
+  contributor, not shown to be the cause, is that the invoke of the
+  5-second wait could be sent up to three times (the SDK's default retry
+  mode ignored `retry_limit: 0`), which PR "fix(hosting): send each
+  per-timeout invoke and statement once" removes. The measured 13 to 14
+  seconds is less than three 5-second waits, so this is not the full
+  account. It bears
   on [question 41](../../docs/IMPLEMENTATION.md#questions-for-the-owner).
 - Item 2, open. No app-level wake after more than 24 hours paused has
   passed. On 3 December, after 24.1 hours paused, the first request was

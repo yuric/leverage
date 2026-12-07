@@ -83,15 +83,16 @@ module Hosting
           raise resuming if resuming && @clock.call > deadline
         rescue RESUMING => e
           resuming = e
-          raise if @clock.call + RESUME_PAUSE >= deadline
-          @sleeper.call(RESUME_PAUSE)
-          left = (deadline - @clock.call).floor
-          raise if left <= CONNECT_SECONDS
-          client = @client_for_timeout.call(CONNECT_SECONDS, left - CONNECT_SECONDS)
+          client = next_client(resuming, deadline)
           retry
         rescue Seahorse::Client::NetworkingError => e
-          # A request given what was left of the wait, cut off at its end.
-          raise resuming || e
+          # A connect error or a cut-off read of a repeated request while
+          # the cluster resumes: go round again if time is left, else the
+          # wait ends as "still resuming". The first request's is the
+          # caller's as it is.
+          raise e unless resuming
+          client = next_client(resuming, deadline)
+          retry
         end
         Array(response.records).map do |record|
           record.map { |field| field.to_h.values.first }
@@ -99,6 +100,16 @@ module Hosting
       end
 
       private
+
+      # Pauses, then the client for the next request, given what is left of
+      # the wait; raises the resuming answer when there is no time for one.
+      def next_client(resuming, deadline)
+        raise resuming if @clock.call + RESUME_PAUSE >= deadline
+        @sleeper.call(RESUME_PAUSE)
+        left = (deadline - @clock.call).floor
+        raise resuming if left <= CONNECT_SECONDS
+        @client_for_timeout.call(CONNECT_SECONDS, left - CONNECT_SECONDS)
+      end
 
       # The request, given until ends at most (nil: no bound of its own).
       def within(ends)
