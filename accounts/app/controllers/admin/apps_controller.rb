@@ -92,12 +92,14 @@ module Admin
       app_id = params[:id]
       rename_id = request.request_parameters["rename_id"].to_s
       prefix = request.request_parameters["prefix"].to_s.strip
+      # HA-28: the admin allows a part of the prefix to start with a brand.
+      @allow_brand = request.request_parameters["allow_brand"] == "1"
       unless Hosting::ACCOUNT_ID.match?(rename_id) && prefix.present?
         return problem("Open Rename again and type the new name’s prefix.")
       end
       return refuse_rename(prefix, Admin::AppsHelper::RENAME_REFUSALS["invalid_name"]) if prefix.length > HostingRename::PREFIX_LIMIT
 
-      kind, row = HostingRename.queue(app_id, prefix, rename_id, @app["name"]) { record_rename }
+      kind, row = HostingRename.queue(app_id, prefix, rename_id, @app["name"], allow_brand: @allow_brand) { record_rename }
       return refuse_rename(prefix, "#{helpers.admin_rename_status(row)} Wait for it before asking for another.") if kind == :waiting
 
       outcome, detail = row.state == "pending" ? HostingRename.deliver_now(rename_id, @admin_api) : [row.state.to_sym, row.outcome]
@@ -127,10 +129,15 @@ module Admin
       render :confirm_rename, status: :unprocessable_entity
     end
 
-    # Records the rename, naming the app's owner as the app read names it.
+    # Records the rename, naming the app's owner as the app read names it,
+    # and, when the admin allowed a brand (HA-28), that waiver as a change
+    # of its own.
     def record_rename
       owner = User.find_by(id: @app["account_id"]) if Hosting::ACCOUNT_ID.match?(@app["account_id"].to_s)
-      AdminChange.authorized(@admin_session) { |actor| AdminChange.record!(actor, owner, "rename") }
+      AdminChange.authorized(@admin_session) do |actor|
+        AdminChange.record!(actor, owner, "rename")
+        AdminChange.record!(actor, owner, "rename_allow_brand") if @allow_brand
+      end
     end
 
     def admin_api

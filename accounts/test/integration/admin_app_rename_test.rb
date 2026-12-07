@@ -221,6 +221,43 @@ class AdminAppRenameTest < ActionDispatch::IntegrationTest
     assert_redirected_to "/admin/apps/#{APP_ID}"
   end
 
+  # HA-28, AD-19: the admin may allow a part of the prefix to start with a
+  # brand. The confirmation offers it unticked; ticked, the rename is sent
+  # with allow_brand, also by the worker, and is kept on the row.
+  test "the confirmation offers to allow a brand, unticked" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
+    get "/admin/apps/#{APP_ID}/rename"
+    assert_select "input[type=checkbox][name=allow_brand][value='1']:not([checked])"
+    assert_match "starts with a brand", response.body
+  end
+
+  test "a rename that allows a brand is sent with allow_brand, also by the worker" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
+    stub_admin(:post, RENAME_PATH, { error: { code: "app_busy", message: "made up" } }, status: 409)
+    id = SecureRandom.uuid
+    admin_post "/admin/apps/#{APP_ID}/rename", prefix: "apple-pie-recipes", rename_id: id, allow_brand: "1"
+    assert HostingRename.sole.allow_brand
+    # The waiver is recorded as a change of its own, beside the rename.
+    assert_equal [%W[rename #{@owner.id}], %W[rename_allow_brand #{@owner.id}]],
+                 AdminChange.order(:id).map { |change| [change.field, change.target_id.to_s] }
+    assert_equal [@admin.id], AdminChange.distinct.pluck(:actor_id)
+    stub_admin(:post, RENAME_PATH, renamed("apple-pie-recipes-4x7m"))
+    travel_to(HostingRename.sole.available_at + 1.second) { assert HostingRename.deliver_next }
+    assert_equal "done", HostingRename.sole.state
+    sent = { "prefix" => "apple-pie-recipes", "rename_id" => id, "allow_brand" => true }
+    assert_admin_called(:post, RENAME_PATH, times: 2) { |request| JSON.parse(request.body) == sent }
+  end
+
+  test "a refused rename that allowed a brand shows the box ticked again" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
+    stub_admin(:post, RENAME_PATH, { error: { code: "invalid_name", message: "made up" } }, status: 400)
+    admin_post "/admin/apps/#{APP_ID}/rename", prefix: "apple-login", rename_id: SecureRandom.uuid, allow_brand: "1"
+    assert_response :unprocessable_entity
+    assert_select "input[type=checkbox][name=allow_brand][checked]"
+    rename("apple-login")
+    assert_select "input[type=checkbox][name=allow_brand]:not([checked])"
+  end
+
   # M3: a hosting service that does not yet let the worker rename answers
   # 403 forbidden; the worker keeps the rename and says why.
   test "the worker keeps a rename the hosting service forbids it, and says so" do

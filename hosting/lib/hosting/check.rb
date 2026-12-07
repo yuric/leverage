@@ -40,9 +40,10 @@ module Hosting
     end
 
     # The prefix of an app's new name (HA-28), refused with a code of its
-    # own so the Mac and the admin page can say why.
-    def rename_prefix(value)
-      return value if Ids.rename_prefix?(value)
+    # own so the Mac and the admin page can say why. allow_brand: an
+    # admin's rename that allows a brand (Ids::BRANDS).
+    def rename_prefix(value, allow_brand: false)
+      return value if Ids.rename_prefix?(value, allow_brand: allow_brand)
       raise Error.new(400, "invalid_name", "prefix is not 1 to 42 lowercase letters, digits and single hyphens, " \
                                            "starting and ending with a letter or digit, holding no blocked word")
     end

@@ -75,7 +75,9 @@ class ControlApiTest < Minitest::Test
   # The four drawn characters of a new app's name are drawn again when they
   # complete a blocked word.
   def test_a_new_apps_draw_that_completes_a_blocked_word_is_drawn_again
-    script = [0] * 12 + [11, 4, 28, 29] + [0] * 4
+    # b, a, n, k would make the part "bank". (Before D51b this drew l, e, 2,
+    # 3, "app-le23"; a brand split by the hyphen is now kept.)
+    script = [0] * 12 + [1, 0, 13, 10] + [0] * 4
     @w.deps.random = Class.new(Random) do
       define_method(:rand) { |*args| script.empty? ? super(*args) : script.shift }
     end.new(7)

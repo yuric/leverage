@@ -2872,11 +2872,13 @@ class HostedAppsTest < ActiveSupport::TestCase
   test "Rename app refuses a prefix that is not a name or holds a blocked word (HA-28)" do
     at(:done)
     with_renames do
-      %w[my-bank-app paypa1 l0g-in secure].each do |prefix|
+      # l0g-in passes since D51b: neither part is a sign-in word.
+      %w[my-bank-app paypa1 l0gin secure apple-pie-recipes].each do |prefix|
         assert_raises(Leverage::Transitions::Invalid, prefix) { rename(prefix) }
       end
       assert_nil request("rename_app")
       assert H.prefix_problem("birthday-sam").nil?
+      %w[blog-index bankside-cafe secured-notes l0g-in].each { |prefix| assert_nil H.prefix_problem(prefix), prefix }
       assert_includes H.prefix_problem("my-bank"), "bank"
       assert_includes H.prefix_problem("l0gin"), "login"
       refute_nil H.prefix_problem("a--b")
@@ -3391,7 +3393,7 @@ class HostedAppsTest < ActiveSupport::TestCase
   test "each blocked word is refused, read as a person reads it (HA-28)" do
     at(:done)
     with_renames do
-      H::BLOCKED_WORDS.each do |word|
+      (H::LEVERAGE_NAMES + H::SIGN_IN_WORDS + H::BRANDS).each do |word|
         assert_raises(Leverage::Transitions::Invalid, word) { rename("my-#{word}-app") }
         assert_includes H.prefix_problem(word.tr("oles", "0135")).to_s, word, "lookalike digits"
       end

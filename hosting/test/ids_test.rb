@@ -46,15 +46,46 @@ class IdsTest < Minitest::Test
     end
   end
 
-  # The name check (HA-28): a name holding a blocked word anywhere, read as
-  # a person reads it, is refused.
+  # The name check (HA-28), each part read as a person reads it:
+  # Leverage's own names refused anywhere, with the hyphens dropped; a
+  # sign-in word only as a whole part between hyphens; a brand at the start
+  # of a part. api/contract/app_names.json holds the cases every copy of
+  # the rule is tested against; the account service's cross-check runs
+  # them on this copy. A word split by a hyphen ("sign-in", "ama-z0n") now
+  # passes, as the whole-part rule intends (D51b).
   def test_the_name_check
-    %w[my-paypa1-login lever-age leverage ageoflever login signin verify account secure wallet bank paypal apple google
-       microsoft amazon stripe my-bank-app LOGIN g00gle paypa1 s3cure 5tripe sign-in wal1et ama-z0n bank4].each do |name|
-      assert Hosting::Ids.blocked_name?(name), name
+    {
+      "leverage" => %w[leverage lever-age ageoflever my-leverage-app],
+      "sign_in" => %w[my-paypa1-login login signin verify account secure wallet bank my-bank-app LOGIN s3cure wal1et bank4],
+      # A brand at the start of a longer part too: applesauce, my-paypalshop.
+      "brand" => %w[paypal apple google microsoft amazon stripe g00gle paypa1 5tripe apple-pie-recipes applesauce
+                    my-paypalshop googlefan-club]
+    }.each do |refusal, names|
+      names.each do |name|
+        assert Hosting::Ids.blocked_name?(name), name
+        assert_equal refusal, Hosting::Ids.word_refusal(name), name
+      end
     end
-    %w[pocket-to-do birthday-sam notes party a 7 to-do my-app-2 lever age banjo].each do |name|
+    %w[pocket-to-do birthday-sam notes party a 7 to-do my-app-2 lever age banjo sign-in ama-z0n blog-index bankside-cafe
+       secured-notes pineapple-shop mylogin my-mybank].each do |name|
       refute Hosting::Ids.blocked_name?(name), name
+    end
+  end
+
+  def test_the_word_lists
+    assert_equal %w[leverage ageoflever], Hosting::Ids::LEVERAGE_NAMES
+    assert_equal %w[login signin verify account secure wallet bank], Hosting::Ids::SIGN_IN_WORDS
+    assert_equal %w[paypal apple google microsoft amazon stripe], Hosting::Ids::BRANDS
+  end
+
+  # An admin may allow a brand, and nothing else the check refuses.
+  def test_an_admin_may_allow_a_brand_only
+    %w[apple-pie-recipes app1e g00gle-fan].each do |name|
+      refute Hosting::Ids.rename_prefix?(name), name
+      assert Hosting::Ids.rename_prefix?(name, allow_brand: true), name
+    end
+    %w[apple-login leverage-apple my-bank a--b].each do |name|
+      refute Hosting::Ids.rename_prefix?(name, allow_brand: true), name
     end
   end
 
@@ -70,16 +101,29 @@ class IdsTest < Minitest::Test
   # complete a blocked word when asked to check (check_words: true): that
   # draw is drawn again.
   def test_a_checked_draw_that_completes_a_blocked_word_is_drawn_again
-    # l, 2, 3, 4 would read "paypa-l234": paypal.
-    assert_equal "paypa-aaaa", Hosting::Ids.app_name("paypa", Draws.new([11, 28, 29, 30, 0, 0, 0, 0]), check_words: true)
-    assert_equal "paypa-l234", Hosting::Ids.app_name("paypa", Draws.new([11, 28, 29, 30]))
-    # "app" then l, e, 2, 3 reads "apple".
-    assert_equal "app-aaaa", Hosting::Ids.app_name(nil, Draws.new([11, 4, 28, 29, 0, 0, 0, 0]), check_words: true)
+    # a, g, e, 1 would read "lever-age1": leverage, across the hyphen.
+    assert_equal "lever-aaaa", Hosting::Ids.app_name("lever", Draws.new([0, 6, 4, 27, 0, 0, 0, 0]), check_words: true)
+    assert_equal "lever-age1", Hosting::Ids.app_name("lever", Draws.new([0, 6, 4, 27]))
+    # b, a, n, k would make the part "bank".
+    assert_equal "app-aaaa", Hosting::Ids.app_name(nil, Draws.new([1, 0, 13, 10, 0, 0, 0, 0]), check_words: true)
+    # A brand split by the hyphen is no brand at the start of a part (D51b):
+    # "paypa-l234" and "app-le23" are kept.
+    assert_equal "paypa-l234", Hosting::Ids.app_name("paypa", Draws.new([11, 28, 29, 30]), check_words: true)
+    assert_equal "app-le23", Hosting::Ids.app_name(nil, Draws.new([11, 4, 28, 29]), check_words: true)
+  end
+
+  # An admin's allowed brand does not refuse every draw: a draw is drawn
+  # again only for what else it would make refused.
+  def test_an_allowed_brand_is_not_drawn_again
+    assert_equal "apple-pie-aaaa",
+                 Hosting::Ids.app_name("apple-pie", Draws.new([0, 0, 0, 0]), check_words: true, allow_brand: true)
+    assert_equal "apple-aaaa",
+                 Hosting::Ids.app_name("apple", Draws.new([1, 0, 13, 10, 0, 0, 0, 0]), check_words: true, allow_brand: true)
   end
 
   def test_the_error_when_no_draw_is_free_or_allowed
     error = assert_raises(ArgumentError) do
-      Hosting::Ids.app_name("paypa", Draws.new([11, 0, 0, 0] * Hosting::Ids::NAME_ATTEMPTS), check_words: true)
+      Hosting::Ids.app_name("lever", Draws.new([0, 6, 4, 27] * Hosting::Ids::NAME_ATTEMPTS), check_words: true)
     end
     assert_equal "no free or allowed name drawn", error.message
   end

@@ -357,11 +357,18 @@ module Leverage
     # and the digits read two ways, 0, 3, 4, 5, 7 and 8 as o, e, a, s, t
     # and b, or only 0, 3 and 5 as letters, the other digits dropped. rn
     # reads as m and vv as w: each blocked word is searched for in every
-    # spelling these allow, in the prefix as it is written. The hosting
-    # service checks the same (hosting/lib/hosting/ids.rb).
+    # spelling these allow. One of LEVERAGE_NAMES is refused anywhere in
+    # the prefix read whole; one of SIGN_IN_WORDS only as a whole part
+    # between hyphens, each part read the same way; one of BRANDS at the
+    # start of a part (only an admin, on the admin page, may allow one).
+    # The hosting service (hosting/lib/hosting/ids.rb) and the Mac app hold
+    # the same rule, and api/contract/app_names.json the cases all three
+    # are tested against.
     PREFIX = /\A[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?\z/
-    BLOCKED_WORDS = %w[leverage ageoflever login signin verify account secure wallet bank paypal apple google microsoft
-                       amazon stripe].freeze
+    LEVERAGE_NAMES = %w[leverage ageoflever].freeze
+    SIGN_IN_WORDS = %w[login signin verify account secure wallet bank].freeze
+    BRANDS = %w[paypal apple google microsoft amazon stripe].freeze
+    BLOCKED_WORDS = (LEVERAGE_NAMES + SIGN_IN_WORDS + BRANDS).freeze
     ONE_LIKE = %w[1i ll].freeze
     DIGIT_READINGS = [ %w[034578 oeastb], %w[035 oes] ].freeze
     LETTER_PAIRS = { "m" => %w[m rn], "w" => %w[w vv] }.freeze
@@ -374,14 +381,42 @@ module Leverage
 
     BLOCKED_SPELLINGS = BLOCKED_WORDS.to_h { |word| [ word, spellings(word) ] }.freeze
 
-    def prefix_problem(prefix)
-      unless prefix.is_a?(String) && PREFIX.match?(prefix) && !prefix.include?("--")
-        return "The name must be 1 to 42 lowercase letters, digits and single hyphens, starting and ending with a letter or digit."
+    def name_reads(text)
+      text = text.delete("-").tr(*ONE_LIKE)
+      DIGIT_READINGS.map { |from, to| text.tr(from, to).delete("0-9") }
+    end
+
+    def word_spelled(words)
+      words.find { |word| BLOCKED_SPELLINGS[word].any? { |spelling| yield spelling } }
+    end
+
+    # The check that refuses a prefix, as app_names.json names it ("form",
+    # "leverage", "sign_in" or "brand"), and the word it found; nil when
+    # the prefix is allowed.
+    def prefix_refusal_and_word(prefix)
+      return [ "form", nil ] unless prefix.is_a?(String) && PREFIX.match?(prefix) && !prefix.include?("--")
+      whole = name_reads(prefix)
+      part_reads = prefix.split("-").flat_map { |part| name_reads(part) }
+      if (word = word_spelled(LEVERAGE_NAMES) { |spelling| whole.any? { |read| read.include?(spelling) } })
+        [ "leverage", word ]
+      elsif (word = word_spelled(SIGN_IN_WORDS) { |spelling| part_reads.include?(spelling) })
+        [ "sign_in", word ]
+      elsif (word = word_spelled(BRANDS) { |spelling| part_reads.any? { |read| read.start_with?(spelling) } })
+        [ "brand", word ]
       end
-      text = prefix.delete("-").tr(*ONE_LIKE)
-      reads = DIGIT_READINGS.map { |from, to| text.tr(from, to).delete("0-9") }
-      word = BLOCKED_WORDS.find { |blocked| BLOCKED_SPELLINGS[blocked].any? { |spelling| reads.any? { |read| read.include?(spelling) } } }
-      "The name can't contain \"#{word}\"." if word
+    end
+
+    def prefix_refusal(prefix) = prefix_refusal_and_word(prefix)&.first
+
+    def prefix_problem(prefix)
+      refusal, word = prefix_refusal_and_word(prefix)
+      case refusal
+      when "form"
+        "The name must be 1 to 42 lowercase letters, digits and single hyphens, starting and ending with a letter or digit."
+      when "leverage" then "The name can't contain \"#{word}\"."
+      when "sign_in" then "The name can't have \"#{word}\" as a part between hyphens."
+      when "brand" then "No part of the name can start with \"#{word}\"."
+      end
     end
 
     # The prefix of a name the hosting service made: the name without its

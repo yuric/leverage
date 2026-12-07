@@ -94,14 +94,16 @@ module Hosting
     RETRIED_CODES = %w[app_busy forbidden].freeze
 
     # POST /admin/v1/apps/{app_id}/rename with the admin's prefix and the
-    # rename's ID: [:renamed, the answer], [:refused, the error code], or
-    # [:later, [the seconds Retry-After asks for, the error code]] while
-    # the app is busy, the call is forbidden or the service could not
-    # answer.
-    def rename(app_id, prefix, rename_id)
+    # rename's ID, and allow_brand only when the admin allowed a brand:
+    # [:renamed, the answer], [:refused, the error code], or [:later, [the
+    # seconds Retry-After asks for, the error code]] while the app is busy,
+    # the call is forbidden or the service could not answer.
+    def rename(app_id, prefix, rename_id, allow_brand: false)
       raise ArgumentError, "not an app ID" unless APP_ID.match?(app_id.to_s)
 
-      body = JSON.generate({ "prefix" => prefix, "rename_id" => rename_id })
+      fields = { "prefix" => prefix, "rename_id" => rename_id }
+      fields["allow_brand"] = true if allow_brand
+      body = JSON.generate(fields)
       status, answer, response = request("POST", "/admin/v1/apps/#{app_id}/rename", body)
       code = answer.dig("error", "code").to_s
       return [:renamed, answer] if status == 200
