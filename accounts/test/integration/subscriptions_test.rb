@@ -192,7 +192,7 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     request = stub_stripe(:post, "/billing_portal/sessions", { id: "bps_test_1", url: "https://billing.stripe.com/p/test" })
     json_post "/subscription/portal"
     assert_response :created
-    unsafe_config = { active: true, features: { subscription_update: { enabled: true,
+    unsafe_config = { active: true, features: { customer_update: { enabled: false }, subscription_update: { enabled: true,
       default_allowed_updates: ["price"], proration_behavior: "create_prorations" }, subscription_cancel: { enabled: false } } }
     stub_stripe(:get, "/billing_portal/configurations", { object: "list", data: [unsafe_config], has_more: false })
     [nil, *Billing::Portal::FLOWS].each do |flow|
@@ -215,6 +215,47 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     assert_response :created
     assert_predicate row.reload, :ended?
     assert_requested request, times: 3
+  end
+
+  # The account's email is the Customer's (FR-022), and Stripe tells the
+  # service of no email change made in the portal.
+  test "the portal refuses a configuration that lets the customer change their email" do
+    subscribe
+    request = stub_stripe(:post, "/billing_portal/sessions", { id: "bps_test_1", url: "https://billing.stripe.com/p/test" })
+    email_config = ->(enabled, allowed) { { id: "bpc_test", object: "billing_portal.configuration", active: true, features: {
+      customer_update: { enabled: enabled, allowed_updates: allowed }, subscription_update: { enabled: false },
+      subscription_cancel: { enabled: true, mode: "at_period_end" } } } }
+    stub_stripe(:get, "/billing_portal/configurations", { object: "list", has_more: false, data: [email_config.(true, %w[email address])] })
+    [nil, *Billing::Portal::FLOWS].each do |flow|
+      json_post "/subscription/portal", { flow: flow }
+      assert_response :service_unavailable
+      assert_equal "portal_unavailable", response.parsed_body.fetch("code")
+      assert_nil response.parsed_body["portal"]
+    end
+    assert_not_requested request
+
+    # A configuration the service names is read by its id, and the same
+    # rule holds; one without customer_update is refused as well.
+    @saved_environment["STRIPE_PORTAL_CONFIGURATION"] = ENV["STRIPE_PORTAL_CONFIGURATION"]
+    ENV["STRIPE_PORTAL_CONFIGURATION"] = "bpc_named"
+    named = stub_stripe(:get, "/billing_portal/configurations/bpc_named", email_config.(true, %w[email]))
+    json_post "/subscription/portal"
+    assert_response :service_unavailable
+    stub_stripe(:get, "/billing_portal/configurations/bpc_named", { id: "bpc_named", object: "billing_portal.configuration",
+      active: true, features: {} })
+    json_post "/subscription/portal"
+    assert_response :service_unavailable
+    assert_not_requested request
+
+    # Email off, or customer updates off altogether, opens the portal.
+    stub_stripe(:get, "/billing_portal/configurations/bpc_named", email_config.(true, %w[address]))
+    json_post "/subscription/portal"
+    assert_response :created
+    stub_stripe(:get, "/billing_portal/configurations/bpc_named", email_config.(false, %w[email]))
+    json_post "/subscription/portal"
+    assert_response :created
+    assert_requested request, times: 2
+    assert_requested named, at_least_times: 1
   end
 
   test "the portal needs a bound customer, and a subscription for its subscription flows" do

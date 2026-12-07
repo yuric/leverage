@@ -158,6 +158,11 @@ class SubscriptionsController < ActionController::API
     when :grant_portal_unavailable
       render json: { error: "The billing portal is unavailable during your complimentary upgrade. Contact support for help.",
         code: "portal_unavailable_during_grant" }, status: :conflict
+    # The portal's configuration in Stripe would let the Customer's email
+    # drift from the account's (FR-022); the operator turns that off.
+    when :portal_unavailable
+      render json: { error: "Stripe's billing portal is unavailable right now. Try again later.", code: "portal_unavailable" },
+        status: :service_unavailable
     when :no_customer then problem("There is no subscription to manage.", :conflict)
     when :no_subscription then problem("There is no subscription to change or cancel.", :conflict)
     else render json: { portal: { url: result } }, status: :created
