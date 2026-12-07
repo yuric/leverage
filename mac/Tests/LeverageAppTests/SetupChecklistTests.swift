@@ -44,8 +44,9 @@ struct SetupChecklistTests {
     func fresh() {
         let steps = content(Points.fresh).steps
         #expect(steps.map(\.title) == [
-            "Add two logins", "Connect an agent for each", "Send your first task", "See it reach Done",
+            "Add two logins", "Connect an agent for each login", "Send your first task", "See it reach Done",
         ])
+        #expect(steps[1].title == "Connect an agent for each login", "the agents step names the login (Q6)")
         #expect(steps.map(\.state) == [.current, .later, .later, .later])
         #expect(steps.map(\.foot) == [.showMe, .none, .none, .none])
         #expect(steps.map(\.body) == [

@@ -201,10 +201,11 @@ module Hosting
     # app are one write (Store#create_app). Returns the app, with "new"
     # true when this call made it.
     def new_app!(account_id, workspace_id, task_id, action_id, entry, manifest)
+      Check.new_short_name(entry)
       limit = @deps.accounts.live_apps_limit(account_id)
       app_id = Ids.app_id(@deps.random)
       NAME_ATTEMPTS.times do
-        name = Ids.app_name(entry && entry["short_name"], @deps.random)
+        name = Ids.app_name(entry && entry["short_name"], @deps.random, check_words: true)
         app = {
           "app_id" => app_id, "account_id" => account_id, "name" => name,
           "workspace_id" => workspace_id, "task_id" => task_id, "action_id" => action_id,
