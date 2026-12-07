@@ -187,10 +187,11 @@ def check_agent_tools(cases, registry, openapi):
         rf"summary: {quoted}, inputSchema: {quoted}, roles: \[([^\]]*)\]\),$",
         tools_text, re.MULTILINE)
     operations = [op for op in registry["operations"] if op["tag"] == "agent"]
-    cases.check("AgentTools.swift has all 41 agent operations in registry order "
-                "(including add_comment, FR-047, and the run transcript operations, FR-201)",
+    cases.check("AgentTools.swift has all 48 agent operations in registry order "
+                "(including add_comment, FR-047, the run transcript operations, FR-201, "
+                "and the agent management calls, FR-208 and FR-209)",
                 [json.loads(row[0]) for row in rows] == [op["operation_id"] for op in operations]
-                and len(rows) == 41, f"found {len(rows)} tool declarations")
+                and len(rows) == 48, f"found {len(rows)} tool declarations")
     roles = load(ROLES)["roles"]
     for raw_id, method, raw_path, raw_summary, raw_schema, role_list in rows:
         tool_id = json.loads(raw_id)
