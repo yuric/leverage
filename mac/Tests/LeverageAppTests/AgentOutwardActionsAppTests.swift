@@ -256,7 +256,7 @@ struct AgentOutwardActionsAppTests {
         #expect(sent.first?["condition"]?.stringValue == "CI and review are green")
     }
 
-    @Test("a suggestion matches a marked action once, and an unmarked action with another condition not at all")
+    @Test("a suggestion matches a marked action once, an exact match first, and an unmarked action with another condition not at all")
     func suggestionMatchesOnce() {
         let marked = Action(
             id: actionID, taskID: taskID, kind: .publish, description: "Publish", state: .contracted, addedBySeatID: seatID)
@@ -267,6 +267,7 @@ struct AgentOutwardActionsAppTests {
             OutwardActionDraft(kind: .publish, description: "Publish"),
             OutwardActionDraft(kind: .send, description: "Send", condition: "Sooner")
         ]
-        #expect(EditContractModel.identified(drafts, in: [marked, conditioned]).map(\.actionID) == [actionID, nil, nil])
+        #expect(EditContractModel.identified(drafts, in: [marked, conditioned]).map(\.actionID) == [nil, actionID, nil])
+        #expect(EditContractModel.identified(Array(drafts.prefix(1)), in: [marked]).map(\.actionID) == [actionID])
     }
 }
