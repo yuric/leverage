@@ -2,8 +2,9 @@
 
 Status: Proposed
 
-Proposed on 7 December 2026, in a delegated run. It waits for the owner.
-Once accepted, it amends decision 1 of
+Proposed on 7 December 2026, in a delegated run. It waits for the owner
+([question 68](../IMPLEMENTATION.md#questions-for-the-owner)). Once
+accepted, it amends decision 1 of
 [ADR 0011](0011-gating-reads-and-the-transition-function-writes.md), whose
 words "no controller or read writes" become the rule below, and the same
 words in "Who writes" under [Data](../ARCHITECTURE.md#data). The rest of
@@ -21,23 +22,38 @@ files call.
 Writes do happen on a controller's path outside `Transitions.apply`, with
 no event, under the workspace lock:
 
-- The architecture document already names three, under [API](../ARCHITECTURE.md#api):
-  `Transitions::MarkRead` (`commands.read_at`, and a helper request's
-  pickup in `helper_requests`), `Transitions::MarkQuestionRead`
+- The architecture document already names three, under
+  [API](../ARCHITECTURE.md#api): `Transitions::MarkRead`
+  (`commands.read_at`, and a helper request's pickup in
+  `helper_requests`), `Transitions::MarkQuestionRead`
   (`questions.read_at`) and `Transitions::RecordPoll`
   (`seats.last_polled_at`, `helpers.last_reported_at`,
   `sessions.last_used_at`).
-- It names two others nowhere. `V1::Owner::SessionsController#check_binding`
-  (`api/app/controllers/v1/owner/sessions_controller.rb`, lines 99 to 116)
-  calls `HostedAdoptionAttempt.for_proof` and `record_failure!`, which
-  delete, update and insert rows of `hosted_adoption_attempts`, the wait
-  between wrong earlier local passwords (FR-052). And
-  `Tokens.active_hosted_lease?` (`api/lib/leverage/tokens.rb`, lines 85
-  to 111) checkpoints a hosted session's offline budget (FR-053) in its
-  `sessions` row (`lease_wall_at`, `lease_boot_id`, `lease_elapsed_us`,
-  `lease_remaining_us`, `lease_expired_at`). `Tokens.find` and
-  `Tokens.require_workspace!` call it when a request is authenticated, so
-  a read can write.
+- It names two others nowhere:
+  - `V1::Owner::SessionsController#check_binding`
+    (`api/app/controllers/v1/owner/sessions_controller.rb`, lines 99 to
+    116) calls `HostedAdoptionAttempt.for_proof` and `record_failure!`,
+    which delete, update and insert rows of `hosted_adoption_attempts`,
+    the wait between wrong earlier local passwords (FR-052).
+  - `Tokens.active_hosted_lease?` (`api/lib/leverage/tokens.rb`, lines 85
+    to 111) checkpoints a hosted session's offline budget (FR-053) in its
+    `sessions` row (`lease_wall_at`, `lease_boot_id`, `lease_elapsed_us`,
+    `lease_remaining_us`, `lease_expired_at`). A request reaches it four
+    ways. `Tokens.find` calls it for an owner token in hosted mode
+    (`tokens.rb`, lines 163 to 170), from `ApplicationController`'s
+    authentication (`application_controller.rb`, line 154) and from the
+    renewal in `SessionsController#hosted` (line 70).
+    `Tokens.require_workspace!` calls it through `workspace_accessible?`
+    (`tokens.rb`, lines 31 to 43), from `ApplicationController` for a seat
+    or the helper (line 155) and from the agent's and the helper's
+    `NextController` (lines 39 and 35). `workspace_accessible?` is also
+    called by `Transitions::MarkRead.helper_request` (`mark_read.rb`, line
+    26) and `Transitions::ReadAccessResponses` (line 12). And
+    `Transitions::RecordPoll.session` calls it directly
+    (`record_poll.rb`, line 31). So a read can write. The calls from
+    inside `Transitions.apply` (`transitions.rb`, lines 172 to 179) and
+    from the sweep (`sweep.rb`, line 59) are not on a controller's path
+    outside it.
 
 Neither of the last two should be an event: a retry wait and a lease
 clock are bookkeeping, not workspace changes, and the log would gain a
@@ -57,11 +73,16 @@ write added through a helper method passes unseen.
    `HostedAdoptionAttempt`'s class methods and in
    `Tokens.active_hosted_lease?`. Adding a module to the list is a change
    to this ADR and to "Who writes".
-2. **A runtime test holds it.** The controller and integration tests
-   subscribe to `sql.active_record` while a request is handled and fail
-   on any `INSERT`, `UPDATE` or `DELETE` made outside `Transitions.apply`
-   or one of the listed modules on its own table. The static scan stays,
-   as the quick first check.
+2. **A runtime test holds it.** `Transitions.apply` and each listed module
+   run their writes inside a named write scope, a thread-local value the
+   module sets for the length of its block. Scopes nest: a listed module
+   called inside `Transitions.apply`, or the lease module called inside
+   `RecordPoll.session`, adds its name to the ones already set. The
+   controller and integration tests subscribe to `sql.active_record`
+   while a request is handled, read the table each `INSERT`, `UPDATE` or
+   `DELETE` names, and fail when no scope is set, or when none of the set
+   scopes is `Transitions.apply` or a module that owns that table. The
+   static scan stays, as the quick first check.
 
 ## Alternatives considered
 
@@ -71,6 +92,12 @@ write added through a helper method passes unseen.
   with bookkeeping, a refused sign-in would need a command row it does not
   have today, and the lease would be checkpointed through the command
   pipeline on authenticated reads.
+- **Extend the static scan instead of a runtime test.** The scan could
+  flag a call from a controller or a read into any module that is not on
+  the list. It costs nothing at run time and needs no scope in the code,
+  but it reads text. To catch the writes above it would have to follow
+  calls into model and library methods by name, and it cannot follow a
+  method passed as a value or chosen at run time.
 - **Keep the words and add the two writes as exceptions in prose.** The
   rule would stay untested, and the next write through a helper method
   would pass the same way.
@@ -81,6 +108,13 @@ write added through a helper method passes unseen.
   same thing, in one list.
 - The two writes move behind named modules; their behavior does not
   change.
+- The runtime test has costs. Each listed module wraps its writes in a
+  scope, which is a line of production code kept only for the test. The
+  subscriber parses SQL text, so a write in a form it does not parse (a
+  common table expression, a `COPY`) needs its own case. It sees only
+  the paths the controller and integration tests run, so an untested
+  path can still write unseen. And each request in those tests pays for
+  the subscriber.
 - Writes the runtime test finds that this list does not name fail it on
   its first run; each one is moved into the transition function or added
   here. Whether there are others is not known until then.

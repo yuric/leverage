@@ -459,7 +459,8 @@ units that do not run on the owner's Mac.
   15); a busy reference runner keeps polling every 30 seconds while its
   tool runs, and the join instructions tell an agent that connects on
   its own when to poll. `bin/rails leverage:install_shipped_rules`, which
-  the image's entrypoint runs before the server starts, writes the seven
+  the image's entrypoint in a build from source, and the native runtime
+  in the public app, run before the server starts, writes the seven
   shipped rules of a workspace that has none.
 
   The `agent_restart` workspace timer applies FR-048 and FR-049 through
@@ -473,10 +474,12 @@ units that do not run on the owner's Mac.
   the count and item. The roster read uses `RolePresence` to evaluate
   the last poll for a seat that connects on its own (FR-050).
 - **Owns:** the PostgreSQL database and the HTTP interface under `/v1`.
-- **Depends on:** PostgreSQL, and the gems in `api/Gemfile`. In an image
-  built for hosted sign-in (`/etc/leverage-owner-auth` is `hosted`),
-  `Leverage::HostedAccount` redeems a workspace grant at the account
-  service over HTTPS, at a host fixed in the image
+- **Depends on:** PostgreSQL, and the gems in `api/Gemfile`. In a build
+  for hosted sign-in (its sealed `leverage-owner-auth` is `hosted`: under
+  `/etc` in the Linux image, in `api/config/native-release` in the native
+  runtime, `Leverage::ReleasePaths`), `Leverage::HostedAccount` redeems a
+  workspace grant at the account service over HTTPS, at a host fixed in
+  the code
   ([ADR 0020](adr/0020-hosted-leverage-accounts.md)); that is its one call
   to another component, and it imports none.
 - **Code:** `api/`, a Rails application in API mode; tests in `api/test/`.
@@ -510,8 +513,11 @@ units that do not run on the owner's Mac.
   material's `job_rules`. The join instructions use the same sentences
   for the relevant kind of work.
   The templates in `api/config/` are `landing_prompt.txt.erb`,
-  `join_http.md.erb` and `join_mcp.md.erb`. The API image runs in the
-  `api`, `sweep` and `backup` containers that `compose.yaml` describes.
+  `join_http.md.erb` and `join_mcp.md.erb`. In a build from source the API
+  image runs in the `api`, `sweep` and `backup` containers that
+  `compose.yaml` describes. In the public app the native runtime
+  (`scripts/runtime-prototype/native/runtime.rb`) runs the same three as
+  processes on the Mac.
 
 ### Shared Swift library (LeverageKit)
 
@@ -706,15 +712,17 @@ units that do not run on the owner's Mac.
 ### Mac app services (LeverageAppServices)
 
 - **Responsibility:** what the app does outside its window, without
-  SwiftUI: `ManagedGuestServer` (in the public build, the signed native
-  workspace in the app bundle: its start, the wait for its endpoint, and
-  its stop) with `InstalledBeta*` (the move of a Docker beta's workspace
-  into it, described in
+  SwiftUI: `ManagedGuestServer` (the workspace in the app bundle: in the
+  public build the signed native workspace, in the managed-candidate build
+  the Linux `WorkspaceGuest`; its start, the wait for its endpoint, and
+  its stop) with `InstalledBeta*` (the public build's move of a Docker
+  beta's workspace into it, described in
   [the native workspace's README](../scripts/runtime-prototype/native/README.md));
   `ServerFiles` (the server folder) and `ServerSupervisor` (Docker
   Desktop, `docker compose up -d`, the wait for health), which only a build
   from source uses; `DockerLocator` (the `docker` program in four known
-  folders, for `ServerSupervisor` and the beta's move); `HelperSupervisor` (the
+  folders, for `ServerSupervisor` and the beta's move, and the
+  executable-file check `HelperSupervisor` also uses); `HelperSupervisor` (the
   helper's token, process, standard input, restart and stop), `AppLock` (one app
   per support folder), `SessionStore` (`KeychainSessionStore` and
   `MemorySessionStore`), `ProcessRunner` for docker's commands,
@@ -914,7 +922,7 @@ the first change that needs one chooses it and adds it here.
 |---|---|---|
 | Errors | `ApplicationController` answers every error with the contract's transport error body, `{"error":{"code","message"}}`, with codes defined in the interface schema, including `423 workspace_locked` for a valid bearer that cannot currently access its hosted workspace. Errors raised before a controller runs go through `ApplicationController.exceptions_app`, and `BodySizeLimit` and `JsonBodiesOnly` (`api/lib/middleware/`) answer a body over 4 MiB and a body not sent as JSON `400 malformed` in the same shape. A 5xx answer hides the message, which is logged. A refusal from a command answers `409` with the outcome body. | `LeverageClientError` in LeverageKit for what the clients raise (a transport error with its code, a refusal, an unexpected status or body); a network failure passes through as the `URLError` that `URLSession` threw. The account host answers `{"error"}` instead, so its clients raise their own: `HostedSessionError` for sign-in and `SubscriptionServiceError` for the subscription service. |
 | Logging | `Rails.logger`; in production to standard output, tagged with the request ID. Each command adds one line, `leverage.command`, with the command, the caller, the key, the outcome, the refusal code, four timings (the lock wait, the event and step writes, the whole transition and the time in `Transitions::Gate`) and the rule a `blocked_by_rule` refusal names (`Leverage::CommandLog`); never a header, a body or a rule's reason. A logged parameter keeps its key, and its value only when the value is an id, a number or true or false: every other text, task text and a rule's words among it, is `[FILTERED]`, and so is anything shaped like a token. | `Log` in LeverageKit: one line per message to standard error, `<UTC time> <component> <level>: <message>`, after `Redaction` removes tokens (keeping their prefix), bearer values and email addresses. The app sends the helper's output to `<support folder>/logs/helper.log`, and the helper each run's to `logs/seat-<id>.log`; the app's server and helper supervisors also keep their lines in `logs/app.log`; each is replaced once it passes 5 MB. |
-| Configuration | Environment variables, set from `.env` through `compose.yaml` and read under `api/config/`; the backup's are `BACKUP_DIR`, `BACKUP_KEEP` and `BACKUP_EVERY_HOURS`, and the host folder is `LEVERAGE_BACKUP_DIR`. | The process environment, every name in `EnvironmentKeys` in LeverageKit (`LEVERAGE_API_URL` and the rest, among them the run's `LEVERAGE_CREDENTIAL_ID`, `LEVERAGE_CONTINUE_TASK_ID` and `LEVERAGE_CONTINUE_REVIEW_ID`, the app's `LEVERAGE_NOTIFICATIONS`, and `LEVERAGE_EVAL` and `LEVERAGE_EVAL_REAL`, read only by `LeverageRunner eval` and `scripts/eval_rule.sh`; [DEPLOY.md](DEPLOY.md) lists them). The helper also reads `LEVERAGE_TOKEN_STORE`, `LEVERAGE_PROVIDER_API_BASE` and `LEVERAGE_READ_TIMEOUT_SECONDS`; a development helper hands the loopback override it accepted to the runner, and a bundled program refuses one. The bundle's image tag is the `Info.plist` key `LeverageAPIImageTag`. |
+| Configuration | Environment variables, read under `api/config/`: in a build from source set from `.env` through `compose.yaml`, in the public app set by the native runtime (`runtime.rb`). The backup's are `BACKUP_DIR`, `BACKUP_KEEP` and `BACKUP_EVERY_HOURS`; in a build from source the host folder is `LEVERAGE_BACKUP_DIR`. | The process environment, every name in `EnvironmentKeys` in LeverageKit (`LEVERAGE_API_URL` and the rest, among them the run's `LEVERAGE_CREDENTIAL_ID`, `LEVERAGE_CONTINUE_TASK_ID` and `LEVERAGE_CONTINUE_REVIEW_ID`, the app's `LEVERAGE_NOTIFICATIONS`, and `LEVERAGE_EVAL` and `LEVERAGE_EVAL_REAL`, read only by `LeverageRunner eval` and `scripts/eval_rule.sh`; [DEPLOY.md](DEPLOY.md) lists them). The helper also reads `LEVERAGE_TOKEN_STORE`, `LEVERAGE_PROVIDER_API_BASE` and `LEVERAGE_READ_TIMEOUT_SECONDS`; a development helper hands the loopback override it accepted to the runner, and a bundled program refuses one. The bundle's image tag is the `Info.plist` key `LeverageAPIImageTag`. |
 | Persistence | Active Record on PostgreSQL; the record of each backup is the `backup_runs` table. | `KeychainSessionStore` keeps the owner's session. API calls keep nothing on disk: `HTTPTransport.uncachedSession` has no URL cache and no cookies. The bundled helper uses `KeychainTokenVault` for one item per verified API token. Development and smoke helpers use the memory vault. External MCP client settings may contain a self-connected seat's token. The app keeps the appearance choice in macOS preferences through SwiftUI's `@AppStorage` (key `appAppearance`); nothing else is kept there. The subscription's state is a file in the support folder, `subscription-accounts-v3.json`, kept by `SubscriptionStore` in LeverageAppServices, as the inbox cursor and the setup choice are kept by their stores. The runner keeps its marks of paid recommendation attempts under `solution-attempts` in the support folder (`SolutionsJob`), and each mention cost report, from the moment the run's usage is known until the API has answered it for good, in a file of its own under `mention-costs/<seat id>` (`LateMentionCosts`, FR-129; the helper gives the runner `LEVERAGE_SEAT_ID`): ids, key and usage, no secret. Export Workspace (FR-085) writes only through `WorkspaceExportWriter`, into a new folder the owner picks, readable by the owner alone. [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md) |
 | Notifications | None. | `Notifying` in LeverageKit's `AppRuntime`; the real one is `UserNotifier` in LeverageAppServices, on the platform's `UserNotifications`, made only by `UserNotifier.make(bundleURL:environment:)` and only for a `.app` bundle with `LEVERAGE_NOTIFICATIONS` not `off`; everywhere else, tests included, the form that posts nothing. `InboxWatcher` in LeverageApp is its caller for the server's items, and `SubscriptionModel` for the Subscription item the app opens itself. |
 | Backups | `Leverage::Backup` (`api/lib/leverage/backup.rb`), run by `api/bin/backup` in the `backup` service and by `api/bin/restore` ([ADR 0010](adr/0010-daily-backup-and-restore.md)). | None: the app only makes the folder (`ServerFiles`). |
@@ -944,8 +952,9 @@ and `USER` for Claude.
 
 ## Data
 
-- **Where.** PostgreSQL, in the `db` container, is the only store of the
-  workspace. The PRD's [Data model](PRD.md#data-model) is the requirement;
+- **Where.** PostgreSQL is the only store of the workspace: in a build
+  from source in the `db` container, in the public app in the native
+  runtime's cluster under `native/` in the support folder. The PRD's [Data model](PRD.md#data-model) is the requirement;
   `api/db/structure.sql` is the schema, built by the migrations in
   `api/db/migrate/`. It has the tables the Data model names plus
   `sessions`, `helper_requests` and `briefing_acknowledgements` (owner
@@ -1032,8 +1041,9 @@ and `USER` for Claude.
   deletes finished and failed `read_usage` requests after seven days.
   Plan and account email are kept in their credential row.
 - **Backups.** The `backup` service dumps the whole database once a day
-  (`pg_dump` custom format) into a folder on the host, outside Docker's
-  volumes: the app's `<support folder>/backups`, folder 0700, each file
+  (`pg_dump` custom format) into a folder on the Mac, outside the
+  database's own storage (Docker's volume in a build from source,
+  `native/` in the public app): the app's `<support folder>/backups`, folder 0700, each file
   0600. It keeps the newest 14 dumps that its `backup_runs` rows name and
   never touches another file. A dump holds personal data (the owner's
   email and password digest, account names, every task's text) and no
@@ -1045,15 +1055,19 @@ and `USER` for Claude.
   application against `api/contract/registry.json`; there is no PostgreSQL
   enum type. Durations that are settings are integer seconds.
 - **On the Mac.** Under the support folder, `~/Library/Application
-  Support/leverage` (or `LEVERAGE_SUPPORT_DIR`): `server/` (the compose
-  file and the `.env` with the database passwords and `SECRET_KEY_BASE`,
-  folder 0700, files 0600), `accounts/<credential id>/` (a Claude or Codex
+  Support/leverage` (or `LEVERAGE_SUPPORT_DIR`): in a build from source
+  `server/` (the compose file and the `.env` with the database passwords
+  and `SECRET_KEY_BASE`, folder 0700, files 0600), in the public app
+  `native/` (the database cluster and `database-secrets.json` with the
+  database passwords and `SECRET_KEY_BASE`, folder 0700, file 0600),
+  `accounts/<credential id>/` (a Claude or Codex
   login's own settings folder, made new by Add and removed after a failed
   Add or confirmed Remove), `tools/<provider>/` (a tool Leverage unpacked),
   `work/<task id>/` (a task's folder when it names none), `runs/<run
   id>/` (a run on an API token's own folder, mode 0700, holding no secret,
   removed when the run ends and emptied at the helper's start), `logs/`
-  (`app.log`, `helper.log` and one `seat-<id>.log` per run), `backups/` (the daily
+  (`app.log`, `helper.log`, one `seat-<id>.log` per run and, in the
+  public app, `native-workspace.log`), `backups/` (the daily
   dumps, folder 0700), `inbox-cursor` (mode 0600: one number, the `seq` of
   the last Needs you item the app announced, so that each is announced
   once across restarts), `subscription-accounts-v3.json` (mode 0600: the
@@ -1077,11 +1091,12 @@ and `USER` for Claude.
   that folder or, for a provider with one sign-in for the Mac, where the
   tool keeps it. The bundled helper keeps API tokens in the Keychain as
   described in [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md).
-  A support folder other than the standard one gets a compose project
-  (`leverage-app-<suffix>`, unless `LEVERAGE_COMPOSE_PROJECT` names one)
-  and a Keychain account for the session (`owner-session-<suffix>`) of its
-  own, the suffix drawn from the folder's path, so that it never replaces
-  the owner's containers or signs the owner out.
+  A support folder other than the standard one gets a Keychain account
+  for the session (`owner-session-<suffix>`) of its own and, in a build
+  from source, a compose project (`leverage-app-<suffix>`, unless
+  `LEVERAGE_COMPOSE_PROJECT` names one), the suffix drawn from the
+  folder's path, so that it never signs the owner out or replaces the
+  owner's containers.
   The appearance choice is not in the support folder: it is in the app's
   macOS preferences, key `appAppearance`.
 - **Reply files.** `mac/Tests/StandIns/replies/` holds 61 test replies.
@@ -1108,8 +1123,8 @@ after a minute of spending, at expiry, on a boot change, and on clean quit.
 
 The device API stores a separate budget in the session row and pairs a
 clock that counts sleep with the boot it was read in
-(`LeaseClockSource`): Linux `CLOCK_BOOTTIME` and the kernel's boot ID in
-a container, the Mac's `CLOCK_MONOTONIC_RAW` and
+(`LeaseClockSource`): Linux `CLOCK_BOOTTIME` and the kernel's boot ID on
+Linux, the Mac's `CLOCK_MONOTONIC_RAW` and
 `kern.bootsessionuuid` in the native workspace. The sweep checks all hosted
 sessions every 15 seconds. A sweep or request checkpoints after a minute
 of spending and forces a checkpoint when it detects a boot change or
@@ -1498,14 +1513,16 @@ preflights keep their usual working directory.
 The Core loop is the first code that crosses the line between the Mac and
 the server. Security review starts here; see [SECURITY.md](../SECURITY.md).
 
-- **Network.** `compose.yaml` publishes the API on `127.0.0.1` only, and
-  every Mac-side program calls it over plain HTTP. Nothing else on the
+- **Network.** The API listens on `127.0.0.1` only: `compose.yaml`
+  publishes it there in a build from source, and the native runtime binds
+  it there in the public app (`runtime.rb`). Every Mac-side program calls
+  it over plain HTTP. Nothing else on the
   network can reach it. In production the API answers only a request
   addressed to `127.0.0.1`, `localhost` or `[::1]` (`config.hosts`), so a
   web page in the owner's browser that rebinds its own name to the
   loopback address is refused `403`. No name that the network's resolver
-  answers is on the list, the compose service name `api` included; the
-  speed run's driver reaches the API by that name and sends a loopback
+  answers is on the list, the compose service name `api` of a build from
+  source included; the speed run's driver reaches the API by that name and sends a loopback
   `Host`. Before the server leaves the Mac the transport
   must become HTTPS ([ADR 0006](adr/0006-owner-sign-in-and-tokens.md));
   `Configuration` already accepts an `https` address.
@@ -1677,9 +1694,9 @@ the server. Security review starts here; see [SECURITY.md](../SECURITY.md).
   response and keeps only the token's digest. A request body sent in any
   format other than JSON is answered `400` before Rails reads it, for any
   method and path (`JsonBodiesOnly`). A sign-in sent as a form, even to a
-  mistyped path, never reaches the request log. The end-to-end runs scan the
-  containers' logs, the helper's and runs' logs and a dump of the database
-  for every secret they used and anything shaped like a token
+  mistyped path, never reaches the request log. The end-to-end runs, which
+  start the server with Compose, scan the containers' logs, the helper's
+  and runs' logs and a dump of the database for every secret they used and anything shaped like a token
   (`scripts/secret_scan.py`); the rule-check run also looks for any
   nonce-shaped marker in a log and for each test's marker words, written
   into its task text, rule, override reason and checker's reason, in the
@@ -1689,11 +1706,15 @@ the server. Security review starts here; see [SECURITY.md](../SECURITY.md).
   database, migrations run as the owner role, and the server and the sweep
   log in as `leverage_api`, which cannot change the event log; every table
   but `workspaces` and `backup_runs` is scoped by `workspace_id`. The
-  `backup` service connects as the owner role, which every container of
-  the image already holds, and gives the password to `pg_dump` and
-  `pg_restore` in their environment, never in an argument. The server
-  folder's `.env` holds the database passwords and `SECRET_KEY_BASE`,
-  readable only by the owner's Mac account.
+  `backup` service connects as the owner role and gives the password to
+  `pg_dump` and `pg_restore` in their environment, never in an argument.
+  In a build from source every container of the image holds that
+  password, and the server folder's `.env` holds the database passwords
+  and `SECRET_KEY_BASE`. In the public app the native runtime gives the
+  owner role's password only to the backup and its own setup steps, not
+  to the API or the sweep, and keeps the secrets in
+  `native/database-secrets.json`. Either file is readable only by the
+  owner's Mac account.
 - **Backups hold personal data.** A dump holds the owner's email and
   password digest, account names and every task's text, and no provider
   secret. The folder is mode 0700 and each dump 0600 on the Mac; it is not
@@ -1717,8 +1738,8 @@ Each choice is recorded in the ADR named beside it.
 | Docker containers | In a build from source, the backend ships as a container image and the backend and PostgreSQL run in Docker containers; the public app runs both natively | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md), [ADR 0032](adr/0032-evaluate-an-app-managed-linux-runtime.md) |
 | Owner's interface | A native Mac app in Swift with SwiftUI, a thin client of the API, in `mac/` | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) |
 | Mac helper | Runs the providers' tools on the owner's Mac; written in Swift, in `mac/` | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) |
-| Ruby and Rails | Ruby 4.0.10 (image `ruby:4.0.10-slim`), Rails 8.1.4.1; gem versions fixed in `api/Gemfile.lock` | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
-| PostgreSQL version | 17.12 (image `postgres:17.12-trixie`) | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
+| Ruby and Rails | Ruby 4.0.10 (image `ruby:4.0.10-slim` in a build from source, built into the native runtime in the public app), Rails 8.1.4.1; gem versions fixed in `api/Gemfile.lock` | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
+| PostgreSQL version | 17.12 (image `postgres:17.12-trixie` in a build from source, bundled in the native runtime in the public app) | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | API checks | Minitest, RuboCop (`rubocop-rails-omakase`); no security scanner (question 6 in [IMPLEMENTATION.md](IMPLEMENTATION.md#questions-for-the-owner)) | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | Swift | Swift tools version 6.2, macOS 14 or later. Public Mac builds link Sparkle 2.9.5 for owner-initiated installation ([ADR 0027](adr/0027-owner-initiated-mac-updates.md)) | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | Swift tests | Swift Testing | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
@@ -1727,10 +1748,10 @@ Each choice is recorded in the ADR named beside it.
 | The contract | JSON data files with JSON Schema 2020-12, OpenAPI 3.1, `structure.sql`, the `leverage_app` role, `json_schemer` 2.5.0 | [ADR 0003](adr/0003-contract-format.md) |
 | Packaging | One app bundle starts the server and the helper as its child. Direct Apple Silicon distribution uses a signed disk image whose app carries the signed native workspace and needs no Docker. A build from source starts the server through Docker Desktop. | [ADR 0004](adr/0004-one-app-bundle-for-the-first-run.md), [ADR 0019](adr/0019-mac-release-disk-images.md), [ADR 0032](adr/0032-evaluate-an-app-managed-linux-runtime.md) |
 | Owner sign-in and tokens | `bcrypt` 3.1.22 for the password; opaque prefixed tokens stored as SHA-256; plain HTTP on loopback | [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) |
-| Timers and the database login | A `sweep` service from the API's image, no job runner; long polls by looking again; the server and the sweep log in as `leverage_api` | [ADR 0007](adr/0007-sweep-service-and-database-login-role.md) |
+| Timers and the database login | A `sweep` service from the API's code (a container of its image in a build from source, a process of the native runtime in the public app), no job runner; long polls by looking again; the server and the sweep log in as `leverage_api` | [ADR 0007](adr/0007-sweep-service-and-database-login-role.md) |
 | Handoff between accounts | A run on one account for its whole life; the server asks the helper for a run on the account the work is recorded on; the runner tells the helper by exit code 5 and one line | [ADR 0008](adr/0008-how-a-run-moves-to-another-account.md) |
 | Limit and sign-out detection | One detector per harness, in its translation in LeverageRunner ([ADR 0022](adr/0022-providers-and-harnesses.md)), written to recorded and made reply files kept under `mac/Tests/StandIns/replies/` | [ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md) |
-| Backups | A `backup` service from the API's image: `pg_dump` once a day to a folder on the host, `bin/restore` with the replay test; no new dependency | [ADR 0010](adr/0010-daily-backup-and-restore.md) |
+| Backups | A `backup` service from the API's code, run as the sweep is: `pg_dump` once a day to a folder on the Mac, `bin/restore` with the replay test; no new dependency | [ADR 0010](adr/0010-daily-backup-and-restore.md) |
 | Notifications | The platform's `UserNotifications`, a module of macOS, not a dependency to pin | No ADR: nothing is chosen beyond the platform the Mac app already targets |
 | Rule gating | The engine reads and decides; `Transitions::Gate` and four writers write; a waiting command is stored whole and finished by its own entry as its requester; no new dependency | [ADR 0011](adr/0011-gating-reads-and-the-transition-function-writes.md) |
 | Model checks | An orchestrator agent runs each check as a job with the provider's tool in its check mode, task text in nonce-marked quote blocks, in an empty folder | [ADR 0012](adr/0012-how-task-text-reaches-a-checker.md) |
@@ -1831,4 +1852,4 @@ missing from this list):
 - [0046. Subagents run inside the seat's run and report through it](adr/0046-subagents-run-inside-the-seats-run.md) (Proposed)
 - [0047. Waiting for other tasks as a third tag kind](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md) (Proposed)
 - [0048. Named writes beside the transition function](adr/0048-named-writes-beside-the-transition-function.md) (Proposed)
-- [0049. Hosted sessions expire, and a seat that connects on its own keeps its token](adr/0049-hosted-sessions-expire-and-a-self-connected-seat-keeps-its-token.md) (Proposed)
+- [0049. Hosted sessions expire, and a seat that connects on its own keeps its token](adr/0049-hosted-sessions-expire-and-a-seat-that-connects-on-its-own-keeps-its-token.md) (Proposed)
