@@ -3,17 +3,19 @@ import LeverageKit
 
 /// Starts the helper and keeps it running while the app is open (plan
 /// PK-4, PK-8). It sends `issue_helper_token`, starts `LeverageHelper` as a
-/// child process with the token and the API address in its environment,
-/// and keeps the token nowhere else: not in a file, not in the Keychain,
-/// never in a log or an argument. When the helper exits on its own (code 3
-/// when its token ended), a new token is issued with a new key and the
-/// helper is started again, at most three times in a minute; after that it
-/// stops trying until `tryAgain()`. `stop()` asks the helper to stop and
-/// waits for it; a start meanwhile waits for it too, so two helpers never
-/// run at once and none is lost track of.
+/// child process with the API address in its environment and the token as
+/// the first line of its standard input, and keeps the token nowhere else:
+/// not in its environment, which any process of the same user can read,
+/// not in a file, not in the Keychain, never in a log or an argument. When
+/// the helper exits on its own (code 3 when its token ended), a new token
+/// is issued with a new key and the helper is started again, at most three
+/// times in a minute; after that it stops trying until `tryAgain()`.
+/// `stop()` asks the helper to stop and waits for it; a start meanwhile
+/// waits for it too, so two helpers never run at once and none is lost
+/// track of.
 ///
-/// Credential messages go to the current helper's standard input. The
-/// helper's standard output and standard error go to
+/// Credential messages go to the current helper's standard input, after
+/// the token. The helper's standard output and standard error go to
 /// `<support folder>/logs/helper.log`, which is replaced by a new file at a
 /// start once it has passed 5 MB (the old one is kept as `helper.log.1`).
 public actor HelperSupervisor: HelperSupervising {
@@ -191,7 +193,11 @@ public actor HelperSupervisor: HelperSupervising {
 
         let started: RunningSubprocess
         do {
-            started = try Subprocess.startSession(request(apiBaseURL: apiBaseURL, token: token))
+            // The token is the first line, written before any other
+            // message can be. The encoded copy is zeroed once written.
+            var line = try LocalHelperMessage.helperToken(token: token).encodeLine()
+            defer { line.resetBytes(in: 0..<line.count) }
+            started = try Subprocess.startSession(request(apiBaseURL: apiBaseURL), firstLine: line)
         } catch {
             log.error("the helper could not be started: \(error)")
             return await restartOrGiveUp()
@@ -283,13 +289,12 @@ public actor HelperSupervisor: HelperSupervising {
     /// The helper runs through `/bin/sh`, which sends its two outputs to
     /// the log file and then replaces itself with the helper (`exec`), so
     /// the process is the helper's own and its parent is the app. Its
-    /// standard input remains the session's channel. The helper's own
-    /// sign-in token is only in the environment.
-    private func request(apiBaseURL: URL, token: String) -> SubprocessRequest {
+    /// standard input remains the session's channel, whose first line is
+    /// the helper's token; the request holds no token.
+    private func request(apiBaseURL: URL) -> SubprocessRequest {
         let logFile = prepareLog()
         let setting = [
             EnvironmentKeys.apiURL: apiBaseURL.absoluteString,
-            EnvironmentKeys.helperToken: token,
             EnvironmentKeys.supportDir: configuration.supportFolder.path,
         ]
         let environment = Subprocess.environment(

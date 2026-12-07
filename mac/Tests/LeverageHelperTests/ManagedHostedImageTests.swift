@@ -136,8 +136,7 @@ struct ManagedHostedImageTests {
         environment[EnvironmentKeys.supportDir] = fixture.rig.support.path
         environment[EnvironmentKeys.toolDir] = fixture.rig.toolDir.path
         let helper = fixture.rig.toolDir.appendingPathComponent("LeverageHelper")
-        let configuration = try HelperConfiguration(
-            environment: environment, executablePath: helper.path, publicRelease: publicRelease)
+        let configuration = try HelperConfiguration(helperToken: MadeUp.helperToken, environment: environment, executablePath: helper.path, publicRelease: publicRelease)
         return HostedApps(
             api: fixture.rig.api, hosting: nil, settings: configuration.settings,
             timings: fastHosted, log: quietLog)

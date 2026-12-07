@@ -123,6 +123,33 @@ public enum Subprocess {
         try RunningSubprocess(request, keepsInputOpen: true)
     }
 
+    /// The longest first line `startSession(_:firstLine:)` writes, in
+    /// bytes without its LF; the helper reads its token line within it.
+    public static let firstLineLimit = 4 * 1024
+
+    /// Starts a session whose standard input begins with `firstLine` and its
+    /// LF, written before this returns, so no later line can come before
+    /// it: how a parent hands a secret to a child without putting it in the
+    /// child's environment or arguments. A line holding CR or LF, or longer
+    /// than `firstLineLimit`, is refused before anything starts; a failed
+    /// write stops the child.
+    public static func startSession(_ request: SubprocessRequest, firstLine: Data) throws -> RunningSubprocess {
+        guard firstLine.count <= firstLineLimit, !firstLine.contains(0x0A), !firstLine.contains(0x0D) else {
+            throw SubprocessInputError.invalidLine
+        }
+        let child = try RunningSubprocess(request, keepsInputOpen: true)
+        var framed = firstLine
+        framed.append(0x0A)
+        defer { framed.resetBytes(in: 0..<framed.count) }
+        do {
+            try child.writeInputNow(framed)
+        } catch {
+            child.stop()
+            throw error
+        }
+        return child
+    }
+
     /// Starts the child with `input` as the whole of its standard input:
     /// the bytes are written once and the input is closed at once, so the
     /// child reads them and then end of file. The bytes are never logged
@@ -232,6 +259,13 @@ public final class RunningSubprocess: @unchecked Sendable {
         var framed = line
         framed.append(0x0A)
         try await writeInput(framed)
+    }
+
+    /// Writes `bytes` to the child's standard input before returning, ahead
+    /// of anything written after.
+    fileprivate func writeInputNow(_ bytes: Data) throws {
+        guard let input else { throw SubprocessInputError.closed }
+        try input.writeNow(bytes)
     }
 
     /// Writes `bytes` to the child's standard input as they are.
@@ -358,6 +392,11 @@ private final class SessionInput: @unchecked Sendable {
                 continuation.resume(with: Result { try self.writeAll(bytes) })
             }
         }
+    }
+
+    /// Writes on the caller's thread, in order with every queued write.
+    func writeNow(_ bytes: Data) throws {
+        try queue.sync { try writeAll(bytes) }
     }
 
     func finish() {

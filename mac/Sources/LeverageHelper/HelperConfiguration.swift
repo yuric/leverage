@@ -34,7 +34,9 @@ struct HelperSettings: Sendable {
     var workRoot: URL { supportFolder.appendingPathComponent("work", isDirectory: true) }
 }
 
-/// The helper's inputs from its environment (plan §2.4). It fails closed
+/// The helper's inputs: its environment (plan §2.4) and its token, which
+/// the app writes as the first line of its standard input and never into
+/// its environment (`LocalChannel.readHelperToken`). It fails closed
 /// without the helper's token (PK-4).
 struct HelperConfiguration: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     enum Failure: Error, Equatable {
@@ -52,12 +54,10 @@ struct HelperConfiguration: Sendable, CustomStringConvertible, CustomDebugString
     /// `executablePath` is the helper's own program; the runner is looked
     /// for beside it unless `LEVERAGE_RUNNER_PATH` names it.
     init(
-        environment: [String: String], executablePath: String,
+        helperToken token: String, environment: [String: String], executablePath: String,
         publicRelease: Bool = HostedEndpoints.isPublicRelease
     ) throws {
-        guard let token = environment[EnvironmentKeys.helperToken], !token.isEmpty else {
-            throw Failure.missingHelperToken
-        }
+        guard !token.isEmpty else { throw Failure.missingHelperToken }
         guard let apiBaseURL = HostedEndpoints.localAPI(environment: environment, publicRelease: publicRelease) else {
             throw Failure.apiAddressRefused
         }
@@ -76,6 +76,7 @@ struct HelperConfiguration: Sendable, CustomStringConvertible, CustomDebugString
             ?? URL(fileURLWithPath: executablePath).deletingLastPathComponent()
                 .appendingPathComponent("LeverageRunner").path
         var own = environment
+        // Never set by the app; a stray value is not handed on.
         own[EnvironmentKeys.helperToken] = nil
         own[EnvironmentKeys.providerAPIBase] = nil
         if publicRelease {

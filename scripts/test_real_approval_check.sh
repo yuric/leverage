@@ -237,7 +237,8 @@ elif name == "swift":
 elif name == "LeverageRunner":
     role = os.environ["LEVERAGE_SEAT_ROLE"]
     number = {"builder": 1, "reviewer": 2, "orchestrator": 3}[role]
-    assert os.environ["LEVERAGE_SEAT_TOKEN"] == f"lvs_mock_{number:024d}"
+    assert "LEVERAGE_SEAT_TOKEN" not in os.environ
+    assert sys.stdin.readline() == f"lvs_mock_{number:024d}\n"
     (work / f"{role}-pid").write_text(str(os.getpid()))
     tool = Path(os.environ["LEVERAGE_TOOL_PATH"])
     if role == "orchestrator":

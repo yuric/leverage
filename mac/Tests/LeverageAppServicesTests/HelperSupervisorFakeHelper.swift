@@ -11,8 +11,10 @@ import Darwin
 /// arguments in `state/args-<n>`, writes one line to standard error, and
 /// then exits with line n of `state/codes`, or, past the end of that file,
 /// runs until it is asked to stop.
-/// It can record lines from standard input in `state/input-<n>` or close
-/// its input while leaving the process running.
+/// Like the real helper, it first reads one line from standard input, its
+/// token, and records it in `state/token-<n>`. It can then record the lines
+/// that follow in `state/input-<n>` or close its input while leaving the
+/// process running.
 ///
 /// Asked to stop (SIGTERM), run n ends at once, unless the test holds it
 /// (`holdOnStop(run:)`): it then ends only once the test lets it go
@@ -56,6 +58,7 @@ final class FakeHelperProgram: @unchecked Sendable {
             echo "$n" > "$dir/count"
             env | grep -v -E '^(PWD|OLDPWD|SHLVL|_)=' | sort > "$dir/env-$n"
             printf '%s\\n' "$0" "$@" > "$dir/args-$n"
+            if IFS= read -r -t 5 first; then printf '%s\\n' "$first" > "$dir/token-$n"; fi
             if [ '\(input.rawValue)' = closed ]; then exec 0<&-; fi
             echo "fake helper run $n" >&2
             code=$(sed -n "${n}p" "$dir/codes")
@@ -100,6 +103,13 @@ final class FakeHelperProgram: @unchecked Sendable {
 
     func arguments(ofRun n: Int) -> String {
         (try? String(contentsOf: state.appendingPathComponent("args-\(n)"), encoding: .utf8)) ?? ""
+    }
+
+    /// The first line run n read from standard input, where the app puts
+    /// the helper's token; nil when none came.
+    func tokenLine(ofRun n: Int) -> Data? {
+        guard let data = try? Data(contentsOf: state.appendingPathComponent("token-\(n)")) else { return nil }
+        return data.last == 0x0A ? Data(data.dropLast()) : data
     }
 
     func inputLines(ofRun n: Int) -> [Data] {
