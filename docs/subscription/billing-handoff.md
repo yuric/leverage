@@ -146,6 +146,15 @@ and turning it on is in [Billing](../../infra/accounts/README.md#billing).
   on Cancel; the customer portal, with optional flows for the payment
   method, a plan change and cancellation; the state read the Mac decodes.
 - [x] Idempotency keys on every write to Stripe.
+- [x] Recovery with the new card (FR-019). The portal's payment method
+  flow sets only the Customer's default, and Stripe retries a failed
+  invoice on the subscription's own payment method first, which Checkout
+  set; the sandbox rehearsal of 2026-12-07 saw the retry stay on the
+  failing card. So when `customer.updated` brings a Customer default that
+  is not the subscription's while a payment is due, the service sets it as
+  the subscription's `default_payment_method` and pays the open invoice
+  once with it. A decline is left to `invoice.payment_failed`.
+  [Payment method ordering](https://docs.stripe.com/billing/revenue-recovery/smart-retries#payment-method-ordering).
 - [x] The webhook: signature over the raw body, environment match,
   deduplication by event id, and reconciliation from Stripe's current
   objects for Checkout, subscription, invoice and Customer events.

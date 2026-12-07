@@ -243,6 +243,96 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
     assert_equal "apple_pay", state.dig("payment_method", "kind")
   end
 
+  # Finding 3 of the sandbox rehearsal: the portal's payment method flow
+  # sets only the Customer's default, and Stripe retries a failed renewal
+  # on the subscription's own default first, which Checkout set. So while
+  # a payment is due, the service moves the subscription onto the new
+  # default and pays the open invoice with it (FR-019).
+  def new_default_card
+    card_method.merge(id: "pm_test_2", card: card_method[:card].merge(brand: "mastercard", last4: "4444"))
+  end
+
+  def subscription_with_new_customer_default(status: "past_due", payment_method: card_method)
+    subscription_object(status: status, payment_method: payment_method).tap do |remote|
+      remote[:customer][:invoice_settings][:default_payment_method] = new_default_card
+      remote[:latest_invoice] = "in_test_1"
+    end
+  end
+
+  def payment_due_on_old_card
+    subscription_event("customer.subscription.created")
+    subscription_event(status: "past_due")
+    invoice_event("invoice.payment_failed", created: Time.utc(2027, 1, 15, 9))
+    assert_equal "payment_due", state.fetch("status")
+  end
+
+  test "a new default card while a payment is due moves the subscription onto it and pays the failed invoice" do
+    payment_due_on_old_card
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_with_new_customer_default)
+    stub_stripe(:post, "/subscriptions/sub_test_1", subscription_with_new_customer_default(payment_method: new_default_card))
+    stub_stripe(:get, "/invoices/in_test_1", invoice_object)
+    stub_stripe(:post, "/invoices/in_test_1/pay", invoice_object(status: "paid"))
+
+    deliver event_payload("customer.updated", customer_object)
+    assert_response :ok
+
+    assert_requested(:post, "#{StripeStub::API}/subscriptions/sub_test_1", times: 1) do |request|
+      stripe_form(request)["default_payment_method"] == "pm_test_2" &&
+        request.headers["Idempotency-Key"] == "recover-payment-method-sub_test_1-pm_test_2"
+    end
+    assert_requested(:post, "#{StripeStub::API}/invoices/in_test_1/pay", times: 1) do |request|
+      stripe_form(request).empty? && request.headers["Idempotency-Key"] == "recover-invoice-in_test_1-pm_test_2"
+    end
+    assert_equal "4444", state.dig("payment_method", "last4")
+    # The payment due clears when Stripe reports the invoice paid (FR-019).
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(payment_method: new_default_card))
+    invoice_event("invoice.paid", created: Time.current, status: "paid")
+    assert_equal "active", state.fetch("status")
+  end
+
+  test "a declined retry on the new card leaves the payment due and the event handled" do
+    payment_due_on_old_card
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_with_new_customer_default)
+    stub_stripe(:post, "/subscriptions/sub_test_1", subscription_with_new_customer_default(payment_method: new_default_card))
+    stub_stripe(:get, "/invoices/in_test_1", invoice_object)
+    stub_stripe(:post, "/invoices/in_test_1/pay",
+      { error: { type: "card_error", code: "card_declined", decline_code: "generic_decline", message: "Your card was declined." } }, status: 402)
+
+    deliver event_payload("customer.updated", customer_object)
+    assert_response :ok
+    assert_equal 1, StripeEvent.where(event_type: "customer.updated").count
+    assert_equal "payment_due", state.fetch("status")
+  end
+
+  test "a customer update while the subscription already uses the new default pays nothing" do
+    payment_due_on_old_card
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_with_new_customer_default(payment_method: new_default_card))
+    deliver event_payload("customer.updated", customer_object)
+    assert_response :ok
+    assert_not_requested :post, %r{/v1/subscriptions/sub_test_1\z}
+    assert_not_requested :post, %r{/v1/invoices/in_test_1/pay}
+  end
+
+  test "an invoice that is no longer open is not paid again" do
+    payment_due_on_old_card
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_with_new_customer_default)
+    moved = stub_stripe(:post, "/subscriptions/sub_test_1", subscription_with_new_customer_default(payment_method: new_default_card))
+    stub_stripe(:get, "/invoices/in_test_1", invoice_object(status: "paid"))
+    deliver event_payload("customer.updated", customer_object)
+    assert_response :ok
+    assert_requested moved, times: 1
+    assert_not_requested :post, %r{/v1/invoices/in_test_1/pay}
+  end
+
+  test "a new default card while no payment is due leaves the subscription's own card alone" do
+    subscription_event("customer.subscription.created")
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_with_new_customer_default(status: "active"))
+    deliver event_payload("customer.updated", customer_object)
+    assert_response :ok
+    assert_not_requested :post, %r{/v1/subscriptions/sub_test_1\z}
+    assert_not_requested :post, %r{/v1/invoices/}
+  end
+
   test "an event for a customer the service does not know is answered and ignored" do
     stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(customer: "cus_test_unknown"))
     deliver event_payload("customer.subscription.created", { id: "sub_test_1", object: "subscription" })
