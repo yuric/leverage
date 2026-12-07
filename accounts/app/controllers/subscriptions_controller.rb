@@ -2,19 +2,27 @@
 # of a verified, enabled account is accepted, and every call acts on that
 # account alone. Stripe page URLs go into the response and nowhere else.
 class SubscriptionsController < ActionController::API
+  include BillingRequestLimits
+
+  # Requests of one account that may reach Stripe, per RequestLimit::WINDOW.
+  # Every call counts against STRIPE_LIMIT before it runs, a new one
+  # included, except those in METERED_ELSEWHERE, which the app repeats and
+  # which have allowances of their own, so that reading never uses up the
+  # allowance of Checkout, the portal and changes:
+  #
+  # - a review counts against REVIEW_LIMIT;
+  # - the receipts count against READ_LIMIT under their own scope: the app
+  #   reads them again each time the subscription answers;
+  # - the state read and the Checkout poll count against READ_LIMIT, once
+  #   per request and only when the request is about to reach Stripe, since
+  #   the app reads the state each time it comes to the front and every 5
+  #   minutes, and polls an open Checkout every 3 seconds.
+  #
+  # A confirmation counts too: a Stripe failure leaves its review usable, so
+  # one review could otherwise be confirmed again and again.
   REVIEW_LIMIT = 30
-  # Requests of one account that may reach Stripe, per RequestLimit::WINDOW,
-  # so one owner's loop cannot spend the service's Stripe rate limit. Every
-  # call counts against STRIPE_LIMIT before it runs, a new one included,
-  # except those in METERED_ELSEWHERE: a review counts against REVIEW_LIMIT,
-  # and the state read and the Checkout poll count against READ_LIMIT only
-  # when they would reach Stripe, since the app reads the state each time
-  # it comes to the front and every 5 minutes, and polls an open Checkout
-  # every 3 seconds. A confirmation counts too: a Stripe failure leaves its
-  # review usable, so one review could otherwise be confirmed again and again.
-  STRIPE_LIMIT = 60
   READ_LIMIT = 120
-  METERED_ELSEWHERE = %i[show checkout review].freeze
+  METERED_ELSEWHERE = %i[show checkout receipts review].freeze
   CUSTOMER_OPERATIONS = %w[change switch resume cancel return_to_paid].freeze
 
   class Limited < StandardError
@@ -30,7 +38,7 @@ class SubscriptionsController < ActionController::API
   before_action :authenticate
   before_action :require_billing, except: :show
   before_action :require_purchase_allowed, only: %i[create_checkout change_plan review confirm]
-  before_action -> { limit!("billing/stripe", STRIPE_LIMIT) }, except: METERED_ELSEWHERE
+  before_action -> { limit!(STRIPE_SCOPE, STRIPE_LIMIT) }, except: METERED_ELSEWHERE
 
   rescue_from Stripe::StripeError do |error|
     Rails.logger.warn("Stripe call failed (#{error.class.name}, request #{error.request_id || 'none'})")
@@ -38,12 +46,7 @@ class SubscriptionsController < ActionController::API
   end
 
   # The app shows a 429 as a call that failed, and keeps what it shows.
-  # The log names the limit only, not the account or the address.
-  rescue_from Limited do |error|
-    Rails.logger.warn("Billing request refused by its rate limit (#{error.scope})")
-    response.set_header("Retry-After", RequestLimit.retry_after(error.scope, @user.id).to_s)
-    problem("Too many billing requests. Try again later.", :too_many_requests)
-  end
+  rescue_from(Limited) { |error| refuse_billing_request(error.scope, @user) }
 
   # Another Checkout call of the same owner got in first. The app shows
   # the 503 as it does a paused purchase, and its next call goes on.
@@ -64,6 +67,7 @@ class SubscriptionsController < ActionController::API
   end
 
   def receipts
+    limit!("billing/stripe-receipts", READ_LIMIT)
     body = { receipts: Billing::Receipts.for(@user) }
     settlements = SubscriptionRevocation.environment.where(user: @user).where.not(revoked_at: nil).order(revoked_at: :desc)
     body[:settlements] = settlements.map(&:public_summary) if settlements.any?
@@ -90,10 +94,7 @@ class SubscriptionsController < ActionController::API
     if %w[change switch].include?(operation) && !offered?(params[:plan])
       return problem("Choose one of the plans.", :unprocessable_entity)
     end
-    unless RequestLimit.allowed?("subscription-review", @user.id, REVIEW_LIMIT)
-      response.set_header("Retry-After", RequestLimit::WINDOW.to_i.to_s)
-      return problem("Too many reviews. Try again in 15 minutes.", :too_many_requests)
-    end
+    limit!("subscription-review", REVIEW_LIMIT)
     reviewed = Billing::Changes.quote(@user, action: params[:operation], plan: params[:plan], actor: customer_actor)
     return problem("Refresh your subscription to review the available changes.", :conflict) unless reviewed
 
@@ -203,8 +204,10 @@ class SubscriptionsController < ActionController::API
 
   # The state the Mac decodes; an active subscription also has its next
   # payment's amount when Stripe can preview it. A metered read (the state
-  # read itself, not the answer of a change) counts against READ_LIMIT
-  # when it reaches Stripe.
+  # read itself, not the answer of a change, which its own call counted)
+  # counts against READ_LIMIT before each of the three things that take it
+  # to Stripe: a period that ended, a subscription with no start date, and
+  # the next payment's preview.
   def state(metered: false)
     detailed = reviewed_client?
     row = snapshot(detailed, metered)
@@ -220,6 +223,7 @@ class SubscriptionsController < ActionController::API
   # A read serves its last known state through provider outages. Checkout
   # and mutations still require the live confirmation before proceeding.
   def snapshot(detailed, metered)
+    limit_read! if metered && Billing.configured? && Billing::Changes.expired?(Subscription.for(@user))
     row = Billing::Changes.reconcile_expiry(@user)
     if detailed && Billing.configured? && row&.ongoing? && row.started_at.nil?
       limit_read! if metered
@@ -279,7 +283,7 @@ class SubscriptionsController < ActionController::API
   end
 
   def limit!(scope, maximum)
-    raise Limited, scope unless RequestLimit.allowed?(scope, @user.id, maximum)
+    raise Limited, scope unless billing_request_allowed?(scope, maximum, @user)
   end
 
   # Once per request: a read that syncs and previews is one read.

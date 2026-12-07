@@ -1,7 +1,8 @@
 ### Changed
 
-- Billing calls that reach Stripe are limited per account: 60 in 15 minutes
-  for receipts, the billing portal, Checkout, plan changes and
-  confirmations, and 120 for subscription and Checkout reads that reach
-  Stripe. A refused call answers 429 with Retry-After set to the time left
-  in the window.
+- Billing requests are limited per account in each 15 minutes. Checkout,
+  the billing portal, plan changes, confirmations and account deletion
+  share 60. Receipts have 120 of their own, as do the reads of the
+  subscription and of an open Checkout, which count only when the service
+  has to ask Stripe. Reviews keep their 30. A refused request answers 429
+  with Retry-After set to the time left.
