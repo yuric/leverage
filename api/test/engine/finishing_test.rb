@@ -68,9 +68,53 @@ class FinishingTest < ActiveSupport::TestCase
     assert_nil task.resume_pending_since
   end
 
+  # after_command reads the waiting tasks' approvals, builders and what the
+  # builders hold once for all of them (finding SP-2). It grants as it
+  # did when it asked Eligibility.builder_free? of each task in turn: in
+  # the order of the completing approval, a builder's first waiting task
+  # only (its first grant makes it busy for the rest), and at most
+  # GRANT_LIMIT. The cause of a grant is the builder's release in the
+  # command (finishing_together_test.rb, "the action lease follows the
+  # previous builder as soon as other work is released"), and a managed
+  # builder needs an available account (above).
+  test "after command grants free builders in approval order, one lease each, at most GRANT_LIMIT" do
+    busy, paused, disabled, removed = Array.new(4) { @scenario.seat(role: "builder") }
+    free = Array.new(F::GRANT_LIMIT) { @scenario.seat(role: "builder") }
+    order = [ busy, @builder, paused, free[0], disabled, @builder, free[1], removed, free[2], free[3], free[4] ]
+    tasks = order.map { |seat| waiting_task(seat) }
+    @scenario.task(state: "working", builder: busy)
+    paused.update!(paused: true)
+    disabled.update!(enabled: false)
+    @scenario.remove(removed)
+    ctx = @scenario.context
+    F.after_command(ctx)
+
+    granted = tasks.select { |task| task.reload.holder_seat_id }
+    assert_equal [ 1, 3, 6, 8, 9 ].map { |index| tasks[index].id }, granted.map(&:id)
+    assert_equal granted.map(&:builder_seat_id), granted.map(&:holder_seat_id)
+    assert_equal granted.map(&:id), ctx.events.select { |event| event.type == "action.lease_granted" }.map(&:task_id)
+  end
+
+  # Eligibility.builder_free?: a task or an open review naming the seat
+  # makes it busy whatever its lease's due time, and a General seat also
+  # while it runs a claimed job.
+  test "after command passes over a General builder holding a lapsed lease, a review or a live job" do
+    lapsed, reviewing, running = Array.new(3) { @scenario.seat(role: "general") }
+    tasks = [ lapsed, reviewing, running ].map { |seat| waiting_task(seat) }
+    now = @scenario.database_now
+    @scenario.make_due(@scenario.task(state: "working", builder: lapsed), at: now - 60)
+    @scenario.review(@scenario.task(state: "in_review", builder: @builder), reviewer: reviewing)
+    @scenario.job(kind: "contract_draft", task: @scenario.task, state: "claimed", seat: running)
+    free = waiting_task(@scenario.seat(role: "general"))
+    F.after_command(@scenario.context)
+
+    assert_equal [ nil, nil, nil ], tasks.map { |task| task.reload.holder_seat_id }
+    assert_equal free.builder_seat_id, free.reload.holder_seat_id
+  end
+
   private
 
-  def waiting_task
-    @scenario.finishing_task(builder: @builder, holder: false, actions: [ { kind: "send", state: "approved" } ])
+  def waiting_task(builder = @builder)
+    @scenario.finishing_task(builder: builder, holder: false, actions: [ { kind: "send", state: "approved" } ])
   end
 end

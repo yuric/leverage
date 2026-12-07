@@ -331,4 +331,76 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
     assert_equal few.size, many.size, "complete_contract sent #{few.size} statements with 2 gated builders and #{many.size} with 8"
     assert_equal many.size, available.size, "#{available.size} statements with 8 gated builders whose logins are available"
   end
+
+  # Finishing tasks wait for their builders while both builders hold a
+  # Working task (finding SP-2): after every command but a few
+  # (Transitions.independent_of_finishing?), Finishing.after_command looks
+  # at every waiting task, and while its builder is busy none is granted, so
+  # none of them ends the scan early. Each waiting task is made first: a
+  # builder holds one task (index_tasks_on_holder_seat_id), and finishing_task
+  # takes the builder through a claim of its own.
+  def busy_builders(waiting:)
+    scenario = Scenario.new
+    builders = Array.new(2) { scenario.seat(role: "builder") }
+    reviewer = scenario.seat(role: "reviewer")
+    waiting.times do |index|
+      scenario.finishing_task(builder: builders[index % builders.size], reviewer: reviewer, holder: false,
+        actions: [ { kind: "send", state: "approved" } ])
+    end
+    working = builders.map { |builder| scenario.task(state: "working", builder: builder) }
+    assert_equal waiting, Leverage::Finishing.waiting_scope(Task.where(workspace_id: scenario.workspace_id)).count
+    [ scenario, builders, working ]
+  end
+
+  def assert_none_granted(scenario, waiting)
+    assert_equal waiting, Leverage::Finishing.waiting_scope(Task.where(workspace_id: scenario.workspace_id)).count,
+      "a busy builder was given a waiting task"
+  end
+
+  def busy_heartbeat_statements(waiting:)
+    scenario, builders, working = busy_builders(waiting: waiting)
+    sent = statements { seat_command(scenario, builders.first, "heartbeat", { "id" => working.first.id }) }
+    assert_none_granted(scenario, waiting)
+    sent
+  end
+
+  def busy_add_task_statements(waiting:)
+    scenario, = busy_builders(waiting: waiting)
+    sent = statements do
+      outcome = T.apply(T::Request.new(command: "add_task", workspace_id: scenario.workspace_id, caller_kind: "owner",
+        caller_id: scenario.owner.id, key: SecureRandom.uuid, request_hash: SecureRandom.hex,
+        params: { "title" => "Check the made-up pricing page" }))
+      assert_equal :completed, outcome.outcome, "add_task: #{outcome.inspect}"
+    end
+    assert_none_granted(scenario, waiting)
+    sent
+  end
+
+  def busy_sweep_statements(waiting:)
+    scenario, = busy_builders(waiting: waiting)
+    sent = statements { Leverage::Sweep.sweep_workspace(scenario.workspace_id) }
+    assert_none_granted(scenario, waiting)
+    sent
+  end
+
+  test "heartbeat asks no more of the database with more Finishing tasks waiting for a busy builder" do
+    few = busy_heartbeat_statements(waiting: 2)
+    many = busy_heartbeat_statements(waiting: 8)
+
+    assert_equal few.size, many.size, "heartbeat sent #{few.size} statements with 2 waiting tasks and #{many.size} with 8"
+  end
+
+  test "add_task asks no more of the database with more Finishing tasks waiting for a busy builder" do
+    few = busy_add_task_statements(waiting: 2)
+    many = busy_add_task_statements(waiting: 8)
+
+    assert_equal few.size, many.size, "add_task sent #{few.size} statements with 2 waiting tasks and #{many.size} with 8"
+  end
+
+  test "the sweep asks no more of the database with more Finishing tasks waiting for a busy builder" do
+    few = busy_sweep_statements(waiting: 2)
+    many = busy_sweep_statements(waiting: 8)
+
+    assert_equal few.size, many.size, "the sweep sent #{few.size} statements with 2 waiting tasks and #{many.size} with 8"
+  end
 end
