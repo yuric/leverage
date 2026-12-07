@@ -53,6 +53,7 @@ module StripeStub
       WebMock.disable_net_connect!
       stub_stripe(:get, "/billing_portal/configurations", { object: "list", has_more: false, data: [{
         id: "bpc_test", object: "billing_portal.configuration", active: true, features: {
+          customer_update: { enabled: true, allowed_updates: %w[address tax_id] },
           subscription_update: { enabled: false }, subscription_cancel: { enabled: true, mode: "at_period_end" }
         } }] })
       # The state read asks Stripe for the next invoice. Unless a test says

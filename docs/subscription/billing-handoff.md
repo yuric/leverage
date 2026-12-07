@@ -28,8 +28,12 @@ webhook and SDK versions, and justification.
   [Stripe webhooks](https://docs.stripe.com/webhooks).
 - Create a separate recurring Price in each environment for each plan of
   FR-007, at the price, currency and interval FR-007 gives. Configure the
-  service to map stable plan keys to those Price IDs. Set up Checkout for cards, Link and Apple Pay and
-  enable payment-method updates in the customer portal. Configure receipt
+  service to map stable plan keys to those Price IDs. The code limits
+  Checkout to cards and Link through `allowed_payment_method_types:
+  ["card", "link"]` (Apple Pay and Google Pay come through card). The
+  Dashboard's default payment method configuration must keep card, Link and
+  Apple Pay turned on; other methods turned on there are never offered.
+  Enable payment-method updates in the customer portal. Configure receipt
   delivery and trusted, fixed HTTPS URLs for Checkout success and cancel and
   for the portal return. Verify the environment, account, Price amounts,
   currency and intervals, portal and payment-method settings, and browser
@@ -57,7 +61,15 @@ webhook and SDK versions, and justification.
 | Service base URL and return URLs | Approved HTTPS host, with fixed paths for browser return and signed webhooks |
 
 Cards, Link and Apple Pay use the Stripe environment and its payment-method
-settings. They do not need separate Leverage credentials. Keep the preview
+settings, which must keep them turned on. The code limits Checkout to card and
+Link through `allowed_payment_method_types`, an upper bound that Stripe
+filters by what the configuration enables. To verify, open a session in the
+sandbox and confirm that the `payment_method_types` Stripe returns for it
+contains `card` and nothing beyond `card` and `link`. The sandbox's default
+configuration turns on 18 methods, including asynchronous buy-now-pay-later
+and wallet methods whose refunds, disputes and summaries are untested; they
+are never offered. The service cannot add methods beyond card and Link. They
+do not need separate Leverage credentials. Keep the preview
 available as a separate mode so adding server secrets cannot turn a simulated
 flow into a live payment.
 
@@ -66,7 +78,11 @@ flow into a live payment.
 - Bind the owner to the service-issued owner ID and to the Stripe Customer for
   that environment. The service verifies that binding and authorizes every
   billing operation. FR-022 says what identifies the owner to the service and
-  what Stripe receives. For plan selection, the Mac app supplies a stable plan
+  what Stripe receives. The account's email is the Customer's: the service
+  sets a changed Customer email back on `customer.updated`. Turning off
+  email updates in every portal configuration is recommended, since Stripe
+  reports no change made there; the service warns of a configuration that
+  allows them and still opens the portal. For plan selection, the Mac app supplies a stable plan
   key and authenticated owner context. The service resolves the Price and
   controls session creation. Besides the secret key of FR-021, signing
   secrets and Stripe client secrets also stay off the Mac. Email alone is
