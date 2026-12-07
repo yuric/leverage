@@ -41,7 +41,9 @@ module Billing
         Sync.subscription!(object_id, event: event, customer: event.data.object[:customer], client: client)
       when "invoice.payment_failed" then Sync.invoice!(object_id, failed_at: Time.zone.at(event.created), event: event)
       when "invoice.paid", "invoice.voided" then Sync.invoice!(object_id, event: event)
-      when "customer.updated" then Sync.customer!(object_id, event: event)
+      when "customer.updated"
+        Sync.customer_email!(event)
+        Sync.customer!(object_id, event: event)
       end
       SubscriptionRevocation.wake(event) if event.type.start_with?("invoice.") || settlement_event?(event.type)
     end

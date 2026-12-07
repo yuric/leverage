@@ -266,7 +266,13 @@ and never put a live key in a test.
    complimentary upgrades on classic billing, including sessions already
    issued while a grant is in effect. Disable the Stripe-hosted no-code
    portal login link on any configuration that would let affected customers
-   make prorated changes outside Leverage. Under
+   make prorated changes outside Leverage. Recommended: under the portal's
+   customer information, turn off email updates. The account's email is
+   the Customer's (FR-022) and Stripe tells the service of no change made
+   there. The portal keeps working either way: while the configuration
+   allows email updates, or does not say, each web task logs one warning
+   naming the setting, and a Customer email changed in Stripe is set back
+   to the account's on its next `customer.updated` event. Under
    revenue recovery, set Smart Retries to 2 weeks and "Cancel the
    subscription" when the retries fail.
 2. Create a restricted API key with write access to Customers, Checkout
@@ -352,7 +358,9 @@ default:
 - `StripePortalConfiguration`, given to the web task as
   `STRIPE_PORTAL_CONFIGURATION`, names the customer portal configuration
   (`bpc_…`) the portal opens with. Empty uses Stripe's default
-  configuration.
+  configuration. Each portal session reads that configuration first; one
+  that lets customers change their email still opens, with one warning
+  per task.
 - `StripeAccountId`, given to the web task as `STRIPE_ACCOUNT_ID`, names
   the Stripe account (`acct_…`) the API key belongs to. When it is set,
   every account deletion that lists a Customer's subscriptions relies on
