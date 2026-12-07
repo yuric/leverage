@@ -52,14 +52,21 @@ module Billing
       # the read; without it a first read finds the owner. Raises Stale
       # after READS such reads.
       #
-      # Locks while Stripe answers: a webhook delivery runs in one
-      # transaction, which keeps every account row lock taken in it. Its
-      # first read holds none, except that customer.updated holds the
-      # account's row lock when customer_email! took it to set the
-      # Customer's email back; with the emails equal it takes none. A read
-      # again holds the lock its write took. Checkout's open and cancel
-      # hold the account's row lock on every read. Account deletion's
-      # Checkout close holds none.
+      # Locks while Stripe answers: this takes none for a read. A read
+      # holds the account's row lock only when the caller's open
+      # transaction already holds it, and the write's lock (apply!) is
+      # released with the write unless the caller has a transaction open,
+      # so only then does a read again hold it. The callers are not all
+      # listed here; these show the rule. A webhook delivery runs in one
+      # transaction: its first read holds none, except that
+      # customer.updated holds the lock when customer_email! took it to
+      # set the Customer's email back (with the emails equal it takes
+      # none), and a read again holds the lock its write took. Checkout's
+      # open and cancel, and Changes (reconcile_expiry, also from
+      # Portal.open, and confirm), call under the account's row lock, so
+      # every read holds it. Reread, the subscription read's refresh, the
+      # admin Plans page and account deletion's Checkout close call with
+      # no transaction, so no read holds one.
       def subscription!(subscription_id, customer: nil, binding: nil, event: nil, signup: nil, client: Billing.client)
         if !binding && !customer
           known = Subscription.current_environment.find_by(stripe_subscription_id: subscription_id)

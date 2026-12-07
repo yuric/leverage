@@ -306,6 +306,20 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # Only the session's own call can be a flow refusal.
+  test "a 400 with no param from the configuration read at a subscription flow answers 502" do
+    subscribe
+    %w[subscription_update subscription_cancel].each do |flow|
+      WebMock.reset!
+      stub_stripe(:get, "/billing_portal/configurations", { error: { type: "invalid_request_error", message: "Refused." } }, status: 400)
+      session = stub_stripe(:post, "/billing_portal/sessions", { url: "https://billing.stripe.test/session" })
+      json_post "/subscription/portal", { flow: flow }
+      assert_response :bad_gateway, flow
+      assert_equal({ "error" => "Stripe could not be reached. Try again." }, response.parsed_body, flow)
+      assert_not_requested session
+    end
+  end
+
   test "a portal configuration that cannot be read during the grant check answers 502" do
     term_end = 1.week.from_now
     subscribe(grant_funded_plan: "starter", grant_ends_at: term_end, current_period_end: term_end)

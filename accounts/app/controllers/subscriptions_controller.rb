@@ -194,33 +194,14 @@ class SubscriptionsController < ActionController::API
         code: "portal_unavailable_during_grant" }, status: :conflict
     when :no_customer then problem("There is no subscription to manage.", :conflict)
     when :no_subscription then problem("There is no subscription to change or cancel.", :conflict)
+    when :flow_unavailable
+      render json: { error: "That billing portal page is not available. Open the billing portal without it.",
+        code: "portal_flow_unavailable" }, status: :unprocessable_entity
     else render json: { portal: { url: result } }, status: :created
     end
-  rescue Stripe::InvalidRequestError => error
-    # Stripe was reached and refused the session. stripe-ruby raises this
-    # for every 400 and 404, so only a refusal of the flow itself counts: a
-    # subscription flow, a 400 that is not a missing object, and no
-    # parameter named or one under flow_data. Everything else, such as a
-    # missing Customer or configuration, a bad return_url, or a call with
-    # no flow or the payment method flow, stays the 502 handler's.
-    Rails.logger.warn("Stripe refused a portal session (#{error.class.name}, request #{error.request_id || 'none'})")
-    raise unless flow_refusal?(error)
-
-    render json: { error: "That billing portal page is not available. Open the billing portal without it.",
-      code: "portal_flow_unavailable" }, status: :unprocessable_entity
   end
 
   private
-
-  SUBSCRIPTION_FLOWS = %w[subscription_update subscription_cancel].freeze
-
-  # Stripe's public reference does not give the error a session gets for a
-  # flow its configuration has off, so this matches by where the error
-  # points and not by its message.
-  def flow_refusal?(error)
-    SUBSCRIPTION_FLOWS.include?(params[:flow].presence) && error.http_status == 400 &&
-      error.code != "resource_missing" && (error.param.nil? || error.param.start_with?("flow_data"))
-  end
 
   def reviewed_client? = request.headers["X-Leverage-Billing-Review"] == "1"
 
