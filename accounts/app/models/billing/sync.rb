@@ -122,15 +122,21 @@ module Billing
       # clears it. The invoice is read again under the account's row lock
       # and that read decides, so a failure read before a payment that
       # another delivery already recorded never marks the payment due.
-      def invoice!(invoice_id, failed_at: nil, event: nil)
+      #
+      # With settled_only (Reread), only an invoice that reads paid, void
+      # or uncollectible is recorded. Those states are final in Stripe, so
+      # the first read decides as well as one under the lock would, and no
+      # lock is held while Stripe answers.
+      def invoice!(invoice_id, failed_at: nil, event: nil, settled_only: false)
         invoice = Billing.client.v1.invoices.retrieve(invoice_id)
         subscription_id = id_of(invoice.parent&.subscription_details&.subscription)
         binding = binding_for(invoice.customer)
         return unless subscription_id && binding
+        return if settled_only && !SETTLED_INVOICE.include?(invoice.status)
 
         return unless subscription!(subscription_id, binding: binding)
         binding.user.with_lock do
-          invoice = Billing.client.v1.invoices.retrieve(invoice_id)
+          invoice = Billing.client.v1.invoices.retrieve(invoice_id) unless settled_only
           next unless id_of(invoice.customer) == binding.customer_id &&
             id_of(invoice.parent&.subscription_details&.subscription) == subscription_id
 

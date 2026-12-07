@@ -96,10 +96,13 @@ never `401 session_invalid`.
 
 The control API's function URL is public, with no CloudFront in front of
 it. Its reserved concurrency caps the calls it runs at once, and each
-execution environment answers an address at most 60 calls a minute,
+execution environment answers a client at most 60 calls a minute,
 before anything else, so a flood of bad bearers costs no account service
 calls; the 61st call is refused `429 rate_limited` with `Retry-After`, the
-seconds to the minute's end.
+seconds to the minute's end. A client is an IPv4 address, or the /64
+prefix of an IPv6 address, so that one IPv6 client cannot escape the limit
+by moving through the addresses of its /64; an IPv4-mapped IPv6 address
+(`::ffff:a.b.c.d`) counts as its IPv4 address.
 
 The hosting service accepts up to two public keys at once, so the account
 service's signing key can be rotated without a gap: the new key's public
@@ -228,7 +231,9 @@ Request:
 ```
 
 - `catalog_entry` may be null. `short_name` matches
-  `^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$`; the app's name is it, a
+  `^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$`; when the grant makes a new
+  app it also follows a rename prefix's rule (see "The name check"), or
+  the grant is refused `400 invalid_request`. The app's name is it, a
   hyphen and four random characters of `[a-z0-9]` (HA-26), or `app` and
   the four characters when `catalog_entry` is null. It is never one of
   HA-26's reserved names. `id` is at most 128
@@ -785,18 +790,27 @@ names and who renamed it.
 
 ### The name check
 
-A rename's prefix holds no blocked word (HA-28). A new app's
-`short_name`, from Leverage's own catalog, is not checked (the check
-limited to renames by the managing orchestrator, 2026-12-05). The name is read in lower case; `0`, `1`, `3` and `5`
-are read as `o`, `l`, `e` and `s`, before the hyphens and the other
-digits are dropped, so `paypa1` reads `paypal` and `lever-age` reads
-`leverage`. A name that then holds any of these words anywhere is
-refused: `leverage`, `ageoflever`, `login`, `signin`, `verify`,
-`account`, `secure`, `wallet`, `bank`, `paypal`, `apple`, `google`,
-`microsoft`, `amazon` and `stripe`, and the prefix is refused
-`400 invalid_name`. The four characters drawn after it never complete a
-blocked word: such a draw is drawn again. A full brand check is the
-owner's decision.
+A rename's prefix holds no blocked word (HA-28), and neither does a new
+app's name. When a push grant would make a new app (the task has none),
+`catalog_entry.short_name` follows a rename prefix's rule: no two hyphens
+together and no blocked word. A grant that fails is refused
+`400 invalid_request`, before any app, name or repository is made. A
+grant for a task whose app exists is not refused for its `short_name`,
+and a null `catalog_entry` makes the name `app` and four characters.
+
+The name is read in lower case, with `1`, `i` and `l` read as one letter,
+in the name and in the blocked words alike, and the hyphens dropped. The
+digits are read two ways, and a match in either refuses the name: `0`,
+`3`, `4`, `5`, `7` and `8` as `o`, `e`, `a`, `s`, `t` and `b`, or only
+`0`, `3` and `5` as letters; the other digits are dropped. `rn` reads as
+`m` and `vv` as `w`: each blocked word is searched for in every spelling
+these allow, in the name as it is written. A name that then holds any of
+these words anywhere is refused: `leverage`, `ageoflever`, `login`,
+`signin`, `verify`, `account`, `secure`, `wallet`, `bank`, `paypal`,
+`apple`, `google`, `microsoft`, `amazon` and `stripe`; a rename's prefix
+is refused `400 invalid_name`. The four characters drawn after the
+prefix, for a new app and for a rename, never complete a blocked word:
+such a draw is drawn again. A full brand check is the owner's decision.
 
 ### Remove app
 
@@ -1761,7 +1775,8 @@ the viewer's `Host` into `X-Leverage-Host` for the router. For a `GET` or
 key value store, holds, it serves the file from the sites bucket under the
 prefix the store gives, through CloudFront's cache, with no cookie and no
 query string; a path ending in `/` gets `index.html`, and a path with an
-empty segment or one starting with `.` goes to the router. Every other
+empty segment or one starting with `.`, or one holding an escaped `.`, `/`
+or `\`, goes to the router, which applies its own path rules. Every other
 request goes to the router with `X-Leverage-Nonce`, a value of its own,
 in its cache key, so no router request is answered from the cache or
 joined to another visitor's. The router removes that header before an
@@ -1863,7 +1878,7 @@ ending in `/`.
 | 409 | `rename_limit_reached` | A rename of an app renamed 20 times (HA-28) |
 | 409 | `rename_mismatch` | A rename's `rename_sequence` or `rename_id` that the app already applied with another prefix (HA-28) |
 | 413 | `too_large` | The request body is over 16 KiB |
-| 429 | `rate_limited` | Too many calls from this address; retry after `Retry-After` seconds |
+| 429 | `rate_limited` | Too many calls from this address (the control API counts an IPv6 address by its /64); retry after `Retry-After` seconds |
 | 500 | `internal` | An error in the hosting service; the message is hidden |
 | 502 | `account_service_unavailable` | The account service could not be asked |
 | 503 | `unavailable` | The hosting service cannot serve now; retry after `Retry-After` seconds |

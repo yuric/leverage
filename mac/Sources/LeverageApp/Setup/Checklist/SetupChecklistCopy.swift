@@ -45,7 +45,7 @@ enum SetupChecklistCopy: OwnerFacingCopy {
         case .loginsTitle: "Add two logins"
         case .loginsBody: "From different providers, so one agent can review the other’s work."
         case .loginsOneAdded: "1 of 2 added."
-        case .agentsTitle: "Connect an agent for each"
+        case .agentsTitle: "Connect an agent for each login"
         case .agentsBody: "An agent does the work and runs on a login."
         case .agentsOneConnected: "1 of 2 connected."
         case .agentsDone: "{names} are connected."
