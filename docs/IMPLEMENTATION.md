@@ -4033,6 +4033,22 @@ skeleton's pull request description, as rule AR-004 asks.
     clean-up; and that rejecting it needs more than reverting #391,
     because of [#415](https://github.com/yuric/leverage/pull/415). Open:
     whether the owner confirms the ruling.
+<!-- markdownlint-disable-next-line MD029 -->
+77. **How each app's image store is bounded
+    ([HA-29](hosted-apps/PRD.md#requirements)).** Neither the hosted-apps
+    PRD nor the cost model stated a cap on an app's images. *Chosen
+    meanwhile, proposed by the orchestrator under the owner's delegation
+    (2026-12-07):* every hour the hosting service deletes any image
+    nothing may still bring live, a failed deploy's among them, at most
+    500 for an app each hour, always keeping the live image, every image
+    a Waive or a pending repair could put back and the newest grant's
+    while it may still go live. A deploy refuses an image over 1 GiB
+    compressed. An operator alarm fires when the live and
+    reserved apps' repositories hold over 300 GB for two hours. No ECR
+    lifecycle policy is used, because a count rule could expire the live
+    image. The push grant's registry token lasts 12 hours, and ADR 0030
+    carries a dated correction. Open: the owner confirms the 1 GiB cap
+    and the 300 GB threshold, or sets others.
 
 <!-- markdownlint-disable-next-line MD029 -->
 79. **HA-28's name check by whole part (tracker item D51b).** The check

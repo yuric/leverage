@@ -270,8 +270,13 @@ Response `201 Created`:
 - The helper logs in to `registry` with `credentials` (`docker login
   --password-stdin`), tags the approved image as
   `<repository>@sha256:<image_digest>` or with any tag, and pushes it. The
-  credentials come from a 15-minute role session allowed to push only to
-  `repository`, and expire at `expires_at`. They are a secret: the helper
+  credentials are an ECR registry token made from a 15-minute role
+  session allowed to push only to `repository`. The token lasts 12 hours.
+  `expires_at` is the grant's own expiry, the time by which [Start a
+  deploy](#start-a-deploy) must be called, not the token's. An image no
+  deploy may still bring live is deleted by the hosting service
+  ([Image store](../../infra/hosted-apps/README.md#image-store)). The
+  credentials are a secret: the helper
   keeps them in memory, never in a log, an event or a file other than
   Docker's own credential store for the push.
 - The grant binds `image_digest`, `action_id`, `task_id`, `workspace_id`,
@@ -415,7 +420,7 @@ reports to the server at least every 30 seconds.
 
   | Step | What it does | Live app card step |
   | --- | --- | --- |
-  | `image` | Checks the repository holds the grant's digest | Upload to Leverage |
+  | `image` | Checks the repository holds the grant's digest, at most 1 GiB by its compressed size in ECR (HA-29) | Upload to Leverage |
   | `database` | Makes or hardens the database and login (`web_app` with a database only); each statement waits up to 60 seconds for a paused cluster to resume, as every Data API statement of the hosting service does (the deploy worker, a removal or teardown, the hourly figures) except the minute's database guard | Start the database |
   | `function` | Makes or updates the function and publishes a new version beside the live one (`web_app`), or unpacks the site's files (`static_site`) | Start the database |
   | `migrate` | Sends the new version the migrate event (`web_app` with a database only) | Check it answers |
@@ -431,7 +436,7 @@ reports to the server at least every 30 seconds.
   | Failure code | Meaning | Report deploy failed cause |
   | --- | --- | --- |
   | `image_not_found` | The repository has no image with the digest | `push_failed` |
-  | `image_invalid` | The image is not a `linux/arm64` image Lambda accepts, or a static site's image has no `/site/` folder or is over a [static site's caps](#static-site-caps) | `push_failed` |
+  | `image_invalid` | The image is over 1 GiB by its compressed size in ECR, or not a `linux/arm64` image Lambda accepts, or a static site's image has no `/site/` folder or is over a [static site's caps](#static-site-caps) | `push_failed` |
   | `database_failed` | The database or login could not be made | `hosting_unreachable` |
   | `function_failed` | The function or its version could not be made, or the version would not run this deploy's image (below) | `hosting_unreachable` |
   | `migration_failed` | The migrate event's answer was not the app's [migrated answer](#events-the-hosting-service-sends-an-app) | `health_check_failed` |
