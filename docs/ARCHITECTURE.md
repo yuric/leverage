@@ -1813,5 +1813,6 @@ missing from this list):
 - [0041. One hosted account per workspace, a deletion notice that keeps Sign in, and invoice identity kept across unnamed refreshes](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md) (Proposed)
 - [0042. Agents manage agents inside the owner's grant](adr/0042-agents-manage-agents-inside-the-owners-grant.md) (Proposed)
 - [0043. Outward actions an agent adds](adr/0043-outward-actions-an-agent-adds.md) (Proposed)
+- [0044. A project-scoped board read for seats](adr/0044-a-project-scoped-board-read-for-seats.md) (Proposed)
 - [0046. Subagents run inside the seat's run and report through it](adr/0046-subagents-run-inside-the-seats-run.md) (Proposed)
 - [0047. Waiting for other tasks as a third tag kind](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md) (Proposed)
