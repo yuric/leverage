@@ -212,8 +212,8 @@ class AgentActionsTest < ActiveSupport::TestCase
       ENV.delete(SWITCH) unless on
       sent = [ { "kind" => "send", "description" => "Send the note" } ]
       if on
-        sent.unshift(publish(condition: "CI and the review are green"))
-        assert owner("edit_contract", contract(task.reload, sent)).completed?
+        changed = [ publish(condition: "CI and the review are green") ] + sent
+        assert owner("edit_contract", contract(task.reload, changed)).completed?
         assert_equal [ 1, @agent.id, "CI and the review are green" ], marked.reload.values_at(:position, :added_by_seat_id, :condition)
       else
         assert_raises(T::Invalid, "a changed condition is still refused") do

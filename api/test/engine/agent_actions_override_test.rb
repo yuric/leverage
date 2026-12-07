@@ -90,8 +90,9 @@ class AgentActionsOverrideTest < ActiveSupport::TestCase
     item = InboxItem.find_by!(hold_id: scenario.hold(task, reason: "rounds_exceeded", facts: { round: 3 }).id)
     seat = own_seat(role: "general")
     assert_completed seat_command(seat, "declare_capabilities", { "capabilities" => [ "propose_solutions" ] })
-    job = scenario.job(kind: "propose_solutions", task: task, target: item, state: "claimed", seat: seat,
-      input: { "revision" => item.reload.revision })
+    # The hold queued the item's one live recommendation job; the seat takes it.
+    job = Job.find_by!(kind: "propose_solutions", target_id: item.id, state: "queued")
+    scenario.send(:claim_job, job, task, seat)
     note = { "kind" => "send", "description" => "Send the made-up note" }
     page = { "kind" => "publish", "description" => "Publish the made-up page", "condition" => "CI is green" }
     [ [ note ],
