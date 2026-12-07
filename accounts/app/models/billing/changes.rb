@@ -8,13 +8,22 @@ module Billing
   # lock. The call returns :unavailable if the review is stale.
   module Changes
     class << self
+      # Whether the row is of an ongoing subscription whose period or set
+      # end has passed, which reconcile_expiry reads from Stripe again.
+      def expired?(row)
+        return false unless row&.ongoing?
+
+        ending = row.cancel_at || row.current_period_end
+        !ending.nil? && ending <= Time.current
+      end
+
       def reconcile_expiry(user)
         row = Subscription.for(user)
-        return row unless Billing.configured? && expired_snapshot?(row)
+        return row unless Billing.configured? && expired?(row)
 
         user.with_lock do
           row = Subscription.for(user)
-          Sync.subscription!(row.stripe_subscription_id) if expired_snapshot?(row)
+          Sync.subscription!(row.stripe_subscription_id) if expired?(row)
           Subscription.for(user)
         end
       end
@@ -116,13 +125,6 @@ module Billing
       end
 
       private
-
-      def expired_snapshot?(row)
-        return false unless row&.ongoing?
-
-        ending = row.cancel_at || row.current_period_end
-        ending && ending <= Time.current
-      end
 
       # Derived from the snapshot row and the moment it last changed, so a
       # retry of the same request repeats its key, and a later change, made

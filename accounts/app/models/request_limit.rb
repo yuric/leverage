@@ -26,6 +26,13 @@ class RequestLimit < ApplicationRecord
     reserve(scope, value, 2**31 - 1)
   end
 
+  # Whole seconds until the value's current window ends, for Retry-After:
+  # at least 1, and the whole WINDOW when no window is open.
+  def self.retry_after(scope, value)
+    expires_at = where(id: key(scope, value)).pick(:expires_at)
+    expires_at ? [(expires_at - Time.current).ceil, 1].max : WINDOW.to_i
+  end
+
   def self.key(scope, value)
     OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base, "#{scope}\0#{value}")
   end
