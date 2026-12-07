@@ -91,7 +91,7 @@ module Leverage
         # the agent would have, which its limits are checked against.
         def load_manage_agents(ctx, params)
           unless @manager
-            @manage_agents = AgentManagement.owner_value(ctx, params["manage_agents"])
+            @manage_agents = AgentManagement.owner_value(ctx, params["manage_agents"]) if params.key?("manage_agents")
             return
           end
 

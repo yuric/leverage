@@ -16,9 +16,10 @@ struct MCPServer: Sendable {
     private let token: String
     private var catalog: ToolCatalog { catalogBox.current }
 
-    /// `joinRead` reads the seat's own join instructions when the client lists
-    /// the tools, so that the list can follow Manage agents and Added by
-    /// (FR-208); a read that fails leaves the list as it was. Nil reads nothing.
+    /// `joinRead` reads the seat's own join instructions the first time the
+    /// client lists the tools, so that the list can follow Manage agents and
+    /// Added by (FR-208): once a session, and again only after a read that
+    /// failed, which leaves the list as it was. Nil reads nothing.
     init(
         input: FileHandle, output: FileHandle, caller: ToolCaller, catalog: ToolCatalog,
         log: Log, token: String, role: SeatRole? = nil,
@@ -78,7 +79,9 @@ struct MCPServer: Sendable {
         case "ping":
             return JSONRPC.result([:], id: id)
         case "tools/list":
-            if let joinRead, let join = await joinRead() { catalogBox.current = ToolCatalog(role: role, join: join) }
+            if let joinRead, !catalogBox.joined, let join = await joinRead() {
+                catalogBox.join(ToolCatalog(role: role, join: join))
+            }
             return JSONRPC.result(["tools": catalog.tools.map(\.wireValue)], id: id)
         case "tools/call":
             guard let name = params?["name"] as? String, let tool = catalog.tool(named: name),
@@ -129,11 +132,19 @@ struct MCPServer: Sendable {
 private final class CatalogBox: @unchecked Sendable {
     private let lock = NSLock()
     private var value: ToolCatalog
+    private var read = false
 
     init(_ catalog: ToolCatalog) { value = catalog }
 
-    var current: ToolCatalog {
-        get { lock.withLock { value } }
-        set { lock.withLock { value = newValue } }
+    var current: ToolCatalog { lock.withLock { value } }
+
+    /// Whether the join read has answered once this session.
+    var joined: Bool { lock.withLock { read } }
+
+    func join(_ catalog: ToolCatalog) {
+        lock.withLock {
+            value = catalog
+            read = true
+        }
     }
 }

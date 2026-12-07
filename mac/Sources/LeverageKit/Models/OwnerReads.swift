@@ -353,7 +353,7 @@ public struct SeatPermissions: Codable, Equatable, Sendable {
 /// `ManageAgents` (FR-207, proposed): the limits a seat with Manage agents
 /// works within. All four are the owner's choice and none has a default.
 public struct ManageAgents: Codable, Equatable, Sendable {
-    /// The roles the seat may give: Builder and General only.
+    /// The roles the seat may give: Builder only, as the server enforces.
     public var roles: [SeatRole]
     public var credentialIDs: [UUID]
     /// The providers an agent that connects on its own may name.

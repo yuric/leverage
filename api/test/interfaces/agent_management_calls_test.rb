@@ -27,15 +27,36 @@ class AgentManagementCallsTest < ActionDispatch::IntegrationTest
 
   def body = { "name" => "Made-up agent", "role" => "builder", "provider" => "codex" }
 
-  test "while the switch is off the list answers 404 and Connect is refused forbidden" do
+  test "while the switch is off every agent call answers 404 as an unknown path, with or without a token" do
     ENV[SWITCH] = nil
-    get "/v1/agents", headers: headers
-    assert_response :not_found
-    assert_equal "not_found", response.parsed_body.dig("error", "code")
-    post "/v1/agents", params: body, headers: headers, as: :json
-    assert_response :conflict
-    assert_equal "forbidden", response.parsed_body.dig("refusal", "code")
+    id = @scenario.seat(role: "builder").id
+    unknown = ->(path) { post path, headers: headers, as: :json }
+    unknown.call("/v1/no-such-path")
+    expected = [ response.status, response.parsed_body.dig("error", "code") ]
+    assert_equal [ 404, "not_found" ], expected
+    calls = [ [ :get, "/v1/agents" ], [ :post, "/v1/agents" ] ] +
+      %w[change pause resume remove landing-prompt].map { |action| [ :post, "/v1/agents/#{id}/#{action}" ] }
+    calls.each do |verb, path|
+      [ headers, {} ].each do |sent|
+        public_send(verb, path, params: (body if verb == :post), headers: sent, as: (:json if verb == :post))
+        assert_equal expected, [ response.status, response.parsed_body.dig("error", "code") ], "#{verb} #{path}"
+      end
+    end
     assert_equal 0, Seat.where(added_by_seat_id: @manager.id).count
+    assert_not Event.where(actor_kind: "seat", actor_id: @manager.id).exists?
+  end
+
+  test "a seat's change of its agent's name to another agent's token is 422 invalid" do
+    ENV[SWITCH] = "true"
+    post "/v1/agents", params: body, headers: headers, as: :json
+    first = response.parsed_body.dig("result", "seat_id")
+    post "/v1/agents", params: body.merge("name" => "Made-up agent two"), headers: headers, as: :json
+    token = response.parsed_body.dig("result", "seat_token")
+    assert token
+    post "/v1/agents/#{first}/change", params: { "name" => token }, headers: headers, as: :json
+    assert_response :unprocessable_entity
+    assert_equal "invalid", response.parsed_body.dig("error", "code")
+    assert_equal "Made-up agent", Seat.find(first).name
   end
 
   test "a seat without Manage agents gets 404 even with the switch on" do

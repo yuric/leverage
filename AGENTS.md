@@ -40,6 +40,16 @@ and label results in the command menu open the matching board or list.
 Export Workspace writes format version 2 with each retained task's
 delegate, tags and labels, the workspace labels and views, and retained
 chat messages. The Mac also reads version 1.
+Agents that manage agents (FR-207 to FR-209 and
+[ADR 0042](docs/adr/0042-agents-manage-agents-inside-the-owners-grant.md),
+all proposed) are built behind the API's switch
+`LEVERAGE_AGENT_MANAGEMENT_ENABLED`, on only when it is exactly `true`.
+Nothing in the app sets it and the public app's native workspace never
+passes it; while it is off nothing changes and `/v1/agents` answers 404.
+With it on, the owner gives a seat Manage agents with its limits in
+Connect or Change, and that seat connects, changes, pauses, resumes and
+removes builders of its own, which only build; no seat judges work of
+its own lineage.
 The six checkpoints and Claude’s decisions are in
 [the implementation record](docs/IMPLEMENTATION.md#in-flight).
 

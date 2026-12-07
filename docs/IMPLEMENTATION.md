@@ -3724,7 +3724,9 @@ skeleton's pull request description, as rule AR-004 asks.
     N3).** Proposed by the orchestrator under the owner's delegation on
     2026-12-07 in [#419](https://github.com/yuric/leverage/pull/419): FR-207 to FR-209 and
     [ADR 0042](adr/0042-agents-manage-agents-inside-the-owners-grant.md),
-    Proposed. Nothing is built until the owner accepts them. *Chosen as
+    Proposed. Nothing the owner sees changes until the owner accepts them
+    and the operator turns the switch on; it is built behind the switch
+    (below). *Chosen as
     the narrowest safe reading:* all of it is behind the server setting
     `LEVERAGE_AGENT_MANAGEMENT_ENABLED`, off unless the operator sets it,
     as the owner's condition of 2026-12-07 requires, so nothing the owner
@@ -3750,7 +3752,14 @@ skeleton's pull request description, as rule AR-004 asks.
     [#476](https://github.com/yuric/leverage/pull/476), to the rulings on ADR 0042: agents add builders
     only; no cascade on Remove, which lists the agents a seat added and
     offers to remove them too; handing the token to the adding seat stays
-    behind the switch until the owner confirms it.
+    behind the switch until the owner confirms it. Decided under the
+    delegation, from ADR 0042 item 4 (the owner keeps every power): a seat
+    may not resume an agent it did not pause itself, or enable again an
+    agent that is disabled; both are refused `forbidden`. A consequence of
+    ADR 0042 item 7 with the switch on: a General seat with Manage agents
+    never reviews the work of the builders it added, so in a workspace
+    whose only reviewing seat is that General seat, their tasks wait for
+    another reviewer, as with no eligible reviewer.
 
 <!-- markdownlint-disable-next-line MD029 -->
 66. **Outward actions an agent adds (issue #59, item 2).** Proposed by the

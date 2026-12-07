@@ -72,6 +72,43 @@ struct ManageAgentsToolsTests {
         #expect(Self.reviewAndJob.allSatisfy { !added.contains($0) })
     }
 
+    @Test("with the server switch off the join read has neither field, and the session lists none of the seven")
+    func switchOff() async throws {
+        let off = try LeverageJSON.decoder().decode(
+            JoinInstructions.self,
+            from: Data(#"{"text":"t","role":"general","connection":"mcp","permissions":{"work":true,"deliver":true,"create":true},"models":[]}"#.utf8))
+        #expect(off.manageAgents == nil && off.addedBySeatID == nil)
+        let listed = try await listed(role: .general, read: { off })
+        #expect(Self.management.allSatisfy { !listed.contains($0) })
+        #expect(listed == names(ToolCatalog(role: .general)))
+    }
+
+    @Test("the session reads the join once, and again only after a read that failed")
+    func readsOnce() async throws {
+        let reads = Counter()
+        let input = Pipe()
+        let output = Pipe()
+        let client = ScriptedMCPClient(input: input.fileHandleForWriting, output: output.fileHandleForReading)
+        let task = Task.detached {
+            defer { try? output.fileHandleForWriting.close() }
+            let server = MCPServer(
+                input: input.fileHandleForReading, output: output.fileHandleForWriting,
+                caller: ToolCaller(transport: { _ in ToolResponse(status: 500, body: .null) }),
+                catalog: ToolCatalog(role: .general), log: Log(component: "mcp", write: { _ in }),
+                token: "fixture-seat-value", role: .general,
+                joinRead: { reads.next() == 1 ? nil : JoinInstructions(text: "t", role: .general, connection: .mcp) })
+            try await server.run()
+        }
+        _ = try client.initialize(protocolVersion: "2025-06-18")
+        for id in 7...9 {
+            try client.send(["jsonrpc": "2.0", "method": "tools/list", "id": id, "params": [String: Any]()])
+            _ = try client.receive()
+        }
+        try client.closeInput()
+        try await task.value
+        #expect(reads.count == 2)
+    }
+
     @Test("a connect_agent answer reaches the agent, and its seat token and landing prompt are in no log line")
     func logsNeverCarryTheAnswer() async throws {
         let token = "lvs_" + String(repeating: "A1_-", count: 10) + "xyz"
@@ -128,6 +165,13 @@ struct ManageAgentsToolsTests {
         try await task.value
         return tools.compactMap { $0["name"] as? String }
     }
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func next() -> Int { lock.withLock { value += 1; return value } }
+    var count: Int { lock.withLock { value } }
 }
 
 private final class LockedLines: @unchecked Sendable {

@@ -88,7 +88,10 @@ module Leverage
 
           causes = [ state_refusal(nil) ]
           causes << Refusal.new(code: Contract.state_machine.fetch("unlisted_pair_refusal")) if role_change_refused?
-          causes.concat(AgentManagement.limit_refusals(@manager, manager_fields, own: @seat.credential_id.nil?)) if @manager
+          if @manager
+            causes.concat(AgentManagement.limit_refusals(@manager, manager_fields, own: @seat.credential_id.nil?))
+            causes.concat(AgentManagement.enable_refusals(@seat, @values))
+          end
           causes.compact
         end
 

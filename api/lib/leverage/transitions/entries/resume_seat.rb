@@ -17,12 +17,14 @@ module Leverage
         def load(ctx)
           # FR-208 (proposed): a seat with Manage agents acts only on its own.
           @manager_refusal, @seat = AgentManagement.target(ctx)
+          @manager = AgentManagement.manager(ctx) unless @manager_refusal
         end
 
         def refusals(_ctx)
           return [ @manager_refusal ] if @manager_refusal
 
           causes = [ state_refusal(nil) ]
+          causes.concat(AgentManagement.resume_refusals(@manager, @seat)) if @manager && @seat.paused
           causes << Refusal.new(code: Contract.state_machine.fetch("unlisted_pair_refusal")) unless @seat.paused
           causes.compact
         end

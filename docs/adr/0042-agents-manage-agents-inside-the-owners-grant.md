@@ -6,7 +6,9 @@ Proposed on 7 December 2026 by the orchestrator under the owner's
 delegation, with the requirements FR-207 to FR-209 of the
 [PRD](../PRD.md#agents-that-manage-agents-functional-requirements), for
 tracker item N3 of [#59](https://github.com/yuric/leverage/issues/59). It
-waits for the owner. Nothing is built from it until the owner accepts it.
+waits for the owner. It is built only behind the server switch of item 1, which is off on every server, in
+[#476](https://github.com/yuric/leverage/pull/476); nothing the owner sees changes until the owner accepts it and the
+operator turns the switch on.
 It was revised the same day after the first review of
 [#419](https://github.com/yuric/leverage/pull/419). The revision added the
 server switch, the lineage rule, the named judging roles, the providers of

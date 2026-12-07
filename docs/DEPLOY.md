@@ -229,9 +229,9 @@ Proposed) have a switch of their own in the API:
 `LEVERAGE_AGENT_MANAGEMENT_ENABLED`, off unless it is `true`. While it is
 off no read carries Manage agents, who added a seat, or the plan's agents
 count, so the Mac shows none of them; the owner's Connect and Change
-refuse Manage agents with `invalid`; the seven agent calls under
-`/v1/agents` are refused `forbidden` (the list answers 404); and the join
-instructions offer no agent tool. The judging rules still keep an agent a
+refuse the Manage agents field with `invalid`, even as null; the seven
+agent calls under `/v1/agents` answer 404, as paths that do not exist; and
+the join instructions offer no agent tool. The judging rules still keep an agent a
 seat added while it was on from reviewing or taking jobs. A source build
 turns it on in `.env`, which `compose.yaml` passes to the API; the public
 app's native workspace never sets it, so it stays off in every public

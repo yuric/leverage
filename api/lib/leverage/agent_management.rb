@@ -33,11 +33,11 @@ module Leverage
 
     # The commands whose text the server refuses when it holds a token
     # (FR-209): transcript entries, comments, chat messages, mention
-    # replies, task text, evidence, work references, verdict notes and job
-    # results.
+    # replies, task text, evidence, work references, verdict notes, job
+    # results and a seat's name, at Connect and at Change.
     TEXT_COMMANDS = %w[
-      record_transcript add_comment post_chat_message reply_to_mention reply_to_agent_mention add_task
-      complete_contract edit_contract promote pass_criterion submit resolve_tag downgrade_tag ask_question
+      connect_seat change_seat record_transcript add_comment post_chat_message reply_to_mention reply_to_agent_mention
+      add_task complete_contract edit_contract promote pass_criterion submit resolve_tag downgrade_tag ask_question
       request_access save_access_response add_inbox_note pass_review fail_review submit_job_result
     ].freeze
 
@@ -105,10 +105,12 @@ module Leverage
     # The owner's Manage agents value from a Connect or Change body: nil
     # for off, else the limits, stored with their keys in a fixed order.
     # 422 invalid while the switch is off, or for a credential outside
-    # Credentials. The body's schema has checked the shape.
+    # Credentials. The body's schema has checked the shape. While the
+    # switch is off the field is refused even as null, as the body's schema
+    # refused an unknown field before Manage agents existed.
     def owner_value(ctx, value)
-      return nil if value.nil?
       raise Transitions::Invalid, "Manage agents is off on this server." unless enabled?
+      return nil if value.nil?
 
       ids = value.fetch("credential_ids")
       known = Credential.where(workspace_id: ctx.workspace.id, id: ids).count
@@ -163,6 +165,18 @@ module Leverage
           Seat.where(workspace_id: workspace.id, removed_at: nil).count >= workspace.plan_agents_count)
       limited ? [ "agent_limit" ] : []
     end
+
+    # forbidden for a seat's resume of its agent that it did not pause
+    # itself (the owner's, or anything else's, pause stays until the
+    # owner resumes it), and for a seat's change that turns a disabled
+    # agent on: only the owner enables a seat again (ADR 0042 item 4, the
+    # owner keeps every power; ruled under question 65).
+    def resume_refusals(manager, agent)
+      paused = Event.where(workspace_id: agent.workspace_id, type: "seat.paused", subject_id: agent.id).order(:seq).last
+      paused&.actor_kind == "seat" && paused.actor_id == manager.id ? [] : [ "forbidden" ]
+    end
+
+    def enable_refusals(agent, values) = values[:enabled] == true && !agent.enabled ? [ "forbidden" ] : []
 
     # --- what reads show while the switch is on --------------------------------
 

@@ -63,9 +63,35 @@ class AgentManagementTest < ActiveSupport::TestCase
           "effort" => nil, "strength_rank" => nil, "credential_id" => nil, "manage_agents" => @grant })
       end
       assert_raises(T::Invalid) { owner_command("change_seat", { "id" => seat.id, "manage_agents" => @grant }) }
-      assert_completed(owner_command("change_seat", { "id" => seat.id, "manage_agents" => nil }))
+      # Even null: before Manage agents the body's schema refused the field.
+      assert_raises(T::Invalid) { owner_command("change_seat", { "id" => seat.id, "manage_agents" => nil }) }
+      assert_raises(T::Invalid) do
+        owner_command("connect_seat", { "name" => "Made-up", "role" => "builder", "provider" => "codex", "model" => nil,
+          "effort" => nil, "strength_rank" => nil, "credential_id" => nil, "manage_agents" => nil })
+      end
+      assert_completed(owner_command("change_seat", { "id" => seat.id, "name" => "Made-up renamed" }))
     end
     assert_nil seat.reload.manage_agents
+  end
+
+  test "while the switch is off a seat with stored limits is offered no agent call and no Agents you may add" do
+    seat = manager
+    %w[http mcp].each do |connection|
+      with_switch(nil) do
+        join = Leverage::Reads::JoinInstructions.call(seat: seat, address: ADDRESS, connection: connection)
+        assert_not_includes join.fetch(:text), "Agents you may add", connection
+        Leverage::Reads::JoinInstructions::MANAGE_OPERATIONS.each do |operation|
+          assert_not_includes join.fetch(:text), operation, connection
+        end
+        assert_not join.key?(:manage_agents), connection
+        assert_not join.key?(:added_by_seat_id), connection
+      end
+      on do
+        join = Leverage::Reads::JoinInstructions.call(seat: seat, address: ADDRESS, connection: connection)
+        assert_includes join.fetch(:text), "Agents you may add", connection
+        assert_equal @grant, join.fetch(:manage_agents)
+      end
+    end
   end
 
   test "Manage agents is off for every seat until the owner turns it on" do
@@ -121,7 +147,13 @@ class AgentManagementTest < ActiveSupport::TestCase
       assert_not shaped.key?(:manage_agents)
       assert_not shaped.key?(:added_by_seat_id)
       assert_not shaped.key?(:added_by_name)
-      assert_not Leverage::Reads::WorkspaceSettings.call(scenario.workspace_id).key?(:agent_management)
+      settings = Leverage::Reads::WorkspaceSettings.call(scenario.workspace_id)
+      assert_not settings.key?(:agent_management)
+      assert_not settings.key?("agent_management")
+    end
+    on do
+      settings = Leverage::Reads::WorkspaceSettings.call(scenario.workspace_id)
+      assert settings.key?(:agent_management) || settings.key?("agent_management")
     end
   end
 
@@ -268,6 +300,26 @@ class AgentManagementTest < ActiveSupport::TestCase
     end
   end
 
+  test "a seat never resumes or enables again an agent the owner paused or disabled" do
+    boss = manager
+    on do
+      agent = added(boss)
+      assert_completed(owner_command("pause_seat", { "id" => agent.id }))
+      assert_refused("forbidden", seat_command(boss, "resume_seat", { "id" => agent.id }))
+      assert agent.reload.paused
+      assert_completed(owner_command("resume_seat", { "id" => agent.id }))
+      assert_completed(seat_command(boss, "pause_seat", { "id" => agent.id }))
+      assert_completed(seat_command(boss, "resume_seat", { "id" => agent.id }))
+      assert_not agent.reload.paused
+
+      assert_completed(owner_command("change_seat", { "id" => agent.id, "enabled" => false }))
+      assert_refused("forbidden", seat_command(boss, "change_seat", { "id" => agent.id, "enabled" => true }))
+      assert_not agent.reload.enabled
+      assert_completed(owner_command("change_seat", { "id" => agent.id, "enabled" => true }))
+      assert agent.reload.enabled
+    end
+  end
+
   test "a seat's own report of its model still runs change_seat as before" do
     seat = scenario.seat(role: "builder", provider: "codex", model: "", effort: "")
     on do
@@ -287,6 +339,11 @@ class AgentManagementTest < ActiveSupport::TestCase
       assert_completed(seat_command(boss, "remove_seat", { "id" => first.id }))
       Seat.where(added_by_seat_id: boss.id).update_all(created_at: 2.hours.ago)
       added(boss)
+      # Both agents not removed are out of the 60-minute window, so only the
+      # most at once can refuse the next.
+      Seat.where(added_by_seat_id: boss.id).update_all(created_at: 2.hours.ago)
+      assert_equal 2, Seat.where(added_by_seat_id: boss.id, removed_at: nil).count
+      assert_refused("agent_limit", connect(boss))
     end
   end
 
@@ -453,6 +510,77 @@ class AgentManagementTest < ActiveSupport::TestCase
 
   # --- the token in text (FR-209) --------------------------------------------------------
 
+  # --- an added agent is never counted as a judge (FR-208) -------------------------
+
+  # Each read below leaves out a seat another seat added; with its "added
+  # by" cleared, the same seat is counted, so the read is what excludes it.
+  def counted_unless_added(agent)
+    assert_not yield, "an added agent is counted"
+    agent.update_columns(added_by_seat_id: nil)
+    assert yield, "the same seat, not added, is not counted"
+  end
+
+  test "an added agent is no reviewer the review queue counts, even when the owner makes it one" do
+    boss = manager
+    agent = on { added(boss) }
+    agent.update_columns(role: "reviewer")
+    counted_unless_added(agent) { Leverage::ReviewerEligibility.send(:reviewers, scenario.workspace_id).include?(agent) }
+  end
+
+  test "an added agent is no online orchestrator, even when the owner makes it one" do
+    boss = manager
+    agent = on { added(boss) }
+    agent.update_columns(role: "orchestrator")
+    counted_unless_added(agent) do
+      Leverage::RolePresence.send(:enabled_seats, scenario.workspace, "orchestrator").include?(agent)
+    end
+  end
+
+  test "an @orchestrator mention is never routed to an added agent" do
+    boss = manager
+    agent = on { added(boss) }
+    agent.update_columns(role: "orchestrator")
+    SeatCapability.create!(workspace_id: scenario.workspace_id, seat_id: agent.id, capability: "mention")
+    asker = scenario.seat(role: "builder")
+    counted_unless_added(agent) do
+      Leverage::MentionTargets.new(asker, nil, []).send(:orchestrator).include?(agent)
+    end
+  end
+
+  test "an added agent is not the board's reviewer of last resort" do
+    boss = manager(role: "builder")
+    agent = on { added(boss) }
+    agent.update_columns(role: "reviewer")
+    Seat.where(workspace_id: scenario.workspace_id).where.not(id: agent.id).update_all(removed_at: Time.current)
+    counted_unless_added(agent) { Leverage::Reads::Board.send(:reviewer_seat?, scenario.workspace_id) }
+  end
+
+  test "the provider of the seat that added a past holder counts as having built the task" do
+    boss = manager(provider: "gemini")
+    agent = on { added(boss, provider: "codex") }
+    assert_equal({ agent.id => "gemini" }, AM.adder_providers([ agent.id ]))
+    assert_empty AM.adder_providers([ boss.id ])
+    built = scenario.task(state: "in_review", builder: agent)
+    groups = Leverage::Rules::ProviderRecord.groups(built.id)
+    assert_includes groups, Leverage::Providers.group("gemini")
+    assert_includes groups, Leverage::Providers.group("codex")
+  end
+
+  test "replay rebuilds who added each seat from seat.connected's actor" do
+    boss = manager
+    rival = manager
+    agent = on { added(boss) }
+    before = Leverage::Replay.diff(scenario.workspace_id)
+    assert_empty before.select { |line| line.to_s.include?("added_seats") }
+    agent.update_columns(added_by_seat_id: rival.id)
+    after = Leverage::Replay.diff(scenario.workspace_id)
+    assert(after.any? { |line| line.to_s.include?("added_seats") }, after.inspect)
+    agent.update_columns(added_by_seat_id: boss.id)
+    rival.update_columns(added_by_seat_id: boss.id)
+    after = Leverage::Replay.diff(scenario.workspace_id)
+    assert(after.any? { |line| line.to_s.include?("added_seats") }, after.inspect)
+  end
+
   test "every command the module names is a registry command" do
     commands = Leverage::Contract.registry.fetch("operations").flat_map { |operation| operation.fetch("commands") }
     assert_empty AM::TEXT_COMMANDS - commands
@@ -465,6 +593,33 @@ class AgentManagementTest < ActiveSupport::TestCase
     token = "lvs_#{"a" * 43}"
     on do
       assert_raises(T::Invalid) { seat_command(builder, "add_comment", { "id" => task.id, "text" => "here: #{token}" }) }
+    end
+  end
+
+  test "while the switch is off, text that holds a token is accepted as before" do
+    builder = scenario.seat(role: "builder")
+    task = scenario.task(state: "working", builder: builder)
+    token = "lvs_#{"a" * 43}"
+    with_switch(nil) do
+      assert_completed(seat_command(builder, "add_comment", { "id" => task.id, "text" => "here: #{token}" }))
+      assert_completed(owner_command("change_seat", { "id" => builder.id, "name" => "Named #{token}" }))
+    end
+  end
+
+  test "no seat stores a token in an agent's name, at Connect or at Change" do
+    boss = manager
+    on do
+      first = added(boss)
+      second = added(boss)
+      token = assert_completed(seat_command(boss, "issue_landing_prompt", { "id" => second.id, "address" => ADDRESS }))
+        .once.fetch("seat_token")
+      assert_raises(T::Invalid) { seat_command(boss, "change_seat", { "id" => first.id, "name" => token }) }
+      assert_raises(T::Invalid) { seat_command(boss, "change_seat", { "id" => first.id, "name" => "Agent #{token} two" }) }
+      assert_raises(T::Invalid) { owner_command("change_seat", { "id" => first.id, "name" => token }) }
+      assert_completed(seat_command(boss, "remove_seat", { "id" => second.id }))
+      Seat.where(added_by_seat_id: boss.id).update_all(created_at: 2.hours.ago)
+      assert_raises(T::Invalid) { connect(boss, name: "Agent #{token}") }
+      assert_not_includes first.reload.name, token
     end
   end
 end

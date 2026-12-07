@@ -9280,7 +9280,7 @@
       "get": {
         "operationId": "list_agents",
         "summary": "Lists the agents this seat added.",
-        "description": "The agents the seat added that are not removed, each as the roster shows it, and its limits now (FR-208, proposed).",
+        "description": "The agents the seat added that are not removed, each as the roster shows it, and its limits now (FR-208, proposed). While the server switch is off it answers 404 `not_found`, as a path that does not exist.",
         "tags": [
           "agent"
         ],
@@ -9325,7 +9325,7 @@
       "post": {
         "operationId": "connect_agent",
         "summary": "Connects an agent within this seat's limits.",
-        "description": "Runs connect_seat with the seat as actor, with the same checks, events and effects, and the seat's limits as added refusals (FR-208, proposed). An agent that connects on its own gets its token and landing prompt in this answer only (FR-209); an agent on a credential is started by the helper.",
+        "description": "Runs connect_seat with the seat as actor, with the same checks, events and effects, and the seat's limits as added refusals (FR-208, proposed). An agent that connects on its own gets its token and landing prompt in this answer only (FR-209); an agent on a credential is started by the helper. While the server switch is off it answers 404 `not_found`, as a path that does not exist.",
         "tags": [
           "agent"
         ],
@@ -9383,8 +9383,18 @@
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
           },
+          "404": {
+            "description": "404 `not_found`: the server switch is off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransportError"
+                }
+              }
+            }
+          },
           "409": {
-            "description": "The command was refused; the body names the cause: `forbidden` while the switch is off, or for a seat that is disabled, paused or lacks Manage agents, or for an agent outside its limits; `agent_limit` for Connect at its most at once, its 60-minute count, or the plan's agents count, or before the app has sent one.",
+            "description": "The command was refused; the body names the cause: `forbidden` for a seat that is disabled, paused or lacks Manage agents, or for an agent outside its limits; `agent_limit` for Connect at its most at once, its 60-minute count, or the plan's agents count, or before the app has sent one.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9403,7 +9413,7 @@
       "post": {
         "operationId": "change_agent",
         "summary": "Changes an agent this seat added.",
-        "description": "Runs change_seat with the seat as actor, within the limits then in force (FR-208, proposed).",
+        "description": "Runs change_seat with the seat as actor, within the limits then in force (FR-208, proposed). While the server switch is off it answers 404 `not_found`, as a path that does not exist.",
         "tags": [
           "agent"
         ],
@@ -9475,7 +9485,7 @@
             }
           },
           "409": {
-            "description": "The command was refused; the body names the cause: `forbidden` while the switch is off, or for a seat that is disabled, paused or lacks Manage agents, or for an agent outside its limits.",
+            "description": "The command was refused; the body names the cause: `forbidden` for a seat that is disabled, paused or lacks Manage agents, or for an agent outside its limits.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9494,7 +9504,7 @@
       "post": {
         "operationId": "pause_agent",
         "summary": "Pauses an agent this seat added.",
-        "description": "Runs pause_seat with the seat as actor (FR-208, proposed).",
+        "description": "Runs pause_seat with the seat as actor (FR-208, proposed). While the server switch is off it answers 404 `not_found`, as a path that does not exist.",
         "tags": [
           "agent"
         ],
@@ -9556,7 +9566,7 @@
             }
           },
           "409": {
-            "description": "The command was refused; the body names the cause: `forbidden` while the switch is off, or for a seat that is disabled, paused or lacks Manage agents, or for an agent outside its limits.",
+            "description": "The command was refused; the body names the cause: `forbidden` for a seat that is disabled, paused or lacks Manage agents, or for an agent outside its limits.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9575,7 +9585,7 @@
       "post": {
         "operationId": "resume_agent",
         "summary": "Resumes an agent this seat added.",
-        "description": "Runs resume_seat with the seat as actor (FR-208, proposed).",
+        "description": "Runs resume_seat with the seat as actor (FR-208, proposed). While the server switch is off it answers 404 `not_found`, as a path that does not exist.",
         "tags": [
           "agent"
         ],
@@ -9637,7 +9647,7 @@
             }
           },
           "409": {
-            "description": "The command was refused; the body names the cause: `forbidden` while the switch is off, or for a seat that is disabled, paused or lacks Manage agents, or for an agent outside its limits.",
+            "description": "The command was refused; the body names the cause: `forbidden` for a seat that is disabled, paused or lacks Manage agents, or for an agent outside its limits.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9656,7 +9666,7 @@
       "post": {
         "operationId": "remove_agent",
         "summary": "Removes an agent this seat added.",
-        "description": "Runs remove_seat with the seat as actor (FR-208, proposed). The agents it added stay.",
+        "description": "Runs remove_seat with the seat as actor (FR-208, proposed). The agents it added stay. While the server switch is off it answers 404 `not_found`, as a path that does not exist.",
         "tags": [
           "agent"
         ],
@@ -9718,7 +9728,7 @@
             }
           },
           "409": {
-            "description": "The command was refused; the body names the cause: `forbidden` while the switch is off, or for a seat that is disabled, paused or lacks Manage agents, or for an agent outside its limits.",
+            "description": "The command was refused; the body names the cause: `forbidden` for a seat that is disabled, paused or lacks Manage agents, or for an agent outside its limits.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9737,7 +9747,7 @@
       "post": {
         "operationId": "issue_agent_landing_prompt",
         "summary": "Issues a new landing prompt for an agent this seat added.",
-        "description": "Runs issue_landing_prompt with the seat as actor: before the agent lands, a new token and prompt, in this answer only, which ends the earlier token (FR-209, proposed).",
+        "description": "Runs issue_landing_prompt with the seat as actor: before the agent lands, a new token and prompt, in this answer only, which ends the earlier token (FR-209, proposed). While the server switch is off it answers 404 `not_found`, as a path that does not exist.",
         "tags": [
           "agent"
         ],
@@ -9809,7 +9819,7 @@
             }
           },
           "409": {
-            "description": "The command was refused; the body names the cause: `forbidden` while the switch is off, or for a seat that is disabled, paused or lacks Manage agents, or for an agent outside its limits.",
+            "description": "The command was refused; the body names the cause: `forbidden` for a seat that is disabled, paused or lacks Manage agents, or for an agent outside its limits.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19680,7 +19690,7 @@
                 "type": "null"
               }
             ],
-            "description": "Turns Manage agents on with its limits; null or omitted leaves it off. While the switch is off, a value other than null is 422 `invalid` (FR-207, proposed)."
+            "description": "Turns Manage agents on with its limits; null or omitted leaves it off. While the switch is off, the field is 422 `invalid`, even as null (FR-207, proposed)."
           }
         },
         "required": [
@@ -19755,7 +19765,7 @@
                 "type": "null"
               }
             ],
-            "description": "Turns Manage agents on, changes its limits, or with null turns it off. Neither removes, pauses or changes an agent the seat added. While the switch is off, a value other than null is 422 `invalid` (FR-207, proposed)."
+            "description": "Turns Manage agents on, changes its limits, or with null turns it off. Neither removes, pauses or changes an agent the seat added. While the switch is off, the field is 422 `invalid`, even as null (FR-207, proposed)."
           }
         },
         "required": [],

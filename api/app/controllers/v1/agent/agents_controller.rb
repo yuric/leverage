@@ -4,9 +4,11 @@ module V1
     # ADR 0042): each runs the owner's seat command of the same name with
     # the seat as caller, and the entry adds the seat's limits as refusals
     # (Leverage::AgentManagement). While LEVERAGE_AGENT_MANAGEMENT_ENABLED
-    # is off every command is refused forbidden and the list answers 404,
-    # as a call that does not exist.
+    # is off every call answers 404 before the token is read, as a path
+    # that does not exist, so nothing differs from a server without them.
     class AgentsController < BaseController
+      prepend_before_action { route_not_found unless Leverage::AgentManagement.enabled? }
+
       def index
         seat = current_seat
         raise ApplicationController::NotFound, "No such call" if Leverage::AgentManagement.call_refusal(seat)
