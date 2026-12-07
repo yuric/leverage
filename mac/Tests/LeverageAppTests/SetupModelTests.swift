@@ -99,7 +99,7 @@ struct SetupModelTests {
                 Fixtures.credential(Fixtures.secondLoginID, name: "Work", provider: .claude, position: 2),
             ], asOfSeq: 1)
         #expect(!facts(credentials: sameProvider).isDone(.logins))
-        #expect(facts(credentials: sameProvider).credentialProviders == [.claude])
+        #expect(facts(credentials: sameProvider).loginProviders == [.claude])
         #expect(!facts(credentials: SetupFixtures.oneLogin).isDone(.logins))
         #expect(facts(credentials: SetupFixtures.twoLogins).isDone(.logins))
         #expect(facts(credentials: SetupFixtures.twoLogins).credentials.map(\.label) == ["Claude, Personal", "Codex, Team"])
@@ -113,6 +113,31 @@ struct SetupModelTests {
         #expect(facts(credentials: list).credentials.count == 1)
         #expect(!facts(credentials: list).isDone(.logins))
         #expect(!facts(credentials: list).isEmpty)
+    }
+
+    @Test("one login and a working token of another provider leave Add two logins open (OB-1, V95)")
+    func loginAndWorkingTokenIsNotTwoLogins() {
+        let list = CredentialsList(
+            credentials: SetupFixtures.oneLogin.credentials + [SetupPoints.openrouterToken], asOfSeq: 1)
+        let read = facts(credentials: list)
+        #expect(read.credentials.count == 2)
+        #expect(read.logins.count == 1)
+        #expect(read.loginProviders == [.claude])
+        #expect(!read.isDone(.logins))
+        #expect(read.current == .logins)
+        #expect(read.doneCount == 0)
+    }
+
+    @Test("a Claude login and a Claude API token are one provider, so two agents on them do not complete Agents (V98)")
+    func agentsCountByVendor() {
+        let seats = SeatsList(seats: [SetupPoints.claudeAgent, SetupPoints.claudeTokenAgent], asOfSeq: 1)
+        let read = facts(seats: seats)
+        #expect(read.agents.count == 2)
+        #expect(read.agentProviders == [.claude])
+        #expect(!read.isDone(.agents))
+        // OpenRouter counts as its own provider.
+        let other = Fixtures.seat(UUID(), name: "Router", provider: .openrouter)
+        #expect(facts(seats: SeatsList(seats: [SetupPoints.claudeAgent, other], asOfSeq: 1)).isDone(.agents))
     }
 
     @Test("agents are done with agents of two providers, and a removed agent does not count")

@@ -1,6 +1,7 @@
 ENV["RAILS_ENV"] ||= "test"
 require_relative "../config/environment"
 require "rails/test_help"
+require_relative "support/no_outside_network"
 require_relative "support/stripe_stub"
 
 class ActionDispatch::IntegrationTest
