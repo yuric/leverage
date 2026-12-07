@@ -3662,8 +3662,9 @@ skeleton's pull request description, as rule AR-004 asks.
     the board, can be set in Connect and Change with a list of named
     projects. It gates one read-only, paged and rate-limited call,
     `GET /v1/board`, that lists each task's state, holder, holds and Needs
-    you items and never a token, a credential, an account's state or
-    another project's data. Nothing visible changes while the setting is
+    you items and never a token, a credential, an account's state, whether
+    a budget was reached, the workspace's log position or another
+    project's data. Nothing visible changes while the setting is
     off.
     *Chosen meanwhile:* the narrowest reading; nothing is built until the
     owner accepts. Open: whether only Orchestrator and General seats may
