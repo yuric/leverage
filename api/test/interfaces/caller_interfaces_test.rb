@@ -38,7 +38,13 @@ class CallerInterfacesTest < ActionDispatch::IntegrationTest
     @scenario = Scenario.new
     @seat = @scenario.seat(role: "builder")
     @tokens = { seat: @scenario.token_for(@seat), owner: @scenario.owner_token, helper: @scenario.helper_token }
+    # The agent management calls answer 404 before sign-in while their
+    # switch is off (FR-207, proposed); with it on, sign-in is checked.
+    @switch = ENV.fetch(Leverage::AgentManagement::SWITCH, nil)
+    ENV[Leverage::AgentManagement::SWITCH] = "true"
   end
+
+  teardown { ENV[Leverage::AgentManagement::SWITCH] = @switch }
 
   test "every served operation's caller belongs to one interface" do
     SERVED.each { |operation_id| assert self.class.interface(operation_id), operation_id }
