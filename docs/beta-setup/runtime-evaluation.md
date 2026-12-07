@@ -1285,3 +1285,38 @@ project filter.
 Import through the signed managed guest launcher, a shared Docker engine
 restart, post-write recovery through the app and the clean-hardware gates
 remain open.
+
+## Native workspace resources against the beta, December 6, 2026
+
+Subtask 1.1 sets the beta's figures from the same Mac as the comparison
+budgets. The signed beta.9 app as published ran its native workspace on
+a fresh support folder on the shared development Mac (Apple M3 Ultra,
+macOS 26.5.1), started with the app's own arguments. A sampler read every
+process of the bundle's tree about once a second: 820 samples over
+834 s. The workspace was seeded through a stand-in for the hosted account
+and the API's own routes; the GUI and hosted sign-in were not measured.
+
+| Budget | Beta on this Mac | Native beta.9 | Result |
+| --- | --- | --- | --- |
+| Idle memory | 516.0 MiB, four containers' working set | 482.6 MiB median summed RSS, 600 s | Pass |
+| Idle CPU | 4.57% | 0.30% of one core on average, p95 3% | Pass |
+| Start of an existing workspace | 9.67 s, warm images | 5.49 s to `/v1/health` 200 | Pass |
+| Start of a new workspace | 9.67 s, fresh volume | 10.05 s, with `initdb` and seed | 0.38 s over |
+| Installed size | 208.6 MiB app and 2.10 GiB Docker Desktop | 637 MiB app | Pass; 428 MiB over the beta app alone |
+| Peak memory and CPU | Not measured | 677.5 MiB and 129% under load; 797.1 MiB during `bin/backup --once` | Baseline |
+
+The load was 40 tasks taken from the form to Done by a builder and a
+reviewer over HTTP, with four owner readers: 156 calls a second for
+26.9 s, without errors. An upgrade, with migration 44 undone, reached
+health in 7.66 s after its verified backup and staging replay.
+
+At idle the three Rails processes hold most of the memory: the sweep
+133 MiB, Puma 129 MiB and the backup 126 MiB, against 56 MiB for the
+PostgreSQL children.
+
+The two sides are measured differently. Summed RSS counts shared pages
+in each process; the beta's working set leaves out the Docker VM and
+Docker Desktop's own 1.45 GiB. The host was busy with other sessions'
+Docker tests (load 7 to 11 of 28 cores, no memory pressure), so the
+times may be long, and peaks shorter than a second may be missed. A
+dedicated idle Mac and a clean macOS 14 run remain open.
