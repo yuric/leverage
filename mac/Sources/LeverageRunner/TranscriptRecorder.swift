@@ -12,7 +12,12 @@ struct TranscriptRedaction: Sendable, HidesToken {
     static let mark = "[redacted]"
     /// Redacts nothing: tests and runs that hold no secret.
     static let none = TranscriptRedaction()
-    /// At least the longest value a shape rule removes.
+    /// What is dropped from the end of a redacted window when the window
+    /// cut the text. It guarantees that a value of up to this many
+    /// characters that the cut broke in two is never kept in part. A longer
+    /// value cut there, such as a JWT (up to about 12,300 characters), may
+    /// keep its start. A private key needs no such guarantee: its body is
+    /// removed even without its END line.
     static let margin = 4_096
     /// The most characters the shape rules see at once: an entry's most and
     /// twice the margin, so that redaction never takes unbounded time.

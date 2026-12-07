@@ -58,6 +58,13 @@ public enum Redaction {
     /// The header of a private key block: PEM, OpenSSH or PGP.
     private static let keyHeader = #"-----BEGIN (?:[A-Z0-9]{1,20} ){0,4}PRIVATE KEY(?: BLOCK)?-----"#
 
+    /// A value found by what comes before it (a secret-named key, an
+    /// Authorization header, the word bearer) is taken whole up to 65,536
+    /// characters, so a long value, such as a JWT over 4 KB, leaves no tail
+    /// and redacting again changes nothing. The bound stays: an unbounded
+    /// match of a few hundred thousand characters makes NSRegularExpression
+    /// give the rule up, and every later value it would remove is kept.
+    ///
     /// The rules for credentials, which `redactingTokens` also applies, in
     /// order: a private key first, so no other rule cuts into its body. The
     /// patterns are compiled where they are used: NSRegularExpression is not
@@ -69,8 +76,10 @@ public enum Redaction {
         Rule(keyHeader + #"(?:[A-Za-z0-9+/=\s:,.\\]|-(?!----)){0,65536}+-----END (?:[A-Z0-9]{1,20} ){0,4}PRIVATE KEY(?: BLOCK)?-----"#,
              "[removed]"),
         // A private key block whose END line is missing, as when output was
-        // cut: its header and the lines of its body that follow.
-        Rule(keyHeader + #"(?:(?:[ \t]*(?:\r?\n|\\r\\n|\\n))++(?:[A-Za-z][A-Za-z-]{0,30}:[ \t][^\r\n\\]{0,256}+|(?:[A-Za-z0-9+/=]|\\/){1,4096}+)){1,4096}+"#,
+        // cut: its header and the lines of its body that follow, also when
+        // each line starts with indentation, a quote's `>`, a diff's `+` or
+        // a `|`.
+        Rule(keyHeader + #"(?:(?:[ \t]*(?:\r?\n|\\r\\n|\\n))++[ \t>+|]{0,16}+(?:[A-Za-z][A-Za-z-]{0,30}:[ \t][^\r\n\\]{0,256}+|(?:[A-Za-z0-9+/=]|\\/){1,4096}+)){1,4096}+"#,
              "[removed]"),
         Rule(#"((?:lv[sho]|lwg)_)[A-Za-z0-9_\-]{8,4096}"#, "$1[removed]"),
         Rule(#"lht2\.[A-Za-z0-9_-]{1,512}\.[A-Za-z0-9_-]{1,512}"#, "lht2.[removed]"),
@@ -88,26 +97,27 @@ public enum Redaction {
         Rule(atStart("npm_") + #"[A-Za-z0-9]{36}(?![A-Za-z0-9])"#, "[removed]"),
         Rule(atStart("AKIA|ASIA") + #"[0-9A-Z]{16}(?![A-Za-z0-9])"#, "[removed]"),
         // The password of a URL, up to the last `@` before its host, also
-        // with JSON-escaped slashes; its scheme, user and host stay.
-        Rule(#"(:(?:\\?/){2}[^/\s:@\\"'`]{0,256}+:)[^\s/\\"'`]{1,256}(?=@)"#, "$1[removed]", keptBeforeMark: "$1"),
+        // with JSON-escaped slashes; its scheme, user and host stay. A `?`,
+        // `#` or `,` ends it: `host:3000?email=a@b` holds no password.
+        Rule(#"(:(?:\\?/){2}[^/\s:@\\"'`]{0,256}+:)[^\s/\\"'`?#,]{1,256}(?=@)"#, "$1[removed]", keptBeforeMark: "$1"),
         // The value of a secret-named key in JSON or dictionary text, double
         // or single quoted (a credentials file, a tool call's input); the
         // key stays.
-        Rule(#"(?i)((["'])"# + secretKeys + #"\2\s{0,16}:\s{0,16}(["']))(?:\\.|(?!\3)[^\\\r\n]){1,4096}+"#,
+        Rule(#"(?i)((["'])"# + secretKeys + #"\2\s{0,16}:\s{0,16}(["']))(?:\\.|(?!\3)[^\\\r\n]){1,65536}+"#,
              "$1[removed]", keptBeforeMark: "$1"),
         // The same in JSON-escaped text, where its quotes are `\"`, a
         // quote or backslash of the value's own is `\\\"` or `\\\\`, and
         // another escape (`\/`, `\n`) stands for one character.
-        Rule(#"(?i)(\\""# + secretKeys + #"\\"\s{0,16}:\s{0,16}\\")(?:\\\\(?:\\["\\]|[^\\])|\\[^"\\]|[^\\"\r\n]){1,4096}+"#,
+        Rule(#"(?i)(\\""# + secretKeys + #"\\"\s{0,16}:\s{0,16}\\")(?:\\\\(?:\\["\\]|[^\\])|\\[^"\\]|[^\\"\r\n]){1,65536}+"#,
              "$1[removed]", keptBeforeMark: "$1"),
         // The value of an Authorization header, whatever its shape and
         // however its key is quoted; not a placeholder in code, such as
         // `\(token)`, `${token}`, `<token>` or `%s`.
-        Rule(#"(?i)(authorization(?:\\?["'])?[ \t]{0,16}[:=][ \t]{0,16}(?:\\?["'`])?[ \t]{0,16}bearer[ \t]{1,16})(?![\\$%<{\[(])(?:\\/|[^\s"'`,;\\]){1,4096}+"#,
+        Rule(#"(?i)(authorization(?:\\?["'])?[ \t]{0,16}[:=][ \t]{0,16}(?:\\?["'`])?[ \t]{0,16}bearer[ \t]{1,16})(?![\\$%<{\[(])(?:\\/|[^\s"'`,;\\]){1,65536}+"#,
              "$1[removed]", keptBeforeMark: "$1"),
         // Otherwise only a bearer value that looks like a credential: the
         // word "bearer" in prose, a path and a placeholder are left.
-        Rule(#"(?i)(bearer[ \t]{1,16})[A-Za-z0-9_.~+/=-]{16,4096}+"#, "$1[removed]", keptBeforeMark: "$1",
+        Rule(#"(?i)(bearer[ \t]{1,16})[A-Za-z0-9_.~+/=-]{16,65536}+"#, "$1[removed]", keptBeforeMark: "$1",
              accepts: looksLikeBearerCredential),
         // Provider keys: sk- and xai- keys are 20 or more characters with a
         // digit, which their look-alikes in code (`sk-toolbar-wrapper`) lack.

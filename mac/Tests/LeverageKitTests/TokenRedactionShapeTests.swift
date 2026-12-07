@@ -112,6 +112,25 @@ struct TokenRedactionShapeTests {
                    #"{"api_key_name": "main"}"#])
     }
 
+    @Test("a secret-named, Authorization or bearer value over 4,096 characters is removed whole, once")
+    func longValues() {
+        let long = "eyJ" + String(repeating: "aB3_", count: 1_250)
+        #expect(long.count > 5_000)
+        let cases = [
+            (#"{"access_token": ""# + long + #"", "n": 1}"#, #"{"access_token": "[x]", "n": 1}"#),
+            ("{'id_token': '\(long)', 'n': 1}", "{'id_token': '[x]', 'n': 1}"),
+            (#"{\"id_token\": \""# + long + #"\", \"n\": 1}"#, #"{\"id_token\": \"[x]\", \"n\": 1}"#),
+            ("Authorization: Bearer \(long)\nnext", "Authorization: Bearer [x]\nnext"),
+            (#"{\"Authorization\": \"Bearer "# + long + #"\"}"#, #"{\"Authorization\": \"Bearer [x]\"}"#),
+            ("curl -H 'x: Bearer \(long)' url", "curl -H 'x: Bearer [x]' url"),
+        ]
+        for (text, expected) in cases {
+            let once = t(text)
+            #expect(once == expected)
+            #expect(t(once) == once)
+        }
+    }
+
     // MARK: URL passwords
 
     @Test("a URL password is removed with an empty user, an @ in it, or escaped slashes")
@@ -120,7 +139,9 @@ struct TokenRedactionShapeTests {
         #expect(t("postgres://app:p@ss@db.example.invalid/x") == "postgres://app:[x]@db.example.invalid/x")
         #expect(t(#""url":"https:\/\/u:secretpass@host.example.invalid\/x""#)
             == #""url":"https:\/\/u:[x]@host.example.invalid\/x""#)
-        untouched(["http://example.invalid:8080/path", "see http://host:80/a@b", "mailto:someone"])
+        untouched(["http://example.invalid:8080/path", "see http://host:80/a@b", "mailto:someone",
+                   "http://localhost:3000?email=a@b.invalid", "http://localhost:3000#to=a@b.invalid",
+                   "http://localhost:3000,mail@b.invalid"])
     }
 
     // MARK: Private keys
@@ -131,6 +152,12 @@ struct TokenRedactionShapeTests {
             == "key:\n[x]")
         #expect(t("-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw\\n-----END PRIVATE KEY-----\\n")
             == "[x]\\n")
+        // Cut short in indented YAML, a quoted mail and a diff.
+        let body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw\nMIIEvQIBADANBgk"
+        for prefix in ["  ", "> ", "+", "| "] {
+            let lines = ("-----BEGIN PRIVATE KEY-----\n" + body).split(separator: "\n").map { prefix + $0 }
+            #expect(t("key: |\n" + lines.joined(separator: "\n")) == "key: |\n\(prefix)[x]", "\(prefix)")
+        }
         let pgp = "-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: made up\n\nlQOYBGMadeUpBody0001\n=ab12\n"
             + "-----END PGP PRIVATE KEY BLOCK-----"
         #expect(t("a\n\(pgp)\nb") == "a\n[x]\nb")
