@@ -3876,22 +3876,6 @@ skeleton's pull request description, as rule AR-004 asks.
     reboot, while the public build runs natively.
 
 <!-- markdownlint-disable-next-line MD029 -->
-70. **Limiting sign-in guesses per account (ADR 0050).** The account
-    service limits wrong passwords per client address only. A per-account
-    limit was built and withdrawn in review, because it could keep an
-    owner out of the account. Proposed by the orchestrator under the
-    owner's delegation as
-    [ADR 0050](adr/0050-limiting-sign-in-guesses-per-account.md): a
-    per-account limit on wrong passwords, with a device token, issued at a
-    successful sign-in or a completed password reset, that exempts the
-    owner's devices from it. An emailed sign-in link and a rate limit at
-    the network edge are its alternatives; the second can be added beside
-    it. The orchestrator rules on it overnight under the owner's
-    delegation, and the owner confirms. *Chosen meanwhile:* sign-in stays
-    limited per address, as before; nothing is built until the owner
-    confirms.
-
-<!-- markdownlint-disable-next-line MD029 -->
 70. **The native workspace's first start and size.** Signed
     v0.1.0-beta.9 on the shared development Mac, 6 December 2026: a new
     workspace took 10.05 s against the beta's 9.67 s, and the app is
@@ -3908,6 +3892,22 @@ skeleton's pull request description, as rule AR-004 asks.
     on the first Deploy instead of bundling it, which would bring the app
     to about 247 MiB (an estimate from the ruling, not measured). Open:
     the owner confirms or reverses it.
+
+<!-- markdownlint-disable-next-line MD029 -->
+71. **Limiting sign-in guesses per account (ADR 0050).** The account
+    service limits wrong passwords per client address only. A per-account
+    limit was built and withdrawn in review, because it could keep an
+    owner out of the account. Proposed by the orchestrator under the
+    owner's delegation as
+    [ADR 0050](adr/0050-limiting-sign-in-guesses-per-account.md): a
+    per-account limit on wrong passwords, with a device token, issued at a
+    successful sign-in or a completed password reset, that exempts the
+    owner's devices from it. An emailed sign-in link and a rate limit at
+    the network edge are its alternatives; the second can be added beside
+    it. The orchestrator rules on it overnight under the owner's
+    delegation, and the owner confirms. *Chosen meanwhile:* sign-in stays
+    limited per address, as before; nothing is built until the owner
+    confirms.
 
 ## Waiting for the owner
 
@@ -3948,7 +3948,7 @@ run is also listed here until the owner has read it.
 | [ADR 0047](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md), Proposed | Claude proposed it in [#421](https://github.com/yuric/leverage/pull/421), in a delegated run, under the owner's delegation, for item 7 of [#59](https://github.com/yuric/leverage/issues/59), with FR-222 to FR-224. A Wait tag keeps a task from being offered until the task it names is Done, and a cancelled named task opens a Needs you item. Accept it, and phase 2 builds it; reject it, and tasks are released by hand as today. |
 | [ADR 0048](adr/0048-named-writes-beside-the-transition-function.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Claude proposed it on 2026-12-07, in a delegated run, from an architecture audit ([question 68](#questions-for-the-owner)). Two writes on a controller's path, the earlier local password wait and the hosted session's lease checkpoint, pass the static "no controller or read writes" test of [ADR 0011](adr/0011-gating-reads-and-the-transition-function-writes.md). Accept it, and the rule names the modules allowed to write beside the transition function and a runtime test holds it; reject it, and the two writes either move into Transitions entries with events or stay as they are, untested. |
 | [ADR 0049](adr/0049-hosted-sessions-expire-and-a-seat-that-connects-on-its-own-keeps-its-token.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Claude proposed it on 2026-12-07, in a delegated run, from the same audit ([question 69](#questions-for-the-owner)). It brings two sentences of [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) in line with FR-053 and the landing prompt: a hosted session expires, and a seat that connects on its own keeps its token in a file or its MCP settings. Accept it, and ADR 0006 is read with it; reject it, and ADR 0006 stays as written while the code differs from it. No code changes either way. |
-| [ADR 0050](adr/0050-limiting-sign-in-guesses-per-account.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Claude proposed it on 2026-12-07, in a delegated run ([question 70](#questions-for-the-owner)), after a per-account sign-in limit was withdrawn in review because it could keep an owner out. Sign-in stays limited per address. Accept it, and the account service limits wrong passwords per account and exempts devices that hold a token issued at sign-in or password reset, in the account service and the Mac; reject it, and sign-in stays limited per address only. |
+| [ADR 0050](adr/0050-limiting-sign-in-guesses-per-account.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Claude proposed it on 2026-12-07, in a delegated run ([question 71](#questions-for-the-owner)), after a per-account sign-in limit was withdrawn in review because it could keep an owner out. Sign-in stays limited per address. Accept it, and the account service limits wrong passwords per account and exempts devices that hold a token issued at sign-in or password reset, in the account service and the Mac; reject it, and sign-in stays limited per address only. |
 | A real probe of opencode's `subagent` deny rule | A precondition of FR-221 for opencode ([question 63](#questions-for-the-owner)), run by the maintainer once the owner accepts it: on the pinned opencode version, run a token build with the rule in `leverage-build`'s inline configuration and a prompt that asks for a subagent, and record whether a subagent started. It runs on opencode 2.4.3, the descriptor's version; the runner today accepts any opencode 2 or later (`OpenCodeTranslation.swift:167-177`). If a subagent started, `subagent_off` is recorded as none and token runs keep going as today until the owner accepts a reduced ceiling or a refusal. The rule is read from opencode's documentation only, not its source; until the probe passes, the runner does not rely on it. |
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
