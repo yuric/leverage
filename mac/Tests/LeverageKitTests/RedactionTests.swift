@@ -94,7 +94,7 @@ struct LogTests {
 
     @Test("redactingTokens replaces tokens whole, keeps emails and ordinary text")
     func redactingTokens() {
-        let line = "a lvh_bWFkZS11cA_-xyz0123456789 b sk-LVRG-TOKEN-000000000001 c Bearer abc.d "
+        let line = "a lvh_bWFkZS11cA_-xyz0123456789 b sk-LVRG-TOKEN-000000000001 c Bearer abc.defghijklmnopqrstu "
             + "mail me@example.invalid; sk-learn lvs_ 2 + 2"
         #expect(Redaction.redactingTokens(in: line, with: "[x]")
             == "a [x] b [x] c Bearer [x] mail me@example.invalid; sk-learn lvs_ 2 + 2")
@@ -122,5 +122,29 @@ struct LogTests {
         let token = prefix + String(repeating: "Zz9_-", count: 9).prefix(43)
         #expect(Redaction.redact("x \(token) y") == "x \(prefix)[removed] y")
         #expect(Redaction.redactingTokens(in: "x \(token) y", with: "[x]") == "x [x] y")
+    }
+
+    @Test("a JWT and a Google access token are removed; look-alikes are not")
+    func loginCredentials() {
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFO"
+        #expect(Redaction.redact("access \(jwt) ok") == "access [removed] ok")
+        #expect(Redaction.redactingTokens(in: "access \(jwt) ok", with: "[x]") == "access [x] ok")
+        let google = "ya29.a0AfH6SMBx-made_up_value0123456789"
+        #expect(Redaction.redact("t=\(google);") == "t=[removed];")
+        #expect(Redaction.redactingTokens(in: "t=\(google);", with: "[x]") == "t=[x];")
+        for same in ["eyJ is a prefix", "eyJhbGci.short.parts", "ya29 is a year", "ya29.short", "xya29.aaaaaaaaaaaaaaaaaaaaaaaa"] {
+            #expect(Redaction.redact(same) == same, "\(same)")
+        }
+    }
+
+    @Test("the word bearer in prose is left; a bearer credential is removed")
+    func bearerProse() {
+        for prose in ["send it as a bearer token", "Bearer authentication is used", "the bearer of this note"] {
+            #expect(Redaction.redact(prose) == prose, "\(prose)")
+            #expect(Redaction.redactingTokens(in: prose, with: "[x]") == prose, "\(prose)")
+        }
+        #expect(Redaction.redact("curl -H 'x: Bearer abcdefghij0123456789'")
+            == "curl -H 'x: Bearer [removed]'")
+        #expect(Redaction.redactingTokens(in: "Bearer abcdefghij0123456789;", with: "[x]") == "Bearer [x];")
     }
 }
