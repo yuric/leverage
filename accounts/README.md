@@ -275,7 +275,11 @@ for the attempt. If Stripe twice answers that it holds no such session (a
 Stripe account), the Customer's subscriptions are listed instead and any
 that has not ended is recorded. While Stripe would still bill one of them,
 deletion is refused and the attempt stays as it is, to be read again;
-otherwise the attempt becomes `missing`, which deletion no longer reads. A
+otherwise the attempt becomes `missing`, which deletion no longer reads.
+An open attempt whose session Stripe twice answers that way, which can
+then be neither expired nor read, is set aside the same way, but becomes
+`expired`, so the app is never told it was paid; Stripe is not asked to
+expire it. A
 completed attempt whose owner has no Stripe Customer binding refuses the
 deletion to be tried again: bindings go only with their account, so the
 database needs looking into. If Stripe holds no such Customer (a 400 with
@@ -369,7 +373,7 @@ require a native session bearer of a verified, enabled account.
 | `GET /subscription/checkout` | `attempt`: the public `id` the Checkout answer gave; or `plan` and `expires_at` as that answer gave them | 200 with `checkout` (`id`, `plan`, `expires_at`, which may be `null`, and `status`: `open`, `complete` or `expired`), or `null` when the account has no such Checkout, the plan and expiry match more than one, or the remote session no longer carries the attempt’s public id; the read changes nothing |
 | `DELETE /subscription/checkout` | Native session bearer | 204; the open Checkout Session is expired |
 | `DELETE /subscription/checkout/:attempt` | The public `id` the Checkout answer gave | 200 with `checkout` as the read answers it, `status` `expired` or, when a payment won the race, `complete`; Stripe may report completion before the subscription snapshot is verified; that attempt's session is expired only while it is open and the session Stripe holds carries the same id, and nothing else is ended. 404 when the account has no such attempt, or its session does not carry the id |
-| `POST /subscription/portal` | Optional `flow`: `payment_method_update`, `subscription_update` or `subscription_cancel` | 201 with `portal` (`url`), or 409 `portal_unavailable_during_grant` when the active classic grant requires safer portal settings |
+| `POST /subscription/portal` | Optional `flow`: `payment_method_update`, `subscription_update` or `subscription_cancel` | 201 with `portal` (`url`), 409 `portal_unavailable_during_grant` when the active classic grant requires safer portal settings, or 422 `portal_flow_unavailable` when Stripe refuses a `subscription_update` or `subscription_cancel` flow with a 400 whose code is not `resource_missing` and that names no parameter or one under `flow_data`, as when the portal configuration has the flow off. Every other Stripe error answers 502, including a missing Customer or configuration, a 400 at another parameter, any error of the configuration read, a refusal with no flow or at `payment_method_update`, and Stripe not being reached |
 | `GET /subscription/receipts` | Native session bearer | 200 with `receipts` |
 | `POST /subscription/review` | Native bearer, operation and optional offered plan | 200 with the quoted price, effective date, proration and review token |
 | `POST /subscription/confirm` | Native bearer and review token | 200 with the refreshed subscription, or 409 if the reviewed terms changed |
@@ -516,7 +520,7 @@ A Checkout is a row of `checkout_requests`, and then a row of
 | Requested | A request: the exact parameters of the session, which are the Stripe Customer, the plan and its Price, the account's id and the return page. Its id is in the idempotency key `checkout-request-<id>` and in the session's `metadata.leverage_checkout_request`. | No session, or one whose URL nobody has. | A Checkout call finds no subscription that has not ended, no open attempt and no request. The step commits before Stripe is asked. |
 | Open | An attempt with the session's id and its Price, `open`. The request is removed in the same transaction. | An open session. | A plan choice or Cancel sends the request and learns its session: Stripe's answer, its answer to the same key again, or, after any other answer or none, its list of the Customer's sessions. The deletion's close learns it from the list alone. |
 | Complete | The attempt, `complete`, naming its subscription. | A paid session. | A read of the session says so: a Checkout call, deletion's close, the state read, or `checkout.session.completed`. The subscription is written first. An account deletion reads the session of a completed attempt that names no subscription again before it goes on. |
-| Expired | The attempt, `expired`. | An expired session. | The service's expire call succeeded, with the key `checkout-attempt-<id>-expire`, or a read says so. |
+| Expired | The attempt, `expired`. | An expired session, or none under this key. | The service's expire call succeeded, with the key `checkout-attempt-<id>-expire`, or a read says so; or an account deletion read an open attempt, Stripe twice answered `resource_missing` for its session, and none of the Customer's subscriptions would still be billed. |
 | Missing | The attempt, `missing`. The Mac is told `complete`. | None under this key. | An account deletion read a completed attempt that names no subscription, Stripe twice answered `resource_missing` for its session, and none of the Customer's subscriptions would still be billed. Those that have not ended are recorded first. |
 | Retired | None. | No session, or one whose URL nobody has. | Stripe's list of the Customer's sessions has none of this request, and one of: Stripe answered the request's key with a refusal (a 400 or 404) or a failure of its own (500 and above); the plan has moved to another Price, so the request is not sent; or an account deletion finds it five minutes after it was made or last claimed. |
 

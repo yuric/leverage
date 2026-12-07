@@ -257,6 +257,32 @@ struct SubagentTests {
         }
     }
 
+    @Test("the prompt that works on a Blocked tag gets the text before its own preamble, and only that")
+    func unblockPreamble() throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let tag = try decoder.decode(BriefingTag.self, from: Data("""
+            {"tag":{"id":"\(UUID())","task_id":"\(taskID)","kind":"blocked","state":"open","revision":1,
+            "target_task_id":"\(UUID())","added_by_kind":"owner","added_at":"2026-12-01T00:00:00Z"},
+            "related_task":{"title":"A related task","state":"working"},
+            "work_reference":"/example/related","last_handoff_note":"Its note."}
+            """.utf8))
+        let plain = Fixture.briefing(hash: "h", criteria: [Fixture.criterion(taskID, 1, "Do it.")], tags: [tag])
+        // Work rules put a blank line ahead of the preamble's, so text at the
+        // first blank line would not pass for text before the preamble.
+        let briefing = Briefing(
+            hash: plain.hash, versions: plain.versions, roleFile: nil, contract: plain.contract,
+            workRules: ["Keep to the house style."], tags: plain.tags)
+        let prompt = Prompts.unblock(tag, briefing: briefing)
+        #expect(!prompt.contains(Prompts.quotedPreamble))
+        let firstBlank = try #require(prompt.range(of: "\n\n"))
+        let preambleBlank = try #require(prompt.range(of: "\n\n" + Prompts.quotedTaskMaterialPreamble))
+        #expect(firstBlank.lowerBound < preambleBlank.lowerBound)
+        let invited = try #require(Prompts.withSubagentsAllowed(prompt))
+        #expect(invited.contains("\n\n" + Prompts.subagentsAllowed + "\n\n" + Prompts.quotedTaskMaterialPreamble))
+        #expect(invited.replacingOccurrences(of: Prompts.subagentsAllowed + "\n\n", with: "") == prompt)
+    }
+
     @Test("with the switch off a build's prompt is byte for byte the builder's prompt, and its request as before")
     func buildOff() async throws {
         let (run, plain) = try await build(subagentsEnabled: nil)
@@ -268,9 +294,7 @@ struct SubagentTests {
     func buildOn() async throws {
         let (run, plain) = try await build(subagentsEnabled: true)
         #expect(run.subagents == .allowed)
-        let allowed = try #require(run.prompt.range(of: Prompts.subagentsAllowed))
-        let quoted = try #require(run.prompt.range(of: Prompts.quotedPreamble))
-        #expect(allowed.upperBound < quoted.lowerBound)
+        #expect(run.prompt.contains("\n\n" + Prompts.subagentsAllowed + "\n\n" + Prompts.quotedPreamble))
         #expect(run.prompt.replacingOccurrences(of: Prompts.subagentsAllowed + "\n\n", with: "") == plain)
     }
 
@@ -318,9 +342,7 @@ struct SubagentTests {
     func reviewOn() async throws {
         let (run, plain) = try await review(subagentsEnabled: true)
         #expect(run.subagents == .allowed)
-        let allowed = try #require(run.prompt.range(of: Prompts.subagentsAllowed))
-        let quoted = try #require(run.prompt.range(of: Prompts.quotedPreamble))
-        #expect(allowed.upperBound < quoted.lowerBound)
+        #expect(run.prompt.contains("\n\n" + Prompts.subagentsAllowed + "\n\n" + Prompts.quotedPreamble))
         #expect(run.prompt.replacingOccurrences(of: Prompts.subagentsAllowed + "\n\n", with: "") == plain)
     }
 

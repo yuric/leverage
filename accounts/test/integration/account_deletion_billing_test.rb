@@ -615,6 +615,72 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     assert_customer_missing_refused(list, listed: false)
   end
 
+  # An open Checkout whose session Stripe twice says it does not hold
+  # cannot be expired or read, so without a way out it would refuse every
+  # deletion. It is set aside as a completed one is: the Customer's
+  # subscriptions are listed, and it becomes missing unless one bills.
+  test "an open Checkout Stripe twice says it does not hold lets the deletion go when no subscription is running" do
+    open_checkout
+    session = missing_session
+    list = customer_subscriptions(subscription_object("sub_test_9", plan: "pro", status: "canceled"))
+    delete_natively
+    assert_requested session, times: 2
+    # Once to record what has not ended, once before the deletion goes on.
+    assert_requested list, times: 2
+    assert_response :no_content
+    assert_empty User.all
+    assert_empty CheckoutAttempt.all
+    assert_not_requested :post, /stripe\.com/
+    assert_not_requested :delete, /stripe\.com/
+  end
+
+  test "an open Checkout Stripe twice says it does not hold still refuses while the Customer has a running subscription" do
+    open_checkout
+    missing_session
+    customer_subscriptions(subscription_object("sub_test_7", plan: "pro"))
+    stub_stripe(:get, "/subscriptions/sub_test_7", subscription_object("sub_test_7", plan: "pro"))
+    delete_natively
+    assert_response :conflict
+    assert_equal "subscription_running", response.parsed_body.fetch("code")
+    assert_equal %w[sub_test_7 active], Subscription.sole.slice(:stripe_subscription_id, :status).values
+    # Kept open, so the next deletion reads it again.
+    assert_equal "open", CheckoutAttempt.sole.status
+    assert User.exists?(@user.id)
+    assert_not_requested :post, /stripe\.com/
+  end
+
+  # Set aside, it reads as expired: the app is told it can no longer be
+  # paid here, not that it was paid, when a later step of the deletion
+  # fails and the account stays.
+  test "an open Checkout set aside after two missing reads answers expired when the deletion then fails" do
+    attempt = open_checkout
+    attempt.update!(public_id: SecureRandom.uuid)
+    missing_session
+    stub_request(:get, %r{\A#{Regexp.escape(StripeStub::API)}/subscriptions(\?.*)?\z}).to_return(
+      stripe_json({ object: "list", url: "/v1/subscriptions", has_more: false, data: [] }),
+      stripe_json({ error: { type: "invalid_request_error", message: "made-up refusal" } }, status: 400))
+    delete_natively
+    assert_response :service_unavailable
+    assert User.exists?(@user.id)
+    assert_equal "expired", CheckoutAttempt.sole.status
+    get "/subscription/checkout", params: { attempt: attempt.public_id },
+      headers: { "Authorization" => "Bearer #{@native}", "Accept" => "application/json" }
+    assert_response :success
+    assert_equal "expired", response.parsed_body.dig("checkout", "status")
+  end
+
+  test "an open Checkout Stripe finds on the second read takes the usual path" do
+    open_checkout
+    session = missing_session(answers: [404, 200])
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(plan: "pro"))
+    delete_natively
+    assert_requested session, times: 2
+    assert_not_requested :get, %r{/v1/subscriptions(\?.*)?\z}
+    assert_response :conflict
+    assert_equal "subscription_running", response.parsed_body.fetch("code")
+    assert_equal "complete", CheckoutAttempt.sole.status
+  end
+
   test "a completed Checkout Stripe finds on the second read takes the usual path" do
     complete_without_subscription
     session = missing_session(answers: [404, 200])
