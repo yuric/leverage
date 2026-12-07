@@ -207,7 +207,10 @@ class SubscriptionsController < ActionController::API
 
   # A read serves its last known state through provider outages. Checkout
   # and mutations still require the live confirmation before proceeding.
+  # An owner whose state may lag a missed webhook is read from Stripe
+  # again first, at most once every 30 seconds (Billing::Reread).
   def snapshot(detailed)
+    Billing::Reread.settle(@user)
     row = Billing::Changes.reconcile_expiry(@user)
     if detailed && Billing.configured? && row&.ongoing? && row.started_at.nil?
       Billing::Sync.subscription!(row.stripe_subscription_id)

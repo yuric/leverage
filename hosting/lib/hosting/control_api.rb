@@ -2,10 +2,11 @@ module Hosting
   # The control API the Mac helper calls with a hosting token the account
   # service minted from the owner's hosted session (hosting-api.md, "Mac
   # calls"; FR-177, FR-187, HA-8, HA-18, HA-23). Its function URL is public,
-  # so each address is limited, a token's signature is checked before the
-  # account service is asked, a signed token the account service called
-  # invalid is remembered for a minute, and the receipt public keys are
-  # read from KMS once per execution environment.
+  # so each client (an IPv4 address, or an IPv6 address's /64) is limited,
+  # a token's signature is checked before the account service is asked, a
+  # signed token the account service called invalid is remembered for a
+  # minute, and the receipt public keys are read from KMS once per
+  # execution environment.
   class ControlApi
     GRANT_SECONDS = 15 * 60
     NAME_ATTEMPTS = 8
@@ -30,7 +31,7 @@ module Hosting
     end
 
     def call(request)
-      wait = @limiter.wait_for(request.source_ip.to_s, @deps.now)
+      wait = @limiter.wait_for(RateLimiter.client_key(request.source_ip), @deps.now)
       raise Error.new(429, "rate_limited", headers: { "retry-after" => wait.to_s }) if wait
       response = route(request)
       response.headers["cache-control"] = "no-store"

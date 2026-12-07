@@ -168,6 +168,15 @@ and turning it on is in [Billing](../../infra/accounts/README.md#billing).
 - [x] The webhook: signature over the raw body, environment match,
   deduplication by event id, and reconciliation from Stripe's current
   objects for Checkout, subscription, invoice and Customer events.
+- [x] A bounded read again for a missed event (FR-021): while the owner
+  has an open Checkout attempt or request, a completed attempt that names
+  no subscription, or a payment due, the state read asks Stripe for those
+  Checkout Sessions, the Customer's subscriptions and the failed invoice,
+  and settles them through the webhook's own code. It does so at most
+  once per owner every 30 seconds, kept in the database so that every web
+  process shares the limit, and holds no lock while Stripe answers. A
+  Stripe failure leaves the stored state as it was, and Stripe's delivery
+  of the event again stays the backstop.
 - [x] Tests with Stripe stubbed at the HTTP layer, including a scan of the
   logs and rows for keys, page URLs, bearers and event bodies.
 - [x] The Mac's client of the service, the Subscription page and its
