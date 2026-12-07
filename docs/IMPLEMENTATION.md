@@ -3883,8 +3883,8 @@ skeleton's pull request description, as rule AR-004 asks.
     the switch's state is read in the roster read
     (`agent_actions_enabled`); while the switch is off an agent's Add task
     that names actions is refused 422 `invalid`, as the request schema
-    refused it before the field existed, where FR-210 names `forbidden`,
-    so that the refusal agents already see does not change; while it is
+    refused it before the field existed, so that the refusal agents
+    already see does not change (FR-210 now says so); while it is
     off an action id or condition on a task that has neither is refused,
     `start_action` takes no body and needs no evidence, and the agents'
     MCP tools are generated and listed as they were before the switch,
@@ -3907,7 +3907,11 @@ skeleton's pull request description, as rule AR-004 asks.
     so only the owner's own form changes one; an action read without its
     mark column is refused rather than read as the owner's; the switch's state is read
     in the roster, rules and task page reads, so Add task and Edit
-    contract make no read beyond those they made before; the bundled MCP
+    contract make no read beyond those they made before, and Connect takes
+    the flag from the roster read the Agents screen already holds; the
+    contract form marks an action an agent added and says that changing its
+    kind or description makes it the owner's, which the approval policy or
+    an orchestrator may then approve; the bundled MCP
     server declares `tools.listChanged` in `initialize` whether the switch
     is on or off, since it answers before it can know; a database before
     this build's migration reads as the switch off. Export Workspace
