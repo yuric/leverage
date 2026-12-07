@@ -112,6 +112,52 @@ class ProviderRecordRemovedCredentialTest < ActiveSupport::TestCase
       .order(:opened_at, :created_at).last
   end
 
+  # The seat's own provider counts only for a seat that held the task with
+  # no credential. Remove clears a removed seat's credential_id (CR-32), so
+  # the seat's row cannot say it had one: a seat that built on Claude,
+  # was re-pointed to Codex, and was removed with the Codex login adds no
+  # provider that never built (V116).
+  test "a builder re-pointed to another provider and removed with its login adds no provider that never built" do
+    scenario.with_shipped_rules
+    claude = add_login("claude", "Made-up Claude")
+    codex = add_login("codex", "Made-up Codex")
+    builder = scenario.seat(credential: claude)
+    task = built(builder, [ claude ])
+    scenario.append("review.failed", task: task, subject: Review.where(task_id: task.id).order(:round).last,
+      actor_kind: "seat", actor_id: scenario.seat(role: "reviewer").id,
+      payload: { failed_criterion_ids: [], failed_rule_check_id: nil, lease_seat_id: builder.id, wait_cause: nil })
+    assert_equal %w[anthropic], groups(task)
+
+    assert_completed owner_command("change_seat", { "id" => builder.id, "credential_id" => codex.id,
+      "model" => "gpt-6.2-sol" })
+    assert_equal "codex", builder.reload.provider
+    assert_completed owner_command("remove_seat", { "id" => builder.id })
+    assert_completed remove(codex)
+
+    assert_nil builder.reload.credential_id
+    assert_equal %w[anthropic], groups(task)
+    assert Leverage::Rules::ProviderRule.allowed?(task.id, "codex")
+    refute Leverage::Rules::ProviderRule.allowed?(task.id, "claude")
+  end
+
+  # The other side of the same rule: a seat that connects on its own has no
+  # login and never gets one (change_seat), so a lease it holds after a
+  # build on a credential still counts its own provider.
+  test "a self-connected seat leased after a build on a credential counts its own provider" do
+    scenario.with_shipped_rules
+    claude = add_login("claude", "Made-up Claude")
+    builder = scenario.seat(credential: claude)
+    task = built(builder, [ claude ])
+    prompt = scenario.seat(provider: "gemini", credential: nil)
+    scenario.append("review.failed", task: task, subject: Review.where(task_id: task.id).order(:round).last,
+      actor_kind: "seat", actor_id: scenario.seat(role: "reviewer").id,
+      payload: { failed_criterion_ids: [], failed_rule_check_id: nil, lease_seat_id: prompt.id, wait_cause: nil })
+
+    assert_nil prompt.reload.credential_id
+    assert_equal %w[anthropic google], groups(task)
+    refute Leverage::Rules::ProviderRule.allowed?(task.id, "gemini")
+  end
+
   test "removing the first builder's credential keeps its provider refused" do
     task = handed_off_task
     @builder.update!(credential_id: @codex.id, run_credential_id: @codex.id)
