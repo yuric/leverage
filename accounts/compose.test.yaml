@@ -22,8 +22,8 @@ services:
       HOSTING_LIB: /hosting-lib
       # The API's hosted-app rules, for the name-rules cross-check test.
       API_HOSTED_APPS: /api-hosted-apps.rb
-      # GitHub Actions sets CI=true: the cross-check tests then fail, not
-      # skip, when a mount above is missing.
+      # GitHub Actions sets CI=true: the name-rules cross-check then fails,
+      # rather than skips, when a mount above is missing.
       CI: ${CI:-}
     volumes:
       - ../hosting/lib:/hosting-lib:ro
