@@ -1701,7 +1701,8 @@ the viewer's `Host` into `X-Leverage-Host` for the router. For a `GET` or
 key value store, holds, it serves the file from the sites bucket under the
 prefix the store gives, through CloudFront's cache, with no cookie and no
 query string; a path ending in `/` gets `index.html`, and a path with an
-empty segment or one starting with `.` goes to the router. Every other
+empty segment or one starting with `.`, or one holding an escaped `.`, `/`
+or `\`, goes to the router, which applies its own path rules. Every other
 request goes to the router with `X-Leverage-Nonce`, a value of its own,
 in its cache key, so no router request is answered from the cache or
 joined to another visitor's. The router removes that header before an
