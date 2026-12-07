@@ -252,6 +252,10 @@ final class BoardModel {
     @ObservationIgnored private var accounts: [UUID: CardAccount] = [:]
     @ObservationIgnored private var subscription: EventFeed.Subscription?
     @ObservationIgnored private var generation = 0
+    /// The one run of reads that is out, if any (see `load()`).
+    @ObservationIgnored private var draining: Task<Void, Never>?
+    /// Set when a read was asked for while one was out: one more read follows.
+    @ObservationIgnored private var reloadWanted = false
 
     @ObservationIgnored private let clock: ResetClock
 
@@ -291,8 +295,29 @@ final class BoardModel {
         lanes(matching: filter).flatMap { $0.cards.map(\.id) }
     }
 
-    /// Reads the board and the names of the agents.
+    /// Reads the board and the names of the agents, and returns once a read that
+    /// started after this call has been applied. At most one read is out: asks
+    /// that arrive meanwhile (event batches, refreshes, a returning tab) share
+    /// a single trailing read, so a busy feed cannot stack full-board reads.
     func load() async {
+        requestReload()
+        await draining?.value
+    }
+
+    /// Asks for a read without waiting for it.
+    private func requestReload() {
+        reloadWanted = true
+        guard draining == nil else { return }
+        draining = Task { [weak self] in
+            while let self, self.reloadWanted {
+                self.reloadWanted = false
+                await self.read()
+            }
+            self?.draining = nil
+        }
+    }
+
+    private func read() async {
         generation += 1
         let mine = generation
         do {
@@ -354,7 +379,7 @@ final class BoardModel {
     func attach(to feed: EventFeed) {
         subscription?.cancel()
         subscription = feed.subscribe { [weak self] _ in
-            Task { await self?.load() }
+            self?.requestReload()
         }
     }
 

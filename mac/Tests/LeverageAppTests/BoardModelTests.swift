@@ -661,6 +661,80 @@ struct BoardModelTests {
         model.detach()
         feed.stop()
     }
+
+    // MARK: one read in flight
+
+    private func boardReads(_ owner: FakeOwnerAPI) -> Int {
+        owner.calls.filter { $0.operation == .getBoard }.count
+    }
+
+    /// An owner whose board read snapshots `latest` when it starts, then waits for `open`.
+    private func gatedOwner(latest: Locked<String>, open: Locked<Bool>) -> FakeOwnerAPI {
+        let owner = Fixtures.owner(board: Fixtures.board([]))
+        owner.script {
+            $0.board = {
+                let title = latest.value
+                while !open.value { try await Task.sleep(for: .milliseconds(2)) }
+                return Fixtures.board([Fixtures.boardTask(.ready, title: title)], asOfSeq: 5)
+            }
+        }
+        return owner
+    }
+
+    @Test("ten batches while a read is out cost one trailing read, and the board ends on the latest data")
+    func batchesDuringAReadCoalesce() async {
+        let latest = Locked("v0")
+        let open = Locked(false)
+        let owner = gatedOwner(latest: latest, open: open)
+        let batches = Locked<[EventsPage]>([])
+        owner.script {
+            $0.events = { _, _, _ in
+                while true {
+                    if let page = batches.update({ $0.isEmpty ? nil : $0.removeFirst() }) { return page }
+                    try await Task.sleep(for: .milliseconds(2))
+                }
+            }
+        }
+        let feed = EventFeed(owner: owner, waitSeconds: 25, retryDelay: .milliseconds(5))
+        let model = BoardModel(api: owner, noteRead: { _ in })
+        model.attach(to: feed)
+        feed.noteRead(asOfSeq: 0)
+
+        for n in 1...10 {
+            latest.update { $0 = "v\(n)" }
+            batches.update { $0.append(EventsPage(events: [ShellFixtures.event(seq: n)], nextAfterSeq: n)) }
+        }
+        // Every batch has been handed to the model while the first read is still out.
+        #expect(await ShellFixtures.eventually { batches.value.isEmpty && boardReads(owner) >= 1 })
+        try? await Task.sleep(for: .milliseconds(100))
+        open.update { $0 = true }
+
+        #expect(await ShellFixtures.eventually { titles(model, in: .ready) == ["v10"] })
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(boardReads(owner) <= 2)
+        model.detach()
+        feed.stop()
+    }
+
+    @Test("explicit loads made while a read is out share one trailing read")
+    func explicitLoadsCoalesce() async {
+        let latest = Locked("v0")
+        let open = Locked(false)
+        let owner = gatedOwner(latest: latest, open: open)
+        let model = BoardModel(api: owner, noteRead: { _ in })
+
+        let first = Task { await model.load() }
+        #expect(await ShellFixtures.eventually { boardReads(owner) == 1 })
+        latest.update { $0 = "v1" }
+        let others = (0..<5).map { _ in Task { await model.load() } }
+        try? await Task.sleep(for: .milliseconds(50))
+        open.update { $0 = true }
+        await first.value
+        for other in others { await other.value }
+
+        #expect(boardReads(owner) == 2)
+        #expect(titles(model, in: .ready) == ["v1"])
+    }
 }
 
 @MainActor
