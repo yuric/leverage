@@ -2203,7 +2203,7 @@ skeleton's pull request description, as rule AR-004 asks.
     | MA-7 | Owner's session kept in the login Keychain; a rebuilt app may ask once to read it. | Sign in at every launch. |
     | PK-1 | One app bundle, built on the owner's Mac by `scripts/build_app.sh`, signed ad hoc. | A launch agent; a notarized installer. |
     | PK-3 | Docker Desktop must already be installed; the app starts it. | Bundle another container runtime. |
-    | PK-4 | New helper token at each app start, in the helper's environment only, restarted at most three times a minute. | Keychain token and a helper that outlives the app. |
+    | PK-4 | New helper token at each app start, on the helper's standard input only, restarted at most three times a minute. | Keychain token and a helper that outlives the app. |
     | PK-8 | Agents work only while the app is open; closing the window keeps them, quitting stops them. | A helper that outlives the app. |
     | PK-9 | Whole loop runs in CI on Linux (`e2e` job); if not buildable there in two attempts, the job is removed and the script stays local (first-run failure fixed, passed on `main`). | A fake server on the Mac side. |
     | PK-10 | First run on real logins is the owner's (below). | None; no agent can sign in. |

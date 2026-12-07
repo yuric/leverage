@@ -5,9 +5,15 @@ import Testing
 
 @testable import LeverageRunner
 
-// The run's inputs from the environment (plan §2.4): fail closed without a
-// seat token, and without an account folder for a provider that keeps one
-// (PV-6).
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
+// The run's inputs from the environment (plan §2.4) and the seat token from
+// the first line of standard input: fail closed without a seat token, and
+// without an account folder for a provider that keeps one (PV-6).
 @Suite("Runner configuration")
 struct RunnerConfigurationTests {
     let folder: TemporaryFolder
@@ -22,7 +28,6 @@ struct RunnerConfigurationTests {
     func environment(_ provider: String = "claude", role: String = "builder") -> [String: String] {
         [
             "LEVERAGE_API_URL": "http://127.0.0.1:49152",
-            "LEVERAGE_SEAT_TOKEN": fakeToken,
             "LEVERAGE_SEAT_ROLE": role,
             "LEVERAGE_PROVIDER": provider,
             "LEVERAGE_TOOL_PATH": "/opt/example/bin/\(provider)",
@@ -40,7 +45,7 @@ struct RunnerConfigurationTests {
         var values = base ?? environment()
         change(&values)
         do {
-            _ = try RunnerConfiguration(environment: values)
+            _ = try RunnerConfiguration(environment: values, readSeatToken: { fakeToken })
             return nil
         } catch let error as RunnerConfigurationError {
             return error
@@ -56,7 +61,7 @@ struct RunnerConfigurationTests {
         values["LEVERAGE_MODEL"] = "claude-model-1"
         values["LEVERAGE_EFFORT"] = "high"
         values["LEVERAGE_TOOL_TIMEOUT_SECONDS"] = "120"
-        let configuration = try RunnerConfiguration(environment: values)
+        let configuration = try RunnerConfiguration(environment: values, readSeatToken: { fakeToken })
         #expect(configuration.apiBaseURL.absoluteString == "http://127.0.0.1:49152")
         #expect(configuration.seatToken == fakeToken)
         #expect(configuration.role == .builder)
@@ -73,7 +78,7 @@ struct RunnerConfigurationTests {
         var values = environment()
         values["LEVERAGE_MODEL"] = ""
         values["LEVERAGE_EFFORT"] = ""
-        let configuration = try RunnerConfiguration(environment: values)
+        let configuration = try RunnerConfiguration(environment: values, readSeatToken: { fakeToken })
         #expect(configuration.run.timeoutSeconds == 1800)
         #expect(configuration.run.model == nil)
         #expect(configuration.run.effort == nil)
@@ -84,16 +89,52 @@ struct RunnerConfigurationTests {
         var values = environment()
         values["LEVERAGE_WORK_ROOT"] = nil
         values["LEVERAGE_SUPPORT_DIR"] = folder.path("support").path
-        #expect(try RunnerConfiguration(environment: values).workRoot.path == folder.path("support", "work").path)
+        #expect(try RunnerConfiguration(environment: values, readSeatToken: { fakeToken }).workRoot.path == folder.path("support", "work").path)
         values["LEVERAGE_SUPPORT_DIR"] = nil
-        #expect(try RunnerConfiguration(environment: values).workRoot.path
+        #expect(try RunnerConfiguration(environment: values, readSeatToken: { fakeToken }).workRoot.path
                 == folder.path("Library", "Application Support", "leverage", "work").path)
     }
 
-    @Test("no seat token, or an empty one, is refused")
+    @Test("a seat token that does not arrive on standard input is refused, and never named")
     func noToken() {
-        #expect(refusal { $0["LEVERAGE_SEAT_TOKEN"] = nil } == .missing("LEVERAGE_SEAT_TOKEN"))
-        #expect(refusal { $0["LEVERAGE_SEAT_TOKEN"] = "" } == .missing("LEVERAGE_SEAT_TOKEN"))
+        for failure in [StandardInputLine.Failure.empty, .tooLong, .timedOut, .notText, .readFailed(EIO)] {
+            #expect(throws: RunnerConfigurationError.seatToken(failure)) {
+                try RunnerConfiguration(environment: environment(), readSeatToken: { throw failure })
+            }
+            let text = RunnerConfigurationError.seatToken(failure).description
+            #expect(text.contains("seat token") && !text.contains(fakeToken))
+        }
+    }
+
+    @Test("the seat token comes from standard input only: one in the environment is never read")
+    func tokenNotFromEnvironment() throws {
+        var values = environment()
+        values["LEVERAGE_SEAT_TOKEN"] = "lvs_made_up_stray_environment_value"
+        #expect(try RunnerConfiguration(environment: values, readSeatToken: { fakeToken }).seatToken == fakeToken)
+    }
+
+    @Test("the seat token is the first line of standard input; a token run's API token is the next")
+    func tokensReadInOrder() throws {
+        var fds: [Int32] = [-1, -1]
+        try #require(pipe(&fds) == 0)
+        defer { close(fds[0]) }
+        let input = Array("\(fakeToken)\nLVRG-TOKEN-0123456789ab\n".utf8)
+        try #require(input.withUnsafeBytes { write(fds[1], $0.baseAddress, $0.count) } == input.count)
+        close(fds[1])
+        var values = environment("openrouter")
+        values["LEVERAGE_TOOL_PATH"] = "/opt/example/bin/opencode"
+        values["LEVERAGE_SETTINGS_DIR"] = nil
+        values[EnvironmentKeys.credentialKind] = "api_token"
+        values[EnvironmentKeys.model] = "anthropic/claude-sonnet-5.5"
+        values[EnvironmentKeys.toolVersion] = "2.0.0-standin"
+
+        let configuration = try RunnerConfiguration(
+            environment: values, readSeatToken: { try RunnerConfiguration.readSeatToken(from: fds[0]) },
+            readProviderToken: { try ProviderSecret.readLine(from: fds[0]) })
+
+        #expect(configuration.seatToken == fakeToken)
+        #expect(configuration.run.providerToken == ProviderSecret("LVRG-TOKEN-0123456789ab"))
+        #expect(!configuration.description.contains(fakeToken))
     }
 
     @Test("an unknown role or a provider that is not a login is refused")
@@ -131,7 +172,7 @@ struct RunnerConfigurationTests {
         var developer = base
         developer["LEVERAGE_SETTINGS_DIR"] = nil
         developer["LEVERAGE_DEV_TOOL_LOGIN"] = "1"
-        let configuration = try RunnerConfiguration(environment: developer)
+        let configuration = try RunnerConfiguration(environment: developer, readSeatToken: { fakeToken })
         #expect(try #require(configuration.run.tool).accountFolder == nil)
     }
 
@@ -156,7 +197,7 @@ struct RunnerConfigurationTests {
     func oneSignInForTheMac(provider: String) throws {
         var values = environment(provider)
         values["LEVERAGE_SETTINGS_DIR"] = nil
-        let configuration = try RunnerConfiguration(environment: values)
+        let configuration = try RunnerConfiguration(environment: values, readSeatToken: { fakeToken })
         #expect(try #require(configuration.run.tool).accountFolder == nil)
     }
 
@@ -171,7 +212,7 @@ struct RunnerConfigurationTests {
     func generalOnEveryLogin(provider: String) throws {
         var values = environment(provider, role: "general")
         if provider == "gemini" || provider == "grok" { values["LEVERAGE_SETTINGS_DIR"] = nil }
-        let configuration = try RunnerConfiguration(environment: values)
+        let configuration = try RunnerConfiguration(environment: values, readSeatToken: { fakeToken })
         #expect(configuration.role == .general)
         #expect(configuration.run.provider.rawValue == provider)
         #expect(configuration.continuing == nil)
@@ -184,16 +225,16 @@ struct RunnerConfigurationTests {
         if provider == "gemini" { values["LEVERAGE_SETTINGS_DIR"] = nil }
 
         values["LEVERAGE_CONTINUE_TASK_ID"] = id.contractString
-        #expect(try RunnerConfiguration(environment: values).continuing == .task(id))
+        #expect(try RunnerConfiguration(environment: values, readSeatToken: { fakeToken }).continuing == .task(id))
 
         values["LEVERAGE_CONTINUE_TASK_ID"] = nil
         values["LEVERAGE_CONTINUE_REVIEW_ID"] = id.contractString
-        #expect(try RunnerConfiguration(environment: values).continuing == .review(id))
+        #expect(try RunnerConfiguration(environment: values, readSeatToken: { fakeToken }).continuing == .review(id))
     }
 
     @Test("the configuration never prints the seat token")
     func noTokenInDescription() throws {
-        let configuration = try RunnerConfiguration(environment: environment())
+        let configuration = try RunnerConfiguration(environment: environment(), readSeatToken: { fakeToken })
         #expect(!String(describing: configuration).contains(fakeToken))
         #expect(!String(reflecting: configuration).contains(fakeToken))
         var dumped = ""
@@ -205,7 +246,7 @@ struct RunnerConfigurationTests {
     func toolBaseEnvironment() throws {
         var values = environment()
         values["LEVERAGE_HELPER_TOKEN"] = "lvh_made_up_helper_token"
-        let run = try RunnerConfiguration(environment: values).run
+        let run = try RunnerConfiguration(environment: values, readSeatToken: { fakeToken }).run
         let tool = try #require(run.tool)
         #expect(run.parentEnvironment.keys.allSatisfy { !$0.hasPrefix("LEVERAGE_") })
         #expect(tool.toolEnvironment.keys.allSatisfy { !$0.hasPrefix("LEVERAGE_") })
@@ -218,10 +259,10 @@ struct RunnerConfigurationTests {
         let id = UUID()
         var values = environment()
         values["LEVERAGE_CREDENTIAL_ID"] = id.contractString
-        #expect(try RunnerConfiguration(environment: values).credentialID == id)
-        #expect(try RunnerConfiguration(environment: environment()).credentialID == nil)
+        #expect(try RunnerConfiguration(environment: values, readSeatToken: { fakeToken }).credentialID == id)
+        #expect(try RunnerConfiguration(environment: environment(), readSeatToken: { fakeToken }).credentialID == nil)
         values["LEVERAGE_CREDENTIAL_ID"] = ""
-        #expect(try RunnerConfiguration(environment: values).credentialID == nil)
+        #expect(try RunnerConfiguration(environment: values, readSeatToken: { fakeToken }).credentialID == nil)
     }
 
     @Test("the seat's id, which scopes its kept mention costs, is read; absent, the run has none")
@@ -229,8 +270,8 @@ struct RunnerConfigurationTests {
         let id = UUID()
         var values = environment()
         values["LEVERAGE_SEAT_ID"] = id.contractString
-        #expect(try RunnerConfiguration(environment: values).seatID == id)
-        #expect(try RunnerConfiguration(environment: environment()).seatID == nil)
+        #expect(try RunnerConfiguration(environment: values, readSeatToken: { fakeToken }).seatID == id)
+        #expect(try RunnerConfiguration(environment: environment(), readSeatToken: { fakeToken }).seatID == nil)
         #expect(refusal { $0["LEVERAGE_SEAT_ID"] = "seat-1" } == .notAnIdentifier("LEVERAGE_SEAT_ID"))
     }
 
@@ -245,11 +286,11 @@ struct RunnerConfigurationTests {
         let reviewID = UUID()
         var builder = environment()
         builder["LEVERAGE_CONTINUE_TASK_ID"] = taskID.contractString
-        #expect(try RunnerConfiguration(environment: builder).continuing == .task(taskID))
+        #expect(try RunnerConfiguration(environment: builder, readSeatToken: { fakeToken }).continuing == .task(taskID))
         var reviewer = environment(role: "reviewer")
         reviewer["LEVERAGE_CONTINUE_REVIEW_ID"] = reviewID.contractString
-        #expect(try RunnerConfiguration(environment: reviewer).continuing == .review(reviewID))
-        #expect(try RunnerConfiguration(environment: environment()).continuing == nil)
+        #expect(try RunnerConfiguration(environment: reviewer, readSeatToken: { fakeToken }).continuing == .review(reviewID))
+        #expect(try RunnerConfiguration(environment: environment(), readSeatToken: { fakeToken }).continuing == nil)
     }
 
     @Test("both works to continue, work of the other role, or a value that is not an id is refused")
@@ -268,7 +309,6 @@ struct RunnerConfigurationTests {
     @Test("the probe needs no seat token and no role")
     func probeConfiguration() throws {
         var values = environment()
-        values["LEVERAGE_SEAT_TOKEN"] = nil
         values["LEVERAGE_SEAT_ROLE"] = nil
         let run = try RunConfiguration(environment: values)
         #expect(run.provider == .claude)
@@ -282,7 +322,7 @@ struct RunnerConfigurationTests {
         for provider in ["claude", "codex", "gemini", "grok"] {
             var values = environment(provider, role: role)
             if provider == "gemini" || provider == "grok" { values["LEVERAGE_SETTINGS_DIR"] = nil }
-            let configuration = try RunnerConfiguration(environment: values)
+            let configuration = try RunnerConfiguration(environment: values, readSeatToken: { fakeToken })
             #expect(configuration.role.rawValue == role)
         }
     }

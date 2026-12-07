@@ -41,6 +41,14 @@ private let parentEnvironment = [
 ]
 
 private let apiURL = URL(string: "http://127.0.0.1:47130")!
+
+/// The helper token run n of the fake read as its first line: the line
+/// must be the local channel's helper-token message.
+private func helperToken(of fake: FakeHelperProgram, run n: Int) -> String? {
+    guard let line = fake.tokenLine(ofRun: n),
+          case .helperToken(let token)? = try? LocalHelperMessage.decodeLine(line) else { return nil }
+    return token
+}
 private let credentialTokenMarker = "LVRG-" + "TOKEN-"
 
 @Suite("HelperSupervisor")
@@ -58,8 +66,8 @@ struct HelperSupervisorTests {
         return HelperSupervisor(configuration: configuration, now: now, log: log)
     }
 
-    @Test("issues the token with the helper's name, and starts the helper with it in its environment only")
-    func startsWithTokenInEnvironment() async throws {
+    @Test("issues the token with the helper's name, and gives it to the helper on standard input only")
+    func startsWithTokenOnStandardInput() async throws {
         let fake = try FakeHelperProgram(exitCodes: [])
         let owner = issuer(["lvh_made-up-first"])
         let helper = supervisor(fake)
@@ -78,10 +86,12 @@ struct HelperSupervisorTests {
             "LANG": "en_US.UTF-8",
             "USER": "someone-made-up",
             "LEVERAGE_API_URL": "http://127.0.0.1:47130",
-            "LEVERAGE_HELPER_TOKEN": "lvh_made-up-first",
             "LEVERAGE_SUPPORT_DIR": fake.support.path,
         ])
         #expect(!fake.arguments(ofRun: 1).contains("lvh_made-up"))
+        // A same-user process can read another's startup environment, so
+        // the token is the first line of the helper's standard input.
+        #expect(helperToken(of: fake, run: 1) == "lvh_made-up-first")
 
         await helper.stop()
         // The token is in no file of the support folder (the helper's log
@@ -394,7 +404,8 @@ struct HelperSupervisorTests {
         let keys = owner.calls.compactMap(\.key)
         #expect(keys.count == 2)
         #expect(Set(keys).count == 2)
-        #expect(fake.environment(ofRun: 1)["LEVERAGE_HELPER_TOKEN"] == "lvh_made-up-second")
+        #expect(await eventually { helperToken(of: fake, run: 1) == "lvh_made-up-second" })
+        #expect(fake.environment(ofRun: 1)["LEVERAGE_HELPER_TOKEN"] == nil)
         await helper.stop()
         await fake.expectNothingLeft()
     }
@@ -408,7 +419,8 @@ struct HelperSupervisorTests {
         _ = await helper.start(apiBaseURL: apiURL, issuer: owner)
         #expect(await eventually { fake.runs == 2 && !fake.environment(ofRun: 2).isEmpty })
         #expect(await eventually { await helper.state() == .running })
-        #expect(fake.environment(ofRun: 2)["LEVERAGE_HELPER_TOKEN"] == "lvh_made-up-2")
+        #expect(await eventually { helperToken(of: fake, run: 2) == "lvh_made-up-2" })
+        #expect(fake.environment(ofRun: 2)["LEVERAGE_HELPER_TOKEN"] == nil)
         let keys = owner.calls.compactMap(\.key)
         #expect(keys.count == 2)
         #expect(Set(keys).count == 2)
@@ -507,7 +519,8 @@ struct HelperSupervisorTests {
         #expect(await eventually { fake.runs == 1 && !fake.environment(ofRun: 1).isEmpty })
         try await Task.sleep(for: .milliseconds(500))
         #expect(fake.runs == 1)
-        #expect(fake.environment(ofRun: 1)["LEVERAGE_HELPER_TOKEN"] == "lvh_made-up-2")
+        #expect(await eventually { helperToken(of: fake, run: 1) == "lvh_made-up-2" })
+        #expect(fake.environment(ofRun: 1)["LEVERAGE_HELPER_TOKEN"] == nil)
         await helper.stop()
         await fake.expectNothingLeft()
     }

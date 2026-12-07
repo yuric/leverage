@@ -37,8 +37,8 @@ struct LauncherTests {
         return try rig.tools.runnerStarts()
     }
 
-    @Test("the seat token is in the runner's environment and not in its arguments; the helper's is in neither")
-    func tokenInEnvironmentOnly() async throws {
+    @Test("the seat token goes to the runner on its standard input, in no environment or argument; the helper's nowhere")
+    func tokenOnStandardInputOnly() async throws {
         let rig = try HelperRig()
         let seat = Seat()
         let launcher = rig.launcher()
@@ -48,9 +48,13 @@ struct LauncherTests {
         defer { kill(start.pid, SIGKILL); kill(start.childPid, SIGKILL) }
 
         #expect(result.outcome == .finished)
-        #expect(start.env[EnvironmentKeys.seatToken] == MadeUp.seatToken)
+        // A same-user process can read another's startup environment, so
+        // the token is never in it.
+        #expect(start.stdinFirstLine == MadeUp.seatToken)
+        #expect(start.env[EnvironmentKeys.seatToken] == nil)
         #expect(!start.argv.contains { $0.contains(MadeUp.seatToken) })
         for (name, value) in start.env {
+            #expect(!value.contains(MadeUp.seatToken), "the seat token is in \(name)")
             #expect(!value.contains(MadeUp.helperToken), "the helper's token is in \(name)")
             #expect(!value.contains("lvo_"), "an owner session is in \(name)")
         }
@@ -71,14 +75,15 @@ struct LauncherTests {
         #expect(start.env["HOME"] == rig.home.path)
         #expect(start.env["USER"] == "standin-user")
 
-        // The request the launcher builds carries the token only in the
-        // environment, also before it reaches the runner.
+        // The request the launcher builds carries no token: not in its
+        // arguments, not in its environment.
         let made = launcher.runnerRequest(
-            seatID: seat.seat, seatToken: MadeUp.seatToken, params: try startRequest(rig, Seat()).params,
+            seatID: seat.seat, params: try startRequest(rig, Seat()).params,
             tool: LocatedTool(path: rig.tools.tool("claude").path, version: "1"), accountFolder: nil)
         #expect(!made.arguments.contains { $0.contains(MadeUp.seatToken) })
         #expect(!made.executable.contains(MadeUp.seatToken))
-        #expect(made.environment[EnvironmentKeys.seatToken] == MadeUp.seatToken)
+        #expect(made.environment[EnvironmentKeys.seatToken] == nil)
+        #expect(!made.environment.values.contains { $0.contains(MadeUp.seatToken) })
         #expect(made.environment[EnvironmentKeys.seatID] == seat.seat.contractString,
                 "the runner keeps its unsent mention costs under its seat")
 
@@ -90,7 +95,7 @@ struct LauncherTests {
         await launcher.stopAll()
     }
 
-    @Test("a seat of each of the four roles starts alike: the same keys, the token in the environment, its role named")
+    @Test("a seat of each of the four roles starts alike: the same keys, the token on standard input, its role named")
     func fourRolesStartAlike() async throws {
         let rig = try HelperRig()
         let launcher = rig.launcher()
@@ -118,7 +123,8 @@ struct LauncherTests {
         for (role, seat) in zip(roles, seats) {
             let run = try start(of: seat)
             #expect(run.env[EnvironmentKeys.seatRole] == role.rawValue)
-            #expect(run.env[EnvironmentKeys.seatToken] == MadeUp.seatToken)
+            #expect(run.stdinFirstLine == MadeUp.seatToken)
+            #expect(run.env[EnvironmentKeys.seatToken] == nil)
             #expect(!run.argv.contains { $0.contains(MadeUp.seatToken) })
             #expect(run.env[EnvironmentKeys.helperToken] == nil)
             #expect(run.env[EnvironmentKeys.provider] == "claude")
@@ -525,10 +531,10 @@ struct LauncherTests {
         let review = UUID()
 
         let building = launcher.runnerRequest(
-            seatID: seat.seat, seatToken: MadeUp.seatToken,
+            seatID: seat.seat,
             params: .init(provider: .claude, role: .general, taskID: task), tool: tool, accountFolder: nil)
         let reviewing = launcher.runnerRequest(
-            seatID: seat.seat, seatToken: MadeUp.seatToken,
+            seatID: seat.seat,
             params: .init(provider: .claude, role: .general, reviewID: review), tool: tool, accountFolder: nil)
 
         #expect(building.environment[EnvironmentKeys.seatRole] == "general")

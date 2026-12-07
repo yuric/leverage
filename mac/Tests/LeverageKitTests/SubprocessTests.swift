@@ -122,6 +122,25 @@ struct SubprocessTests {
         #expect(result.standardOutput == Data("first request\n\nthird request\n".utf8))
     }
 
+    @Test("a session's first line is in its input before it is returned, ahead of every later line")
+    func sessionFirstLine() async throws {
+        let child = try Subprocess.startSession(.init(
+            executable: "/bin/cat", arguments: [], environment: [:],
+            timeLimit: Patience.scaled(.seconds(30))), firstLine: Data("first".utf8))
+        defer { child.stop() }
+
+        try await child.writeLine(Data("second".utf8))
+        child.closeInput()
+        let result = await child.wait()
+        #expect(result.standardOutput == Data("first\nsecond\n".utf8))
+
+        #expect(throws: SubprocessInputError.invalidLine) {
+            try Subprocess.startSession(.init(
+                executable: "/bin/cat", arguments: [], environment: [:],
+                timeLimit: Patience.scaled(.seconds(30))), firstLine: Data("two\nlines".utf8))
+        }
+    }
+
     @Test("a refused line leaves the session ready for the next write")
     func sessionRefusesEmbeddedNewlines() async throws {
         let child = try Subprocess.startSession(.init(

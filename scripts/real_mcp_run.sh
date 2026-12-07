@@ -304,13 +304,17 @@ class Check:
         env = {name: os.environ[name] for name in ("PATH", "LANG", "USER")
                if name in os.environ}
         env.update(HOME=str(self.folder), TMPDIR=str(self.folder), LEVERAGE_API_URL=address,
-                   LEVERAGE_SEAT_TOKEN=token, LEVERAGE_SEAT_ROLE="reviewer", LEVERAGE_PROVIDER="codex",
+                   LEVERAGE_SEAT_ROLE="reviewer", LEVERAGE_PROVIDER="codex",
                    LEVERAGE_TOOL_DIR=str(standins / "bin"), LEVERAGE_TOOL_PATH=str(standins / "bin/codex"),
                    LEVERAGE_SETTINGS_DIR=str(settings), LEVERAGE_SUPPORT_DIR=str(self.folder / "support"),
                    LEVERAGE_WORK_ROOT=str(self.folder / "review-work"), LEVERAGE_TOOL_TIMEOUT_SECONDS="60")
         with (self.folder / "reviewer.log").open("wb") as log:
-            self.reviewer = subprocess.Popen([binary], env=env, stdin=subprocess.DEVNULL,
+            # The seat token is the first line of the runner's standard
+            # input, as the helper gives it; never its environment.
+            self.reviewer = subprocess.Popen([binary], env=env, stdin=subprocess.PIPE,
                                              stdout=log, stderr=log, start_new_session=True)
+            self.reviewer.stdin.write(token.encode() + b"\n")
+            self.reviewer.stdin.close()
 
     def run_client(self, mcp, address, token, prompt, work, deadline):
         config = self.folder / "mcp.json"

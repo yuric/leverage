@@ -4,19 +4,21 @@ import LeverageTestSupport
 import Testing
 
 struct CredentialsHarnessTests {
-    @Test("The helper launch keeps standard input open for local credential messages")
+    @Test("The helper launch writes the token line first and keeps standard input open for credential messages")
     func helperInput() async throws {
+        let token = ["made", "up", "helper", "value"].joined(separator: "-")
         let child = try RunningHelper.launch(.init(
             executable: "/bin/cat", arguments: [], environment: [:],
-            timeLimit: Patience.scaled(.seconds(30))))
+            timeLimit: Patience.scaled(.seconds(30))), token: token)
         try await withCleanup {
+            let first = try LocalHelperMessage.helperToken(token: token).encodeLine()
             let message = LocalHelperMessage.forget(credentialID: UUID())
             let line = try message.encodeLine()
             try await child.writeLine(line)
             child.closeInput()
             let result = await child.wait()
             #expect(result.succeeded)
-            #expect(result.standardOutput == line + Data([0x0a]))
+            #expect(result.standardOutput == first + Data([0x0a]) + line + Data([0x0a]))
         } cleanup: {
             child.stop()
             _ = await child.wait()

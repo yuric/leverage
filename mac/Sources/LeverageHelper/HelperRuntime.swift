@@ -188,12 +188,22 @@ enum HelperMain {
         let log = Log(component: "helper")
         let executable = Bundle.main.executableURL?.path
             ?? CommandLine.arguments.first ?? "LeverageHelper"
+        // The token is the first line of standard input, before the local
+        // channel's messages; never the environment, which any process of
+        // the same user can read.
+        let token: String
+        do {
+            token = try LocalChannel.readHelperToken(from: STDIN_FILENO)
+        } catch {
+            log.error("\(error); the helper does not start")
+            return HelperExitCode.configuration
+        }
         let configuration: HelperConfiguration
         do {
             configuration = try HelperConfiguration(
-                environment: ProcessInfo.processInfo.environment, executablePath: executable)
+                helperToken: token, environment: ProcessInfo.processInfo.environment, executablePath: executable)
         } catch HelperConfiguration.Failure.missingHelperToken {
-            log.error("no helper token in the environment; the helper does not start")
+            log.error("no helper token on standard input; the helper does not start")
             return HelperExitCode.configuration
         } catch HelperConfiguration.Failure.apiAddressRefused {
             log.error("the local API's address is not this build's; the helper does not start")

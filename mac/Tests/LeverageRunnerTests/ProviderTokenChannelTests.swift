@@ -20,6 +20,8 @@ struct ProviderTokenChannelTests {
     /// Made up, in the shape the other token tests use.
     static let token = "LVRG-TOKEN-6c0ffee2a9d1"
     static let marker = "LVRG-TOKEN-"
+    /// Made up; the helper writes it as the first line of standard input.
+    static let seatToken = "lvs_made_up_seat_token_for_tests_only"
 
     /// A pipe holding `bytes`; its write end stays open when `keepOpen`.
     private func makePipe(holding bytes: [UInt8], keepOpen: Bool = false) throws -> (read: Int32, write: Int32?) {
@@ -123,7 +125,6 @@ struct ProviderTokenChannelTests {
         let token = kind == "api_token"
         var values = [
             "LEVERAGE_API_URL": "http://127.0.0.1:49152",
-            "LEVERAGE_SEAT_TOKEN": "lvs_made_up_seat_token_for_tests_only",
             "LEVERAGE_SEAT_ROLE": "builder",
             "LEVERAGE_PROVIDER": token ? "openrouter" : "claude",
             "LEVERAGE_TOOL_PATH": token ? "/opt/example/bin/opencode" : "/opt/example/bin/claude",
@@ -147,7 +148,7 @@ struct ProviderTokenChannelTests {
         let folder = try TemporaryFolder(prefix: "runner-token")
         let reads = Counter()
         let configuration = try RunnerConfiguration(
-            environment: try environment(folder, kind: "api_token"),
+            environment: try environment(folder, kind: "api_token"), readSeatToken: { Self.seatToken },
             readProviderToken: {
                 reads.increment()
                 return ProviderSecret(Self.token)
@@ -184,7 +185,7 @@ struct ProviderTokenChannelTests {
         #expect(again.runFolder != runFolder)
     }
 
-    @Test("a login reads nothing from standard input, has no run folder and no key variable")
+    @Test("a login reads no API token from standard input, has no run folder and no key variable")
     func loginRun() throws {
         let folder = try TemporaryFolder(prefix: "runner-token")
         let account = try folder.folder("account")
@@ -192,7 +193,7 @@ struct ProviderTokenChannelTests {
             var values = try environment(folder, kind: kind)
             values[EnvironmentKeys.settingsDir] = account.path
             let configuration = try RunnerConfiguration(
-                environment: values,
+                environment: values, readSeatToken: { Self.seatToken },
                 readProviderToken: {
                     Issue.record("a login read its standard input")
                     return ProviderSecret(Self.token)
@@ -204,7 +205,8 @@ struct ProviderTokenChannelTests {
         }
         // A login keeps the account folder rule.
         #expect(throws: RunnerConfigurationError.noAccountFolder(.claude)) {
-            try RunnerConfiguration(environment: try environment(folder, kind: nil), readProviderToken: {
+            try RunnerConfiguration(
+                environment: try environment(folder, kind: nil), readSeatToken: { Self.seatToken }, readProviderToken: {
                 ProviderSecret(Self.token)
             })
         }
@@ -248,6 +250,56 @@ struct ProviderTokenChannelTests {
         return runner
     }
 
+    /// What `ps` shows of a running process's startup environment, which
+    /// any process of the same user can read; on Linux, its environ file.
+    private static func startupEnvironment(of pid: pid_t) async throws -> String {
+        #if canImport(Darwin)
+        let result = await (try Subprocess.start(SubprocessRequest(
+            executable: "/bin/ps", arguments: ["-E", "-ww", "-o", "command=", "-p", String(pid)],
+            environment: ["PATH": "/usr/bin:/bin"], timeLimit: Patience.scaled(.seconds(20))))).wait()
+        return String(decoding: result.standardOutput, as: UTF8.self)
+        #else
+        let data = try Data(contentsOf: URL(fileURLWithPath: "/proc/\(pid)/environ"))
+        return String(decoding: data.map { $0 == 0 ? 0x20 : $0 }, as: UTF8.self)
+        #endif
+    }
+
+    @Test("the runner reads the seat token and then the API token from standard input, never its environment")
+    func runnerProgramTokensOnStandardInput() async throws {
+        let folder = try TemporaryFolder(prefix: "runner-token")
+        let tools = try StandIns.copy(into: folder.url)
+        var values = try environment(folder, kind: "api_token")
+        values[EnvironmentKeys.toolPath] = tools.tool("opencode").path
+        values[EnvironmentKeys.toolDir] = tools.bin.path
+        // Nothing answers here, so the run only waits to be stopped.
+        values[EnvironmentKeys.apiURL] = "http://127.0.0.1:9"
+        let runs = RunFolders.root(supportFolder: try #require(values[EnvironmentKeys.supportDir]))
+
+        let request = SubprocessRequest(
+            executable: try Self.runnerProgram().path, arguments: [], environment: values,
+            timeLimit: Patience.scaled(.seconds(60)), gracePeriod: .seconds(10))
+        #expect(!request.environment.values.contains { $0.contains(Self.seatToken) })
+        let runner = try await Subprocess.start(request, input: Data("\(Self.seatToken)\n\(Self.token)\n".utf8))
+        defer { runner.stop() }
+
+        // Started: it read both lines and made its run folder.
+        let made = await eventually {
+            ((try? FileManager.default.contentsOfDirectory(atPath: runs.path)) ?? []).count == 1
+        }
+        try #require(made, "the runner did not start")
+        let shown = try await Self.startupEnvironment(of: runner.processID)
+        try #require(shown.contains("LEVERAGE_SEAT_ROLE=builder"), "the probe shows no environment here")
+        #expect(!shown.contains(Self.seatToken))
+        #expect(!shown.contains(Self.marker))
+
+        kill(runner.processID, SIGTERM)
+        let result = await runner.wait()
+        let printed = String(decoding: result.standardError + result.standardOutput, as: UTF8.self)
+        #expect(printed.contains("seat token: [removed]"))
+        #expect(!printed.contains(Self.seatToken))
+        #expect(!printed.contains(Self.marker))
+    }
+
     @Test("the runner reads the token from standard input, makes its run folder 0700 and removes it on SIGTERM")
     func runnerProgramRunFolder() async throws {
         let folder = try TemporaryFolder(prefix: "runner-token")
@@ -265,7 +317,7 @@ struct ProviderTokenChannelTests {
             timeLimit: Patience.scaled(.seconds(60)), gracePeriod: .seconds(10))
         #expect(!request.arguments.contains { $0.contains(Self.marker) })
         #expect(!request.environment.values.contains { $0.contains(Self.marker) })
-        let runner = try await Subprocess.start(request, input: Data("\(Self.token)\n".utf8))
+        let runner = try await Subprocess.start(request, input: Data("\(Self.seatToken)\n\(Self.token)\n".utf8))
         defer { runner.stop() }
 
         let made = await eventually {
@@ -296,7 +348,8 @@ struct ProviderTokenChannelTests {
         values[EnvironmentKeys.toolDir] = tools.bin.path
         let support = URL(fileURLWithPath: try #require(values[EnvironmentKeys.supportDir]))
 
-        let oversized = Self.token + String(repeating: "f", count: ProviderSecret.maximumBytes) + "\n"
+        let oversized = "\(Self.seatToken)\n" + Self.token
+            + String(repeating: "f", count: ProviderSecret.maximumBytes) + "\n"
         let result = await (try Subprocess.start(
             SubprocessRequest(
                 executable: try Self.runnerProgram().path, arguments: [], environment: values,

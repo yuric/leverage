@@ -49,7 +49,7 @@ struct LauncherTokenTests {
         ].joined(separator: "\n")
     }
 
-    @Test("an API token is written once to the runner's standard input, which is then closed")
+    @Test("the seat token and then the API token are written once to the runner's standard input, then closed")
     func tokenOnStandardInput() async throws {
         let rig = try HelperRig(tokenRunner: true)
         let log = CapturedLog()
@@ -65,16 +65,18 @@ struct LauncherTokenTests {
 
         #expect(result.outcome == .finished)
         #expect(!start.stdinIsDevNull)
-        #expect(start.inputBytes == Self.token.utf8.count + 1)
-        #expect(start.inputLines == 1)
+        #expect(start.inputBytes == MadeUp.seatToken.utf8.count + 1 + Self.token.utf8.count + 1)
+        #expect(start.inputLines == 2)
         #expect(start.endsWithNewline)
-        #expect(start.holdsMarker)
+        #expect(start.seatTokenLine == MadeUp.seatToken)
+        #expect(start.linesHoldingMarker == [false, true])
 
         #expect(start.env[EnvironmentKeys.credentialKind] == "api_token")
         #expect(start.env[EnvironmentKeys.settingsDir] == nil)
-        #expect(start.env[EnvironmentKeys.seatToken] == MadeUp.seatToken)
+        #expect(start.env[EnvironmentKeys.seatToken] == nil)
         for (name, value) in start.env {
             #expect(!value.contains(Self.marker), "the API token is in \(name)")
+            #expect(!value.contains(MadeUp.seatToken), "the seat token is in \(name)")
         }
         #expect(!start.argv.contains { $0.contains(Self.marker) })
         #expect(!everythingPrinted(rig, log, seat: seat).contains(Self.marker))
@@ -82,8 +84,8 @@ struct LauncherTokenTests {
         await launcher.stopAll()
     }
 
-    @Test("a login's runner reads /dev/null and is not told a credential kind")
-    func loginKeepsDevNull() async throws {
+    @Test("a login's runner reads only the seat token's line and is not told a credential kind")
+    func loginReadsSeatTokenLine() async throws {
         let rig = try HelperRig(tokenRunner: true)
         let vault = MemoryTokenVault()
         let launcher = Launcher(api: rig.api, settings: rig.settings, timings: fastTimings, log: quietLog, vault: vault)
@@ -103,8 +105,12 @@ struct LauncherTokenTests {
 
         #expect(starts.count == 2)
         for start in starts {
-            #expect(start.stdinIsDevNull)
-            #expect(start.inputBytes == 0)
+            #expect(!start.stdinIsDevNull)
+            #expect(start.inputLines == 1)
+            #expect(start.inputBytes == MadeUp.seatToken.utf8.count + 1)
+            #expect(start.seatTokenLine == MadeUp.seatToken)
+            #expect(!start.holdsMarker)
+            #expect(start.env[EnvironmentKeys.seatToken] == nil)
             #expect(start.env[EnvironmentKeys.credentialKind] == nil)
             #expect(seats.map { rig.folders.folder(for: $0.credential).path }
                 .contains(start.env[EnvironmentKeys.settingsDir] ?? ""))
@@ -157,14 +163,14 @@ struct LauncherTokenTests {
         let rig = try HelperRig(tokenRunner: true)
         let launcher = rig.launcher()
         let made = launcher.runnerRequest(
-            seatID: UUID(), seatToken: MadeUp.seatToken,
+            seatID: UUID(),
             params: .init(provider: .claude, credentialKind: .apiToken, role: .builder),
             tool: LocatedTool(path: rig.tools.tool("claude").path, version: "1"), accountFolder: nil)
 
         #expect(made.environment[EnvironmentKeys.credentialKind] == "api_token")
         #expect(made.environment[EnvironmentKeys.settingsDir] == nil)
         let login = launcher.runnerRequest(
-            seatID: UUID(), seatToken: MadeUp.seatToken, params: .init(provider: .claude, role: .builder),
+            seatID: UUID(), params: .init(provider: .claude, role: .builder),
             tool: LocatedTool(path: rig.tools.tool("claude").path, version: "1"), accountFolder: nil)
         #expect(login.environment[EnvironmentKeys.credentialKind] == nil)
     }
@@ -194,8 +200,8 @@ struct LauncherTokenTests {
         #expect(start.env[EnvironmentKeys.provider] == "openrouter")
         #expect(start.env[EnvironmentKeys.model] == "anthropic/claude-sonnet-5.5")
         #expect(start.env[EnvironmentKeys.settingsDir] == nil)
-        #expect(start.inputLines == 1)
-        #expect(start.holdsMarker)
+        #expect(start.inputLines == 2)
+        #expect(start.linesHoldingMarker == [false, true])
         #expect(!start.env.values.contains { $0.contains(Self.marker) })
         #expect(!everythingPrinted(rig, log, seat: seat).contains(Self.marker))
         _ = await eventually { !rig.calls(.reportRunStarted).isEmpty }
@@ -208,7 +214,7 @@ struct LauncherTokenTests {
         let rig = try HelperRig(tokenRunner: true)
         let launcher = rig.launcher()
         let login = launcher.runnerRequest(
-            seatID: UUID(), seatToken: MadeUp.seatToken,
+            seatID: UUID(),
             params: .init(provider: .claude, role: .builder, runSpendCeiling: "2.00"),
             tool: LocatedTool(path: rig.tools.tool("claude").path, version: "1"), accountFolder: nil)
         #expect(login.environment[EnvironmentKeys.runSpendCeiling] == nil)
