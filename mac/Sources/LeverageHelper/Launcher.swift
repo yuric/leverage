@@ -10,9 +10,11 @@ import Glibc
 /// Starts and stops the seats the app runs (L62, L588, L589, PK-7, CL-23).
 ///
 /// A start finds the tool and the folder of the request's credential, picks
-/// up a fresh seat token, and puts it only into the environment of the
-/// `LeverageRunner` process it starts: never into an argument, a file, a log
-/// or a report. The helper's own token is never passed on. The run is given
+/// up a fresh seat token, and writes it as the first line of the standard
+/// input of the `LeverageRunner` process it starts: never into its
+/// environment, which any process of the same user can read, nor an
+/// argument, a file, a log or a report. The helper's own token is never
+/// passed on. The run is given
 /// the credential, the model and effort of the request's `params`, and the
 /// task or review to continue (plan HD-1, HD-9).
 ///
@@ -22,9 +24,9 @@ import Glibc
 ///
 /// A run on an API token (the request's `credential_kind` is `api_token`)
 /// gets no account folder. The helper reads the token from the token vault
-/// and writes it once, as one line, to the runner's standard input, which
-/// it then closes; the environment says only `LEVERAGE_CREDENTIAL_KIND`
-/// (FR-069, ADR 0024 item 8). A login's runner reads /dev/null.
+/// and writes it once, as the line after the seat token's, to the runner's
+/// standard input; the environment says only `LEVERAGE_CREDENTIAL_KIND`
+/// (FR-069, ADR 0024 item 8). Either way the input is closed once written.
 ///
 /// A seat's starts and stops are done one at a time, in the order they
 /// reach the launcher (`SeatWork`), though the request loop does every
@@ -133,8 +135,10 @@ final class Launcher: Sendable {
         }
         let notSignedIn = [HelperCheckResult(check: .signedIn, passed: false, failure: .notSignedIn)]
         var accountFolder: URL?
-        // A token's value, held only until it is written to the runner.
-        var providerToken: String?
+        // A token's line, held only until it is written to the runner, and
+        // zeroed however the start ends.
+        var providerLine: Data?
+        defer { if let count = providerLine?.count { providerLine?.resetBytes(in: 0..<count) } }
         switch kind {
         case .login:
             if entry.accountFolderVariable.value != nil {
@@ -148,12 +152,24 @@ final class Launcher: Sendable {
             guard let value = readProviderToken(credential, provider: provider, request: request) else {
                 return failed(notSignedIn, version: tool.version)
             }
-            providerToken = value
+            // Never a line the runner would read as more than the token.
+            guard let line = try? StandardInputLine.framed(value) else {
+                log.error(
+                    "start_seat request \(request.id.contractString): the API token of credential "
+                        + "\(credential.contractString) is not one line of text")
+                return failed(notSignedIn, version: tool.version)
+            }
+            providerLine = line
         }
 
         // The token first (HD-2): when it is not given, a run of the seat
         // that is alive goes on as it was.
         guard let token = await pickUpSeatToken(request) else { return failed(version: tool.version) }
+        guard var seatLine = try? StandardInputLine.framed(token) else {
+            log.error("the seat token of request \(request.id.contractString) is not one line of text")
+            return failed(version: tool.version)
+        }
+        defer { seatLine.resetBytes(in: 0..<seatLine.count) }
         // A start of a seat that is running hands its run over: the old
         // run's token has just ended, so its release is refused and it
         // gives nothing back (HD-2).
@@ -167,18 +183,14 @@ final class Launcher: Sendable {
         do {
             try FileManager.default.createDirectory(at: settings.logsFolder, withIntermediateDirectories: true)
             let runner = runnerRequest(
-                seatID: seat, seatToken: token, params: request.params, tool: tool, accountFolder: accountFolder,
+                seatID: seat, params: request.params, tool: tool, accountFolder: accountFolder,
                 credentialID: credential)
-            if let value = providerToken {
-                // One line on standard input, closed at once (FR-069).
-                var line = Data(value.utf8)
-                providerToken = nil
-                line.append(0x0A)
-                defer { line.resetBytes(in: 0..<line.count) }
-                process = try await Subprocess.start(runner, input: line)
-            } else {
-                process = try Subprocess.start(runner)
-            }
+            // The seat token's line, then a token run's API token's line,
+            // on standard input, closed at once (FR-069).
+            var input = seatLine
+            if let line = providerLine { input.append(line) }
+            defer { input.resetBytes(in: 0..<input.count) }
+            process = try await Subprocess.start(runner, input: input)
         } catch {
             log.error("could not start the run of seat \(seat.contractString)")
             return failed(version: tool.version)
@@ -250,17 +262,15 @@ final class Launcher: Sendable {
     /// The runner's process: its program behind `/bin/sh`, which only sends
     /// its standard error, its log, to the seat's log file and then becomes
     /// the runner. Its standard output stays on the pipe the helper reads,
-    /// where the runner prints its one report line (HD-6). The seat token is
-    /// in the environment and nowhere else. A run on an API token is told
-    /// so by `LEVERAGE_CREDENTIAL_KIND`; its token goes on standard input,
-    /// never here.
+    /// where the runner prints its one report line (HD-6). It holds no
+    /// token: the seat token and a token run's API token go on standard
+    /// input. A run on an API token is told so by `LEVERAGE_CREDENTIAL_KIND`.
     func runnerRequest(
-        seatID: UUID, seatToken: String, params: HelperRequestParams, tool: LocatedTool, accountFolder: URL?,
+        seatID: UUID, params: HelperRequestParams, tool: LocatedTool, accountFolder: URL?,
         credentialID: UUID? = nil
     ) -> SubprocessRequest {
         var values = [
             EnvironmentKeys.apiURL: settings.apiBaseURL.absoluteString,
-            EnvironmentKeys.seatToken: seatToken,
             EnvironmentKeys.seatID: seatID.contractString,
         ]
         if let credentialID { values[EnvironmentKeys.credentialID] = credentialID.contractString }

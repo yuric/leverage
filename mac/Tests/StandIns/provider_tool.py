@@ -154,6 +154,7 @@ import json
 import os
 import re
 import runpy
+import select
 import signal
 import subprocess
 import sys
@@ -1011,11 +1012,30 @@ def usage_command(tool, argv):
 # --- The runner ---------------------------------------------------------------
 
 
+def first_input_line(wait=5):
+    """The first line of standard input without its line feed, as the
+    real runner reads its seat token; None at end of input, or when no
+    line arrives within `wait` seconds."""
+    line = b""
+    deadline = time.monotonic() + wait
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0 or not select.select([0], [], [], left)[0]:
+            return None
+        byte = os.read(0, 1)
+        if not byte:
+            return None
+        if byte == b"\n":
+            return line.decode(errors="replace")
+        line += byte
+
+
 def runner(argv):
-    """Stand-in for LeverageRunner: records how it was started, then runs
-    until it is stopped, with a sleeping child of its own. The stop handler
-    is in place before the child exists and before the record is written,
-    so a stop at any moment ends the child too."""
+    """Stand-in for LeverageRunner: records how it was started, the first
+    line of its standard input (the seat token the helper writes there)
+    included, then runs until it is stopped, with a sleeping child of its
+    own. The stop handler is in place before the child exists and before
+    the record is written, so a stop at any moment ends the child too."""
     folder = state_path("runner")
     os.makedirs(folder, exist_ok=True)
     held = {"child": None, "stopped": False}
@@ -1029,6 +1049,7 @@ def runner(argv):
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    seat_line = first_input_line()
     # The child runs /bin/sleep under a name inside this copy's folder, so
     # ps shows where it came from and a test's check can tell it is its own.
     child = subprocess.Popen([os.path.join(ROOT, "sleep"), "600"], executable="/bin/sleep",
@@ -1038,7 +1059,7 @@ def runner(argv):
         if held["stopped"]:  # the stop came while the child was starting
             child.terminate()
         record = {"argv": argv, "env": dict(os.environ), "cwd": os.getcwd(),
-                  "pid": os.getpid(), "child_pid": child.pid}
+                  "pid": os.getpid(), "child_pid": child.pid, "stdin_first_line": seat_line}
         path = os.path.join(folder, f"{os.getpid()}.json")
         with open(path + ".tmp", "w") as handle:
             json.dump(record, handle)

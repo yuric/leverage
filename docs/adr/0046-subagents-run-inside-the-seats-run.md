@@ -6,7 +6,10 @@ Proposed on 7 December 2026 by the orchestrator under the owner's
 delegation, for tracker item N8 of
 [#59](https://github.com/yuric/leverage/issues/59). It waits for the owner.
 Its requirements are FR-219 to FR-221 under
-[Subagents](../PRD.md#subagents). Nothing is built yet.
+[Subagents](../PRD.md#subagents). It is built behind its switch in
+[#457](https://github.com/yuric/leverage/pull/457),
+with item 4 inert until the maintainer's probe passes
+([question 63](../IMPLEMENTATION.md#questions-for-the-owner)).
 
 ## Context
 
