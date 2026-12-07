@@ -2360,8 +2360,9 @@ class SweepTest(unittest.TestCase):
         teardown = "\n".join(resource_block(service, "Teardown"))
         self.assertIn("FunctionName: leverage-hosting-teardown", teardown)
         self.assertNotIn("TEARDOWN_FUNCTION_NAME", teardown)
-        roles = "\n".join(resource_block((HERE / "roles.yaml").read_text(), "DeployRole"))
-        self.assertIn("role/leverage-hosting-deploy", teardown)
+        roles = "\n".join(resource_block((HERE / "roles.yaml").read_text(), "TeardownRole") or [])
+        self.assertIn("role/leverage-hosting-teardown", teardown)
+        self.assertNotIn("lambda:InvokeFunction", roles)
         self.assertNotIn(":function:leverage-hosting-teardown", roles)
         remover = (HERE.parent.parent / "hosting" / "lib" / "hosting" / "remover.rb").read_text()
         removal = remover[remover.index("    def run_deploy_removal("):remover.index("    # Waits until no site unpacker")]
@@ -2561,6 +2562,7 @@ class DynamoPermissionsTest(unittest.TestCase):
 
     def role_actions(self, role):
         block = resource_block((HERE / "roles.yaml").read_text(), role)
+        self.assertIsNotNone(block, f"roles.yaml has no {role}")
         return set(re.findall(r"dynamodb:\w+", "\n".join(block)))
 
     def test_the_control_function_may_do_what_its_calls_do(self):
@@ -2578,6 +2580,27 @@ class DynamoPermissionsTest(unittest.TestCase):
     def test_the_jobs_and_admin_functions_may_do_what_their_calls_do(self):
         used = self.used([path.read_text() for path in self.LIB.glob("*.rb") if path.name != "store.rb"])
         self.assertEqual(set(), used - self.role_actions("JobsRole"))
+
+    def test_the_admin_function_may_do_what_its_calls_do(self):
+        """What AdminApi calls: its own routes, Renaming (an admin's
+        rename), Remover#start (take down) and Teardown#mark (an account's
+        teardown). Nothing else of the library runs in it."""
+        remover = self.methods((self.LIB / "remover.rb").read_text())
+        texts = [(self.LIB / "admin_api.rb").read_text(), (self.LIB / "renaming.rb").read_text(),
+                 remover["start"], remover["restart_due?"], remover["mark"]]
+        used = self.used(texts)
+        self.assertIn("dynamodb:ConditionCheckItem", used)
+        actions = self.role_actions("AdminRole")
+        self.assertEqual(set(), used - actions)
+        # The adapter never batches (aws/dynamo.rb): nothing asks for these.
+        self.assertEqual(set(), actions & {"dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"})
+
+    def test_the_teardown_function_may_do_what_its_calls_do(self):
+        files = ["deployer.rb", "remover.rb", "images.rb", "edge_sites.rb"]
+        used = self.used([(self.LIB / file).read_text() for file in files])
+        actions = self.role_actions("TeardownRole")
+        self.assertEqual(set(), used - actions)
+        self.assertEqual(set(), actions & {"dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"})
 
     def test_the_router_may_do_what_its_calls_do(self):
         used = self.used([(self.LIB / "router.rb").read_text()])
@@ -2623,6 +2646,107 @@ class PushRoleTest(unittest.TestCase):
         self.assertIn("Effect: Allow", trust)
         [uploads] = [s for s in self.push.split("- Effect: ") if "ecr:PutImage" in s]
         self.assertIn("repository/apps/*'", uploads)
+
+
+class OwnRolesTest(unittest.TestCase):
+    """The admin API and the teardown worker each run as a role of their
+    own (README, Roles of the admin API and the teardown worker), holding
+    what their code calls and no more: the admin API no Data API, no
+    database secret and no invoke of an app; the teardown worker no
+    receipt key. What each calls is read from hosting/lib/hosting
+    (admin_api.rb, remover.rb, aws/*.rb)."""
+
+    def setUp(self):
+        self.roles = (HERE / "roles.yaml").read_text()
+        self.service = (HERE / "service.yaml").read_text()
+
+    def role(self, name):
+        block = resource_block(self.roles, name)
+        self.assertIsNotNone(block, f"roles.yaml has no {name}")
+        # The permissions, not the trust policy that lets Lambda assume it.
+        return "\n".join(block).split("Policies:", 1)[1]
+
+    def function_role(self, function):
+        [role] = re.findall(r"^      Role: .*:role/(leverage-hosting[\w-]*)'$", "\n".join(resource_block(self.service, function)),
+                            re.MULTILINE)
+        return role
+
+    def test_the_admin_function_has_its_own_role(self):
+        self.assertEqual("leverage-hosting-admin", self.function_role("Admin"))
+        self.assertIn("RoleName: leverage-hosting-admin\n", "\n".join(resource_block(self.roles, "AdminRole")))
+        self.assertNotEqual(self.function_role("Admin"), self.function_role("Figures"))
+        self.assertIn("RoleName: leverage-hosting-jobs\n", "\n".join(resource_block(self.roles, "JobsRole")))
+
+    def test_the_admin_role_holds_no_database_and_no_app_rights(self):
+        admin = self.role("AdminRole")
+        for forbidden in ("rds-data:", "secretsmanager:", "function:app-", "kms:", "ecr:", "s3:", "iam:", "sts:",
+                          "cloudwatch:", "logs:StartQuery", "lambda:GetFunction", "lambda:Update", "lambda:Create"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, admin)
+        # Its one invoke: the teardown worker (Remover#start, Teardown#mark).
+        self.assertEqual(["function:leverage-hosting-teardown'"], re.findall(r"function:[\w*-]+'", admin))
+        self.assertEqual(1, admin.count("lambda:InvokeFunction"))
+        self.assertIn("log-group:/aws/lambda/leverage-hosting-admin:log-stream:*", admin)
+        self.assertEqual(1, admin.count("log-group:"))
+
+    def test_the_jobs_role_no_longer_serves_the_admin_log_group(self):
+        self.assertNotIn("log-group:/aws/lambda/leverage-hosting-admin:", self.role("JobsRole"))
+
+    def test_the_teardown_function_has_its_own_role(self):
+        self.assertEqual("leverage-hosting-teardown", self.function_role("Teardown"))
+        self.assertIn("RoleName: leverage-hosting-teardown\n", "\n".join(resource_block(self.roles, "TeardownRole")))
+        self.assertNotEqual(self.function_role("Teardown"), self.function_role("Deploy"))
+        self.assertEqual("leverage-hosting-deploy", self.function_role("Deploy"))
+        self.assertNotIn("log-group:/aws/lambda/leverage-hosting-teardown:", self.role("DeployRole"))
+
+    def test_no_role_may_set_or_read_a_repository_policy(self):
+        for template in TEMPLATES:
+            with self.subTest(template=template.name):
+                self.assertNotRegex(template.read_text(), r"ecr:(Set|Get|Delete)RepositoryPolicy")
+
+    def test_the_teardown_role_holds_what_a_removal_needs_and_no_signing_key(self):
+        teardown = self.role("TeardownRole")
+        for needed in ("lambda:DeleteFunction", "lambda:GetFunction\n", "lambda:ListVersionsByFunction", "ecr:BatchDeleteImage",
+                       "ecr:DeleteRepository", "rds-data:ExecuteStatement", "s3:DeleteObject", "s3:ListBucket",
+                       "dynamodb:Scan", "log-group:/aws/lambda/leverage-hosting-teardown:log-stream:*"):
+            with self.subTest(needed=needed):
+                self.assertIn(needed, teardown)
+        for forbidden in ("kms:", "iam:", "sts:", "lambda:Create", "lambda:Update", "lambda:Publish", "lambda:InvokeFunction",
+                          "lambda:PutFunctionConcurrency", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",
+                          "ec2:", "s3:PutObject"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, teardown)
+
+    def test_only_the_deploy_role_signs_receipts(self):
+        signs = "\n".join(resource_block(self.roles, "DeploySignsReceipts"))
+        self.assertRegex(signs, r"Roles: \[!Ref DeployRole\]")
+        # The function that takes apps down runs as no role that signs.
+        self.assertNotEqual("leverage-hosting-deploy", self.function_role("Teardown"))
+        self.assertNotEqual("leverage-hosting-deploy", self.function_role("Admin"))
+        self.assertNotIn("TeardownRole", signs)
+        self.assertNotIn("AdminRole", signs)
+        self.assertEqual(1, self.roles.count("kms:Sign"))
+        key = (HERE / "receipt-key.yaml").read_text()
+        for role in ("leverage-hosting-teardown", "leverage-hosting-admin", "leverage-hosting-jobs"):
+            self.assertNotIn(role, key)
+        # The key policy denies every signer but the deploy role and allows
+        # only it, so any other role, the teardown worker's included, is
+        # refused whatever its own policy says.
+        [deny] = [b for b in key.split("- Sid: ") if b.startswith("OnlyTheDeployRoleSigns")]
+        self.assertIn("ArnNotEquals: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-deploy'}", deny)
+        allows = [b for b in key.split("- Sid: ") if "kms:Sign" in b and "Effect: Allow" in b]
+        self.assertEqual(1, len(allows))
+        self.assertIn("role/leverage-hosting-deploy'}", allows[0])
+
+    def test_the_new_roles_write_the_edge_and_pass_no_role(self):
+        edge = "\n".join(resource_block(self.roles, "EdgeWrites"))
+        for role in ("HostingRole", "JobsRole", "DeployRole", "AdminRole", "TeardownRole"):
+            self.assertRegex(edge, rf"Roles: \[[^\]]*!Ref {role}[,\]]")
+        organization = (HERE / "organization.yaml").read_text()
+        [passing] = [b for b in organization.split("- Sid: ") if b.startswith("HostingRolesPassOnlyTheAppRole")]
+        for role in ("leverage-hosting", "leverage-hosting-jobs", "leverage-hosting-deploy", "leverage-hosting-site-unpack",
+                     "leverage-hosting-admin", "leverage-hosting-teardown"):
+            self.assertIn(f"iam::*:role/{role}'", passing)
 
 
 if __name__ == "__main__":

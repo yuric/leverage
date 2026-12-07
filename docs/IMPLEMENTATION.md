@@ -624,7 +624,10 @@ against stand-ins, not that AWS has been seen to behave as it expects.
    throttle.** Closed. Control runs alone as `leverage-hosting`, narrowed
    to records, push grants, starting deploys and teardowns, and the
    receipt keys' public halves: no Data API, no database secret, no invoke
-   on `app-*`. The admin API and the jobs run as `leverage-hosting-jobs`.
+   on `app-*`. The admin API runs as `leverage-hosting-admin` (no Data API,
+   no database secret, no invoke on `app-*`) and the jobs as
+   `leverage-hosting-jobs`; the teardown worker has its own role and no
+   receipt key.
    Router and control have reserved concurrency (`RouterConcurrency`,
    `ControlConcurrency`) and a control throttle alarm. With no CloudFront
    in front of control, each execution environment limits an address to

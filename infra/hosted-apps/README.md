@@ -19,7 +19,7 @@ Python 3.
 | Stack | Template | Account | Responsibility |
 | --- | --- | --- | --- |
 | `leverage-hosting-organization` | [Organization](organization.yaml) | Management (the shared account) | The apps member account and the service control policies at the root and on it (HA-25). |
-| `leverage-hosting-roles` | [Roles](roles.yaml) | Apps | An IAM administrator creates the app execution role, the router, control (`leverage-hosting`), jobs, deploy, site unpacker and push roles, and one role per schedule. |
+| `leverage-hosting-roles` | [Roles](roles.yaml) | Apps | An IAM administrator creates the app execution role, the router, control (`leverage-hosting`), admin, jobs, deploy, teardown, site unpacker and push roles, and one role per schedule. |
 | `leverage-hosting-network` | [Network](network.yaml) | Apps | The VPC, two private subnets with only the local route, the `apps` and `db` security groups and the DNS Firewall. |
 | `leverage-hosting-data` | [Data](data.yaml) | Apps | The names, records and figures tables, the static sites bucket, the router's log group and the router's key. |
 | `leverage-hosting-database` | [Database](database.yaml) | Apps | The shared Aurora PostgreSQL Serverless v2 cluster, at most 2 ACU, its parameter group and its administrator secret. |
@@ -662,9 +662,12 @@ accepted for launch, and the wait is unchanged.
   router, runs as `leverage-hosting` alone: records, push grants, starting
   deploys and teardowns, and the receipt keys' public halves. The name is
   kept because the account service checks its calls against it, and the
-  push role and the receipt keys' policies trust it. The admin API and the
-  scheduled jobs run as `leverage-hosting-jobs`, which holds the Data API,
-  the database administrator secret and invoke on app functions.
+  push role and the receipt keys' policies trust it. The admin API runs as
+  `leverage-hosting-admin` and the scheduled jobs as
+  `leverage-hosting-jobs`. The admin role holds no invoke on app
+  functions, no Data API and no database administrator secret
+  ([Roles of the admin API and the teardown
+  worker](#roles-of-the-admin-api-and-the-teardown-worker)).
 - A static site's layers are read by the site unpacker,
   `leverage-hosting-site-unpack`, whose role can only read the apps'
   repositories and write under `sites/`; the deploy worker invokes it and
@@ -681,8 +684,8 @@ accepted for launch, and the wait is unchanged.
   sends no answer CloudFront may keep: `no-store`, or `private` for a
   shared app's own caching. The cache key holds no cookie, which is why a
   router answer must never be kept. Every function that writes a name
-  entry updates the store (the control, jobs and deploy roles hold
-  `leverage-hosting-edge-writes`), and the hourly figures reconcile
+  entry updates the store (the control, admin, jobs, deploy and teardown
+  roles hold `leverage-hosting-edge-writes`), and the hourly figures reconcile
   it. Every write names the store's ETag and is checked against the name
   entry after reading it; a withdrawal (before it deletes the name), and
   the deletion of a site's previous files, write the key `_fence` to
@@ -2036,6 +2039,73 @@ guarantees. Before such a rollback:
    update does not put back what was changed by hand.
 
 The router goes on serving live apps throughout.
+
+## Roles of the admin API and the teardown worker
+
+The admin API and the teardown worker once ran as the jobs role and the
+deploy role, and held what those roles hold for other functions. Each now
+has a role of its own, with what its code calls and no more:
+
+| Role | Function | Holds | Does not hold |
+| --- | --- | --- | --- |
+| `leverage-hosting-admin` | `leverage-hosting-admin` | `GetItem`, `Query`, `PutItem`, `UpdateItem` and `ConditionCheckItem` on the names and records tables and their indexes, `Query` on the figures table, invoke of `leverage-hosting-teardown`, the edge key value store writes (`leverage-hosting-edge-writes`), its own log streams | The Data API, `secretsmanager:GetSecretValue`, invoke of `app-*`, `DeleteItem`, `Scan`, ECR, S3, CloudWatch reads, any `kms:` action |
+| `leverage-hosting-teardown` | `leverage-hosting-teardown` | `DeleteFunction`, `GetFunction` and `ListVersionsByFunction` on `app-*`, `ecr:BatchDeleteImage` and `ecr:DeleteRepository` on `apps/*`, the Data API and the database administrator secret (to drop an app's database), `s3:ListBucket` and `s3:DeleteObject` on the sites bucket, DynamoDB on names and records (and `Scan` of records), `Query` and `DeleteItem` on figures, the edge writes, its own log streams | Any `kms:` action, so it cannot sign a receipt and is in no receipt key's policy; `iam:PassRole`; creating, updating or publishing a function; any invoke, itself included |
+
+The deploy role no longer holds `ecr:GetRepositoryPolicy` or
+`ecr:SetRepositoryPolicy`: nothing in `hosting/`, `infra/` or `scripts/`
+calls either, and a role that could set a repository policy could give
+another principal a pull or push on an app's repository. It keeps the
+rights the deploy worker's own cleanup needs (`Remover#run`,
+`Images.delete_unused`), so it can still delete functions, images and
+repositories, and still signs receipts through `DeploySignsReceipts`.
+The jobs role no longer writes the admin function's log group, and the
+deploy role no longer writes the teardown worker's.
+
+The service control policy `HostingRolesPassOnlyTheAppRole` lists both new
+roles, so neither can pass any role. The receipt key stacks are unchanged:
+their policy already denies `kms:Sign` to every principal but the deploy
+role, so the teardown worker, which used to sign through the deploy role,
+is now refused by the key as well as by its own policy.
+
+### Updating a deployed account
+
+Update the stacks in this order, each through a change set. The IAM
+administrator updates the roles stack, and the operator the rest.
+
+1. The roles stack, with every parameter unchanged. Pass the current
+   `ReceiptKeyArns` as it is (`UsePreviousValue=true`): an empty value
+   removes `DeploySignsReceipts` and `HostingReadsReceiptKeys`, and the
+   deploy worker could no longer sign. The change set should show two new
+   roles (`AdminRole`, `TeardownRole`) and changes to `JobsRole`,
+   `DeployRole` and `EdgeWrites`, and no replacement of any existing role.
+   It goes first: the service stack names the new roles, which must exist
+   when it updates the two functions. Until the service stack follows, the
+   admin and teardown functions still run as the jobs and deploy roles and
+   cannot write their log streams, so keep that gap short.
+2. The organization stack, in the management account, with every
+   parameter at its current value, the four network parameters included
+   (`attach-placement-guard.sh` keeps them). It only adds the two role
+   names to `HostingRolesPassOnlyTheAppRole`; it may be updated before
+   step 3 or after it, but before step 3 covers the new roles from their
+   first use.
+3. The service stack, through `release_service.py` as in
+   [Publishing a service release](#publishing-a-service-release). The
+   change set should show the `Admin` and `Teardown` functions modified in
+   place (their `Role`), and no replacement. Any release made from this
+   template moves them.
+4. Afterwards, run `check-guardrails.sh`, call the admin API once through
+   the account service (list one account's apps), and take down a
+   disposable app. Read the `leverage-hosting-admin` and
+   `leverage-hosting-teardown` log groups for `AccessDenied`, and see that
+   the `leverage-hosting-admin-failures`, `leverage-hosting-teardown-errors`
+   and `leverage-hosting-deploy-errors` alarms stay quiet.
+
+The receipt key stacks, the network, data, database and alarms stacks do
+not change. To go back, roll the service stack back to the earlier
+release: its functions then run as the jobs and deploy roles again, which
+hold every right they had, except the two log groups and the repository
+policy actions named above, so their logs are missing until the roles
+stack is rolled back too. Roll the roles stack back last.
 
 ## Rollback and teardown
 

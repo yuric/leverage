@@ -476,7 +476,7 @@ class CheckGuardrailsTest(unittest.TestCase):
     def test_the_edge_writes_policy_is_attached_to_the_control_role(self):
         roles = (HERE / "roles.yaml").read_text()
         self.assertIn("      ManagedPolicyName: leverage-hosting-edge-writes\n", roles)
-        self.assertIn("      Roles: [!Ref HostingRole, !Ref JobsRole, !Ref DeployRole]\n", roles)
+        self.assertIn("      Roles: [!Ref HostingRole, !Ref AdminRole, !Ref JobsRole, !Ref DeployRole, !Ref TeardownRole]\n", roles)
         self.assertIn("  HostingRole:\n    Type: AWS::IAM::Role\n    Properties:\n      RoleName: leverage-hosting\n", roles)
 
     def test_the_template_default_is_the_owners_bar(self):
