@@ -46,6 +46,17 @@ cannot verify.
 
 ## Decision
 
+0. **Everything here is behind a server switch, off by default.** By the
+   owner's condition for every #59 proposal (relayed 2026-12-07), build
+   commands ship behind a switch in the API's own configuration, named
+   like `LEVERAGE_RENAMES_ENABLED` (for example
+   `LEVERAGE_BUILD_COMMANDS_ENABLED`, off unless it is `true`). No owner
+   command, seat call or app control sets it, and the public app's native
+   workspace never sets it. While it is off the API refuses the command
+   that sets a list, the project's read reports build commands as not
+   offered so the app hides the control, and every briefing carries an
+   empty list, so the runner passes no command and no repository folder.
+   Nothing the owner sees changes until the owner turns it on (FR-216).
 1. **The owner names what a build may run, per project** (FR-216). A
    project, not a task, holds the list, because task text is something a
    seat may write, and a project's tasks share one set of checks. The
@@ -55,7 +66,9 @@ cannot verify.
    with its arguments, so the tool's own allow-list can match it. The
    server refuses them when the owner sets the list, and the runner
    refuses them again before it passes a list, in case a list reaches it
-   by another way.
+   by another way. Only `add`, `commit`, `status`, `diff`, `log` and
+   `show` are admitted as `git` subcommands, and `gh`, `hub` and `glab`
+   are refused, so no entry pushes, merges, rebases or reaches a remote.
 3. **Only a build's run gets them.** The runner passes the list to a
    build's run on a criterion or a blocker, never to a review, a rule
    check, a job, a mention reply, a recommendation, or a run that carries
@@ -81,8 +94,12 @@ cannot verify.
    includes `git commit`, the runner lets the tool write the folders `git
    rev-parse --git-dir` and `--git-common-dir` name for the work folder,
    and no other folder outside it. It never adds a folder that the runner
-   already refuses (`WorkFolder.mayRunTool`). Pushing stays an outward
-   action (FR-218).
+   already refuses (`WorkFolder.mayRunTool`). It adds them only on a
+   harness whose descriptor shows, with evidence, that its tool runs only
+   the listed commands: on Codex, opencode without working rules, Grok
+   Build or Antigravity a build could otherwise run `git push` or
+   `git merge` itself, so there it gets no folder for a commit. Pushing
+   and merging stay behind an outward action the owner approves (FR-218).
 6. **`can_run_commands` gets real evidence.** A harness's fact names, as
    its evidence, a run of `scripts/real_harness_facts.sh` in which its
    build ran a project's build command, and committed, under the runner's
@@ -102,8 +119,12 @@ cannot verify.
   folder itself or `~/Library`.
 - The seat's own token or a provider secret in the tool's environment,
   which stays as it is today.
-- A way to publish, pay, send, delete or deploy that does not go through
-  an outward action. `git push` is refused as an entry for that reason.
+- A way to push, merge, publish, pay, send, delete or deploy that does not
+  go through an outward action the owner approves. No admitted entry
+  pushes or merges, and the repository folders that make a commit
+  possible go only to a tool limited to the list.
+- A way to turn the switch on. It lives only in the server's
+  configuration.
 
 ## What this does not protect
 
@@ -115,6 +136,12 @@ therefore do anything the owner's account can. The owner accepts that
 when adding an entry, and the place where the owner sets the list says so
 in plain words. Codex's sandbox limits writes and, by its documentation,
 network access, but that is not verified for this use.
+
+Claude Code's `Bash(<prefix>:*)` rule is said by its documentation to
+check each part of a compound command such as `git commit && git push`
+separately. That is not verified, and the harness facts check of phase 2
+must try it before the Claude Code descriptor records that its tool runs
+only the listed commands.
 
 ## Alternatives
 
