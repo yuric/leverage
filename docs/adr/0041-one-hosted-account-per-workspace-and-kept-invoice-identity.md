@@ -290,9 +290,9 @@ removes its hosted sessions with it (FR-086).
 1. `SignInModel` gains a notice that says the account is deleted without
    touching the mode, the fields or a submission in progress. A
    confirmation that ends the current session still resets the form, as
-   now (`AppModel.swift:688` and 701). One that arrives when no session is
-   current only sets the notice, which the next submission clears, as does
-   a failure the form reports after it. This
+   now (`AppModel.swift:688` and 703 after this change). One that arrives
+   when no session is current only sets the notice, which the next
+   submission clears, as does a failure the form reports after it. This
    answers finding 8 and keeps FR-086's "shows Sign in, which says the
    account is deleted".
 
@@ -304,13 +304,13 @@ subscription file, and an unreadable question staying with its payment) was
 not accepted. Nothing changes in the code, the subscription file or its
 archives for them. Each finding stays as described in Context and is recorded
 here as a residual, with what must all hold to reach it. Line numbers are of
-`main` at `8257d3cc`.
+`main` at `79a6856d`.
 
 1. **Finding 4: an unnamed refresh forgets the id.** It needs all of:
    - an answer with no `invoice_id` for a failed payment, which only an
      account service deployed before #309 gives, since today's sets
      `failed_invoice_id` together with the due date
-     (`accounts/app/models/billing/sync.rb:142`); whether one is still
+     (`accounts/app/models/billing/sync.rb:145`); whether one is still
      deployed is not verified;
    - that answer arriving after a named invoice A was kept and matching A
      by plan, amount, currency and overlapping dates (`keeping`,
