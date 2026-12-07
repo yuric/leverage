@@ -2,14 +2,21 @@ import Foundation
 import LeverageKit
 
 /// What a run's transcript must never hold: the seat's own token and, for a
-/// run on an API token, the token (FR-200), and any other Leverage token or
-/// key-shaped value (`Redaction`'s prefix rules). Every text the recorder
-/// sends has each replaced by `[redacted]`. It hides its values from any print,
-/// dump or interpolation.
+/// run on an API token, the token (FR-200), removed by their exact values
+/// first; then any other credential `Redaction.redactingTokens` knows by its
+/// shape (Leverage and provider tokens, JWTs, bearer values, URL passwords,
+/// secret-named values, private keys), also in JSON-escaped text. Every
+/// text the recorder sends has each replaced by `[redacted]`. It hides its
+/// values from any print, dump or interpolation.
 struct TranscriptRedaction: Sendable, HidesToken {
     static let mark = "[redacted]"
     /// Redacts nothing: tests and runs that hold no secret.
     static let none = TranscriptRedaction()
+    /// At least the longest value a shape rule removes.
+    static let margin = 4_096
+    /// The most characters the shape rules see at once: an entry's most and
+    /// twice the margin, so that redaction never takes unbounded time.
+    static var window: Int { TranscriptEntry.maximumTextLength + 2 * margin }
 
     private let seatToken: String?
     private let providerToken: ProviderSecret?
@@ -22,12 +29,37 @@ struct TranscriptRedaction: Sendable, HidesToken {
     var fieldsWithoutToken: [(String, String)] { [("secrets", "[removed]")] }
 
     func apply(_ text: String) -> String {
+        // Then anything shaped like a credential, such as another seat's
+        // token a tool printed.
+        Redaction.redactingTokens(in: removingValues(text), with: Self.mark)
+    }
+
+    /// `text` without the seat's token and the provider token.
+    private func removingValues(_ text: String) -> String {
         var text = text
         if let seatToken { text = text.replacingOccurrences(of: seatToken, with: Self.mark) }
         if let providerToken { text = providerToken.redacting(text, with: Self.mark) }
-        // Then anything shaped like a Leverage token or a provider key, such
-        // as another seat's token a tool printed.
-        return Redaction.redactingTokens(in: text, with: Self.mark)
+        return text
+    }
+
+    /// `text` redacted and cut to at most `maximum` characters, and whether
+    /// it was cut. The exact values are removed from the whole text; it is
+    /// then cut to `window` characters before the shape rules run, and cut
+    /// to `maximum` after them. When the window cut it, the last `margin`
+    /// characters of the redacted window go too: a value the window cut in
+    /// two is no longer recognised, and the values before it may have
+    /// shrunk enough to bring it within `maximum`.
+    func fitted(_ text: String, maximum: Int) -> (text: String, cut: Bool) {
+        let scalars = text.unicodeScalars
+        guard scalars.count > Self.window else {
+            let redacted = apply(text).unicodeScalars
+            guard redacted.count > maximum else { return (String(redacted), false) }
+            return (String(String.UnicodeScalarView(redacted.prefix(maximum))), true)
+        }
+        let window = String(String.UnicodeScalarView(removingValues(text).unicodeScalars.prefix(Self.window)))
+        let redacted = Redaction.redactingTokens(in: window, with: Self.mark).unicodeScalars
+        let kept = max(0, min(maximum, redacted.count - Self.margin))
+        return (String(String.UnicodeScalarView(redacted.prefix(kept))), true)
     }
 }
 
@@ -35,8 +67,8 @@ struct TranscriptRedaction: Sendable, HidesToken {
 /// the run goes: each prompt before the tool runs, then what the tool's
 /// output showed, read by its harness's translation, and the notes the
 /// runner writes. Entries are numbered from 0 in the order they were
-/// recorded, redacted, cut to `TranscriptEntry.maximumTextLength`
-/// characters and stopped at `TranscriptEntry.maximumEntries`, and sent in
+/// recorded, redacted and cut to `TranscriptEntry.maximumTextLength`
+/// characters (`TranscriptRedaction.fitted`) and stopped at `TranscriptEntry.maximumEntries`, and sent in
 /// batches of at most `batchSize` with `record_transcript`, each under a
 /// key made from the task, the run's own mark and its first position, so
 /// that a batch sent again is the same command.
@@ -117,11 +149,7 @@ actor TranscriptRecorder {
             lostUnreported = true
             return
         }
-        let redacted = redaction.apply(text)
-        let scalars = redacted.unicodeScalars
-        let cut = scalars.count > TranscriptEntry.maximumTextLength
-        let fitted = cut
-            ? String(String.UnicodeScalarView(scalars.prefix(TranscriptEntry.maximumTextLength))) : redacted
+        let (fitted, cut) = redaction.fitted(text, maximum: TranscriptEntry.maximumTextLength)
         if cut { lostUnreported = true }
         pending.append(TranscriptEntry(
             position: nextPosition, kind: kind, text: fitted, truncated: cut, recordedAt: now()))
@@ -133,7 +161,11 @@ actor TranscriptRecorder {
     /// when the run failed.
     func record(run: ToolRun, showing transcript: HarnessTranscript?) {
         if let transcript {
-            if let id = transcript.threadID.map(redaction.apply), !id.isEmpty,
+            // An id far longer than the most kept is never redacted, so
+            // that redaction never takes unbounded time.
+            if let id = transcript.threadID.flatMap({
+                $0.unicodeScalars.count <= TranscriptRedaction.window ? redaction.apply($0) : nil
+            }), !id.isEmpty,
                id.count <= Self.maximumThreadIDLength {
                 threadID = id
             }

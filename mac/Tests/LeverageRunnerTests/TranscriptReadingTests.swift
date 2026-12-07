@@ -170,6 +170,18 @@ struct TranscriptReadingTests {
         ])
     }
 
+    @Test("a tool call's object input keeps its slashes as they are, so the transcript's redaction sees them")
+    func objectInputSlashes() throws {
+        let output = try Self.output(
+            ["type": "tool_use", "sessionID": "ses_1", "part": [
+                "type": "tool", "tool": "bash",
+                "state": ["status": "completed", "input": ["command": "psql postgres://app@db/x"], "output": "ok"],
+            ]])
+        let transcript = OpenCodeTranslation(provider: .openaiApi).transcript(standardOutput: output, outputFile: nil)
+        #expect(transcript.entries.first == .init(.toolCall, #"Tool bash: {"command":"psql postgres://app@db/x"}"#))
+        #expect(HarnessTranslations.text(["path": "a/b"]) == #"{"path":"a/b"}"#)
+    }
+
     @Test("opencode: an error line is a note with its type and status, never the provider's reply body")
     func opencodeError() throws {
         let output = try ReplyFile("opencode/openai_api", "run-signed-out.json").record.standardOutput

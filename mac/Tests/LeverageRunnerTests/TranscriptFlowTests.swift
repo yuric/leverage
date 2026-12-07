@@ -253,6 +253,75 @@ struct TranscriptFlowTests {
         #expect(texts.allSatisfy { !$0.contains(helper) && !$0.contains(otherSeat) && !$0.contains(key) })
     }
 
+    /// The entries `api` was sent with `record_transcript`.
+    func sentEntries(_ api: FakeAgentAPI) throws -> [TranscriptEntry] {
+        try api.calls.compactMap(\.body).flatMap { body in
+            try LeverageJSON.decoder().decode(RecordTranscriptRequest.self, from: JSONEncoder().encode(body)).entries
+        }
+    }
+
+    @Test("an opencode tool call's object input and output reach the transcript without their secrets")
+    func opencodeObjectInput() async throws {
+        let ghp = "ghp_" + String(repeating: "aB3", count: 12)
+        let event: [String: Any] = ["type": "tool_use", "sessionID": "ses_1", "part": [
+            "type": "tool", "tool": "bash", "state": [
+                "status": "completed",
+                "input": [
+                    "command": "psql postgres://app:s3cretpass@db.example.invalid/x",
+                    "env": "first\n\(ghp)",
+                    "config": ["refresh_token": "1//0made-up-refresh", "note": "kept"],
+                    "headers": ["Authorization": "Bearer AAAA/BBBB0123"],
+                ],
+                "output": ["password": "hunter2", "lines": ["one", "two"]],
+            ],
+        ]]
+        let line = try JSONSerialization.data(withJSONObject: event, options: [.sortedKeys])
+        let transcript = OpenCodeTranslation(provider: .openaiApi).transcript(standardOutput: line, outputFile: nil)
+        let api = FakeAgentAPI()
+        let recorder = TranscriptRecorder(taskID: taskID, api: api, redaction: TranscriptRedaction(seatToken: "lvs_mine-0000000000"))
+        await recorder.record(
+            run: .answered(ToolAnswer(text: "", usage: RunUsage(), transcript: transcript)), showing: transcript)
+        await recorder.flush(state: .complete)
+
+        let texts = try sentEntries(api).map(\.text)
+        #expect(texts == [
+            #"Tool bash: {"command":"psql postgres://app:[redacted]@db.example.invalid/x","config":{"note":"kept","refresh_token":"[redacted]"},"env":"first\n[redacted]","headers":{"Authorization":"Bearer [redacted]"}}"#,
+            #"{"lines":["one","two"],"password":"[redacted]"}"#,
+        ])
+        for secret in ["s3cretpass", ghp, "made-up-refresh", "BBBB0123", "hunter2"] {
+            #expect(texts.allSatisfy { !$0.contains(secret) }, "\(secret)")
+        }
+    }
+
+    @Test("a long text is cut before it is redacted, quickly, and a token at the cut is never kept in part")
+    func longTextRedactedInWindow() async throws {
+        let api = FakeAgentAPI()
+        let recorder = TranscriptRecorder(taskID: taskID, api: api, redaction: TranscriptRedaction(seatToken: "lvs_mine-0000000000"))
+        let clock = ContinuousClock()
+        let adversarial = String(repeating: "eyJ-", count: 250_000)
+        let took = await clock.measure { await recorder.record(.toolResult, adversarial) }
+        #expect(took < .seconds(2 * Patience.factor), "took \(took)")
+
+        // Private keys that shrink to the mark pull later text forward: a
+        // token cut at the end of the window must not come with them.
+        let key = "-----BEGIN PRIVATE KEY-----\n" + String(repeating: "QUJD", count: 1_000) + "\n-----END PRIVATE KEY-----\n"
+        let ghp = "ghp_" + String(repeating: "aB3", count: 12)
+        let keys = String(repeating: key, count: 3)
+        for inside in stride(from: 4, through: ghp.count - 4, by: 4) {
+            // The token's first `inside` characters are inside the window.
+            let filler = String(repeating: "x", count: TranscriptRedaction.window - keys.count - inside - 1)
+            await recorder.record(.toolResult, keys + filler + " " + ghp + String(repeating: " y", count: 2_000))
+        }
+        await recorder.flush(state: .complete)
+        let entries = try sentEntries(api)
+        #expect(entries.allSatisfy { $0.text.unicodeScalars.count <= TranscriptEntry.maximumTextLength })
+        #expect(entries.allSatisfy { $0.truncated })
+        for entry in entries {
+            #expect(!entry.text.contains("ghp_"), "a token was kept in part")
+            #expect(!entry.text.contains("QUJD"))
+        }
+    }
+
     @Test("text over 8,000 characters is cut and marked, and the transcript says truncated")
     func longText() async throws {
         let harness = try Harness()
