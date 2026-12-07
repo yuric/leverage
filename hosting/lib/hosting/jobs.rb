@@ -135,8 +135,22 @@ module Hosting
         next unless pass.zero?
         close_full_databases(database)
         reap_database_leftovers(database, started)
+        reassert_timeouts(database, started)
       end
       ended
+    end
+
+    # Once a run, every app login's two timeouts set again
+    # (AppDatabase#reassert_timeouts!). A failure is logged and stops
+    # nothing: the later passes still end long statements and idle
+    # sessions, which hold whatever the settings are. It is given what is
+    # left of the run's GUARD_BUDGET, and not sent with too little left.
+    def reassert_timeouts(database, started)
+      left = GUARD_BUDGET - (@deps.now - started)
+      return unless AppDatabase.enough_time?(left)
+      database.reassert_timeouts!(timeout: left)
+    rescue StandardError => e
+      @deps.log.call({ "event" => "database_timeouts_failed", "error" => e.class.name })
     end
 
     # The hourly fold of the router's lines into each app's figures, with

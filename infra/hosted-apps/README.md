@@ -772,7 +772,11 @@ accepted for launch, and the wait is unchanged.
   `backing_off`, `connections_held` or `quiet`. When it runs, it makes four passes
   14 seconds apart in one invocation, ending statements past 30 seconds
   (the 25-second timeout, which the login can turn off for its session,
-  and a margin). Its first pass also closes any app database over 1 GB, as
+  and a margin) and sessions idle past 70 seconds (the 60-second idle
+  timeout and a margin). Once a run it also sets both timeouts again on
+  every app login, and removes either one set for a login in one
+  database only, given what is left of the run's 45 seconds; a failure
+  logs `database_timeouts_failed` and the passes go on. Its first pass also closes any app database over 1 GB, as
   the hourly figures do: connection limit 0, then the login's sessions
   ended, then read-only and the revoke, best effort. One app's failure is
   logged and the others are still closed.
@@ -782,7 +786,9 @@ accepted for launch, and the wait is unchanged.
   (`database_leftovers_dropped`); a failure logs `database_close_failed`
   too.
 - The timeouts are set on each login only (`ALTER ROLE … SET`), never on
-  its database, which the login owns.
+  its database, which the login owns. A login can change its own role's
+  settings too, so the guard sets them again and ends what they would
+  have ended.
 - The receipt key policy also requires `ECDSA_SHA_256` for signing.
 - The router may list the sites bucket, so that a read of a file that is
   not there answers 404 rather than 403.

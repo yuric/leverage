@@ -104,6 +104,40 @@ class AppDatabaseTest < Minitest::Test
     assert_raises(RuntimeError) { database(raise_on: /CONNECTION LIMIT/).open!(APP_ID, lease: lease) }
   end
 
+  # The guard's pass ends an app statement running past the statement
+  # timeout and its margin, and an app session idle past the idle timeout
+  # and its margin, in one statement: either timeout may have been turned
+  # off for the session, or on the login itself.
+  def test_the_guard_ends_long_statements_and_idle_sessions_in_one_statement
+    assert_equal 0, database.end_long_statements!
+    assert_equal ["SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename LIKE 'app\\_%' " \
+                  "AND ((state <> 'idle' AND now() - query_start > interval '30 seconds') " \
+                  "OR (state = 'idle' AND now() - state_change > interval '70 seconds'))"], @sql.statements
+    assert_equal 60, Hosting::AppDatabase::IDLE_SECONDS
+    assert_equal 70, Hosting::AppDatabase::IDLE_GUARD_SECONDS
+    assert_equal "#{Hosting::AppDatabase::IDLE_SECONDS}s", Hosting::AppDatabase::SETTINGS["idle_session_timeout"]
+  end
+
+  # Once a run, the guard sets both timeouts on every app login again, and
+  # removes either one where it was set for the login in one database only,
+  # which would take precedence over the login's own; a login dropped
+  # meanwhile, or a database, is passed over.
+  def test_the_guard_sets_every_logins_timeouts_again_in_one_statement
+    database.reassert_timeouts!
+    assert_equal ["DO $timeouts$ DECLARE app_login name; app_database name; BEGIN " \
+                  "FOR app_login IN SELECT rolname FROM pg_roles WHERE rolname LIKE 'app\\_%' LOOP BEGIN " \
+                  "EXECUTE format('ALTER ROLE %I SET idle_session_timeout = %L', app_login, '60s'); " \
+                  "EXECUTE format('ALTER ROLE %I SET statement_timeout = %L', app_login, '25s'); " \
+                  "EXCEPTION WHEN undefined_object THEN NULL; END; END LOOP; " \
+                  "FOR app_login, app_database IN SELECT r.rolname, d.datname FROM pg_db_role_setting s " \
+                  "JOIN pg_roles r ON r.oid = s.setrole JOIN pg_database d ON d.oid = s.setdatabase " \
+                  "WHERE r.rolname LIKE 'app\\_%' LOOP BEGIN " \
+                  "EXECUTE format('ALTER ROLE %I IN DATABASE %I RESET idle_session_timeout', app_login, app_database); " \
+                  "EXECUTE format('ALTER ROLE %I IN DATABASE %I RESET statement_timeout', app_login, app_database); " \
+                  "EXCEPTION WHEN undefined_object OR invalid_catalog_name THEN NULL; END; END LOOP; END $timeouts$"],
+                 @sql.statements
+  end
+
   # On Aurora PostgreSQL 16 and later the administrator, a member of
   # rds_superuser and not a superuser, must be able to SET ROLE to the login
   # to make a database it owns, and must inherit the login's rights to drop
