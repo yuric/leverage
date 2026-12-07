@@ -63,6 +63,65 @@ module Leverage
       end
     end
 
+    # What builder_free? reads about builders, read once for many builders
+    # and the tasks they are asked about: Finishing.after_command asks
+    # whether each waiting Finishing task's builder is free after almost
+    # every command, heartbeats and the sweep's timers included, under the
+    # workspace lock, and while the builders are busy it asks of every
+    # waiting task (finding SP-2). The tasks and open reviews naming the
+    # seats, the live jobs of the General ones among them, the workspace's
+    # credentials and the tasks' harness needs are each read once, when
+    # first needed. It holds what it read and what held! tells it: build a
+    # new one for each command.
+    class BuilderFacts
+      # seats: - the builders asked about; tasks: - every task free? is
+      #        asked about, whose harness needs rule 3 reads.
+      def initialize(workspace_id, seats, tasks, at:)
+        @workspace_id = workspace_id
+        @seats = seats
+        @tasks = tasks
+        @at = at
+      end
+
+      # Eligibility.builder_free?(seat, task, at: at), from the reads.
+      def free?(seat, task)
+        return false unless seat&.enabled && !seat.paused && seat.removed_at.nil?
+        return false if busy.include?(seat.id)
+
+        seat.credential_id.nil? ||
+          !Candidates.first_available(seat, task, @at, credentials: credentials, requirements: requirements).nil?
+      end
+
+      # The seat was just given a task to hold: it is busy from now on.
+      def held!(seat)
+        busy << seat.id
+      end
+
+      private
+
+      # holds_rows? or holds_anything? for every seat: a task or an open
+      # review naming it, whatever its lease's due time, or, for a General
+      # seat, a claimed job whose run is live (Jobs.held).
+      def busy
+        @busy ||= begin
+          ids = @seats.map(&:id)
+          general = @seats.select { |seat| seat.role == "general" }.map(&:id)
+          seats = Task.where(workspace_id: @workspace_id, holder_seat_id: ids).distinct.pluck(:holder_seat_id).to_set
+          seats.merge(Review.where(workspace_id: @workspace_id, reviewer_seat_id: ids, verdict: nil).distinct.pluck(:reviewer_seat_id))
+          seats.merge(Jobs.live_held_by(@workspace_id, general, @at).pluck(:claimed_by_seat_id)) if general.any?
+          seats
+        end
+      end
+
+      def credentials
+        @credentials ||= Credential.where(workspace_id: @workspace_id).order(:position, :id).to_a
+      end
+
+      def requirements
+        @requirements ||= BuildPreview::Requirements.new(@workspace_id, @tasks.map(&:id))
+      end
+    end
+
     module_function
 
     # Whether the seat may claim at all (L545): enabled, not paused, not
@@ -273,6 +332,7 @@ module Leverage
     # that are past their due time (Timers.apply_held_by), as the claims end
     # the leases in their way (Timers.apply_claimable); a task that waits in
     # Finishing gets its lease in the command that ends the lapsed one.
+    # BuilderFacts answers the same for many builders and tasks at once.
     def builder_free?(seat, task = nil, at: Time.current)
       return false unless seat&.enabled && !seat.paused && seat.removed_at.nil?
       return false if holds_rows?(seat) || holds_anything?(seat, at: at)
