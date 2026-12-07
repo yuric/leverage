@@ -1051,15 +1051,19 @@ token: it lasts 12 hours, whatever the role session it was made with,
 and keeps working after that session ends. The grant's own `expires_at`
 bounds only when a deploy may start.
 
-**Permission needed before this release.** The control function's role,
-`leverage-hosting` (`HostingRole` in `roles.yaml`), needs
+**The permission the lifecycle policy needs.** The control function's
+role, `leverage-hosting` (`HostingRole` in `roles.yaml`), needs
 `ecr:PutLifecyclePolicy` on
 `arn:aws:ecr:<region>:<account>:repository/apps/*`, beside its
-`ecr:CreateRepository` and `ecr:DescribeImages`. `roles.yaml` does not
-grant it yet. Until it does, every push grant fails `500 internal`, so
-deploy the roles change first. The figures function's role,
-`leverage-hosting-jobs`, already has `ecr:DescribeImages` on the same
-repositories.
+`ecr:CreateRepository` and `ecr:DescribeImages`. Pull request
+[#450](https://github.com/yuric/leverage/pull/450) adds it. Until the
+owner applies that roles stack, push grants still succeed, but
+repositories get no lifecycle policy: each grant logs an
+`image_lifecycle_failed` line with the repository and the error, and the
+next grant tries again. No alarm counts that line. The 1 GiB size cap and
+`leverage-hosting-image-store-size` still apply in that window. The
+figures function's role, `leverage-hosting-jobs`, already has
+`ecr:DescribeImages` on the same repositories.
 
 ## The shared cluster's connections
 

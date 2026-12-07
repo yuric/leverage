@@ -17,8 +17,10 @@ module Hosting
 
       # download: callable(url, max_bytes) { |file| } (Registry.download in
       # production), so the tests hand layers over without a network.
+      # log: one JSON line per call, as Deps#log (handlers.rb).
       def initialize(client:, sts:, account_id:, region:, push_role_arn:, ecr_for_credentials:,
-                     download: ->(url, max_bytes, &block) { self.class.download(url, max_bytes, &block) })
+                     download: ->(url, max_bytes, &block) { self.class.download(url, max_bytes, &block) },
+                     log: ->(line) { $stdout.puts(JSON.generate(line)) })
         @client = client
         @sts = sts
         @account_id = account_id
@@ -26,6 +28,7 @@ module Hosting
         @push_role_arn = push_role_arn
         @ecr_for_credentials = ecr_for_credentials
         @download = download
+        @log = log
       end
 
       def self.repository_name(app_id)
@@ -57,7 +60,12 @@ module Hosting
       # policy on every call, so a repository made before the policy, or
       # one whose policy was changed, gets it at its next grant. Putting
       # the same policy again changes nothing. The control function's role
-      # needs ecr:PutLifecyclePolicy on the apps' repositories.
+      # needs ecr:PutLifecyclePolicy on the apps' repositories. A policy
+      # that cannot be put, for want of that permission or any other AWS
+      # error, is logged (image_lifecycle_failed) and the grant goes on:
+      # the size cap and the image store's alarm still hold, and the next
+      # grant tries the policy again. A repository that cannot be made
+      # still fails the call.
       def ensure_repository(app_id)
         name = self.class.repository_name(app_id)
         begin
@@ -67,7 +75,12 @@ module Hosting
         rescue ::Aws::ECR::Errors::RepositoryAlreadyExistsException
           nil
         end
-        @client.put_lifecycle_policy(repository_name: name, lifecycle_policy_text: LIFECYCLE_POLICY)
+        begin
+          @client.put_lifecycle_policy(repository_name: name, lifecycle_policy_text: LIFECYCLE_POLICY)
+        rescue ::Aws::Errors::ServiceError, ::Seahorse::Client::NetworkingError => e
+          @log.call({ "event" => "image_lifecycle_failed", "repository" => name, "error" => e.class.name })
+        end
+        nil
       end
 
       # Every image in the app's repository, by its compressed size as ECR

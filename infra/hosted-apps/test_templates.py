@@ -944,7 +944,11 @@ class FailureAlarmsTest(unittest.TestCase):
         "database_close_failed": "counted by test_a_failed_database_close_is_counted_from_both_jobs",
         "budget_stop": "not a failure; leverage-hosting-budget-stopped alarms on the stop",
         "edge_reconciled": "not a failure: the hourly repair's changes",
-        "image_store_size": "not a failure: the hourly figures' sum of the apps' image repositories, which "
+        "image_lifecycle_failed": "deliberately not alarmed: a push grant could not put its repository's lifecycle "
+                                  "policy (until the control role has ecr:PutLifecyclePolicy) and went on; the "
+                                  "size cap and leverage-hosting-image-store-size still hold, and the next grant "
+                                  "tries again (registry.rb, ensure_repository; README, Image store)",
+        "image_store_size":"not a failure: the hourly figures' sum of the apps' image repositories, which "
                             "leverage-hosting-image-store-size reads as a size (ImageStoreSizeTest)",
         "database_guard": "not a failure: the minute guard's path, whether it runs (jobs.rb, guard_path)",
         "database_wake": "not a failure: the daily wake's seconds to an answer (jobs.rb, wake_database); a wake "
@@ -2664,6 +2668,9 @@ class ImageStoreSizeTest(unittest.TestCase):
         self.assertIn("MAX_IMAGE_BYTES = 1024**3\n", deployer)
         self.assertIn("over 1 GiB", readme)
         self.assertIn("ecr:PutLifecyclePolicy", readme)
+        # A grant goes on without the policy, and the README says so.
+        self.assertIn('"event" => "image_lifecycle_failed"', registry)
+        self.assertIn("push grants still succeed", readme)
 
 
 class AsyncEventsDroppedAlarmsTest(unittest.TestCase):

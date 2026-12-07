@@ -191,6 +191,7 @@ module Hosting
         client: ::Aws::ECR::Client.new(region: REGION), sts: sts,
         account_id: ENV["APPS_ACCOUNT_ID"] || sts.get_caller_identity.account, region: REGION,
         push_role_arn: ENV["PUSH_ROLE_ARN"],
+        log: ->(line) { $stdout.puts(JSON.generate(line)) },
         ecr_for_credentials: lambda { |session|
           ::Aws::ECR::Client.new(region: REGION, credentials: ::Aws::Credentials.new(
             session.access_key_id, session.secret_access_key, session.session_token

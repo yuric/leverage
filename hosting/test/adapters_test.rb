@@ -817,11 +817,30 @@ class AdaptersTest < Minitest::Test
     assert_equal 3, Hosting::AwsAdapters::Registry::KEPT_IMAGES
   end
 
-  def test_a_failed_policy_put_fails_the_call
+  # A policy that cannot be put (the role without ecr:PutLifecyclePolicy,
+  # or any other AWS error) is logged and the repository is still made, so
+  # the grant goes on; the next grant tries the policy again.
+  def test_a_failed_policy_put_is_logged_and_the_call_goes_on
+    [["AccessDeniedException", "Aws::ECR::Errors::AccessDeniedException"], ["ServerException", "Aws::ECR::Errors::ServerException"],
+     [Seahorse::Client::NetworkingError.new(StandardError.new("made-up reset")), "Seahorse::Client::NetworkingError"]
+    ].each do |failure, error|
+      ecr = Aws::ECR::Client.new(stub_responses: true, region: "us-east-1")
+      ecr.stub_responses(:put_lifecycle_policy, failure)
+      lines = []
+      registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: nil, account_id: "123456789012", region: "us-east-1",
+                                                    push_role_arn: "arn", ecr_for_credentials: nil, log: ->(line) { lines << line })
+      registry.ensure_repository("aaaaaaaaaaaa")
+      assert_equal %i[create_repository put_lifecycle_policy], ecr.api_requests.map { |r| r[:operation_name] }
+      assert_equal [{ "event" => "image_lifecycle_failed", "repository" => "apps/aaaaaaaaaaaa", "error" => error }], lines
+    end
+  end
+
+  # A repository that cannot be made still fails the call.
+  def test_a_failed_create_still_fails_the_call
     ecr = Aws::ECR::Client.new(stub_responses: true, region: "us-east-1")
-    ecr.stub_responses(:put_lifecycle_policy, "AccessDeniedException")
+    ecr.stub_responses(:create_repository, "AccessDeniedException")
     registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: nil, account_id: "123456789012", region: "us-east-1",
-                                                  push_role_arn: "arn", ecr_for_credentials: nil)
+                                                  push_role_arn: "arn", ecr_for_credentials: nil, log: ->(_) { flunk "nothing logged" })
     assert_raises(Aws::ECR::Errors::AccessDeniedException) { registry.ensure_repository("aaaaaaaaaaaa") }
   end
 
