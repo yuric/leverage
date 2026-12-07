@@ -100,6 +100,7 @@ and the id and reset time of the account a task waits for.
    | `snapshot_failed`, `deploy_failed`, `app_change_failed` | No | Open and clear on the helper's and the hosting service's results. |
    | `reclaimed_task_waiting` | No | Opens when a task stays in Ready after its builder's lease expired, until a seat claims it (`reclaim_wait.rb`). |
    | `account_signed_out`, `token_stopped`, `limit_with_no_reset_time`, `task_budget_reached` | No | Account, credential and spend state. |
+   | `wait_cancelled` | No | Opens on a task when a task its open Wait tag names is cancelled (`wait_cancelled.rb`, ADR 0047); closes when no open Wait tag names a cancelled task, on Remove the wait or on Cancel. It is about a task, but ADR 0044 counts only the three kinds above. |
    | `project_budget_reached`, `orchestrator_offline`, `agent_tasks_at_limit`, `agent_restart_failed`, `subscription_payment_failed`, `agent_mentioned_you` | No | Not about a task. |
 
    The count can show that a project has a held task without a counted
