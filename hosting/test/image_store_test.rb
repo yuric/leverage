@@ -78,6 +78,10 @@ class ImageStoreTest < Minitest::Test
     assert_equal "succeeded", second["state"]
     third_grant, = redeploy_failing_at_its_receipt(World::THIRD_DIGEST)
     assert_equal :kept, Hosting::Images.delete_unused(@w.deps, app_id, World::DIGEST)
+    assert_equal :kept, Hosting::Images.delete_unused(@w.deps, app_id, World::OTHER_DIGEST)
+    @w.functions.async.clear
+    Hosting::Jobs.new(@w.deps).figures
+    assert_empty prunes, "the pass hands over none of the images it keeps"
     hourly_pass
     assert_equal [World::DIGEST, World::OTHER_DIGEST, World::THIRD_DIGEST], @w.registry.images[app_id].keys
     assert_empty(@w.lines.select { |line| line["event"] == "images_pruned" })
@@ -271,5 +275,56 @@ class ImageStoreTest < Minitest::Test
     @w.kv.update(:records, { "pk" => "DEPLOY##{third["deploy_id"]}", "sk" => "DEPLOY" }, remove: %w[previous_deploy_id])
     assert_equal [World::OTHER_DIGEST, World::DIGEST], Hosting::Images.restorable_digests(@w.store, @w.store.app(app_id))
     assert_equal second["deploy_id"], Hosting::Deployer.previous_id(@w.store, @w.store.deploy(third["deploy_id"]))
+  end
+
+  # The pass hands over only what the app is not keeping: with one more
+  # image beside the live one and the one a Waive puts back, that one
+  # alone.
+  def test_the_pass_hands_over_neither_the_live_image_nor_the_one_a_waive_puts_back
+    app_id = @w.deploy!["app"]["app_id"]
+    assert_equal "succeeded", @w.deploy!(digest: World::OTHER_DIGEST)["state"]
+    @w.functions.async.clear
+    Hosting::Jobs.new(@w.deps).figures
+    assert_empty prunes
+    @w.registry.push(app_id, World::THIRD_DIGEST)
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal [{ "prune_images" => app_id, "digests" => [World::THIRD_DIGEST] }], prunes
+  end
+
+  # The digests handed over are only candidates. A hand-over delivered
+  # late, after its digest went live and a newer deploy replaced it: the
+  # worker keeps the image, and a Waive of the newer deploy puts its
+  # version back with the image there.
+  def test_a_digest_handed_over_before_a_waive_could_put_it_back_is_kept
+    app_id = @w.deploy!["app"]["app_id"]
+    @w.registry.push(app_id, World::OTHER_DIGEST)
+    @w.functions.async.clear
+    Hosting::Jobs.new(@w.deps).figures
+    handed = @w.functions.async.dup
+    assert_equal [[World::OTHER_DIGEST]], prunes.map { |payload| payload["digests"] }
+    @w.functions.async.clear
+    assert_equal "succeeded", @w.deploy!(digest: World::OTHER_DIGEST)["state"]
+    third_grant, = redeploy_failing_at_its_receipt(World::THIRD_DIGEST)
+    @w.functions.async.replace(handed)
+    @w.run_teardown_worker
+    refute_nil @w.registry.image(app_id, World::OTHER_DIGEST), "the image a Waive puts back"
+    refute_nil @w.registry.image(app_id, World::DIGEST), "and the one a second Waive puts back"
+    waive(third_grant["grant_id"])
+    assert_equal ["live", "2", World::OTHER_DIGEST], live(app_id)
+    refute_nil @w.registry.image(app_id, World::OTHER_DIGEST)
+  end
+
+  # A Waive between the hand-over and the worker: the version it put
+  # back is live by then, and its image is kept though it was handed
+  # over.
+  def test_a_waive_after_the_hand_over_keeps_the_image_it_made_live
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    second = @w.deploy!(digest: World::OTHER_DIGEST)
+    payload = { "prune_images" => app_id, "digests" => [World::DIGEST, World::OTHER_DIGEST] }
+    waive(second["grant_id"])
+    assert_equal ["live", "1", World::DIGEST], live(app_id)
+    Hosting::TeardownWorker.run(@w.deps, payload)
+    refute_nil @w.registry.image(app_id, World::DIGEST), "the live image"
   end
 end

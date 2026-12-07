@@ -841,6 +841,25 @@ class AdaptersTest < Minitest::Test
      { image_details: [{ image_digest: "sha256:#{"c" * 64}" }] }]
   end
 
+  # BatchDeleteImage reports an image it did not delete in its reply: the
+  # code is returned, except for an image that was already gone.
+  def test_an_image_the_registry_did_not_delete_is_reported
+    ecr = Aws::ECR::Client.new(stub_responses: true, region: "us-east-1")
+    registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: nil, account_id: "123456789012", region: "us-east-1",
+                                                  push_role_arn: "arn", ecr_for_credentials: nil)
+    digest = "a" * 64
+    ecr.stub_responses(:batch_delete_image, { image_ids: [{ image_digest: "sha256:#{digest}" }], failures: [] })
+    assert_nil registry.delete_image("aaaaaaaaaaaa", digest)
+    assert_equal({ repository_name: "apps/aaaaaaaaaaaa", image_ids: [{ image_digest: "sha256:#{digest}" }] }, ecr.api_requests.last[:params])
+    failure = { image_id: { image_digest: "sha256:#{digest}" }, failure_reason: "made-up reason" }
+    ecr.stub_responses(:batch_delete_image, { failures: [failure.merge(failure_code: "ImageReferencedByManifestList")] })
+    assert_equal "ImageReferencedByManifestList", registry.delete_image("aaaaaaaaaaaa", digest)
+    ecr.stub_responses(:batch_delete_image, { failures: [failure.merge(failure_code: "ImageNotFound")] })
+    assert_nil registry.delete_image("aaaaaaaaaaaa", digest)
+    ecr.stub_responses(:batch_delete_image, "RepositoryNotFoundException")
+    assert_nil registry.delete_image("aaaaaaaaaaaa", digest)
+  end
+
   def test_push_credentials_are_a_session_scoped_to_one_repository
     sts = Aws::STS::Client.new(stub_responses: true, region: "us-east-1")
     sts.stub_responses(:assume_role, { credentials: { access_key_id: "ASIAEXAMPLE", secret_access_key: "made-up",

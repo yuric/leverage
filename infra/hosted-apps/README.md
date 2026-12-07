@@ -1047,7 +1047,12 @@ used, because an image count rule cannot spare the images listed under
   worker by its digest, at most 500 for an app each hour. The worker
   reads the app again and deletes each through the check the cleanup and
   a Waive use, and logs `images_pruned` with the number deleted. An app
-  with more than 500 such images takes more than one hour.
+  with more than 500 such images takes more than one hour: each hour's
+  500 begin where the last hour's ended.
+- An image ECR answers that it did not delete, such as one an image
+  index still names, logs `image_delete_refused` with the app, the
+  digest and ECR's `code`. It stays and is handed over again in a later
+  hour.
 - The figures log the sum over the live and reserved apps as
   `"event": "image_store_size"` with `bytes`, `repositories` and
   `unread`, before the mends and the sweep.
@@ -1076,9 +1081,9 @@ new grant and pushes again.
 
 ### When a repository is not read
 
-The reads of all repositories have 240 seconds in one run, and one
-repository is read for at most 10 calls. A repository that is not read
-whole logs `image_store_read_failed` with the app and `error`: the
+The reads of all repositories have 240 seconds between them in one run,
+and one repository is read for at most 10 calls. A repository that is
+not read whole logs `image_store_read_failed` with the app and `error`: the
 error's class, `out_of_time` or `too_large`. Then:
 
 - its `repository_size_bytes` stays as last recorded, and the sum counts

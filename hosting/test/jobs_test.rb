@@ -468,15 +468,42 @@ class JobsTest < Minitest::Test
     extra.each { |digest| @w.registry.push(app_id, digest) }
     @w.functions.async.clear
     @jobs.figures
-    assert_equal [extra.first(500)], prunes.map { |payload| payload["digests"] }
-    assert_equal 500, Hosting::Jobs::PRUNE_BATCH
+    first = prunes.sole["digests"]
+    assert_equal [500, 500, []], [Hosting::Jobs::PRUNE_BATCH, first.uniq.length, first - extra]
     @w.run_teardown_worker
     assert_equal 101, @w.registry.images[app_id].length
+    @w.time += 3600
     @w.functions.async.clear
     @jobs.figures
-    assert_equal [extra.last(100)], prunes.map { |payload| payload["digests"] }
+    assert_equal (extra - first).sort, prunes.sole["digests"].sort
     @w.run_teardown_worker
     assert_equal [World::DIGEST], @w.registry.images[app_id].keys
+  end
+
+  # Images the registry will not delete are logged and come back each
+  # hour; each hour's batch begins where the last ended, so the other
+  # images still get their turn.
+  def test_images_the_registry_will_not_delete_do_not_keep_the_others_waiting
+    app_id = @w.deploy!["app"]["app_id"]
+    stuck = (1..Hosting::Jobs::PRUNE_BATCH).map { |i| format("%064x", i) }
+    others = (1..100).map { |i| format("%064x", 10_000 + i) }
+    (stuck + others).each { |digest| @w.registry.push(app_id, digest) }
+    @w.registry.delete_refusals = stuck.to_h { |digest| [digest, "ImageReferencedByManifestList"] }
+    @w.lines.clear
+    hours = 0
+    while hours < 4 && !(others & @w.registry.images[app_id].keys).empty?
+      hours += 1
+      @w.functions.async.clear
+      @jobs.figures
+      assert_operator prunes.sole["digests"].length, :<=, Hosting::Jobs::PRUNE_BATCH
+      @w.run_teardown_worker
+      @w.time += 3600
+    end
+    assert_empty others & @w.registry.images[app_id].keys, "every other image went, after #{hours} hours"
+    assert_equal stuck.length + 1, @w.registry.images[app_id].length
+    assert_includes @w.lines, { "event" => "image_delete_refused", "app_id" => app_id, "digest" => stuck.first,
+                                "code" => "ImageReferencedByManifestList" }
+    assert_equal 100, @w.lines.select { |line| line["event"] == "images_pruned" }.sum { |line| line["deleted"] }
   end
 
   # A hand-over that fails is logged as that, not as a failed read: the

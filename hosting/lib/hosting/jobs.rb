@@ -181,7 +181,7 @@ module Hosting
       limits = cluster&.limits
       sessions = cluster&.session_counts
 
-      stores = { read_until: @deps.now + IMAGE_READ_SECONDS, bytes: 0, repositories: 0, unread: [], unstarted: [] }
+      stores = { read_seconds: 0, bytes: 0, repositories: 0, unread: [], unstarted: [] }
       # From another app each hour, so that when the image reads run out
       # of time it is not always the same repositories that go unread.
       apps.rotate(apps.empty? ? 0 : (now.to_i / 3600) % apps.length).each do |app|
@@ -234,11 +234,11 @@ module Hosting
       raise "the image deletions of #{stores[:unstarted].length} apps were not started: #{stores[:unstarted].first(10).join(", ")}"
     end
 
-    # The image stores (HA-29). The seconds after which one run begins no
-    # further read of a repository, counted from its first app and inside
-    # the figures function's 600 (service.yaml), and the most pages it
-    # reads of one repository, 1,000 images each: a repository with more
-    # is not read whole.
+    # The image stores (HA-29). The seconds one run's reads of the
+    # repositories may take in all before it begins no further one,
+    # inside the figures function's 600 (service.yaml), and the most
+    # pages it reads of one repository, 1,000 images each: a repository
+    # with more is not read whole.
     IMAGE_READ_SECONDS = 240
     REPOSITORY_PAGES = 10
     # The most digests one teardown worker is handed for an app, well
@@ -263,13 +263,16 @@ module Hosting
     def image_store(app, set, stores)
       app_id = app["app_id"]
       recorded = app["repository_size_bytes"].to_i
-      return not_read(app_id, recorded, stores, "out_of_time") if @deps.now >= stores[:read_until]
+      return not_read(app_id, recorded, stores, "out_of_time") if stores[:read_seconds] >= IMAGE_READ_SECONDS
       pages = 1
-      more = -> { (pages += 1) <= REPOSITORY_PAGES && @deps.now < stores[:read_until] }
+      began = @deps.now
+      more = -> { (pages += 1) <= REPOSITORY_PAGES && stores[:read_seconds] + (@deps.now - began) < IMAGE_READ_SECONDS }
       begin
         read = @deps.registry.repository_images(app_id, more: more)
       rescue StandardError => e
         return not_read(app_id, recorded, stores, e.class.name)
+      ensure
+        stores[:read_seconds] += @deps.now - began
       end
       return [] unless read
       images = read[:images]
@@ -294,7 +297,8 @@ module Hosting
     end
 
     # Hands the images read that the app is not holding
-    # (Images.held_digests), PRUNE_BATCH at most, to a teardown worker,
+    # (Images.held_digests), PRUNE_BATCH at most and from another place
+    # in the list each hour, to a teardown worker,
     # which deletes those nothing may bring live by then (Images.prune);
     # the figures function's role may not delete. A hand-over that fails
     # is logged, the other apps go on, and the run fails at its end; the
@@ -302,8 +306,11 @@ module Hosting
     def prune_images(app, images, stores)
       digests = images.map { |image| image[:digest] } - [app["live_digest"]]
       return if digests.empty?
-      digests = (digests - Images.held_digests(@deps, app)).first(PRUNE_BATCH)
+      digests -= Images.held_digests(@deps, app)
       return if digests.empty?
+      # Each hour's batch begins where the last one ended, so images the
+      # registry will not delete never keep the others from their turn.
+      digests = digests.rotate(((@deps.now.to_i / 3600) * PRUNE_BATCH) % digests.length).first(PRUNE_BATCH)
       @deps.functions.invoke_async(@deps.config.teardown_function_name, { "prune_images" => app["app_id"], "digests" => digests })
     rescue StandardError => e
       @deps.log.call({ "event" => "image_prune_not_started", "app_id" => app["app_id"], "error" => e.class.name })

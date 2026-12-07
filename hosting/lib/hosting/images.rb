@@ -40,8 +40,10 @@ module Hosting
 
     # Returns :deleted, :kept (something may still bring it live: the live
     # deploy, a version a Waive or a pending repair would put back, or the
-    # newest grant), or :busy (another deletion holds the mark; it is not
-    # known to have landed, so the caller tries again later).
+    # newest grant), :busy (another deletion holds the mark; it is not
+    # known to have landed, so the caller tries again later), or :refused
+    # (the registry answered that it did not delete the image, which is
+    # logged; the hourly pass hands it over again).
     def delete_unused(deps, app_id, digest)
       store = deps.store
       app = store.app(app_id)
@@ -56,9 +58,11 @@ module Hosting
       rescue ConditionFailed
         return store.image_delete_busy?(app_id, digest) ? :busy : :kept
       end
-      deps.registry.delete_image(app_id, digest)
+      refused = deps.registry.delete_image(app_id, digest)
       store.end_image_delete(app_id, digest, owner)
-      :deleted
+      return :deleted unless refused.is_a?(String)
+      deps.log.call({ "event" => "image_delete_refused", "app_id" => app_id, "digest" => digest, "code" => refused })
+      :refused
     end
 
     # The digests a Waive, or a repair that withdrew the route and has yet

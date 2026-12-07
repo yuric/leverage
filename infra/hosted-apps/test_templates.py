@@ -948,6 +948,9 @@ class FailureAlarmsTest(unittest.TestCase):
                             "leverage-hosting-image-store-size reads as a size (ImageStoreSizeTest)",
         "image_store_read_failed": "the figures run raises after every other app, the mends and the sweep "
                                    "(jobs.rb, image_store), so the figures function's Errors alarm counts it",
+        "image_delete_refused": "the registry answered that it did not delete an image (images.rb, delete_unused): "
+                                "the image stays, the hourly pass hands it over again, and "
+                                "leverage-hosting-image-store-size watches the sum",
         "image_prune_not_started": "the figures run raises at its end in the same way (jobs.rb, prune_images), "
                                    "so the figures function's Errors alarm counts it",
         "images_pruned": "not a failure: a teardown worker deleted images nothing may still bring live "

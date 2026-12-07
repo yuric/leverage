@@ -241,9 +241,16 @@ module Fakes
       { images: images, complete: true }
     end
 
+    # delete_refusals: the failure code the registry answers for a digest
+    # it will not delete.
+    attr_accessor :delete_refusals
+
     def delete_image(app_id, digest)
       @journal << [:delete_image, app_id, digest]
+      refusal = (@delete_refusals ||= {})[digest]
+      return refusal if refusal
       @images[app_id].delete(digest)
+      nil
     end
 
     def delete_repository(app_id)

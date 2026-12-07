@@ -102,8 +102,14 @@ module Hosting
         nil
       end
 
+      # Returns nil once the image is not there (deleted now, or already
+      # gone), or the failure code when ECR answered that it did not
+      # delete it (BatchDeleteImage reports that in its reply, not as an
+      # error).
       def delete_image(app_id, digest)
-        @client.batch_delete_image(repository_name: self.class.repository_name(app_id), image_ids: [{ image_digest: "sha256:#{digest}" }])
+        reply = @client.batch_delete_image(repository_name: self.class.repository_name(app_id),
+                                           image_ids: [{ image_digest: "sha256:#{digest}" }])
+        reply.failures.to_a.map(&:failure_code).find { |code| code != "ImageNotFound" }
       rescue ::Aws::ECR::Errors::RepositoryNotFoundException
         nil
       end
