@@ -1068,8 +1068,11 @@ used, because an image count rule cannot spare the images listed under
   the one the deploy before it replaced, and so on back, up to a deploy
   whose replaced version was already deleted. A succeeded deploy's
   cleanup deletes the version two back, so this is normally one image.
-- The same images while a repair has withdrawn the route and has yet to
-  put the earlier version back, when the app names no live image.
+- The same images while the app is reserved after a repair withdrew
+  its route, when it names no live image. That covers a repair that has
+  yet to put the earlier version back. It also covers one that ended
+  with nothing to put back: the app stays reserved, and those images
+  are kept until its next deploy goes live.
 - The newest grant's image while its deploy runs or may still start.
 
 A deletion is marked first, and only while the app still has the same
@@ -1098,7 +1101,7 @@ fails logs `image_prune_not_started` and fails the run at its end in the
 same way; the next hour hands the digests over again.
 
 The registry token a grant hands over is ECR's regional authorization
-token, which lasts 12 hours. The grant's own `expires_at` bounds only
+token, which AWS documents as valid for 12 hours. The grant's own `expires_at` bounds only
 when a deploy may start.
 
 No new permission is needed. The teardown worker deletes with the
@@ -2018,8 +2021,9 @@ deploy, the verification deployment included.
   (docs/IMPLEMENTATION.md, Gates before the first Hosted apps deploy, and
   the pull request that fixed the grant script,
   [#153](https://github.com/yuric/leverage/pull/153)).
-- Resolved by the spike: the push session's registry token is ECR's
-  regional token, which lasts 12 hours, not a 15-minute global one
+- The push session's registry token is ECR's regional authorization
+  token, which AWS documents as valid for 12 hours, not a 15-minute
+  global one. No run has measured how long it works
   ([ADR 0030](../../docs/adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md),
   correction of 7 December 2026; [Image store](#image-store)).
 - Resolved by the spike, item 6: the app's credentials used outside AWS

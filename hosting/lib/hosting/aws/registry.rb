@@ -76,7 +76,8 @@ module Hosting
 
       # A role session of `seconds` that may push only to this app's
       # repository, and a registry token made with it. The token is ECR's
-      # regional authorization token, which lasts 12 hours whatever the
+      # regional authorization token, valid for 12 hours by AWS's
+      # documentation (not measured here) whatever the
       # session's length, so expires_at is the token's own expiry. The
       # grant that hands it over is shorter (ControlApi::GRANT_SECONDS),
       # and a deploy runs only the grant's digest.

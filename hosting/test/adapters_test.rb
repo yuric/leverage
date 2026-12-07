@@ -871,7 +871,8 @@ class AdaptersTest < Minitest::Test
                                                   push_role_arn: "arn:aws:iam::123456789012:role/leverage-hosting-push",
                                                   ecr_for_credentials: ->(_session) { ecr })
     credentials = registry.push_credentials("aaaaaaaaaaaa", 900)
-    # The registry token's own expiry, 12 hours after it is made: it keeps
+    # The registry token's own expiry, here 12 hours after it is made, the
+    # validity AWS documents for an ECR authorization token: it keeps
     # working after the role session it was made with has ended.
     assert_equal ["AWS", "made-up-token", Time.utc(2026, 12, 1, 22)], credentials.values_at(:username, :password, :expires_at)
     assume = sts.api_requests.last[:params]

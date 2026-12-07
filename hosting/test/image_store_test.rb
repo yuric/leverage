@@ -327,4 +327,51 @@ class ImageStoreTest < Minitest::Test
     Hosting::TeardownWorker.run(@w.deps, payload)
     refute_nil @w.registry.image(app_id, World::DIGEST), "the live image"
   end
+
+  # A Waive of a grant that never started a deploy: its image goes at
+  # once, though the grant has not expired.
+  def test_a_waive_before_any_deploy_deletes_the_image_before_the_grant_expires
+    app_id = @w.deploy!["app"]["app_id"]
+    _, grant = @w.grant(digest: World::OTHER_DIGEST)
+    @w.registry.push(app_id, World::OTHER_DIGEST)
+    assert_equal :kept, Hosting::Images.delete_unused(@w.deps, app_id, World::OTHER_DIGEST), "its grant may still start a deploy"
+    waive(grant["grant_id"])
+    assert_operator @w.time, :<, Time.iso8601(grant["expires_at"])
+    assert_nil @w.registry.image(app_id, World::OTHER_DIGEST)
+    assert_equal ["live", "1", World::DIGEST], live(app_id)
+  end
+
+  # An app whose route was withdrawn keeps what the withdrawn deploy
+  # replaced, and nothing else: another image is deleted.
+  def test_an_image_nothing_names_is_deleted_from_a_withdrawn_app
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    _, deploy = switched_redeploy(World::OTHER_DIGEST)
+    @w.store.withdraw_route!(@w.store.app(app_id), deploy)
+    @w.registry.push(app_id, World::THIRD_DIGEST)
+    assert_equal :deleted, Hosting::Images.delete_unused(@w.deps, app_id, World::THIRD_DIGEST)
+    assert_nil @w.registry.image(app_id, World::THIRD_DIGEST)
+    assert_equal :kept, Hosting::Images.delete_unused(@w.deps, app_id, World::DIGEST)
+  end
+
+  # The mark is written only while the app is as the deletion read it:
+  # each of its conditions refuses it alone.
+  def test_the_mark_is_refused_by_each_thing_that_changed_since_the_read
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    app = @w.store.app(app_id)
+    as_read = { live_deploy_id: app["live_deploy_id"] }
+    mark = lambda do |digest: World::THIRD_DIGEST, grant: app["latest_grant_id"], **options|
+      @w.store.begin_image_delete(app_id, digest, grant, "aa", **as_read, **options)
+    end
+    assert_raises(Hosting::ConditionFailed) { mark.call(grant: "grant_#{"c" * 26}") }
+    assert_raises(Hosting::ConditionFailed) { mark.call(live_deploy_id: "deploy_#{"c" * 26}") }
+    assert_raises(Hosting::ConditionFailed) { mark.call(live_deploy_id: nil) }
+    assert_raises(Hosting::ConditionFailed) { mark.call(digest: World::DIGEST) }
+    assert_raises(Hosting::ConditionFailed) { mark.call(withdrawn_by: first["deploy_id"]) }
+    refute @w.store.image_delete_busy?(app_id, World::THIRD_DIGEST)
+    mark.call
+    assert @w.store.image_delete_busy?(app_id, World::THIRD_DIGEST)
+    assert_raises(Hosting::ConditionFailed) { mark.call }
+  end
 end
