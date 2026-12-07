@@ -3765,8 +3765,8 @@ skeleton's pull request description, as rule AR-004 asks.
     N3).** Proposed by the orchestrator under the owner's delegation on
     2026-12-07 in [#419](https://github.com/yuric/leverage/pull/419): FR-207 to FR-209 and
     [ADR 0042](adr/0042-agents-manage-agents-inside-the-owners-grant.md),
-    Proposed. Nothing is built until the owner accepts them. *Chosen as
-    the narrowest safe reading:* all of it is behind the server setting
+    accepted on the owner's behalf in the overnight ruling of 2026-12-07;
+    the owner may reverse it. *Chosen as the narrowest safe reading:* all of it is behind the server setting
     `LEVERAGE_AGENT_MANAGEMENT_ENABLED`, off unless the operator sets it,
     as the owner's condition of 2026-12-07 requires, so nothing the owner
     sees changes until it is on; Manage agents is off for every seat until
@@ -3781,13 +3781,25 @@ skeleton's pull request description, as rule AR-004 asks.
     checked at the claim and again at the result; an agent's Connect is
     refused until the app has sent the plan's agents count, which the
     server trusts as the owner's session wrote it. *Residual:* seats the
-    owner connected can still collude with one another, as today; an
-    orchestrator cannot add an orchestrator, a reviewer or a planner, so
-    the issue's "orchestrator creates an orchestrator" is not delivered. Open for
-    the owner: whether agents should ever add a judging role, and with what
-    approval; whether removing a seat removes the agents it added; whether
-    the cap of 10 is right; and whether each new agent should need the
-    owner's approval instead.
+    owner connected can still collude with one another, as today.
+    *Overnight ruling, by the orchestrator under the owner's delegation,
+    2026-12-07:* agents add builders only and never a judging role; an
+    orchestrator does not create another orchestrator, and that criterion
+    of #59 item 1 is closed as not planned, because an orchestrator a seat
+    added could not judge its adder's builders under the lineage rule, and
+    the first orchestrated run needed a second orchestrator seat only
+    because a job claim cost a seat Create tasks, which #157 fixed
+    (`AgentTasks::CLAIMS` no longer counts `job.claimed`). A seat may grant
+    only Work on tasks, Deliver tasks and Create tasks, and only those it
+    has (FR-208). Removal does not cascade: removing a seat that added
+    agents lists them and offers to remove them too, with none chosen by
+    default, the narrowest reading consistent with removal that does not
+    cascade. The most agents at
+    once stays from 1 to 10, with no default. No new agent needs the
+    owner's approval. Phase 2 may continue. Nothing sets
+    `LEVERAGE_AGENT_MANAGEMENT_ENABLED`; turning it on stays the owner's.
+    *Owner confirms:* item 10 hands an added agent's token to the seat
+    that added it, which goes beyond ADR 0006 decision 6.
 
 <!-- markdownlint-disable-next-line MD029 -->
 66. **Outward actions an agent adds (issue #59, item 2).** Proposed by the
@@ -3835,6 +3847,52 @@ skeleton's pull request description, as rule AR-004 asks.
     sign-out or seat-pause hold ends. It cannot tell which. Whether that
     is acceptable is the owner's call.
 
+<!-- markdownlint-disable-next-line MD029 -->
+68. **Writes beside the transition function (ADR 0048).** ADR 0011 and
+    "Who writes" say that no controller or read writes, but two writes on
+    a controller's path pass the static test that is meant to hold it: the
+    wait between wrong earlier local passwords (`hosted_adoption_attempts`)
+    and the hosted session's lease checkpoint in `sessions`. The
+    architecture document already names three other such writes.
+    [ADR 0048](adr/0048-named-writes-beside-the-transition-function.md)
+    proposes naming every module allowed to write beside the transition
+    function and holding the list with a runtime test. *Chosen meanwhile:*
+    nothing changes in the code, and "Who writes" keeps its words. Open:
+    the named list and a runtime test, or both writes moved into
+    Transitions entries with events.
+
+<!-- markdownlint-disable-next-line MD029 -->
+69. **ADR 0006 against the PRD (ADR 0049).** ADR 0006 says an owner session
+    has no expiry in version 1 and a seat's token is never in a file. FR-053
+    and FR-054 make a hosted session expire, and the landing prompt and the
+    join instructions tell a seat that connects on its own to keep its
+    token in a file. The code follows the PRD.
+    [ADR 0049](adr/0049-hosted-sessions-expire-and-a-seat-that-connects-on-its-own-keeps-its-token.md)
+    proposes reading ADR 0006 with the PRD. *Chosen meanwhile:* nothing
+    changes in the code or the PRD. Open: whether the PRD's reading holds,
+    or ADR 0006's, which would change FR-053, FR-054 and the join
+    instructions. Also open: the PRD's overview (PRD.md:11) says the
+    server runs in Docker containers, and FR-053 counts a Docker VM
+    reboot, while the public build runs natively.
+
+<!-- markdownlint-disable-next-line MD029 -->
+70. **The native workspace's first start and size.** Signed
+    v0.1.0-beta.9 on the shared development Mac, 6 December 2026: a new
+    workspace took 10.05 s against the beta's 9.67 s, and the app is
+    637 MiB against the beta app's 208.6 MiB, with Docker Desktop's
+    2.10 GiB gone
+    ([runtime evaluation](beta-setup/runtime-evaluation.md#native-workspace-resources-against-the-beta-december-6-2026)).
+    *Chosen meanwhile, by an overnight ruling of the orchestrator under
+    the owner's delegation (2026-12-07):* accept both as shipped. Those
+    figures are the budgets, and a release whose first start on that Mac
+    (a new workspace to a healthy `GET /v1/health`) is over 12 seconds, or
+    whose size is over 700 MiB, is flagged
+    ([Native runtime budgets](DEPLOY.md#native-runtime-budgets)). No
+    automated check is added. Option, not built: fetch the image builder
+    on the first Deploy instead of bundling it, which would bring the app
+    to about 247 MiB (an estimate from the ruling, not measured). Open:
+    the owner confirms or reverses it.
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged
@@ -3862,16 +3920,18 @@ run is also listed here until the owner has read it.
 | Questions 53 to 59, decided on the owner's behalf | On 2026-12-04 the owner delegated [questions 53 to 59](#questions-for-the-owner) and asked for them to be decided on the built or recommended option. Each was decided as built; the owner confirms or reverses each one. The sentences proposed in questions 53, 56, 57 and 58 are now in HA-18, FR-023, FR-180 and FR-192. |
 | [ADR 0037](adr/0037-subscription-plans-in-an-admin-edited-table.md), Accepted | Claude, as the Master Orchestration Thread, recorded on 2026-12-05 under the owner's delegation the already built decision of #142 (the owner's decision of 2026-12-02): subscription plans live in an admin-edited `plans` table of the account service and the Mac reads `GET /subscription/plans`, not a shared fact file or Stripe as the source. The owner may reverse it and reads it. |
 | [ADR 0038](adr/0038-swap-the-restored-database-in-by-rename.md), Proposed | Claude proposed it in [#391](https://github.com/yuric/leverage/pull/391), in a delegated run. `bin/restore --replace` now sets the database aside and gives the restored copy its name in one transaction, where decision 6 of [ADR 0010](adr/0010-daily-backup-and-restore.md) dropped it first. The Master Orchestration Thread let the code merge while the ADR waits. Accept it, and ADR 0010 is marked as superseded in that step; reject it, and reverting #391 brings back decision 6 as built. Decision 3 was amended with the fix for v0.1.0-beta.9's missing `dropdb`: an earlier build's `_restoring_` copy is now dropped once the live database is shown to hold every event it holds. |
-| Beta setup item 1: the native workspace's overruns | Subtask 1.1 of the [beta setup brief](beta-setup/PRD.md) makes the beta's figures from the same Mac the budgets and has overruns recorded for the owner. Accept the native workspace's 0.4 s longer first start (10.05 s against 9.67 s) and 428 MiB larger app (637 MiB against 208.6 MiB), against no Docker Desktop (2.10 GiB), or reject them. Measured on signed v0.1.0-beta.9 on a shared Mac on 2026-12-06 ([runtime evaluation](beta-setup/runtime-evaluation.md#native-workspace-resources-against-the-beta-december-6-2026)). |
-| [ADR 0039](adr/0039-seed-the-plans-of-an-empty-accounts-database.md), Proposed | Claude proposed it in [#400](https://github.com/yuric/leverage/pull/400), in a delegated run. A new account service database now gets the three default plans from `STRIPE_PRICE_*` through `db/seeds.rb` and the release job's `accounts:seed_plans`. Accept it, and ADR 0037's "The seed" bullet is marked as superseded in that step; reject it, and reverting #400 brings back a database with no plans until an admin creates them. |
+| Beta setup item 1: the native workspace's overruns; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Ruled on 2026-12-07 ([question 70](#questions-for-the-owner)): both accepted as shipped, and the 6 December native figures are the [budgets](DEPLOY.md#native-runtime-budgets), flagged over 12 seconds or 700 MiB. Subtask 1.1 of the [beta setup brief](beta-setup/PRD.md) makes the beta's figures from the same Mac the budgets and has overruns recorded for the owner. The question was: accept the native workspace's 0.4 s longer first start (10.05 s against 9.67 s) and 428 MiB larger app (637 MiB against 208.6 MiB), against no Docker Desktop (2.10 GiB), or reject them. Measured on signed v0.1.0-beta.9 on a shared Mac on 2026-12-06 ([runtime evaluation](beta-setup/runtime-evaluation.md#native-workspace-resources-against-the-beta-december-6-2026)). Confirm it, and the budgets stand; reverse it, and the native runtime's size or first start is reworked before the next beta. |
+| [ADR 0039](adr/0039-seed-the-plans-of-an-empty-accounts-database.md), Proposed; overnight ruling by the orchestrator under the owner's delegation: accept as written; owner confirms | Claude proposed it in [#400](https://github.com/yuric/leverage/pull/400), in a delegated run. A new account service database now gets the three default plans from `STRIPE_PRICE_*` through `db/seeds.rb` and the release job's `accounts:seed_plans`. Accept it, and ADR 0037's "The seed" bullet is marked as superseded in that step; reject it, and reverting #400 brings back a database with no plans until an admin creates them. |
 | [ADR 0040](adr/0040-deletion-reads-every-subscription-from-stripe.md), Proposed | Claude proposed it in [#405](https://github.com/yuric/leverage/pull/405), in a delegated run, at the Master Orchestration Thread's request. Account deletion now lists the Customer's subscriptions in Stripe and refuses while any would still bill, settles each completed Checkout attempt on its own, and has a bounded way out for a session or Customer Stripe no longer finds. Accept it, and ADR 0023's sentence "That is the only Stripe call deletion makes" is marked as superseded in that step; reject it, and the deletion check goes back to the one subscription row, which can miss a second subscription that bills. |
 | [ADR 0041](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md), Proposed | Claude proposed it in [#411](https://github.com/yuric/leverage/pull/411), in a delegated run, at the Master Orchestration Thread's request (tracker item P65). A design for the eight findings the first review of #312 left. Findings 1 to 3 are recorded as practically unreachable while there is one hosted account per workspace and per running process, an invariant guarded where a granted lease is saved by a check that ships with it and logs a mismatch, stopping only debug builds. Its known exception, a declined beta import, leaves a residual of finding 3, which is stated. A late deletion confirmation no longer resets the Sign in form, and a failed payment keeps the invoice id it was given. Its two halves, hosted access and invoice identity, can be accepted separately. Accept one or both, and each is implemented in its own pull request; reject it, and the findings stay as they are on `main`. |
-| [ADR 0042](adr/0042-agents-manage-agents-inside-the-owners-grant.md), Proposed | The orchestrator proposed it under the owner's delegation on 2026-12-07 in [#419](https://github.com/yuric/leverage/pull/419), with FR-207 to FR-209 (#59, tracker item N3): a seat with Manage agents connects, changes, pauses and removes only the agents it added, within the owner's limits, and those agents only build. Accept, change or reject it; [question 65](#questions-for-the-owner) lists the open choices. |
+| [ADR 0042](adr/0042-agents-manage-agents-inside-the-owners-grant.md), Accepted on the owner's behalf; the owner may reverse it | The orchestrator proposed it under the owner's delegation on 2026-12-07 in [#419](https://github.com/yuric/leverage/pull/419), with FR-207 to FR-209 (#59, tracker item N3): a seat with Manage agents connects, changes, pauses and removes only the agents it added, within the owner's limits, and those agents only build. The overnight ruling of the same day accepted it on the owner's behalf: agents add builders only, and an orchestrator creating an orchestrator is not planned; a seat grants only Work on tasks, Deliver tasks and Create tasks; Remove offers a removed seat's agents without cascading; the cap stays 1 to 10 with no default; no per-agent approval ([question 65](#questions-for-the-owner)). The owner confirms one point: item 10 hands a token to the adding seat, beyond ADR 0006 decision 6. Phase 2 may continue; nothing sets `LEVERAGE_AGENT_MANAGEMENT_ENABLED`, and turning it on stays the owner's. |
 | [ADR 0043](adr/0043-outward-actions-an-agent-adds.md), Proposed | Claude proposed it in [#423](https://github.com/yuric/leverage/pull/423), under the owner's delegation, for item 2 of issue #59, with FR-210 to FR-212 ([question 66](#questions-for-the-owner)). Accept it, and phase 2 builds the Add outward actions permission, advisory conditions the builder reports on and owner-only approval of every action an agent adds, all behind a server switch that stays off until the owner turns it on; reject it, and an agent's Add task keeps taking no outward actions. |
 | [ADR 0044](adr/0044-a-project-scoped-board-read-for-seats.md), Proposed | Claude proposed it in [#420](https://github.com/yuric/leverage/pull/420), as the orchestrator under the owner's delegation of 2026-12-07, for issue #59 item N6, with FR-213 to FR-215 ([question 67](#questions-for-the-owner)). Behind the server setting `LEVERAGE_BOARD_READ_ENABLED`, off by default and with no app control, Read the board is a seat permission scoped to the projects the owner names, answered by a paged, rate-limited allowlist read. Accept it and phase 2 builds it; reject it and no seat reads the board. |
 | [ADR 0045](adr/0045-what-a-build-may-run.md), Proposed | Claude proposed it in [#424](https://github.com/yuric/leverage/pull/424), as the orchestrator under the owner's delegation, for item 5 of [#59](https://github.com/yuric/leverage/issues/59), with FR-216 to FR-218 ([question 64](#questions-for-the-owner)). It lets the owner name each project's build commands, which the runner passes only to builds. The runner does not commit and runs no git program: it writes a ready to commit summary of the files changed, the check results and a suggested commit message, and the owner commits with the owner's own git; whether Leverage should commit stays open. It ships behind a server switch, off by default, that the app cannot set. A listed command runs code the project defines, so it is not a sandbox, and it can push with the owner's credentials wherever the tool's sandbox does not stop the network. Accept it, and FR-216 to FR-218 are built in their own pull requests; reject it, and builds keep today's flags ([#376](https://github.com/yuric/leverage/issues/376) stays open). |
 | [ADR 0046](adr/0046-subagents-run-inside-the-seats-run.md), Proposed | Proposed in [#422](https://github.com/yuric/leverage/pull/422) by the orchestrator under the owner's delegation, with FR-219 to FR-221 ([question 63](#questions-for-the-owner)). Read the ADR and accept, change or decline the requirements. |
 | [ADR 0047](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md), Proposed | Claude proposed it in [#421](https://github.com/yuric/leverage/pull/421), in a delegated run, under the owner's delegation, for item 7 of [#59](https://github.com/yuric/leverage/issues/59), with FR-222 to FR-224. A Wait tag keeps a task from being offered until the task it names is Done, and a cancelled named task opens a Needs you item. Accept it, and phase 2 builds it; reject it, and tasks are released by hand as today. |
+| [ADR 0048](adr/0048-named-writes-beside-the-transition-function.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Claude proposed it on 2026-12-07, in a delegated run, from an architecture audit ([question 68](#questions-for-the-owner)). Two writes on a controller's path, the earlier local password wait and the hosted session's lease checkpoint, pass the static "no controller or read writes" test of [ADR 0011](adr/0011-gating-reads-and-the-transition-function-writes.md). Accept it, and the rule names the modules allowed to write beside the transition function and a runtime test holds it; reject it, and the two writes either move into Transitions entries with events or stay as they are, untested. |
+| [ADR 0049](adr/0049-hosted-sessions-expire-and-a-seat-that-connects-on-its-own-keeps-its-token.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Claude proposed it on 2026-12-07, in a delegated run, from the same audit ([question 69](#questions-for-the-owner)). It brings two sentences of [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) in line with FR-053 and the landing prompt: a hosted session expires, and a seat that connects on its own keeps its token in a file or its MCP settings. Accept it, and ADR 0006 is read with it; reject it, and ADR 0006 stays as written while the code differs from it. No code changes either way. |
 | A real probe of opencode's `subagent` deny rule | A precondition of FR-221 for opencode ([question 63](#questions-for-the-owner)), run by the maintainer once the owner accepts it: on the pinned opencode version, run a token build with the rule in `leverage-build`'s inline configuration and a prompt that asks for a subagent, and record whether a subagent started. It runs on opencode 2.4.3, the descriptor's version; the runner today accepts any opencode 2 or later (`OpenCodeTranslation.swift:167-177`). If a subagent started, `subagent_off` is recorded as none and token runs keep going as today until the owner accepts a reduced ceiling or a refusal. The rule is read from opencode's documentation only, not its source; until the probe passes, the runner does not rely on it. |
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |

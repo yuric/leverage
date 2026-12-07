@@ -116,6 +116,24 @@ class AgentCallsTest < ActionDispatch::IntegrationTest
     assert_matches_component("TransportError", response.parsed_body)
   end
 
+  # The bodies are closed, so no schema lets a path name's key through; this
+  # holds the order for the day one does: the path's id wins over the body's.
+  test "a path id takes precedence over a body field of the same name" do
+    kase = CASES.find { |c| c.operation == "pass_criterion" }
+    @stand_in.script(kase.command, T::Outcome.completed({}))
+    schema = Leverage::Http::RequestSchema
+    original = schema.method(:body!)
+    schema.define_singleton_method(:body!) { |*| EVIDENCE.merge("id" => "body-id", "cid" => "body-cid") }
+    begin
+      send_case(kase)
+    ensure
+      schema.define_singleton_method(:body!, original)
+    end
+
+    assert_response :ok
+    assert_equal({ "id" => TASK, "cid" => CRITERION }, @stand_in.requests.sole.params.slice("id", "cid"))
+  end
+
   CASES.each do |kase|
     label = "#{kase.operation} (#{kase.command})"
 

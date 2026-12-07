@@ -55,6 +55,14 @@ module Hosting
       Router::CACHE_SECONDS + Router::OTHER_WAIT + 5
     end
 
+    # The pause before a throttled invoke is sent again: 100 to 300 ms,
+    # jittered so requests that were throttled together do not return
+    # together. A throttled invoke never ran (InvokeThrottled), so sending
+    # it again is safe for any method.
+    def self.throttle_pause(random)
+      0.1 + random.rand * 0.2
+    end
+
     def initialize(deps)
       @deps = deps
       @store = deps.store
@@ -1018,8 +1026,17 @@ module Hosting
       prefix = self.class.site_prefix(@deploy)
       unpack, ends_by = begin_unpack
       begin
-        result = @deps.functions.invoke(@config.unpack_function_name, nil,
-                                        { "app_id" => app_id, "image_digest" => digest, "prefix" => prefix }, timeout: UNPACK_WAIT)
+        throttled = false
+        begin
+          result = @deps.functions.invoke(@config.unpack_function_name, nil,
+                                          { "app_id" => app_id, "image_digest" => digest, "prefix" => prefix }, timeout: UNPACK_WAIT)
+        rescue InvokeThrottled
+          # Never ran, so asked once more after a short pause.
+          raise if throttled
+          throttled = true
+          @deps.sleeper.call(self.class.throttle_pause(@deps.random))
+          retry
+        end
       rescue InvokeTimeout => e
         # Never later than the record already says.
         ends_by = [ends_by, @deps.now + UNPACKER_TIMEOUT + UNPACK_MARGIN].min

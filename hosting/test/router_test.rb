@@ -213,8 +213,10 @@ class RouterTest < Minitest::Test
   end
 
   # HA-17: an app holds RESERVED_CONCURRENCY instances, so while one wakes
-  # Lambda throttles the requests beyond them. A throttle is answered as the
-  # app not answering yet, never as the app's error.
+  # Lambda throttles the requests beyond them. The router retries a throttle
+  # twice (a throttled invoke never ran, so any method is safe to send
+  # again); one that stays throttled is answered as the app not answering
+  # yet, never as the app's error.
   def test_a_throttled_invoke_is_answered_like_a_wake
     share(true)
     @w.time += 61
@@ -231,6 +233,45 @@ class RouterTest < Minitest::Test
     post = @w.visit("POST", @host, "/api/items", body: "{}")
     assert_equal [503, "5", ""], [post.status, post.headers["retry-after"], post.body]
     assert_equal [[1, 0]] * 3, @w.lines.map { |line| line.values_at("woke", "error") }
+    assert_equal 9, client.api_requests.length, "three attempts for each of three requests"
+  end
+
+  # One throttle, then the app answers: the visitor sees 200 and the app
+  # ran once. Any method, as a throttled invoke never ran.
+  def test_a_throttle_then_an_answer_is_answered_200_with_one_execution
+    share(true)
+    @w.time += 61
+    %w[GET POST].each do |method|
+      ran = 0
+      throttled = 0
+      @w.functions.handlers["app-#{@app["app_id"]}"] = lambda do |event, qualifier, _timeout|
+        raise Hosting::InvokeThrottled if (throttled += 1) == 1
+
+        ran += 1
+        @w.functions.healthy_app(event, qualifier, "app-#{@app["app_id"]}")
+      end
+      response = @w.visit(method, @host, "/api/items", body: method == "POST" ? "{}" : nil)
+      assert_equal [200, 1, 2], [response.status, ran, throttled], method
+    end
+  end
+
+  # Three throttles in a row are the existing 503, after two pauses of 100
+  # to 300 ms (the invokes and pauses together far inside the 35 s the
+  # function's own timeout leaves); a timeout is never retried.
+  def test_three_throttles_answer_503_after_two_short_pauses_and_a_timeout_is_not_retried
+    share(true)
+    @w.time += 61
+    invokes = 0
+    @w.functions.handlers["app-#{@app["app_id"]}"] = ->(*) { (invokes += 1) && raise(Hosting::InvokeThrottled) }
+    before = @w.time
+    response = @w.visit("POST", @host, "/api/items", body: "{}")
+    assert_equal [503, 3], [response.status, invokes]
+    assert_operator @w.time - before, :>=, 0.2
+    assert_operator @w.time - before, :<=, 0.6 + 1
+
+    invokes = 0
+    @w.functions.handlers["app-#{@app["app_id"]}"] = ->(*) { (invokes += 1) && raise(Hosting::InvokeTimeout) }
+    assert_equal [503, 1], [@w.visit("POST", @host, "/api/items", body: "{}").status, invokes]
   end
 
   # HA-20: one line per request, no address, a weekly salted key.

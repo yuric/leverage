@@ -585,6 +585,26 @@ operator action. Known limits when it is done anyway:
 - An earlier build announces a failed payment by its own record, so it
   can announce one the later build already announced.
 
+### Native runtime budgets
+
+The native workspace's first start and installed size have budgets. They
+are the figures measured on signed v0.1.0-beta.9 on the shared
+development Mac on 6 December 2026. The first start is a new workspace's
+start to a healthy `GET /v1/health`, 10.05 s, as opposed to the 5.49 s
+reopen of an existing workspace. The app was 637 MiB
+([runtime evaluation](beta-setup/runtime-evaluation.md#native-workspace-resources-against-the-beta-december-6-2026)).
+A release whose first start on that Mac is over 12 seconds, or whose size
+is over 700 MiB, is flagged in the release record for the owner. No
+automated check enforces this; whoever cuts the release measures both and
+compares them. Both figures were accepted as shipped by an overnight
+ruling of the orchestrator under the owner's delegation on 2026-12-07,
+which the owner confirms
+([question 70](IMPLEMENTATION.md#questions-for-the-owner)).
+
+Option, not built: fetch the image builder on the first Deploy instead
+of bundling it, which would bring the app to about 247 MiB (an estimate
+from the ruling, not measured).
+
 ### Opening an existing workspace with a public build
 
 The public build opens the native workspace in
