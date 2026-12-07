@@ -3228,7 +3228,7 @@ skeleton's pull request description, as rule AR-004 asks.
     build keeps Update App visible after a failed check. The owner can
     correct the wording.
 44. **Does a working API token count toward "Add two logins"?**
-    Resolved by the PRD as written, with no change to it (V95, V98, V100):
+    Resolved 2026-12-07 by the PRD as written, with no change to it (V95, V98, V100):
     [OB-1](onboarding/PRD.md#what-decides-which-part-shows) says "An API
     token is not a login", so only logins count toward the step, and the
     checklist's count, names, note and Add credential hint read logins

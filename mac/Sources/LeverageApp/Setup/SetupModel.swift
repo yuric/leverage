@@ -92,8 +92,6 @@ final class SetupModel {
         /// count these, and never a token (OB-11, OB-13).
         var logins: [WorkCredential] { credentials.filter { $0.tokenModel == nil } }
         var loginProviders: [Provider] { Self.distinct(logins.map(\.provider)) }
-        /// One provider per vendor: a login and an API token of one vendor are
-        /// one provider, and OpenRouter counts as its own (PRD Terms).
         var agentProviders: [Provider] { Self.distinct(agents.map(\.provider)) }
 
         func isDone(_ step: Step) -> Bool {
@@ -131,6 +129,8 @@ final class SetupModel {
             credentials.first { login in !agents.contains { $0.credentialID == login.id } }
         }
 
+        /// One provider per vendor: a login and an API token of one vendor are
+        /// one provider, and OpenRouter counts as its own (PRD Terms).
         private static func distinct(_ providers: [Provider]) -> [Provider] {
             var seen: [Provider] = []
             for provider in providers where !seen.contains(where: { $0.facts.group == provider.facts.group }) {

@@ -93,6 +93,12 @@ struct SetupGuideTests {
             body: "Pick the provider, name it and sign in. Leverage checks that it is installed, signed in and answering.",
             offersFinish: false),
         Row(
+            name: "only a working token, on the task board: the first login is asked for, not a second (OB-32)",
+            facts: Points.facts([Points.openrouterToken]), place: .board, target: .credentialsTab, side: .right,
+            step: 1, title: "Start here: add a login",
+            body: "Agents run on a subscription you already have, like Claude or Codex. Until one is added, no task can run.",
+            offersFinish: false),
+        Row(
             name: "one login, on Agents", facts: Points.oneLogin, place: .agents, target: .credentialsTab, side: .right,
             step: 1, title: "One more login to add",
             body: "It has to come from a different provider than Claude, so one agent can review the other’s work.",
