@@ -7,3 +7,26 @@ postgres://leverage_api:$role_password@127.0.0.1:5432
 # The native runtime builds these from its generated per-workspace secrets and free port.
 postgresql://#{role}:#{password}@localhost
 http://127.0.0.1:#{@port}")
+# Redaction tests' made-up credential samples (example.invalid hosts, placeholder key ids, base64 of "ABC").
+-----BEGIN PRIVATE KEY-----
+-----BEGIN RSA PRIVATE KEY-----
+AKIAABCDEFGHIJKLMNOP
+ASIA0123456789ABCDEF
+http://l
+http://localhost:3000#to=a@b.invalid
+http://localhost:3000#to=a@b.invalid",
+http://localhost:3000,mail@b.invalid
+http://localhost:3000?email=a@b.invalid
+http://localhost:3000?email=a@b.invalid",
+postgres://app:[redacted]@db.example.invalid
+postgres://app:[redacted]@db.example.invalid/x
+postgres://app:[removed]@db.example.invalid:5432
+postgres://app:[removed]@db.example.invalid:5432/x
+postgres://app:[x]@db.example.invalid
+postgres://app:[x]@db.example.invalid/x
+postgres://app:[x]@db.example.invalid:5432
+postgres://app:[x]@db.example.invalid:5432/x
+postgres://app:p@ss@db.example.invalid
+postgres://app:s3cretpass@db.example.invalid
+postgres://app:s3cretpass@db.example.invalid:5432
+postgres://app:s3cretpass@db.example.invalid:5432/x
