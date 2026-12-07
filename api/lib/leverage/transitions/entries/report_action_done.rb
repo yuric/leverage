@@ -34,10 +34,7 @@ module Leverage
           # FR-179: only a deploy left, the builder's part is done.
           return Finishing.finish_builder_part(ctx, @task) unless @last
 
-          Leases.end_lease(ctx, @task)
-          @task.update!(state: "done", holder_seat_id: nil)
-          ctx.emit("task.done", task: @task, payload: {})
-          Questions.withdraw_jobs(ctx, @task)
+          Finishing.complete(ctx, @task)
         end
       end
     end
