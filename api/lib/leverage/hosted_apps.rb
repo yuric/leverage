@@ -464,12 +464,6 @@ module Leverage
         .order(:seq).last&.payload&.fetch("snapshot_hash", nil)
     end
 
-    # Whether a review is still waiting for its snapshot: the task has an
-    # open deploy and the round has none recorded (FR-173).
-    def awaiting_snapshot?(task)
-      open_deploy(task).present? && snapshot_hash(task).nil?
-    end
-
     # --- starts, grants and the app ----------------------------------------
 
     def starts(action)
