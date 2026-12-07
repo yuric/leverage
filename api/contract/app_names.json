@@ -12,6 +12,8 @@
     {"prefix": "pocket-to-do", "refused": null},
     {"prefix": "pineapple-shop", "refused": null},
     {"prefix": "loginless-notes", "refused": null},
+    {"prefix": "mylogin", "refused": null},
+    {"prefix": "my-mybank", "refused": null},
     {"prefix": "banking-notes", "refused": null},
     {"prefix": "my-wallets", "refused": null},
     {"prefix": "signing-sheet", "refused": null},

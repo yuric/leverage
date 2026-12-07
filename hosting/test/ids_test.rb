@@ -67,7 +67,7 @@ class IdsTest < Minitest::Test
       end
     end
     %w[pocket-to-do birthday-sam notes party a 7 to-do my-app-2 lever age banjo sign-in ama-z0n blog-index bankside-cafe
-       secured-notes pineapple-shop].each do |name|
+       secured-notes pineapple-shop mylogin my-mybank].each do |name|
       refute Hosting::Ids.blocked_name?(name), name
     end
   end
