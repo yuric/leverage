@@ -44,7 +44,7 @@ struct CommandMenuOtherFieldTests {
                                    styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.orderBack(nil)
+        window.orderInWithoutAnimation()
         defer {
             window.contentView = nil
             window.close()

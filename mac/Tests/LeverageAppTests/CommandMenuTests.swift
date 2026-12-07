@@ -228,7 +228,7 @@ struct CommandMenuTests {
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.orderBack(nil)
+        window.orderInWithoutAnimation()
         defer { window.close() }
         host.layoutSubtreeIfNeeded()
         #expect(await ShellFixtures.eventually(timeout: .seconds(2)) {
@@ -395,7 +395,7 @@ struct CommandMenuTests {
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.orderBack(nil)
+        window.orderInWithoutAnimation()
         window.makeKey()
         defer { window.close() }
         host.layoutSubtreeIfNeeded()
@@ -475,7 +475,7 @@ struct CommandMenuTests {
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.orderBack(nil)
+        window.orderInWithoutAnimation()
         window.makeKey()
         defer { window.close() }
         host.layoutSubtreeIfNeeded()
