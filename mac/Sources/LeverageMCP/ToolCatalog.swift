@@ -15,12 +15,20 @@ struct ToolDefinition: Sendable {
 struct ToolCatalog: Sendable {
     let tools: [ToolDefinition]
     let capabilities: [SeatCapability] = [.mention, .proposeSolutions]
+    private let role: SeatRole?
 
-    init(role: SeatRole? = nil) {
+    /// The role's tools. A gated tool (`GatedAgentTools`: a whole operation
+    /// behind a server setting that is off by default, marked
+    /// `x-leverage-gated`) is added only when `gatedOperations`, from the
+    /// agent's join instructions, names it, so the catalog is unchanged while
+    /// the setting is off (FR-215).
+    init(role: SeatRole? = nil, gatedOperations: Set<String> = []) {
+        self.role = role
+        let entries = Self.all + Self.gated.filter { gatedOperations.contains($0.definition.name) }
         if let role {
-            tools = Self.all.filter { $0.roles.contains(role) }.map(\.definition)
+            tools = entries.filter { $0.roles.contains(role) }.map(\.definition)
         } else {
-            tools = Self.all.map(\.definition)
+            tools = entries.map(\.definition)
         }
     }
 
@@ -48,11 +56,20 @@ struct ToolCatalog: Sendable {
         return stripped
     }
 
+    /// The same role's catalog with the gated operations the join
+    /// instructions named.
+    func adding(gated operations: Set<String>) -> ToolCatalog {
+        ToolCatalog(role: role, gatedOperations: operations)
+    }
+
     func tool(named name: String) -> ToolDefinition? {
         tools.first { $0.name == name }
     }
 
-    private static let all: [(definition: ToolDefinition, roles: [SeatRole])] = AgentTools.all.map { tool in
+    private static let all = AgentTools.all.map(entry)
+    private static let gated = GatedAgentTools.all.map(entry)
+
+    private static func entry(_ tool: AgentTool) -> (definition: ToolDefinition, roles: [SeatRole]) {
         // These documents are checked by the generator and contain only
         // contracts compiled into this binary.
         let operation = ContractOperation(rawValue: tool.id)!

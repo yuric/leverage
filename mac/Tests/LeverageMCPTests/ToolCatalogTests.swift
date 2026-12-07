@@ -52,4 +52,25 @@ struct ToolCatalogTests {
             #expect((catalog.tool(named: tool.id) != nil) == names.contains(tool.id))
         }
     }
+
+    /// FR-215 behind LEVERAGE_BOARD_READ_ENABLED: while the join
+    /// instructions name no gated operation, every role's catalog is the
+    /// one it was, without Read the board.
+    @Test(arguments: [nil] + SeatRole.allCases.map(Optional.some))
+    func gatedToolIsListedOnlyWhenTheJoinInstructionsNameIt(role: SeatRole?) throws {
+        #expect(GatedAgentTools.all.map(\.id) == ["get_project_board"])
+        #expect(!AgentTools.all.contains { $0.id == "get_project_board" })
+        let off = ToolCatalog(role: role, gatedOperations: [])
+        #expect(off.tools.map(\.name) == ToolCatalog(role: role).tools.map(\.name))
+        #expect(off.tool(named: "get_project_board") == nil)
+        #expect(ToolCatalog(role: role, gatedOperations: ["some_other_operation"]).tools.count == off.tools.count)
+
+        let on = ToolCatalog(role: role, gatedOperations: ["get_project_board"])
+        #expect(on.tools.map(\.name) == off.tools.map(\.name) + ["get_project_board"])
+        let board = try #require(on.tool(named: "get_project_board"))
+        #expect(board.operation.method == .get)
+        #expect(board.inputSchema["properties"]?["project_id"] != nil)
+        #expect(board.inputSchema["properties"]?["cursor"] != nil)
+        #expect(off.adding(gated: ["get_project_board"]).tools.map(\.name) == on.tools.map(\.name))
+    }
 }

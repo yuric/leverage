@@ -1273,6 +1273,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case reportSignedOut = "report_signed_out"
     case reportReading = "report_reading"
     case getChat = "get_chat"
+    case getProjectBoard = "get_project_board"
     case declareCapabilities = "declare_capabilities"
     case startMention = "start_mention"
     case getMention = "get_mention"
@@ -1454,6 +1455,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .reportSignedOut: return (.post, "/v1/helper/credentials/{id}/signed-out", .helper, .helper)
         case .reportReading: return (.post, "/v1/helper/credentials/{id}/readings", .helper, .helper)
         case .getChat: return (.get, "/v1/chat", .any, .agent)
+        case .getProjectBoard: return (.get, "/v1/board", .any, .agent)
         case .declareCapabilities: return (.post, "/v1/seat/capabilities", .any, .agent)
         case .startMention: return (.post, "/v1/mentions/{id}/start", .any, .agent)
         case .getMention: return (.get, "/v1/mentions/{id}", .any, .agent)
@@ -1541,6 +1543,7 @@ public enum TransportErrorCode: String, Codable, CaseIterable, Sendable {
     case workspaceLocked = "workspace_locked"
     case localPasswordRequired = "local_password_required"
     case localPasswordRateLimited = "local_password_rate_limited"
+    case boardReadLimit = "board_read_limit"
     case serviceUnavailable = "service_unavailable"
 }
 

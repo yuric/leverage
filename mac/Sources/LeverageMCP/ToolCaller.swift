@@ -85,7 +85,33 @@ actor ToolCaller {
                 hasDeclared = true
             }
         }
-        return await perform(request, suppliedKey: arguments["idempotency_key"] != nil)
+        let result = await perform(request, suppliedKey: arguments["idempotency_key"] != nil)
+        if request.operation == .getJoin { observeJoin(result) }
+        return result
+    }
+
+    /// The gated operations (`GatedAgentTools`, FR-215) the seat's latest
+    /// join instructions named in `gated_operations`. Empty until they name
+    /// one, so the tools stay as they were while every gating setting is off.
+    /// The session makes no call of its own to learn it: the agent reads its
+    /// join instructions first.
+    private(set) var gatedOperations: Set<String> = []
+    private var toolListChanged = false
+
+    /// True once after the join instructions change the tools, when the
+    /// server sends `notifications/tools/list_changed`.
+    func takeToolListChange() -> Bool {
+        defer { toolListChanged = false }
+        return toolListChanged
+    }
+
+    private func observeJoin(_ result: ToolResult) {
+        guard !result.isError, let body = result.response?.body else { return }
+        let named = Set((body["gated_operations"]?.arrayValue ?? []).compactMap(\.stringValue))
+        if named != gatedOperations {
+            gatedOperations = named
+            toolListChanged = true
+        }
     }
 
     func heartbeat() async {

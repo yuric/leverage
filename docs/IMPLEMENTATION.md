@@ -3902,6 +3902,37 @@ skeleton's pull request description, as rule AR-004 asks.
     sign-out or seat-pause hold ends. It cannot tell which. Whether that
     is acceptable is the owner's call.
 
+    *Built behind the switch* in
+    [#472](https://github.com/yuric/leverage/pull/472), on
+    2026-12-07: the read, the permission, Connect and Change, the join
+    instructions and the tests the ADR plans, all behind
+    `LEVERAGE_BOARD_READ_ENABLED`, which stays off. The ADR stays Proposed
+    and the requirements proposed. Chosen as the narrowest reading where
+    the ADR and the owner's condition of 2026-12-07 (nothing visible
+    changes while the switch is off) disagree: `seat.connected` and
+    `seat.changed` keep their empty version 1 payloads, so the log records
+    that a seat changed but not its board permission or projects, since a
+    version 2 would change every seat event and the owner's event reads
+    while the switch is off; the roster omits `board_read_offered` and
+    `board_read` while it is off instead of reporting false; a Connect or
+    Change that names Read the board while it is off is refused
+    `invalid_state`, also to turn it off; the operation is
+    `get_project_board`, because `get_board` names the owner's board; the
+    join instructions give the projects' ids, not their names; and task
+    titles are filtered for token-shaped text as seat names are. The MCP
+    server lists `get_project_board` for every role, as FR-215 says, only
+    while `GET /v1/join` names it in `gated_operations`, which it does only
+    while the switch is on, so the MCP tool catalog is unchanged while it
+    is off. The MCP server reads `gated_operations` from the agent's own
+    `get_join` result, makes no call of its own, and then sends
+    `notifications/tools/list_changed`. It does not advertise
+    `tools.listChanged` at `initialize`, which comes before the join
+    instructions and so cannot depend on the switch: advertising it would
+    change that answer in every build while the switch is off. The MCP join instructions tell an agent at the rate
+    limit to wait 60 seconds, since the MCP tool result does not carry
+    `Retry-After`. The count's rows are pruned by the seat's next read, at
+    most 30 per seat, not by the sweep.
+
 <!-- markdownlint-disable-next-line MD029 -->
 68. **Writes beside the transition function (ADR 0048).** ADR 0011 and
     "Who writes" say that no controller or read writes, but two writes on
@@ -4088,11 +4119,26 @@ skeleton's pull request description, as rule AR-004 asks.
     API, the hosting service and the Mac app share the word lists and
     test cases in `api/contract/app_names.json`. A word split by a hyphen,
     such as `sign-in` or `pay-pal`, now passes, as the whole-part rule
-    intends. So does a brand behind a leading `0`, `1`, `3`, `5`, `i` or
-    `l`, which are read as letters (`0paypal`, `1apple`), while a digit
-    that is dropped does not hide one (`2paypal` is refused). Renaming
-    stays off. Open: the owner confirms or reverses it
+    intends. A part's leading digits are read as question 80 says, so a
+    brand at the start of a part is found behind them. Renaming stays
+    off. Open: the owner confirms or reverses it
     ([HA-28](hosted-apps/PRD.md#requirements)).
+
+<!-- markdownlint-disable-next-line MD029 -->
+80. **Which digits the name check reads as dropped
+    ([HA-28](hosted-apps/PRD.md#requirements)).** Question 74 chose how
+    the check reads each digit. *Chosen
+    meanwhile, proposed by the orchestrator under the owner's delegation
+    (2026-12-07):* each digit in a name is read as the letter it
+    resembles (`0`, `1`, `3`, `4`, `5`, `7` and `8` as `o`, `l`, `e`,
+    `a`, `s`, `t` and `b`) or dropped, each one either way whatever the
+    others are read as, and a name refused under any such reading is
+    refused; the other digits are dropped. `2`, `6` and `9` are only
+    dropped, so the letters they are commonly read as are not read. The
+    API, the hosting service and the Mac app read names the same way.
+    Open: the owner confirms the rule or narrows it, and confirms that
+    `2`, `6` and `9` are only dropped or asks to add their letter
+    readings.
 
 <!-- markdownlint-disable-next-line MD029 -->
 76. **The two halves of ADR 0041.**
@@ -4263,6 +4309,10 @@ changes they need are separate pull requests.
   orchestrator under the owner's delegation; owner confirms. Sign-in
   words are refused only as a whole part and brands at the start of a
   part, with an admin's override ([question 79](#questions-for-the-owner)).
+- **Which digits HA-28's name check reads as dropped.** Proposed by the
+  orchestrator under the owner's delegation; owner confirms. Each digit is
+  read as the letter it resembles or dropped
+  ([question 80](#questions-for-the-owner)).
 
 1. **The PRD and ADR 0030.** [Hosted apps](hosted-apps/PRD.md#proposed-answers)
    and [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) were accepted on 2026-12-01 under the owner's
