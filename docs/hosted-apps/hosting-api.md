@@ -96,10 +96,13 @@ never `401 session_invalid`.
 
 The control API's function URL is public, with no CloudFront in front of
 it. Its reserved concurrency caps the calls it runs at once, and each
-execution environment answers an address at most 60 calls a minute,
+execution environment answers a client at most 60 calls a minute,
 before anything else, so a flood of bad bearers costs no account service
 calls; the 61st call is refused `429 rate_limited` with `Retry-After`, the
-seconds to the minute's end.
+seconds to the minute's end. A client is an IPv4 address, or the /64
+prefix of an IPv6 address, so that one IPv6 client cannot escape the limit
+by moving through the addresses of its /64; an IPv4-mapped IPv6 address
+(`::ffff:a.b.c.d`) counts as its IPv4 address.
 
 The hosting service accepts up to two public keys at once, so the account
 service's signing key can be rotated without a gap: the new key's public
@@ -1649,6 +1652,63 @@ A request to a private app without a valid gate cookie (HA-14):
    gate page.
 
 Every path under `/.leverage/` is the router's; the app never sees one.
+A web app's `/events` path is reserved too: there the app receives the
+hosting service's own events ([Events the hosting service sends an
+app](#events-the-hosting-service-sends-an-app)), so the app cannot serve a
+route of its own at that path. The router answers `/events`, `/events/`
+and `/events.` followed by anything (`/events.json`), in any case, as it
+answers `/.leverage/`, for every method, on shared and private web apps.
+A longer path such as `/api/events`, `/events-log` or `/events/x` still
+reaches the app. A static site has no events path and serves its own
+`/events` files.
+
+The router takes a path only if it starts with `/` and is made of:
+
+- ASCII letters, digits and `-`, `.`, `_`, `~`, `/`, `@`, `:`, `+`, `,`,
+  `=`, `!`, `$`, `&`, `'`, `(`, `)`, `*`;
+- percent-escapes, `%` and two hex digits in either case, for any other
+  byte: a space (`%20`), the bytes of a character outside ASCII
+  (`/caf%C3%A9`), brackets (`%5Bid%5D`) and the like.
+
+It answers `400` with a plain page to every other path, before it looks
+the app up, whatever the app. So these never reach an app or a file the
+router serves:
+
+- a percent-escape of a character that needs none: a letter, a digit,
+  `-`, `.`, `_` or `~` (`%41`, `%2E`, `%7E`);
+- a percent-escape of a slash (`%2F`), a backslash (`%5C`), a control
+  character (`%00` to `%1F`) or `%7F`, and a `%` not followed by two hex
+  digits;
+- a `;`, a backslash, a space, a control character, a byte outside ASCII,
+  or any other character not listed above, written as itself;
+- a `.` or `..` segment or a doubled slash: `/a/../b`, `/a/./b`, `/a//b`.
+
+A browser escapes a space and every character outside ASCII before it
+sends a path, so an address with a space or an accented letter in its
+path arrives in the permitted form and opens. A path that carries a `;`
+must send it as `%3B`. The query string is not part of the path and is
+passed on as it came. A web app is sent the path as the router took it,
+escapes included. For a static site the router decodes the escapes once
+to find the file, so `/My%20Doc.pdf` opens the file `My Doc.pdf`. This
+applies to every request the router answers: web apps, private static
+sites, and the requests for a shared static site that [the
+edge](#the-edge) sends to the router. The files of a shared static site
+that CloudFront serves from the sites bucket never pass the router and are
+not checked this way.
+
+Every app is a subdomain of the same site, so a browser sends the gate
+cookie, which is `SameSite=Lax`, with a request one app's page makes to
+another. A private app therefore takes a request whose method is not
+`GET`, `HEAD` or `OPTIONS` only from its own origin. When the request
+carries `Sec-Fetch-Site`, it must be `same-origin`; without it, an
+`Origin` it carries must be `https://<host>`. Otherwise the router answers
+`403` with a plain page, before it checks the cookie: such a request never
+reaches the gate, so one without a cookie gets this `403`, not `401` with
+`gate_required`, and the app never sees it. A request with neither
+header, from a client other than a browser, goes to the gate as any
+other. Reads from other sites pass, so a
+link to the app still opens it, and the gate's own flow is all `GET`s. A
+shared app has no gate cookie, so the router leaves its writes to the app.
 
 The gate cookie:
 
@@ -1682,7 +1742,10 @@ app's answer, in its headers and in its `cookies` list.
 | An invoke Lambda throttles, as it does beyond the app's reserved concurrency while an instance wakes | The router sends it again, at most twice, after 100 to 300 ms each (a throttled invoke never ran, so any method is safe); a third throttle gets the answer of the three rows above: the app has not answered yet. A timeout is never sent again |
 | A request body over 4 MB, or an app's answer over 6 MB | `413` or `502` |
 | A static file over 4 MB, which the site unpacker never copies ([Static site caps](#static-site-caps)) | `502`, a plain page; no link to the bucket is ever given |
+| A path that does not start with `/`, holds a character or a percent-escape the router does not take, or has a `.`, `..` or empty segment ([The gate](#the-gate)) | `400`, a plain page, for every host the router answers |
 | A static path with a segment that starts with `.` (`/.env`, `/.git/config`), or that is not a file of the site | `404`, a plain page |
+| A web app's `/events`, `/events/` or `/events.<anything>`, in any case ([The gate](#the-gate)) | `404`, as for `/.leverage/` |
+| A private app's request other than `GET`, `HEAD` or `OPTIONS` from another origin ([The gate](#the-gate)) | `403`, a plain page |
 
 The "Waking up" and gate pages show the abuse address (HA-27). The
 router's answers to the app's own requests pass through unchanged but for
@@ -1701,7 +1764,8 @@ the viewer's `Host` into `X-Leverage-Host` for the router. For a `GET` or
 key value store, holds, it serves the file from the sites bucket under the
 prefix the store gives, through CloudFront's cache, with no cookie and no
 query string; a path ending in `/` gets `index.html`, and a path with an
-empty segment or one starting with `.` goes to the router. Every other
+empty segment or one starting with `.`, or one holding an escaped `.`, `/`
+or `\`, goes to the router, which applies its own path rules. Every other
 request goes to the router with `X-Leverage-Nonce`, a value of its own,
 in its cache key, so no router request is answered from the cache or
 joined to another visitor's. The router removes that header before an
@@ -1754,6 +1818,10 @@ migrations as done only on the body `{"leverage": "migrate", "status":
 2xx status and that body. Any other answer, an empty or unreadable one
 included, fails the deploy with `migration_failed`.
 
+The path is reserved: no visitor's request reaches `/events`, so an app
+cannot serve a route of its own there. The router answers it itself
+([The gate](#the-gate)).
+
 The hosting service sets the function's environment: `PORT` and
 `AWS_LWA_PORT` to the manifest's port, `AWS_LWA_READINESS_CHECK_PATH` to
 its health check path, `AWS_LWA_PASS_THROUGH_PATH` to `/events`, and, for
@@ -1799,7 +1867,7 @@ ending in `/`.
 | 409 | `rename_limit_reached` | A rename of an app renamed 20 times (HA-28) |
 | 409 | `rename_mismatch` | A rename's `rename_sequence` or `rename_id` that the app already applied with another prefix (HA-28) |
 | 413 | `too_large` | The request body is over 16 KiB |
-| 429 | `rate_limited` | Too many calls from this address; retry after `Retry-After` seconds |
+| 429 | `rate_limited` | Too many calls from this address (the control API counts an IPv6 address by its /64); retry after `Retry-After` seconds |
 | 500 | `internal` | An error in the hosting service; the message is hidden |
 | 502 | `account_service_unavailable` | The account service could not be asked |
 | 503 | `unavailable` | The hosting service cannot serve now; retry after `Retry-After` seconds |

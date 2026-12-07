@@ -212,10 +212,6 @@ module Leverage
     # Deploy a live app, which only the helper carries out (FR-179).
     def first_approved_open(task) = for_task(task).where(state: OPEN).where.not(kind: HostedApps::DEPLOY).first
 
-    def stopped_by_check?(action)
-      action.state == "stopped" && holds_for(action, "action_stopped").any? { |hold| hold.rule_check_id.present? }
-    end
-
     def owner_approval_holds(action) = holds_for(action, "owner_approval")
 
     def action_check_error_holds(action)

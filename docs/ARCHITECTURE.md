@@ -627,7 +627,10 @@ units that do not run on the owner's Mac.
   (`TranscriptRecorder`, FR-200): the prompt is sent with
   `record_transcript` before the tool starts, then what the harness's
   translation reads from its output, redacted of the seat token and a
-  token run's key, and an interruption's note before the `RunEndReport`.
+  token run's key and then of any credential `Redaction.redactingTokens`
+  knows by its shape, also in JSON-escaped text, within a window of
+  about 25,000 characters past the 8,000 kept, and an interruption's note
+  before the `RunEndReport`.
   What it recorded is sent before a submit or a release, while the seat
   still holds the task; the server then ends the run, and the runner's
   next flow on the task records from position 0.
@@ -1845,7 +1848,7 @@ missing from this list):
 - [0039. Seed the plans of an empty account service database](adr/0039-seed-the-plans-of-an-empty-accounts-database.md) (Proposed)
 - [0040. Account deletion reads every subscription from Stripe](adr/0040-deletion-reads-every-subscription-from-stripe.md) (Proposed)
 - [0041. One hosted account per workspace, a deletion notice that keeps Sign in, and invoice identity kept across unnamed refreshes](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md) (Proposed)
-- [0042. Agents manage agents inside the owner's grant](adr/0042-agents-manage-agents-inside-the-owners-grant.md) (Proposed)
+- [0042. Agents manage agents inside the owner's grant](adr/0042-agents-manage-agents-inside-the-owners-grant.md)
 - [0043. Outward actions an agent adds](adr/0043-outward-actions-an-agent-adds.md) (Proposed)
 - [0044. A project-scoped board read for seats](adr/0044-a-project-scoped-board-read-for-seats.md) (Proposed)
 - [0045. What a build may run](adr/0045-what-a-build-may-run.md) (Proposed)
@@ -1853,3 +1856,4 @@ missing from this list):
 - [0047. Waiting for other tasks as a third tag kind](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md) (Proposed)
 - [0048. Named writes beside the transition function](adr/0048-named-writes-beside-the-transition-function.md) (Proposed)
 - [0049. Hosted sessions expire, and a seat that connects on its own keeps its token](adr/0049-hosted-sessions-expire-and-a-seat-that-connects-on-its-own-keeps-its-token.md) (Proposed)
+- [0052. The hosting service's events carry a per-app token](adr/0052-the-hosting-services-events-carry-a-per-app-token.md) (Proposed)

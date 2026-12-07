@@ -10,6 +10,9 @@ module Billing
   module Sync
     EXPAND = %w[default_payment_method customer.invoice_settings.default_payment_method].freeze
     SETTLED_INVOICE = %w[paid void uncollectible].freeze
+    # Stripe's statuses of a subscription that follows the Customer's
+    # default payment method.
+    FOLLOWS_DEFAULT = %w[active trialing past_due].freeze
     READS = 3
     UNCHECKED = Object.new.freeze
 
@@ -119,15 +122,21 @@ module Billing
       # clears it. The invoice is read again under the account's row lock
       # and that read decides, so a failure read before a payment that
       # another delivery already recorded never marks the payment due.
-      def invoice!(invoice_id, failed_at: nil, event: nil)
+      #
+      # With settled_only (Reread), only an invoice that reads paid, void
+      # or uncollectible is recorded. Those states are final in Stripe, so
+      # the first read decides as well as one under the lock would, and no
+      # lock is held while Stripe answers.
+      def invoice!(invoice_id, failed_at: nil, event: nil, settled_only: false)
         invoice = Billing.client.v1.invoices.retrieve(invoice_id)
         subscription_id = id_of(invoice.parent&.subscription_details&.subscription)
         binding = binding_for(invoice.customer)
         return unless subscription_id && binding
+        return if settled_only && !SETTLED_INVOICE.include?(invoice.status)
 
         return unless subscription!(subscription_id, binding: binding)
         binding.user.with_lock do
-          invoice = Billing.client.v1.invoices.retrieve(invoice_id)
+          invoice = Billing.client.v1.invoices.retrieve(invoice_id) unless settled_only
           next unless id_of(invoice.customer) == binding.customer_id &&
             id_of(invoice.parent&.subscription_details&.subscription) == subscription_id
 
@@ -148,11 +157,42 @@ module Billing
       end
 
       # A change to the Customer's default payment method refreshes the
-      # payment method summary.
+      # payment method summary and moves the subscription onto it.
       def customer!(customer_id, event: nil)
         binding = binding_for(customer_id)
         row = binding && Subscription.find_by(user: binding.user, livemode: binding.livemode)
-        subscription!(row.stripe_subscription_id, event: event, binding: binding) if row
+        return unless row
+
+        remote = subscription!(row.stripe_subscription_id, event: event, binding: binding)
+        follow_customer_default!(remote, binding: binding, event: event) if remote && default_card_changed?(event)
+      end
+
+      # The portal's payment method flow sets only the Customer's default,
+      # and Stripe charges a subscription's own default first, which
+      # Checkout set (finding 3 of the sandbox rehearsal). So when an event
+      # says the Customer's default changed and it is not the
+      # subscription's, an active, trialing or past_due subscription is
+      # moved onto it. While a payment is due and the subscription is on
+      # the Customer's default, the open invoice is paid with it (FR-019).
+      # Both keys carry the event id: a later switch back to an earlier
+      # card is a new request, and a delivery again after a failure asks
+      # again under the same key. A decline is left to Stripe's
+      # invoice.payment_failed, which keeps the payment due.
+      def follow_customer_default!(remote, binding:, event:)
+        row = Subscription.find_by(user: binding.user, livemode: binding.livemode, stripe_subscription_id: remote.id)
+        return unless row && FOLLOWS_DEFAULT.include?(remote.status)
+
+        customer = remote.customer
+        method_id = id_of(customer.invoice_settings&.default_payment_method) if customer.respond_to?(:invoice_settings)
+        return unless method_id
+
+        if method_id != id_of(remote.default_payment_method)
+          operation = "recover-payment-method-#{remote.id}-#{method_id}-#{event.id}"
+          remote = Billing.client.v1.subscriptions.update(remote.id, { default_payment_method: method_id, expand: EXPAND },
+            { idempotency_key: operation })
+          apply!(remote, binding: binding, actor: "customer", actor_id: binding.user_id, source: operation)
+        end
+        pay_open_invoice!(remote, row: row.reload, binding: binding, method_id: method_id, event: event)
       end
 
       # The account's email is the Customer's (FR-022). Stripe tells the
@@ -181,6 +221,28 @@ module Billing
       end
 
       private
+
+      def default_card_changed?(event)
+        settings = event&.data&.[](:previous_attributes)&.[](:invoice_settings)
+        event&.type == "customer.updated" && settings.respond_to?(:to_hash) && settings.to_hash.key?(:default_payment_method)
+      end
+
+      def pay_open_invoice!(remote, row:, binding:, method_id:, event:)
+        return unless row.payment_due? || remote.status == "past_due"
+        return unless id_of(remote.default_payment_method) == method_id
+
+        invoice_id = row.failed_invoice_id || id_of(remote[:latest_invoice])
+        return unless invoice_id
+
+        invoice = Billing.client.v1.invoices.retrieve(invoice_id)
+        return unless invoice.status == "open" && id_of(invoice.customer) == binding.customer_id &&
+          id_of(invoice.parent&.subscription_details&.subscription) == remote.id
+
+        Billing.client.v1.invoices.pay(invoice.id, { payment_method: method_id },
+          { idempotency_key: "recover-invoice-#{invoice.id}-#{method_id}-#{event.id}" })
+      rescue Stripe::CardError
+        nil
+      end
 
       def retrieve(subscription_id, client)
         client.v1.subscriptions.retrieve(subscription_id, { expand: EXPAND })
