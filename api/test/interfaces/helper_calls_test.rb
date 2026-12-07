@@ -48,6 +48,23 @@ class HelperCallsTest < ActionDispatch::IntegrationTest
       requested_at: requested_at || scenario.database_now, **columns)
   end
 
+  # The bodies are closed, so no schema lets "id" through; this holds the
+  # order for the day one does: the path's id wins over the body's.
+  test "the path's id takes precedence over a body field of the same name" do
+    @stand_in.script("report_request_progress", T::Outcome.completed({}))
+    schema = Leverage::Http::RequestSchema
+    original = schema.method(:body!)
+    schema.define_singleton_method(:body!) { |*| PROGRESS.merge("id" => "body-id") }
+    begin
+      post_as "/v1/helper/requests/#{REQUEST}/progress", PROGRESS
+    ensure
+      schema.define_singleton_method(:body!, original)
+    end
+
+    assert_response :ok
+    assert_equal REQUEST, @stand_in.requests.sole.params["id"]
+  end
+
   { "report_request_progress" => [ "progress", PROGRESS ], "report_request_result" => [ "result", RESULT ] }.each do |command, (segment, body)|
     path = "/v1/helper/requests/#{REQUEST}/#{segment}"
 
