@@ -16,7 +16,9 @@ class SubscriptionsController < ActionController::API
   # - the state read and the Checkout poll count against READ_LIMIT, once
   #   per request and only when the request is about to reach Stripe, since
   #   the app reads the state each time it comes to the front and every 5
-  #   minutes, and polls an open Checkout every 3 seconds.
+  #   minutes, and polls an open Checkout every 3 seconds. The missed-webhook
+  #   reread is not counted: it is bounded to once every 30 seconds on its
+  #   own (Billing::Reread).
   #
   # A confirmation counts too: a Stripe failure leaves its review usable, so
   # one review could otherwise be confirmed again and again.
@@ -207,7 +209,8 @@ class SubscriptionsController < ActionController::API
   # read itself, not the answer of a change, which its own call counted)
   # counts against READ_LIMIT before each of the three things that take it
   # to Stripe: a period that ended, a subscription with no start date, and
-  # the next payment's preview.
+  # the next payment's preview. The missed-webhook reread before them is
+  # bounded on its own and not counted.
   def state(metered: false)
     detailed = reviewed_client?
     row = snapshot(detailed, metered)
@@ -222,7 +225,11 @@ class SubscriptionsController < ActionController::API
 
   # A read serves its last known state through provider outages. Checkout
   # and mutations still require the live confirmation before proceeding.
+  # An owner whose state may lag a missed webhook is read from Stripe
+  # again first, at most once every 30 seconds (Billing::Reread). That
+  # bound is its own: the reread is not counted against READ_LIMIT.
   def snapshot(detailed, metered)
+    Billing::Reread.settle(@user)
     limit_read! if metered && Billing.configured? && Billing::Changes.expired?(Subscription.for(@user))
     row = Billing::Changes.reconcile_expiry(@user)
     if detailed && Billing.configured? && row&.ongoing? && row.started_at.nil?

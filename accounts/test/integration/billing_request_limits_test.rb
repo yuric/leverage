@@ -205,6 +205,22 @@ class BillingRequestLimitsTest < ActionDispatch::IntegrationTest
     assert_requested refresh, times: 120
   end
 
+  # The missed-webhook reread (Billing::Reread) bounds itself to once every
+  # 30 seconds and is not counted against READ_LIMIT, so an owner whose
+  # Checkout was paid without its webhook still reads it at the limit.
+  test "the missed-webhook reread is not counted against the read limit" do
+    CheckoutAttempt.create!(user: @user, livemode: false, plan: "plus", stripe_session_id: "cs_test_reread",
+      stripe_price_id: StripeStub::PRICES.fetch("plus"), public_id: SecureRandom.uuid, expires_at: 23.hours.from_now)
+    session = stub_stripe(:get, "/checkout/sessions/cs_test_reread", checkout_object("cs_test_reread"))
+    list = stub_stripe(:get, "/subscriptions", { object: "list", data: [], has_more: false })
+    SubscriptionsController::READ_LIMIT.times { RequestLimit.allowed?("billing/stripe-read", @user.id, SubscriptionsController::READ_LIMIT) }
+
+    get "/subscription", headers: auth
+    assert_response :ok
+    assert_requested session, times: 1
+    assert_requested list, times: 1
+  end
+
   test "a billing call added later is limited unless it is metered elsewhere" do
     SubscriptionsController.define_method(:probe) { render json: {} }
     with_routing do |routes|
