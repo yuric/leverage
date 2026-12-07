@@ -1,19 +1,28 @@
 # 0042. Agents manage agents inside the owner's grant
 
-Status: Proposed
+Status: Accepted
 
 Proposed on 7 December 2026 by the orchestrator under the owner's
 delegation, with the requirements FR-207 to FR-209 of the
 [PRD](../PRD.md#agents-that-manage-agents-functional-requirements), for
-tracker item N3 of [#59](https://github.com/yuric/leverage/issues/59). It
-waits for the owner. Nothing is built from it until the owner accepts it.
+tracker item N3 of [#59](https://github.com/yuric/leverage/issues/59), and
+accepted on the owner's behalf the same day, in the overnight ruling, when
+the owner delegated accepting it. The owner may reverse it. Item 10's
+handing of a token to the adding seat goes beyond
+[ADR 0006](0006-owner-sign-in-and-tokens.md) and waits for the owner to
+confirm. Accepting it changes nothing the owner sees: the server switch of
+item 1 stays off, and turning it on stays the owner's.
 It was revised the same day after the first review of
 [#419](https://github.com/yuric/leverage/pull/419). The revision added the
 server switch, the lineage rule, the named judging roles, the providers of
 an agent that connects on its own, and the trust placed in the plan count.
 It was revised again after the second review: an added agent only builds,
 so the grant names only Builder and General, and the lineage rule also
-excludes the contract's drafter and is checked again at the result.
+excludes the contract's drafter and is checked again at the result. The
+overnight ruling that accepted it limited what a seat may grant to Work on
+tasks, Deliver tasks and Create tasks, made the owner's Remove of a seat
+offer to remove the agents it added, recorded that item 10 goes beyond
+ADR 0006, and settled the choices left open in What remains.
 
 ## Context
 
@@ -57,9 +66,10 @@ mainly where the boundary sits and how it is enforced.
    at once, from 1 to 10. No limit has a default, so the owner always
    chooses them.
 3. **Never more than the granter has.** An agent it adds may have only
-   permissions the seat has itself, a strength rank no higher than its own,
-   and never Manage agents. Only the owner can give an added agent Manage
-   agents, so no chain of seats grows past what the owner granted. The
+   Work on tasks, Deliver tasks and Create tasks, and of those only the ones
+   the seat has itself, and a strength rank no higher than its own. It never
+   has Manage agents or any other permission. Only the owner can give an
+   added agent Manage agents, so no chain of seats grows past what the owner granted. The
    lineage rule (item 7) covers a chain the owner makes this way.
 4. **Only its own agents.** A seat acts only on the agents it added. Any
    other seat, itself included, answers 404, so the calls reveal nothing
@@ -125,10 +135,17 @@ mainly where the boundary sits and how it is enforced.
    `issue_landing_prompt` returns them today. Stored text that holds a seat
    token is refused, and the runner and MCP server leave them out of
    transcripts. Tokens already have a recognisable form
-   (`api/lib/leverage/tokens.rb`).
+   (`api/lib/leverage/tokens.rb`). Handing an agent's token to the seat
+   that added it goes beyond
+   [ADR 0006](0006-owner-sign-in-and-tokens.md) decision 6, which keeps a
+   seat's token only in the environment of the process that uses it; the
+   owner confirms this point.
 11. **Lowering never removes.** Turning the permission off, narrowing its
    limits, or removing the seat leaves the agents it added connected and the
-   owner's, as a lower plan count does (FR-194).
+   owner's, as a lower plan count does (FR-194). Removal does not cascade:
+   when the owner removes a seat that added agents, Remove lists those agents
+   and offers to remove them too, and removes only the ones the owner
+   chooses.
 
 ## What a seat must never gain
 
@@ -166,11 +183,21 @@ mainly where the boundary sits and how it is enforced.
 - A manager the owner connected in a judging role can judge the work of
   builders another manager added. That is an owner-connected seat judging,
   outside both lineages, which is the review the product relies on today.
-- An orchestrator cannot add an orchestrator, a reviewer or a planner. The
-  issue asked for an orchestrator that creates an orchestrator; this
-  decision does not deliver it. Allowing it safely needs a design that keeps judging
-  identities owner-connected, such as the owner's approval of each one,
-  and is left to the owner (question 65).
+- Agents add builders only. An orchestrator does not create another
+  orchestrator, a reviewer or a planner, and no agent adds a judging role.
+  The issue's criterion that an orchestrator creates an orchestrator is
+  closed as not planned, for two reasons. An orchestrator a seat added
+  could not judge the work of that seat's builders, since they share its
+  lineage (item 7), so it would not do an orchestrator's work there. And
+  the first orchestrated run needed a second orchestrator seat only
+  because a job claim cost a seat its Create tasks permission; that was
+  fixed in #157 (`AgentTasks::CLAIMS` in `api/lib/leverage/agent_tasks.rb`
+  no longer counts `job.claimed`).
+- Removal does not cascade; the owner's Remove offers the added agents
+  (item 11).
+- The most agents at once stays from 1 to 10, with no default.
+- No new agent needs the owner's approval: the grant and its limits are the
+  owner's approval.
 - The plan count is only as strong as the owner's own app (item 9), and the
   boundary is only as strong as the seat tokens on the Mac (Consequences).
 
@@ -183,12 +210,13 @@ mainly where the boundary sits and how it is enforced.
 - **Act on any seat within the role and credential limits.** This would let
   an orchestrator retire seats the owner connected. It was not chosen.
 - **Remove a seat's agents when it is removed.** This tidies up, but removes
-  work the owner may want kept. It was not chosen.
+  work the owner may want kept. It was not chosen; Remove offers them
+  instead (item 11).
 - **Allow the judging roles when the owner names them, with the lineage
   rule alone.** This was the first revision. It does not close collusion
   across lineages: two managers could add reviewers that pass each other's
   work, and one manager could field up to 10 judging identities over
   owner-connected seats' work. It was replaced by item 6.
 - **Owner approval for each new agent through a Needs you item.** This is
-  safest, but it brings back the owner step that #59 removes. It remains a
-  stricter option the owner may choose.
+  safest, but it brings back the owner step that #59 removes. It was not
+  chosen.
