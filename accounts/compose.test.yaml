@@ -22,8 +22,6 @@ services:
       HOSTING_LIB: /hosting-lib
     volumes:
       - ../hosting/lib:/hosting-lib:ro
-      # The API tests' network guard (FR-074), one file for both suites.
-      - ../api/test/support/no_outside_network.rb:/no-outside-network/no_outside_network.rb:ro
     depends_on:
       db:
         condition: service_healthy

@@ -1169,9 +1169,9 @@ Criteria marked "Own loop" apply only if Leverage's own loop is chosen.
   (Partly proven: `api/test/support/no_outside_network_test.rb` refuses, for
   every host the provider descriptors name, a connection by `TCPSocket`,
   `Socket`, `Net::HTTP` and UDP, and records a refusal the product code rescues;
-  loopback and the database host still connect. The accounts tests mount that guard
-  (`accounts/test/support/no_outside_network_test.rb`), and the
-  hosting tests run with `network_mode: none`. The Mac's
+  loopback and the database host still connect. The accounts tests keep a
+  mirror of that guard (`accounts/test/support/no_outside_network.rb`), and
+  the hosting tests run with `network_mode: none`. The Mac's
   `mac/Tests/LeverageKitTests/ProviderHTTPTestGuardTests.swift` shows the
   transport sending in a test process only to a stand-in or the loopback
   override. `scripts/check_provider_hosts.py`, with its self-test, in

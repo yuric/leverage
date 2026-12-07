@@ -2,15 +2,20 @@ require "socket"
 require "ipaddr"
 require "uri"
 
-# FR-074 at run time: the API's test process opens no connection to a
-# provider host, or to any host outside this machine and the compose
-# database. A connection to anything else raises Violation before the name
-# is resolved, so no packet, not even a lookup, leaves the process. The
+# FR-074 at run time: the API's test process opens no Ruby socket connection
+# to a provider host, or to any host outside this machine and the compose
+# database. A connection by host name or address that is not loopback or the
+# database raises Violation before the name is resolved by that call. The
 # violation is also recorded, and the suite fails the test that caused it,
 # so a `rescue StandardError` in product code cannot hide it.
 #
-# Ruby's own sockets are guarded (TCPSocket, Socket.tcp, Socket#connect,
-# UDPSocket). PostgreSQL goes through libpq, outside Ruby, and is not.
+# Guarded: Ruby's own sockets (TCPSocket, Socket.tcp, Socket#connect,
+# UDPSocket). Not guarded: name lookups made on their own (getaddrinfo,
+# Resolv), Docker's DNS at 127.0.0.11, which counts as loopback, child
+# processes, and PostgreSQL, which goes through libpq outside Ruby.
+#
+# The accounts suite keeps a mirror of this file at
+# accounts/test/support/no_outside_network.rb; change both together.
 module NoOutsideNetwork
   class Violation < StandardError; end
 
