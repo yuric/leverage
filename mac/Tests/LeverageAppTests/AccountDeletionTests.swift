@@ -107,6 +107,7 @@ final class AccountDeletionTests {
         model.understood = true
         await model.submit()
         #expect(model.failure == .subscriptionRunning)
+        #expect(model.failureText == "Your Leverage subscription is still running.")
         #expect(AccountSettingsCopy.subscriptionRunning.text.contains("Cancel subscription"))
         #expect(app.phase == .ready)
         #expect(app.canDeleteHostedAccount)
@@ -194,6 +195,33 @@ final class AccountDeletionTests {
         #expect(form.failure == .accountDeleted)
     }
 
+    @Test("the next submission clears the deletion notice: a registration that reaches Check email no longer says the account is deleted")
+    func noticeClearedBySubmission() async throws {
+        let hold = DispatchSemaphore(value: 0)
+        let app = await signedIn(deletion: StubURLProtocol.Answer(status: 204, json: "").held(until: hold), then: [
+            .init(status: 204, json: ""),
+            .init(status: 202, json: #"{"message":"Check your email to verify your account."}"#),
+        ])
+        let deletion = Task { try await app.deleteHostedAccount(password: ShellFixtures.madeUpPassword) }
+        #expect(await ShellFixtures.eventually { self.accountRequests.contains { $0.url?.path == "/account_deletion" } })
+        await app.signOut()
+        let form = try #require(app.signIn)
+        form.email = ShellFixtures.madeUpEmail
+        form.password = "made-up long passphrase"
+        form.beginRegistration()
+
+        hold.signal()
+        try await deletion.value
+        #expect(form.failure == .accountDeleted)
+
+        await form.submit()
+        #expect(accountRequests.last?.url?.path == "/registration")
+        #expect(form.mode == .checkEmail)
+        #expect(form.notice == nil)
+        #expect(form.failure == nil)
+        #expect(form.failureText == nil)
+    }
+
     @Test("a deletion confirmed while a sign-in is in progress leaves it busy, says the account is deleted, and the sign-in's own answer follows")
     func confirmedWhileSigningIn() async throws {
         let hold = DispatchSemaphore(value: 0)
@@ -265,7 +293,7 @@ final class AccountDeletionTests {
         (HostedSessionError.passwordRejected, AccountSettingsCopy.wrongPassword),
         (HostedSessionError.rejected, AccountSettingsCopy.signedOut),
         (HostedSessionError.rateLimited, AccountSettingsCopy.rateLimited),
-        (HostedSessionError.subscriptionRunning, AccountSettingsCopy.subscriptionRunning),
+        (HostedSessionError.subscriptionRunning(message: nil), AccountSettingsCopy.subscriptionRunning),
         (HostedSessionError.billingUnavailable, AccountSettingsCopy.billingUnavailable),
         (HostedSessionError.unavailable, AccountSettingsCopy.unconfirmed),
         (HostedSessionError.invalidResponse, AccountSettingsCopy.unconfirmed),
@@ -276,10 +304,24 @@ final class AccountDeletionTests {
         model.understood = true
         await model.submit()
         #expect(model.failure == line)
+        #expect(model.failureText == line.text)
         #expect(model.password.isEmpty)
         #expect(!model.canDelete)
         model.password = "again"
         #expect(model.canDelete)
+    }
+
+    // FR-086: the service's refusal names the billing portal route, which
+    // the app's own line does not, so the sheet shows the service's words.
+    @Test("a running-subscription refusal with the service's message shows that message, keeping its line")
+    func serviceMessage() async {
+        let shown = "Made-up: open Stripe's billing portal from the web."
+        let model = AccountDeletionModel(delete: { _ in throw HostedSessionError.subscriptionRunning(message: shown) })
+        model.password = "made-up"
+        model.understood = true
+        await model.submit()
+        #expect(model.failure == .subscriptionRunning)
+        #expect(model.failureText == shown)
     }
 
     @Test("the account section and the sheet draw", arguments: [false, true])

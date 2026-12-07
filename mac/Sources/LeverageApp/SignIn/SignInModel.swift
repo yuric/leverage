@@ -100,6 +100,9 @@ final class SignInModel {
 
     /// After Delete account in Settings is confirmed while the owner is
     /// already at Sign in: says so, and keeps what they are doing (ADR 0041).
+    /// The notice takes priority over a failure set without `reportFailure`,
+    /// such as `showSignOutNotRecorded` from a sign-out still settling; the
+    /// next `submit()` clears it.
     func noteAccountDeleted() {
         notice = .accountDeleted
     }
@@ -164,7 +167,10 @@ final class SignInModel {
     var isBusy: Bool { state == .busy }
     var canRecoverHostedSession: Bool { mode == .hosted && !isBusy }
 
-    /// The line to show under the fields, if any.
+    /// The line to show under the fields, if any. A notice comes first: it
+    /// hides a failure set without `reportFailure` (for example
+    /// `showSignOutNotRecorded` during a pending sign-out) until the next
+    /// `submit()` clears it.
     var failure: SignInCopy? {
         if let notice { return notice }
         if case .failed(let copy, _) = state { return copy }

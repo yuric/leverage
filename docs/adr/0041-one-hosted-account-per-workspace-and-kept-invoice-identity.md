@@ -42,8 +42,9 @@ needs two hosted accounts on one Mac, a released build's archive, or a storage
 fault. They were judged Medium and kept for one design instead of more patch
 rounds (tracker item P65). The Mac files they concern have not changed since
 `435eadb1`, apart from eight lines of `AppModel.swift` that touch none of them.
-All eight still hold on `main` at `97801265`. The line numbers below are the
-code at the merge of #412, except where a tag is named. In the scenarios below A
+Before this ruling, all eight held on `main` at `97801265`. The line numbers
+below are the code at the merge of #412 (`3855b83a`), except where a tag or
+another commit is named. In the scenarios below A
 is the account being deleted or signed out, and B another hosted account on the
 same Mac. Paths are under `mac/Sources/` unless they say otherwise.
 
@@ -157,7 +158,8 @@ Overlapping dates means each was declined before the other's deadline,
 which the service sets 14 days after the first failure
 (`Billing::PAYMENT_DUE_DAYS`, `accounts/app/models/billing.rb:8`). Today's
 service sets `failed_invoice_id` together with the due date
-(`accounts/app/models/billing/sync.rb:142`), so an unnamed answer comes only
+(`accounts/app/models/billing/sync.rb:142` at `3855b83a`, line 151 at
+`a5e3b9cc`), so an unnamed answer comes only
 from a service deployed before #309. Whether one is still deployed was not
 verified for this ADR. Findings 4, 6 and 7 break FR-018's announcement
 (FR-017: Needs you gets one item); findings 4 and 5 break FR-140's notes.
@@ -184,15 +186,17 @@ verified for this ADR. Findings 4, 6 and 7 break FR-018's announcement
   moves straight to B, which was announced before and is in `earlier`, B is
   asked again; with no archive it is announced a second time.
 
-**The Sign in form is reset by a late confirmation.**
+**The Sign in form was reset by a late confirmation.**
 
-- **Finding 8.** When the workspace locked before A's deletion was confirmed
-  and no session opened since, `deleteHostedAccount` calls
-  `showAccountDeleted()` (`LeverageApp/AppModel.swift:694`), which empties the
-  email and passwords, switches the mode and sets a failure state
+- **Finding 8.** Before this ruling: when the workspace locked before A's
+  deletion was confirmed and no session opened since, `deleteHostedAccount`
+  called
+  `showAccountDeleted()` (`LeverageApp/AppModel.swift:694`), which emptied the
+  email and passwords, switched the mode and set a failure state
   (`LeverageApp/SignIn/SignInModel.swift:86` to 92). An owner already typing
-  credentials, or waiting on a sign-in, loses that input, and a busy form is
-  shown as failed. One account is enough to reach it.
+  credentials, or waiting on a sign-in, lost that input, and a busy form was
+  shown as failed. One account was enough to reach it. The ruling closes it
+  (Decision, finding 8).
 
 The account service needs no change for any of them: deleting an account
 removes its hosted sessions with it (FR-086).
@@ -304,14 +308,14 @@ subscription file, and an unreadable question staying with its payment) was
 not accepted. Nothing changes in the code, the subscription file or its
 archives for them. Each finding stays as described in Context and is recorded
 here as a residual, with what must all hold to reach it. Line numbers are of
-`main` at `2a90197e`.
+`main` at `a5e3b9cc`.
 
 1. **Finding 4: an unnamed refresh forgets the id.** It needs all of:
    - an answer with no `invoice_id` for a failed payment, which only an
      account service deployed before #309 gives, since today's sets
      `failed_invoice_id` together with the due date
-     (`accounts/app/models/billing/sync.rb:151`); whether one is still
-     deployed is not verified;
+     (`accounts/app/models/billing/sync.rb:151` at `a5e3b9cc`); whether
+     one is still deployed is not verified;
    - that answer arriving after a named invoice A was kept and matching A
      by plan, amount, currency and overlapping dates (`keeping`,
      `LeverageKit/Subscription.swift:616`);
@@ -322,7 +326,8 @@ here as a residual, with what must all hold to reach it. Line numbers are of
 2. **Finding 5: recovered notes go to whatever payment comes next.** It
    needs a part of the subscription file that could not be decoded and was
    kept as written, holding notes (a storage fault), and then a failed
-   payment other than the one that part held (`LeverageAppServices/SubscriptionStore.swift:388` to 396).
+   payment other than the one that part held
+   (`LeverageAppServices/SubscriptionStore.swift:388` to 396).
    Then that payment shows the other payment's notes.
 3. **Finding 6: a released build's archive vouches for more than one
    invoice.** It needs all of:
@@ -334,7 +339,10 @@ here as a residual, with what must all hold to reach it. Line numbers are of
      archived payment by overlapping dates (`news`,
      `SubscriptionStore.swift:487`).
 
-   Then neither is announced.
+   Then the archived payment vouches for both, so one of the two can be
+   kept from being announced. When the archived payment is invoice A's
+   own, A is rightly taken as known, and only B is wrongly kept from
+   being announced.
 4. **Finding 7: an unreadable question is given to the wrong payment.** It
    needs the question kept for a failed payment A to be unreadable (a
    storage fault), and the service then to answer with another failed
