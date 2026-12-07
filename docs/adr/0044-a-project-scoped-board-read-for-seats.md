@@ -21,22 +21,43 @@ and the id and reset time of the account a task waits for.
 
 ## Decision
 
-1. **The read is a permission, not a role.** A fourth seat permission, Read
+1. **It ships behind a server setting that is off.** The API reads
+   `LEVERAGE_BOARD_READ_ENABLED` from its environment, as it reads
+   `LEVERAGE_RENAMES_ENABLED` for renaming (FR-205), and the board read
+   exists only when it is `true`. It applies to every workspace the API
+   serves. No owner command, app control or agent call sets it. While it
+   is off, `GET /v1/board` is refused `forbidden` even for a seat that
+   holds the permission, Connect and Change refuse to turn the permission
+   on with `invalid_state`, the owner's seat read reports
+   `board_read_offered` false so the app hides the control, and the join
+   instructions omit the call. Nothing a user sees changes until the owner
+   turns it on. Turning it off later keeps each seat's permission and
+   projects and refuses the call again.
+2. **The read is a permission, not a role.** A fourth seat permission, Read
    the board, gates one call. It is off by default, set by the owner in
    Connect and Change, and independent of the seat's role, like Create
    tasks. No role gains it implicitly, and no existing seat gains it on
    upgrade.
-2. **The scope is a list of named projects** stored with the seat and
+3. **The scope is a list of named projects** stored with the seat and
    recorded in `seat.connected` and `seat.changed`. The server reads the
    list on every call. A project id not on the list is refused `forbidden`,
    whether or not the project exists, so the answer reveals nothing about
    other projects. Tasks without a project are outside every list.
-3. **The answer is built by an allowlist, not by trimming the owner's
+4. **The answer is built by an allowlist, not by trimming the owner's
    board.** A separate read shapes each row from named fields only. A field
    added to the owner's board later never reaches a seat unless this read
    adds it, and a test fails if the answer contains any key outside the
-   allowlist.
-4. **The read changes nothing.** It is a plain read through the agent
+   allowlist. The hold reasons `credential_limit` and
+   `credential_signed_out`, and the Needs you items that open with them,
+   are all given as `account_wait`, so the answer never says which account
+   waits or whether it hit a limit or was signed out.
+5. **The read is bounded.** A page holds at most 500 tasks, with a cursor
+   for the next, and each page is its own snapshot with its `as_of_seq`. A
+   seat may make 30 board reads in any 60 seconds; the next is refused with
+   a refusal of its own, `board_read_limit`, which says when it may read
+   again, so a looping agent cannot load the database, and the agent can
+   tell the limit from a refusal of its permission.
+6. **The read changes nothing.** It is a plain read through the agent
    interface: no event, no lease renewal, and no effect on `GET /v1/next`.
    It is not a command and takes no idempotency key.
 
@@ -45,6 +66,10 @@ and the id and reset time of the account a task waits for.
 - A seat with the permission can see the titles, states, holders, holds and
   Needs you items of its named projects, which it could not before. The
   owner chooses which seats and which projects.
+- One more server setting to document in DEPLOY.md, and one more refusal
+  code in the registry and the PRD's refusals paragraph.
+- Paging trades one snapshot of the whole board for bounded answers: a
+  seat that sees `as_of_seq` change between pages may start again.
 - The `seats` data, two event payloads, the registry, the interface schema,
   `roles.json`, the generated Swift contract, the MCP tool catalog, the join
   instructions and the Connect and Change sheets all change in the building
