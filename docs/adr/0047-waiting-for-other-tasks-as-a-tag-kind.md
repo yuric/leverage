@@ -47,6 +47,12 @@ the server opens a Needs you item on each waiting task instead of resolving
 or removing the tag, so a cancelled prerequisite never releases work
 silently.
 
+New Wait tags are accepted only while an API switch is on. It is off by
+default and the app cannot set it, as the owner asked of every new
+capability on 7 December 2026. Turning it off stops new Wait tags only:
+open ones keep holding their tasks, so the switch can never release work
+whose prerequisites are not Done.
+
 ## Consequences
 
 - No new task state, hold reason, step kind or refusal code. Claim refuses

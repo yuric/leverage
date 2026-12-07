@@ -3653,14 +3653,25 @@ skeleton's pull request description, as rule AR-004 asks.
 62. **Let a task wait for other tasks before it is offered (#59, item 7).**
     A task is offered as soon as it is Ready, and a Blocked tag that names
     a task is claimed as usual (FR-144), so a plan of several steps is
-    released by hand. *Proposed in [#421](https://github.com/yuric/leverage/pull/421):* FR-222 to FR-224 and
-    [ADR 0047](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md), a third
-    tag kind, Wait, that keeps a task from being offered until the task it
-    names is Done, with a Needs you item when that task is cancelled. Not
+    released by hand. *Proposed in
+    [#421](https://github.com/yuric/leverage/pull/421):* FR-222 to FR-224
+    and [ADR 0047](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md), a
+    third tag kind, Wait, that keeps a task from being offered until the
+    task it names is Done, with a Needs you item when that task is
+    cancelled. It is behind an API switch that is off by default and that
+    the app cannot set; turning it off releases no waiting task. Not
     chosen: making a Blocked tag stop the claim, which reverses the owner's
-    decision of 2026-12-01, or a new Waiting state or hold. Open: whether a
-    Wait tag may name a task an agent did not add, and whether time spent
-    waiting counts as waiting in Analytics.
+    decision of 2026-12-01, or a new Waiting state or hold. Open:
+    1. A seat's Wait tag names only a task it added itself in the same
+       project (FR-142's rule), the narrowest reading. Alternative: any
+       task in the project.
+    2. A Wait tag cannot be added to a task in Working, so a Wait tag and
+       a holder never coexist. Alternative: allow it and end the lease.
+    3. Whether time spent waiting counts as waiting in Analytics. Not
+       decided.
+    4. "A task that was taken back is still waiting" can stay open on a
+       Ready task that then gets a Wait tag. Chosen: unchanged; it closes
+       as today.
 
 ## Waiting for the owner
 
