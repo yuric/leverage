@@ -156,9 +156,9 @@ Statements under the lock, at 2 and 20 such tasks:
 
 The fix in #477 reads the waiting tasks' last approvals, builder seats
 and what those builders hold once per command, and skips a task whose
-builder is busy before building its entry. A heartbeat, an added task and a sweep
-now send the same number of statements at 2, 8 and 20 waiting tasks,
-asserted in `api/test/engine/lock_hold_queries_test.rb`.
+builder is busy before building its entry. A heartbeat, an added task
+and a sweep now send the same number of statements at 2, 8 and 20
+waiting tasks, asserted in `api/test/engine/lock_hold_queries_test.rb`.
 
 ### SP-3. "No reviewer is eligible" reads 2 statements per waiting review (Medium)
 
@@ -200,7 +200,8 @@ when a batch arrives meanwhile.
 
 ### SP-8a. The public build waits for the release check before it starts the workspace (Medium)
 
-Status: open; it needs an owner decision, and is tracked in [#469](https://github.com/yuric/leverage/issues/469).
+Status: open; it needs an owner decision, and is tracked in
+[#469](https://github.com/yuric/leverage/issues/469).
 
 `AppModel.start()` (`mac/Sources/LeverageApp/AppModel.swift:112-118`)
 awaits `releaseAllowsWork()`, a manifest fetch with an 8 s timeout, before
@@ -331,8 +332,9 @@ test in the pattern of `hosting_token_cross_check_test.rb`.
 
 ### AX-3. Completing a task is written in four places (Medium)
 
-Status: fixed in [#466](https://github.com/yuric/leverage/pull/466). A Low remainder, guarding
-`Finishing.complete` against a stale task object, is tracked in [#469](https://github.com/yuric/leverage/issues/469).
+Status: fixed in [#466](https://github.com/yuric/leverage/pull/466).
+A Low remainder, guarding `Finishing.complete` against a stale task
+object, is tracked in [#469](https://github.com/yuric/leverage/issues/469).
 
 ADR 0015 names `Finishing.settle` as the one method that decides what a
 Finishing task does next. The sequence that completes a task was written
@@ -438,9 +440,9 @@ Status: open; tracked privately.
 Status: open; tracked in [#469](https://github.com/yuric/leverage/issues/469).
 
 The architecture document says the API reads its variables under
-`api/config/`. Three files in `api/lib` read `ENV` directly
-(`hosted_apps.rb:336`, `reads/join_instructions.rb:115`,
-`release_paths.rb:21`), and `backup.rb:789-795`
+`api/config/`. Files in `api/lib` read `ENV` directly, for example
+`hosted_apps.rb:336`, `reads/join_instructions.rb:115` and
+`release_paths.rb:21`, and `backup.rb:789-795`
 sets `ENV["WORKSPACE_ID"]` around a rake task. Reading them in an
 initializer, or rewording the table, would fix it.
 
