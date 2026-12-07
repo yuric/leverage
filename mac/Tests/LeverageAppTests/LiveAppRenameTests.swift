@@ -91,20 +91,24 @@ struct LiveAppRenameTests {
         #expect(!AppNamePrefix.isBlocked("pay-pa-2"))
     }
 
-    /// Each 4, 7 and 8 is read as its letter or dropped whatever the others
-    /// are read as: each blocked word, as written and with each a, t and b
-    /// written as its digit, with more of those digits before, between or
-    /// after its letters, is refused.
-    @Test("each reading digit is read on its own")
-    func eachReadingDigit() {
-        let either: [Character: Character] = ["a": "4", "t": "7", "b": "8"]
+    /// Each digit in a name is read as the letter it resembles or dropped,
+    /// each one either way: each blocked word, as written and with each
+    /// letter a digit resembles written as that digit, with one of those
+    /// digits, or all of them, before, between or after its letters, is
+    /// refused.
+    @Test("each digit is read as its letter or dropped")
+    func eachDigitReadOrDropped() {
+        let lookalike: [Character: Character] = [
+            "o": "0", "i": "1", "l": "1", "e": "3", "a": "4", "s": "5", "t": "7", "b": "8",
+        ]
+        let digits = ["0", "1", "3", "4", "5", "7", "8"]
         for word in AppNamePrefix.leverageNames + AppNamePrefix.signInWords + AppNamePrefix.brands {
             let letters = Array(word)
             let written = [word] + letters.indices.compactMap { i in
-                either[letters[i]].map { digit in String(letters[..<i]) + String(digit) + String(letters[(i + 1)...]) }
+                lookalike[letters[i]].map { digit in String(letters[..<i]) + String(digit) + String(letters[(i + 1)...]) }
             }
             for form in written {
-                for extra in ["4", "7", "8", "478"] {
+                for extra in digits + [digits.joined()] {
                     for i in 0...form.count {
                         let name = String(form.prefix(i)) + extra + String(form.dropFirst(i))
                         #expect(AppNamePrefix.isBlocked(name), "\(name)")

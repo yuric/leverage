@@ -89,19 +89,24 @@ class IdsTest < Minitest::Test
     end
   end
 
-  # Each 4, 7 and 8 is read as its letter or dropped whatever the others
-  # are read as: each blocked word, as written and with each a, t and b
-  # written as its digit, with more of those digits before, between or
-  # after its letters, is refused as the word is.
-  def test_each_reading_digit_is_read_on_its_own
-    digits, letters = Hosting::Ids::EITHER_DIGITS
+  # Each digit in a name is read as the letter it resembles or dropped,
+  # each one either way: each blocked word, as written and with each letter
+  # a digit resembles written as that digit, with one of those digits, or
+  # all of them, before, between or after its letters, is refused as the
+  # word is. The table is the rule's, written out, so that the test fails
+  # if the code reads fewer digits.
+  LOOKALIKE_DIGITS = { "o" => "0", "i" => "1", "l" => "1", "e" => "3", "a" => "4", "s" => "5", "t" => "7",
+                       "b" => "8" }.freeze
+
+  def test_each_digit_is_read_as_its_letter_or_dropped
+    digits = LOOKALIKE_DIGITS.values.uniq
     { "leverage" => Hosting::Ids::LEVERAGE_NAMES, "sign_in" => Hosting::Ids::SIGN_IN_WORDS,
       "brand" => Hosting::Ids::BRANDS }.each do |refusal, words|
       words.each do |word|
         written = [word] + word.chars.each_index.filter_map do |i|
-          (at = letters.index(word[i])) && word.dup.tap { |form| form[i] = digits[at] }
+          (digit = LOOKALIKE_DIGITS[word[i]]) && word.dup.tap { |form| form[i] = digit }
         end
-        written.product(digits.chars + [digits]).each do |form, extra|
+        written.product(digits + [digits.join]).each do |form, extra|
           (0..form.length).each do |i|
             name = form.dup.insert(i, extra)
             assert_equal refusal, Hosting::Ids.word_refusal(name), name

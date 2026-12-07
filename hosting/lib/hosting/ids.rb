@@ -78,15 +78,14 @@ module Hosting
     # rename allows it (allow_brand).
     BRANDS = %w[paypal apple google microsoft amazon stripe].freeze
     BLOCKED_WORDS = (LEVERAGE_NAMES + SIGN_IN_WORDS + BRANDS).freeze
-    # How a person may read a name. 1, i and l read as one letter, in the
-    # name and in the blocked words alike. The hyphens are dropped, and 0, 3
-    # and 5 read as o, e and s. Each 4, 7 and 8 reads as a, t and b or is
-    # dropped, each one either way whatever the others are read as. The
-    # other digits are dropped. The same tables are the API's
-    # (HostedApps.prefix_problem): keep them equal.
-    ONE_LIKE = %w[1i ll].freeze
-    LETTER_DIGITS = %w[035 oes].freeze
-    EITHER_DIGITS = %w[478 atb].freeze
+    # How a person may read a name. i and l read as one letter, in the name
+    # and in the blocked words alike, and the hyphens are dropped. Each 0,
+    # 1, 3, 4, 5, 7 and 8 reads as the letter it resembles, o, l, e, a, s, t
+    # and b, or is dropped, each one either way whatever the others are read
+    # as. The other digits are dropped. The same tables are
+    # the API's (HostedApps.prefix_problem): keep them equal.
+    ONE_LIKE = %w[i l].freeze
+    EITHER_DIGITS = %w[0134578 oleastb].freeze
     # rn reads as m and vv as w: each blocked word is searched for in every
     # spelling these allow, in the name as it is written.
     LETTER_PAIRS = { "m" => %w[m rn], "w" => %w[w vv] }.freeze
@@ -98,8 +97,9 @@ module Hosting
     end
 
     # A blocked word as a read text may hold it: any of its spellings, with
-    # each a, t and b also written as its digit of EITHER_DIGITS, and any
-    # of those digits, dropped, before, between and after its letters.
+    # each of its letters that a digit of EITHER_DIGITS resembles also
+    # written as that digit, and any of those digits, dropped, before,
+    # between and after its letters.
     def word_pattern(word)
       digits, letters = EITHER_DIGITS
       dropped = "[#{digits}]*"
@@ -114,11 +114,11 @@ module Hosting
     BLOCKED_PART = BLOCKED_WORDS.to_h { |word| [word, /\A#{word_pattern(word)}\z/] }.freeze
     BLOCKED_PART_START = BLOCKED_WORDS.to_h { |word| [word, /\A#{word_pattern(word)}/] }.freeze
 
-    # A text as a person may read it, its 4, 7 and 8 still to be read
-    # (word_pattern): in lower case, its hyphens dropped, with ONE_LIKE and
-    # LETTER_DIGITS read and the other digits dropped.
+    # A text as a person may read it, its EITHER_DIGITS still to be read
+    # (word_pattern): in lower case, its hyphens dropped, with ONE_LIKE read
+    # and the other digits dropped.
     def read(text)
-      text.downcase.delete("-").tr(*ONE_LIKE).tr(*LETTER_DIGITS).delete("0-9", "^#{EITHER_DIGITS.first}")
+      text.downcase.delete("-").tr(*ONE_LIKE).delete("0-9", "^#{EITHER_DIGITS.first}")
     end
 
     # The blocked word a name holds, read as a person would read it, or nil:

@@ -4072,6 +4072,20 @@ skeleton's pull request description, as rule AR-004 asks.
     ([HA-28](hosted-apps/PRD.md#requirements)).
 
 <!-- markdownlint-disable-next-line MD029 -->
+80. **Which digits the name check reads as dropped
+    ([HA-28](hosted-apps/PRD.md#requirements)).** Question 74 chose how
+    the check reads each digit. *Chosen
+    meanwhile, proposed by the orchestrator under the owner's delegation
+    (2026-12-07):* each digit in a name is read as the letter it
+    resembles (`0`, `1`, `3`, `4`, `5`, `7` and `8` as `o`, `l`, `e`,
+    `a`, `s`, `t` and `b`) or dropped, each one either way whatever the
+    others are read as, and a name refused under any such reading is
+    refused; the other digits are dropped. A brand behind a leading
+    digit, which question 79 let pass, is now refused. The API, the
+    hosting service and the Mac app read names the same way. Open: the
+    owner confirms the rule or narrows it.
+
+<!-- markdownlint-disable-next-line MD029 -->
 76. **The two halves of ADR 0041.**
     [ADR 0041](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md)
     designs the eight findings the first review of #312 left, in two halves
@@ -4235,6 +4249,10 @@ changes they need are separate pull requests.
   orchestrator under the owner's delegation; owner confirms. Sign-in
   words are refused only as a whole part and brands at the start of a
   part, with an admin's override ([question 79](#questions-for-the-owner)).
+- **Which digits HA-28's name check reads as dropped.** Proposed by the
+  orchestrator under the owner's delegation; owner confirms. Each digit is
+  read as the letter it resembles or dropped
+  ([question 80](#questions-for-the-owner)).
 
 1. **The PRD and ADR 0030.** [Hosted apps](hosted-apps/PRD.md#proposed-answers)
    and [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) were accepted on 2026-12-01 under the owner's

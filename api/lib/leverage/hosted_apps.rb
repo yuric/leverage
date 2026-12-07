@@ -352,14 +352,14 @@ module Leverage
 
     # HA-28: a prefix of 1 to 42 lowercase letters, digits and single
     # hyphens, starting and ending with a letter or digit, holding no
-    # blocked word as a person reads it: in lower case, with 1, i and l
-    # read as one letter (in the blocked words too), the hyphens dropped,
-    # 0, 3 and 5 read as o, e and s, each 4, 7 and 8 read as a, t and b or
-    # dropped, each one either way whatever the others are read as, and
-    # the other digits dropped. rn reads as m and vv as w: each blocked
-    # word is searched for in every spelling these allow. One of
-    # LEVERAGE_NAMES is refused anywhere in
-    # the prefix read whole; one of SIGN_IN_WORDS only as a whole part
+    # blocked word as a person reads it: in lower case, with i and l read
+    # as one letter (in the blocked words too), the hyphens dropped, each
+    # 0, 1, 3, 4, 5, 7 and 8 read as the letter it resembles, o, l, e, a,
+    # s, t and b, or dropped, each one either way whatever the others are
+    # read as, and the other digits dropped. rn reads as m and vv as w:
+    # each blocked word is searched for in every spelling these allow. One
+    # of LEVERAGE_NAMES is refused anywhere in the prefix read whole; one
+    # of SIGN_IN_WORDS only as a whole part
     # between hyphens, each part read the same way; one of BRANDS at the
     # start of a part (only an admin, on the admin page, may allow one).
     # The hosting service (hosting/lib/hosting/ids.rb) and the Mac app hold
@@ -370,9 +370,8 @@ module Leverage
     SIGN_IN_WORDS = %w[login signin verify account secure wallet bank].freeze
     BRANDS = %w[paypal apple google microsoft amazon stripe].freeze
     BLOCKED_WORDS = (LEVERAGE_NAMES + SIGN_IN_WORDS + BRANDS).freeze
-    ONE_LIKE = %w[1i ll].freeze
-    LETTER_DIGITS = %w[035 oes].freeze
-    EITHER_DIGITS = %w[478 atb].freeze
+    ONE_LIKE = %w[i l].freeze
+    EITHER_DIGITS = %w[0134578 oleastb].freeze
     LETTER_PAIRS = { "m" => %w[m rn], "w" => %w[w vv] }.freeze
 
     def spellings(word)
@@ -382,8 +381,9 @@ module Leverage
     end
 
     # A blocked word as a read prefix may hold it: any of its spellings,
-    # each a, t and b also written as its digit, and any 4, 7 or 8,
-    # dropped, before, between and after its letters.
+    # each of its letters that a digit of EITHER_DIGITS resembles also
+    # written as that digit, and any of those digits, dropped, before,
+    # between and after its letters.
     def word_pattern(word)
       digits, letters = EITHER_DIGITS
       dropped = "[#{digits}]*"
@@ -396,10 +396,10 @@ module Leverage
     BLOCKED_PART = BLOCKED_WORDS.to_h { |word| [ word, /\A#{word_pattern(word)}\z/ ] }.freeze
     BLOCKED_PART_START = BLOCKED_WORDS.to_h { |word| [ word, /\A#{word_pattern(word)}/ ] }.freeze
 
-    # A prefix as a person may read it, its 4, 7 and 8 still to be read
+    # A prefix as a person may read it, its EITHER_DIGITS still to be read
     # (word_pattern).
     def name_read(text)
-      text.delete("-").tr(*ONE_LIKE).tr(*LETTER_DIGITS).delete("0-9", "^#{EITHER_DIGITS.first}")
+      text.delete("-").tr(*ONE_LIKE).delete("0-9", "^#{EITHER_DIGITS.first}")
     end
 
     # The check that refuses a prefix, as app_names.json names it ("form",

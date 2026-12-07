@@ -1,6 +1,6 @@
 ### Fixed
 
-- A hosted app's name check reads more digit spellings as letters: each 4,
-  7 and 8 is read as a, t and b or left out, one by one, so some names
-  that passed the check before are now refused, on a rename and for a new
-  app's short name (HA-28).
+- A hosted app's name is checked against more digit spellings: each digit
+  in a name part is read as the letter it resembles, or as dropped, and a
+  part refused under any such reading is refused, on a rename and for a
+  new app's short name (HA-28).

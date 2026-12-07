@@ -804,12 +804,12 @@ together and no blocked word. A grant that fails is refused
 grant for a task whose app exists is not refused for its `short_name`,
 and a null `catalog_entry` makes the name `app` and four characters.
 
-The name is read in lower case, with `1`, `i` and `l` read as one letter,
-in the name and in the blocked words alike, and the hyphens dropped.
-`0`, `3` and `5` are read as `o`, `e` and `s`. Each `4`, `7` and `8` is
-read as `a`, `t` and `b` or dropped, each one either way whatever the
-others are read as, and a match in any such reading refuses the name.
-The other digits are dropped. `rn` reads as `m` and `vv` as `w`: each
+The name is read in lower case, with `i` and `l` read as one letter, in
+the name and in the blocked words alike, and the hyphens dropped. Each
+digit is read as the letter it resembles or dropped, each one either way
+whatever the others are read as: `0`, `1`, `3`, `4`, `5`, `7` and `8` as
+`o`, `l`, `e`, `a`, `s`, `t` and `b`. A match in any such reading
+refuses the name. The other digits are dropped. `rn` reads as `m` and `vv` as `w`: each
 blocked word is searched for in every spelling these allow. A name is
 refused when:
 
