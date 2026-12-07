@@ -73,7 +73,7 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "checkout pins card and Link and leaves the Dashboard payment method configuration out" do
+  test "checkout limits the methods to card and Link with allowed_payment_method_types, which the pinned API version accepts" do
     stub_stripe(:post, "/customers", customer_object)
     stub_stripe(:post, "/checkout/sessions", checkout_object("cs_test_1"))
 
@@ -81,7 +81,8 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     assert_response :created
     assert_requested(:post, "#{StripeStub::API}/checkout/sessions") do |request|
       form = stripe_form(request)
-      form["payment_method_types"] == { "0" => "card", "1" => "link" } && !form.key?("payment_method_configuration")
+      form["allowed_payment_method_types"] == { "0" => "card", "1" => "link" } &&
+        !form.key?("payment_method_types") && !form.key?("payment_method_configuration")
     end
   end
 
