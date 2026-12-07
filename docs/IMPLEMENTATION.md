@@ -3792,7 +3792,9 @@ skeleton's pull request description, as rule AR-004 asks.
     (`AgentTasks::CLAIMS` no longer counts `job.claimed`). A seat may grant
     only Work on tasks, Deliver tasks and Create tasks, and only those it
     has (FR-208). Removal does not cascade: removing a seat that added
-    agents lists them and offers to remove them too. The most agents at
+    agents lists them and offers to remove them too, with none chosen by
+    default, the narrowest reading consistent with removal that does not
+    cascade. The most agents at
     once stays from 1 to 10, with no default. No new agent needs the
     owner's approval. Phase 2 may continue. Nothing sets
     `LEVERAGE_AGENT_MANAGEMENT_ENABLED`; turning it on stays the owner's.

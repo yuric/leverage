@@ -54,10 +54,10 @@ mainly where the boundary sits and how it is enforced.
    While it is off, every agent call of FR-208 and FR-209 is refused,
    granting Manage agents is refused, the join instructions omit the calls,
    and Connect and Change hide the control, which they read from the server.
-   Nothing the owner sees changes until the owner accepts this ADR and the
-   operator turns the switch on. This follows the owner's condition of
-   2026-12-07 that every new capability ships behind a server-side switch
-   that is off by default and that the app cannot set.
+   Nothing the owner sees changes until the operator turns the switch on.
+   This follows the owner's condition of 2026-12-07 that every new
+   capability ships behind a server-side switch that is off by default and
+   that the app cannot set.
 2. **A grant, not a role.** Manage agents is a fourth permission, off by
    default for every seat, existing ones included, and set only by the owner.
    Turning it on requires its limits: the roles it may give, each named on
@@ -145,7 +145,7 @@ mainly where the boundary sits and how it is enforced.
    owner's, as a lower plan count does (FR-194). Removal does not cascade:
    when the owner removes a seat that added agents, Remove lists those agents
    and offers to remove them too, and removes only the ones the owner
-   chooses.
+   chooses; none is chosen by default.
 
 ## What a seat must never gain
 
@@ -154,8 +154,9 @@ mainly where the boundary sits and how it is enforced.
   workspace settings.
 - A seat token other than the one-time answer for an agent it added, and
   never a token of a seat that already landed.
-- Manage agents for any agent, or a permission, role, credential or strength
-  rank outside its own and the owner's limits.
+- Manage agents or any permission other than Work on tasks, Deliver tasks
+  and Create tasks for any agent, or one of those three, a role, credential
+  or strength rank outside its own and the owner's limits.
 - Any read or change of a seat it did not add.
 - A review, rule check, question answer, approval, suggested solution or
   contract draft by any agent it added, in any task.
