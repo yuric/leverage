@@ -151,9 +151,10 @@ and turning it on is in [Billing](../../infra/accounts/README.md#billing).
   invoice on the subscription's own payment method first, which Checkout
   set; the sandbox rehearsal of 2026-12-07 saw the retry stay on the
   failing card. So when `customer.updated` brings a Customer default that
-  is not the subscription's while a payment is due, the service sets it as
-  the subscription's `default_payment_method` and pays the open invoice
-  once with it. A decline is left to `invoice.payment_failed`.
+  is not the subscription's, the service sets it as the
+  `default_payment_method` of an active, trialing or past due
+  subscription, and while a payment is due pays the open invoice once with
+  it. A decline is left to `invoice.payment_failed`.
   [Payment method ordering](https://docs.stripe.com/billing/revenue-recovery/smart-retries#payment-method-ordering).
 - [x] The webhook: signature over the raw body, environment match,
   deduplication by event id, and reconciliation from Stripe's current

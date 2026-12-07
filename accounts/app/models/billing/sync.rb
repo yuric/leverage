@@ -10,8 +10,9 @@ module Billing
   module Sync
     EXPAND = %w[default_payment_method customer.invoice_settings.default_payment_method].freeze
     SETTLED_INVOICE = %w[paid void uncollectible].freeze
-    # Stripe's statuses of a subscription whose payment failed.
-    RECOVERING = %w[past_due unpaid].freeze
+    # Stripe's statuses of a subscription that follows the Customer's
+    # default payment method.
+    FOLLOWS_DEFAULT = %w[active trialing past_due].freeze
     READS = 3
     UNCHECKED = Object.new.freeze
 
@@ -150,29 +151,29 @@ module Billing
       end
 
       # A change to the Customer's default payment method refreshes the
-      # payment method summary, and while a payment is due recovers it.
+      # payment method summary and moves the subscription onto it.
       def customer!(customer_id, event: nil)
         binding = binding_for(customer_id)
         row = binding && Subscription.find_by(user: binding.user, livemode: binding.livemode)
         return unless row
 
         remote = subscription!(row.stripe_subscription_id, event: event, binding: binding)
-        recover_with_customer_default!(remote, binding: binding) if remote
+        follow_customer_default!(remote, binding: binding) if remote
       end
 
       # The portal's payment method flow sets only the Customer's default,
-      # and Stripe retries a failed invoice on the subscription's own
-      # default first, which Checkout set (finding 3 of the sandbox
-      # rehearsal). So while a payment is due and the Customer's default is
-      # not the subscription's, the subscription is moved onto it and the
-      # open invoice is paid with it once (FR-019). A decline is left to
-      # Stripe's invoice.payment_failed, which keeps the payment due. If
-      # the payment cannot be asked for after the move, the event is
-      # delivered again and finds the subscription already moved, so
+      # and Stripe charges a subscription's own default first, which
+      # Checkout set (finding 3 of the sandbox rehearsal). So when the
+      # Customer's default is not the subscription's, an active, trialing
+      # or past_due subscription is moved onto it, and while a payment is
+      # due the open invoice is paid with it once (FR-019). A decline is
+      # left to Stripe's invoice.payment_failed, which keeps the payment
+      # due. If the payment cannot be asked for after the move, the event
+      # is delivered again and finds the subscription already moved, so
       # Stripe's own retries charge the new card instead.
-      def recover_with_customer_default!(remote, binding:)
+      def follow_customer_default!(remote, binding:)
         row = Subscription.find_by(user: binding.user, livemode: binding.livemode, stripe_subscription_id: remote.id)
-        return unless row && !row.ended? && (row.payment_due? || RECOVERING.include?(remote.status))
+        return unless row && FOLLOWS_DEFAULT.include?(remote.status)
 
         customer = remote.customer
         method_id = id_of(customer.invoice_settings&.default_payment_method) if customer.respond_to?(:invoice_settings)
@@ -183,7 +184,10 @@ module Billing
           { idempotency_key: operation })
         apply!(moved, binding: binding, actor: "customer", actor_id: binding.user_id, source: operation)
 
-        invoice_id = row.reload.failed_invoice_id || id_of(remote[:latest_invoice])
+        row.reload
+        return unless row.payment_due? || remote.status == "past_due"
+
+        invoice_id = row.failed_invoice_id || id_of(remote[:latest_invoice])
         return unless invoice_id
 
         invoice = Billing.client.v1.invoices.retrieve(invoice_id)
