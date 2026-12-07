@@ -361,7 +361,7 @@ hosting service (`409 digest_mismatch`,
    - Expected: none. Verified by: none.
 
 8. **Take the app down.** On the task's Live app card, choose Remove app and
-   confirm it. 
+   confirm it.
    - Expected: the card reads "No app left. The app, its database and its
      images were taken down."
    - Verified by: `logs/helper.log` shows no `the app of task <id> was not
