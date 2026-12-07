@@ -18,6 +18,19 @@ module Leverage
             .where(task_id: task.id).order(:seq).pluck(:actor_id, :id).to_h
         end
 
+        # releases(task, review_id:) for each of the reviews, as one read:
+        # a Hash of each review id to its seat id => release event id, with
+        # an entry for every review that has releases. What re-evaluating
+        # "No reviewer is eligible" asks of all the waiting reviews under
+        # the workspace lock. A review's event is the task's (subject_id
+        # names the review), so no task is needed.
+        def releases_by_review(workspace_id, review_ids)
+          return {} if review_ids.empty?
+
+          active_releases(workspace_id, review_id: review_ids).order(:seq).pluck(:subject_id, :actor_id, :id)
+            .each_with_object({}) { |(review_id, seat_id, id), found| (found[review_id] ||= {})[seat_id] = id }
+        end
+
         # A release stops excluding its seat when the owner changes the task
         # or the builder submits a new work reference. Historical audits must
         # see only resets that had occurred by the event they are checking.
