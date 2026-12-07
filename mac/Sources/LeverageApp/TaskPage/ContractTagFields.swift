@@ -6,7 +6,7 @@ struct ContractTagFields: View {
     let api: any OwnerAPI
     var taskID: UUID?
     var allowsBlocked = true
-    /// Add task has no task page to read the flag from, so it never offers Wait.
+    /// Add task reads the flag from the rules list it already loads (FR-222).
     var allowsWait = false
 
     var body: some View {

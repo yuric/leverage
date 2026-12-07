@@ -191,7 +191,8 @@ module Leverage
       end
 
       # A seat creates Wait tags only in its own Add task; it never changes
-      # one (FR-222).
+      # one (FR-222). Defensive: every seat route reaching a kept tag is
+      # already refused above, and no test reaches this line alone.
       def seat_changes_wait?
         @kept.any? { |id, input| input["kind"] == "wait" && @existing.fetch(id).kind != "wait" }
       end

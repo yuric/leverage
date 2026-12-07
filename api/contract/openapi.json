@@ -24161,6 +24161,10 @@
             "items": {
               "$ref": "#/components/schemas/RuleWithVersion"
             }
+          },
+          "wait_tags_offered": {
+            "type": "boolean",
+            "description": "Present and true only while this server accepts new Wait tags (FR-222); Add task reads it."
           }
         },
         "required": [

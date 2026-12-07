@@ -8,6 +8,13 @@ import Testing
 @testable import LeverageMCP
 
 struct MCPHTTPClientTests {
+    @Test func createTaskToolNeverOffersTheWaitKind() throws {
+        let create = try #require(ToolCatalog().tool(named: "create_task"))
+        let kinds = create.inputSchema["properties"]?.objectValue?["tags"]?.objectValue?["items"]?.objectValue?["properties"]?
+            .objectValue?["kind"]?.objectValue?["enum"]?.arrayValue
+        #expect(kinds == [.string("blocked"), .string("warning")])
+    }
+
     @Test func forwardsRequiredAttemptAndOptionalChatCursorToHTTP() async throws {
         let host = "mcp-mention-fixture.invalid"
         let session = StubURLProtocol.session(host: host, answers: Array(repeating: .init(status: 200, json: "{}"), count: 3))

@@ -989,7 +989,7 @@
     {
       "id": "remove_wait",
       "source": "derived",
-      "prd_lines": [1530],
+      "prd_lines": [283, 1654],
       "decision": "ADR-47",
       "note": "The Remove the wait choice of Waits for a cancelled task (FR-224): the owner removes every open Wait tag of the task that names a cancelled task.",
       "rows": [

@@ -182,9 +182,19 @@ public struct RuleRow: Codable, Equatable, Sendable {
 /// `RulesList`: `GET /v1/owner/rules`.
 public struct RulesList: Codable, Equatable, Sendable {
     public let rules: [RuleRow]
+    private let storedWaitTagsOffered: Bool?
 
-    public init(rules: [RuleRow]) {
+    /// Whether the server accepts new Wait tags (FR-222); absent means no.
+    public var waitTagsOffered: Bool { storedWaitTagsOffered ?? false }
+
+    public init(rules: [RuleRow], waitTagsOffered: Bool = false) {
         self.rules = rules
+        self.storedWaitTagsOffered = waitTagsOffered ? true : nil
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case rules
+        case storedWaitTagsOffered = "wait_tags_offered"
     }
 }
 

@@ -62,6 +62,29 @@ class TaskClaimLeaseRulesTest < ActiveSupport::TestCase
     assert_empty Leverage::LogAudit.call(scenario.workspace_id, after_seq: before)
   end
 
+  test "a Wait tag closes the Refused for every agent item and removing the last one opens it again" do
+    saved = ENV.fetch("LEVERAGE_WAIT_TAGS_ENABLED", nil)
+    ENV["LEVERAGE_WAIT_TAGS_ENABLED"] = "true"
+    install
+    task = scenario.task(state: "ready")
+    assert_completed worker(@builder, "claim")
+    assert_completed release(@builder, task)
+    assert open_refusal(task)
+
+    tags = 2.times.map do
+      target = scenario.task(state: "backlog")
+      TaskTag.find(assert_completed(owner_command("add_tag", { "id" => task.id, "kind" => "wait", "target_task_id" => target.id })).result.fetch("tag_id"))
+    end
+    assert_nil open_refusal(task), "a waiting task is refused for no one"
+    assert_completed owner_command("remove_tag", { "id" => task.id, "tid" => tags.first.id, "revision" => 1 })
+    assert_nil open_refusal(task)
+    assert_completed owner_command("remove_tag", { "id" => task.id, "tid" => tags.last.id, "revision" => 1 })
+    assert open_refusal(task), "the last Wait tag removed re-checks the task"
+    assert_empty Leverage::Replay.diff(scenario.workspace_id)
+  ensure
+    ENV["LEVERAGE_WAIT_TAGS_ENABLED"] = saved
+  end
+
   test "a give-back exclusion offers and recommends only choices that can run without a failed check" do
     install
     task = scenario.task(state: "ready")

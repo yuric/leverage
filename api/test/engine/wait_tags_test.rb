@@ -356,6 +356,12 @@ class WaitTagsTest < ActiveSupport::TestCase
     assert_refused "invalid_state", owner_command("add_tag", { "id" => task.id }.merge(statement))
   end
 
+  test "the rules list tells Add task whether Wait is offered, only while the switch is on" do
+    assert_equal true, Leverage::Reads::Rules.call(scenario.workspace_id)[:wait_tags_offered]
+    switch(nil)
+    refute Leverage::Reads::Rules.call(scenario.workspace_id).key?(:wait_tags_offered)
+  end
+
   test "waiting? reads only open, unremoved Wait tags" do
     task = scenario.task(state: "ready")
     refute Leverage::TaskTags.waiting?(task)
@@ -366,6 +372,63 @@ class WaitTagsTest < ActiveSupport::TestCase
     warning = TaskTag.find(assert_completed(owner_command("add_tag", { "id" => task.id, "kind" => "warning",
       "target_task_id" => scenario.task.id })).result.fetch("tag_id"))
     refute Leverage::TaskTags.waiting?(task), warning.kind
+  end
+
+  test "a seat that completes a contract cannot change a tag to Wait, and the owner can" do
+    # The target is the seat's own, so the tag's target does not refuse it.
+    made = contract_body.slice("title", "details", "criteria").merge("project_id" => scenario.project.id)
+    task = scenario.task(state: "backlog", project: scenario.project)
+    target = Task.find(assert_completed(seat_command(@builder, "add_task", made)).result.fetch("task_id"))
+    warning = TaskTag.find(assert_completed(owner_command("add_tag",
+      { "id" => task.id, "kind" => "warning", "target_task_id" => target.id })).result.fetch("tag_id"))
+    body = contract_body.merge("id" => task.id, "tags" => [ { "id" => warning.id, "revision" => 1, "kind" => "wait" } ])
+    assert_empty events_written { assert_refused "forbidden", seat_command(@builder, "complete_contract", body) }
+    assert_equal "warning", warning.reload.kind
+    assert_completed owner_command("complete_contract", body)
+    assert_equal "wait", warning.reload.kind
+  end
+
+  test "a seat that holds a task with a Wait tag is refused every tag command as forbidden" do
+    task = scenario.task(state: "ready")
+    tag = wait_tag(task, scenario.task(state: "backlog"))
+    task.update_columns(holder_seat_id: @builder.id)
+    %w[resolve_tag remove_tag].each do |command|
+      assert_empty events_written {
+        assert_refused "forbidden", seat_command(@builder, command, { "id" => task.id, "tid" => tag.id, "revision" => 1,
+          "evidence" => { "kind" => "link", "value" => "https://example.test/proof" } })
+      }
+    end
+    assert_equal [ "open", 1, nil ], tag.reload.values_at(:state, :revision, :removed_at)
+    task.update_columns(holder_seat_id: nil) # the log never made it
+  end
+
+  test "the log audit accepts add, a first and a second cancel, change, Remove the wait and Done" do
+    reviewer = scenario.seat(role: "reviewer")
+    done_target, review = ready_for_verdict(reviewer)
+    first = scenario.task(state: "backlog")
+    second = scenario.task(state: "backlog")
+    third = scenario.task(state: "backlog")
+    waiting = scenario.task(state: "ready")
+    other = scenario.task(state: "ready")
+    seq0 = Event.where(workspace_id: scenario.workspace_id).maximum(:seq)
+    wait_tag(waiting, first)
+    changed = wait_tag(waiting, second)
+    wait_tag(waiting, third)
+    wait_tag(other, done_target)
+    audit = -> { Leverage::LogAudit.call(scenario.workspace_id, after_seq: seq0) }
+    assert_equal [], audit.call
+    assert_completed owner_command("cancel", { "id" => first.id })
+    assert_equal [], audit.call
+    assert_completed owner_command("cancel", { "id" => second.id })
+    assert_equal [], audit.call, "a second cancel revises the item on the waiting task"
+    assert_equal 1, Event.where(workspace_id: scenario.workspace_id, type: "inbox.revised", task_id: waiting.id).count
+    assert_completed owner_command("change_tag", { "id" => waiting.id, "tid" => changed.id, "revision" => 1, "kind" => "warning" })
+    assert_equal [], audit.call
+    assert_completed owner_command("remove_wait", { "id" => waiting.id })
+    assert_equal [], audit.call
+    assert_completed seat_command(reviewer, "pass_review", pass_body(review))
+    assert_equal "ready", other.reload.state
+    assert_equal [], audit.call
   end
 
   test "replay agrees with the tables through add, change, resolve, remove and cancel" do

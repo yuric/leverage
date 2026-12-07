@@ -58,6 +58,19 @@ class ProvisionalClaimEligibilityTest < ActiveSupport::TestCase
     assert_lapsed
   end
 
+  test "a Wait tag opened while the claim waits refuses it invalid_state" do
+    # Written past the commands, as an older build could have left it.
+    tag = TaskTag.create!(workspace_id: scenario.workspace_id, task_id: @task.id, target_task_id: scenario.task(state: "backlog").id,
+      kind: "wait", added_by_kind: "owner", added_at: scenario.database_now)
+    answer_next(@orchestrator, PASSED)
+
+    row = command_row(@builder, @key)
+    assert_equal [ "refused", "invalid_state" ], [ row.outcome, row.refusal&.fetch("code") ]
+    assert_equal [ "ready", nil ], @task.reload.values_at(:state, :holder_seat_id)
+    assert_empty Event.where(workspace_id: scenario.workspace_id, task_id: @task.id, type: "task.claimed")
+    tag.destroy! # the log never made it
+  end
+
   test "the seat paused while the claim waits refuses it" do
     @builder.update_columns(paused: true)
 

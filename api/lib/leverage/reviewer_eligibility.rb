@@ -155,7 +155,6 @@ module Leverage
     def waiting_reviews(workspace_id, task_ids)
       scope = Review.joins("JOIN tasks ON tasks.id = reviews.task_id AND tasks.round = reviews.round")
         .where(workspace_id: workspace_id, verdict: nil, reviewer_seat_id: nil, tasks: { state: "in_review" })
-        .where.not(task_id: Eligibility.waiting_task_ids(workspace_id))
       scope = scope.where(task_id: task_ids) if task_ids
       scope.order("reviews.created_at", "reviews.id").to_a.index_by(&:task_id)
     end

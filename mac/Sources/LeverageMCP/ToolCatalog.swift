@@ -32,7 +32,12 @@ struct ToolCatalog: Sendable {
         // These documents are checked by the generator and contain only
         // contracts compiled into this binary.
         let operation = ContractOperation(rawValue: tool.id)!
-        var schema = try! LeverageJSON.decoder().decode([String: JSONValue].self, from: Data(tool.inputSchema.utf8))
+        // The Wait kind (FR-222) is behind a server switch this binary cannot
+        // read, so the tool never offers it; an agent that calls the HTTP
+        // API directly may still name one while the switch is on.
+        let source = tool.inputSchema.replacingOccurrences(
+            of: "\"enum\":[\"blocked\",\"warning\",\"wait\"]", with: "\"enum\":[\"blocked\",\"warning\"]")
+        var schema = try! LeverageJSON.decoder().decode([String: JSONValue].self, from: Data(source.utf8))
         var properties = schema["properties"]?.objectValue ?? [:]
         if operation.method == .post {
             properties["idempotency_key"] = .object([
