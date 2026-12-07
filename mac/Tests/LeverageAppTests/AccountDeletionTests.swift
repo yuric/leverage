@@ -166,6 +166,96 @@ final class AccountDeletionTests {
         #expect(app.signIn?.failure == .accountDeleted)
     }
 
+    // Finding 8 of ADR 0041: a late confirmation tells the owner at Sign in
+    // that the account is deleted without erasing what they typed.
+    @Test("a deletion confirmed while the owner types at Sign in keeps the fields and the mode, and says the account is deleted")
+    func confirmedWhileTyping() async throws {
+        let hold = DispatchSemaphore(value: 0)
+        let app = await signedIn(deletion: StubURLProtocol.Answer(status: 204, json: "").held(until: hold), then: [
+            .init(status: 204, json: ""),
+        ])
+        let deletion = Task { try await app.deleteHostedAccount(password: ShellFixtures.madeUpPassword) }
+        #expect(await ShellFixtures.eventually { self.accountRequests.contains { $0.url?.path == "/account_deletion" } })
+        await app.signOut()
+        let form = try #require(app.signIn)
+        form.email = ShellFixtures.madeUpEmail
+        form.password = ShellFixtures.madeUpPassword
+        form.beginRegistration()
+        #expect(form.mode == .hostedRegistration)
+
+        hold.signal()
+        try await deletion.value
+        #expect(app.signIn === form)
+        #expect(form.mode == .hostedRegistration)
+        #expect(form.email == ShellFixtures.madeUpEmail)
+        #expect(form.password == ShellFixtures.madeUpPassword)
+        #expect(form.state == .idle)
+        #expect(form.canSubmit)
+        #expect(form.notice == .accountDeleted)
+        #expect(form.failure == .accountDeleted)
+    }
+
+    @Test("the next submission clears the deletion notice: a registration that reaches Check email no longer says the account is deleted")
+    func noticeClearedBySubmission() async throws {
+        let hold = DispatchSemaphore(value: 0)
+        let app = await signedIn(deletion: StubURLProtocol.Answer(status: 204, json: "").held(until: hold), then: [
+            .init(status: 204, json: ""),
+            .init(status: 202, json: #"{"message":"Check your email to verify your account."}"#),
+        ])
+        let deletion = Task { try await app.deleteHostedAccount(password: ShellFixtures.madeUpPassword) }
+        #expect(await ShellFixtures.eventually { self.accountRequests.contains { $0.url?.path == "/account_deletion" } })
+        await app.signOut()
+        let form = try #require(app.signIn)
+        form.email = ShellFixtures.madeUpEmail
+        form.password = "made-up long passphrase"
+        form.beginRegistration()
+
+        hold.signal()
+        try await deletion.value
+        #expect(form.failure == .accountDeleted)
+
+        await form.submit()
+        #expect(accountRequests.last?.url?.path == "/registration")
+        #expect(form.mode == .checkEmail)
+        #expect(form.notice == nil)
+        #expect(form.failure == nil)
+        #expect(form.failureText == nil)
+    }
+
+    @Test("a deletion confirmed while a sign-in is in progress leaves it busy, says the account is deleted, and the sign-in's own answer follows")
+    func confirmedWhileSigningIn() async throws {
+        let hold = DispatchSemaphore(value: 0)
+        let signingIn = DispatchSemaphore(value: 0)
+        let app = await signedIn(deletion: StubURLProtocol.Answer(status: 204, json: "").held(until: hold), then: [
+            .init(status: 204, json: ""),
+            StubURLProtocol.Answer(status: 401, json: #"{"error":"Check your email and password, and verify your email before signing in."}"#).held(until: signingIn),
+        ])
+        let deletion = Task { try await app.deleteHostedAccount(password: ShellFixtures.madeUpPassword) }
+        #expect(await ShellFixtures.eventually { self.accountRequests.contains { $0.url?.path == "/account_deletion" } })
+        await app.signOut()
+        let form = try #require(app.signIn)
+        form.email = ShellFixtures.madeUpEmail
+        form.password = ShellFixtures.madeUpPassword
+        let submission = Task { await form.submit() }
+        #expect(await ShellFixtures.eventually { self.accountRequests.contains { $0.method == "POST" && $0.url?.path == "/session" } })
+        #expect(form.isBusy)
+
+        hold.signal()
+        try await deletion.value
+        #expect(app.signIn === form)
+        #expect(form.mode == .hosted)
+        #expect(form.email == ShellFixtures.madeUpEmail)
+        #expect(form.password == ShellFixtures.madeUpPassword)
+        #expect(form.isBusy)
+        #expect(form.notice == .accountDeleted)
+        #expect(form.failure == .accountDeleted)
+
+        signingIn.signal()
+        await submission.value
+        #expect(form.notice == nil)
+        #expect(form.failure == .hostedCredentialsRejected)
+    }
+
     @Test("an ended sign-in locks the workspace as a refused check does, without saying the account is deleted")
     func sessionEnded() async throws {
         let app = await signedIn(deletion: .init(status: 401, json: #"{"error":"Sign in to Leverage again."}"#))
