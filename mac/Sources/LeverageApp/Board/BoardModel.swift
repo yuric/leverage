@@ -227,7 +227,8 @@ struct BoardCard: Identifiable, Equatable, Sendable {
 
 /// The board: six lanes from `get_board`, with the names of the agents from
 /// `list_seats` (MA-1, MA-20). It reads again whenever the events tail
-/// delivers a batch; a read that fails keeps the cards already shown.
+/// delivers a batch, with at most one read out and one trailing read for
+/// whatever arrived meanwhile; a read that fails keeps the cards already shown.
 @MainActor
 @Observable
 final class BoardModel {
@@ -251,11 +252,12 @@ final class BoardModel {
     @ObservationIgnored private var seatNames: [UUID: String] = [:]
     @ObservationIgnored private var accounts: [UUID: CardAccount] = [:]
     @ObservationIgnored private var subscription: EventFeed.Subscription?
-    @ObservationIgnored private var generation = 0
     /// The one run of reads that is out, if any (see `load()`).
     @ObservationIgnored private var draining: Task<Void, Never>?
     /// Set when a read was asked for while one was out: one more read follows.
     @ObservationIgnored private var reloadWanted = false
+    /// The `load()` calls that wait for the next read to start and finish.
+    @ObservationIgnored private var waiters: [CheckedContinuation<Void, Never>] = []
 
     @ObservationIgnored private let clock: ResetClock
 
@@ -298,10 +300,25 @@ final class BoardModel {
     /// Reads the board and the names of the agents, and returns once a read that
     /// started after this call has been applied. At most one read is out: asks
     /// that arrive meanwhile (event batches, refreshes, a returning tab) share
-    /// a single trailing read, so a busy feed cannot stack full-board reads.
+    /// a single trailing read, so a busy feed cannot stack full-board reads. A
+    /// caller waits for the read that is out only if it began after the call,
+    /// so it never waits for more than two reads, however long a burst lasts.
     func load() async {
-        requestReload()
-        await draining?.value
+        await withCheckedContinuation { waiter in
+            waiters.append(waiter)
+            requestReload()
+        }
+    }
+
+    /// Ends any read that is out and frees whoever waits for one, so a read
+    /// cannot land on a discarded screen and restart the feed.
+    func stop() {
+        draining?.cancel()
+        draining = nil
+        reloadWanted = false
+        let freed = waiters
+        waiters = []
+        for waiter in freed { waiter.resume() }
     }
 
     /// Asks for a read without waiting for it.
@@ -309,17 +326,20 @@ final class BoardModel {
         reloadWanted = true
         guard draining == nil else { return }
         draining = Task { [weak self] in
-            while let self, self.reloadWanted {
+            while let self, self.reloadWanted, !Task.isCancelled {
                 self.reloadWanted = false
+                // Those who asked before this read starts are served by it.
+                let served = self.waiters
+                self.waiters = []
                 await self.read()
+                for waiter in served { waiter.resume() }
             }
-            self?.draining = nil
+            // A stopped run leaves `draining` to whoever started the next one.
+            if !Task.isCancelled { self?.draining = nil }
         }
     }
 
     private func read() async {
-        generation += 1
-        let mine = generation
         do {
             let board = try await api.board()
             var position = board.asOfSeq
@@ -352,7 +372,7 @@ final class BoardModel {
                     throw CancellationError()
                 } catch {}
             }
-            guard mine == generation else { return }
+            guard !Task.isCancelled else { return }
             seatNames = names
             self.agents = agents
             asOf = board.asOf ?? clock.now()
@@ -369,9 +389,9 @@ final class BoardModel {
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch let error as TransportError where error.code == .unauthenticated {
-            if mine == generation { state = .signedOut }
+            if !Task.isCancelled { state = .signedOut }
         } catch {
-            if mine == generation { state = .failed(ShellCopy.sentence(for: error)) }
+            if !Task.isCancelled { state = .failed(ShellCopy.sentence(for: error)) }
         }
     }
 
