@@ -312,6 +312,9 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
 
     row.update!(failed_invoice_id: "in_test_1", failed_amount_cents: 2000, failed_currency: "usd", first_failed_at: Time.utc(2026, 12, 15, 8, 0, 0),
       payment_due_by: Time.utc(2026, 12, 29, 8, 0, 0))
+    # The payment due has the read ask Stripe again; the invoice is still open.
+    stub_subscription_list
+    stub_stripe(:get, "/invoices/in_test_1", invoice_object)
     get "/subscription", headers: auth
     assert_equal({ "status" => "payment_due", "payment_due" => { "plan" => "plus", "invoice_id" => "in_test_1", "amount_cents" => 2000,
       "currency" => "usd", "declined_on" => "2026-12-15T08:00:00Z", "pay_by" => "2026-12-29T08:00:00Z", "period_ends_on" => "2027-01-15T10:30:00Z" } },

@@ -100,7 +100,7 @@ account shares them with the whole Organization.
 | KMS | Receipt keys, topic key and signatures | 3.00 | 0.00 | 3.00 |
 | Secrets Manager | Administrator and router secrets | 0.80 | 0.00 | 0.80 |
 | CloudWatch | Logs: ingest, storage and Logs Insights | 0.01 | 0.02 | 0.20 |
-| CloudWatch | Alarms and metric reads | 5.55 | 0.00 | 5.55 |
+| CloudWatch | Alarms and metric reads | 5.75 | 0.00 | 5.75 |
 | Route 53 | Hosted zone, DNS Firewall lists and queries | 0.50 | 0.00 | 0.51 |
 | DynamoDB | Hourly figures: records scan, each app's days, its writes | 2.67 | 0.00 | 2.72 |
 | DynamoDB | Router: name and visitor salt reads | 0.00 | 0.01 | 0.05 |
@@ -109,12 +109,12 @@ account shares them with the whole Organization.
 | DynamoDB | Hourly scan of the name table for the edge reconcile | 0.00 | 0.00 | 0.00 |
 | EventBridge Scheduler | Guard, figures, warm and salt schedules | 0.04 | 0.00 | 0.04 |
 | Budgets | Stop budget and spend alerts | 0.00 | 0.00 | 0.00 |
-| **Total** | US dollars a month | **28.39** | **36.68** | **68.69** |
+| **Total** | US dollars a month | **28.59** | **36.68** | **68.89** |
 <!-- /cost-model:table -->
 
-1,000 idle apps cost $28.39<!-- fig:idle --> a month,
+1,000 idle apps cost $28.59<!-- fig:idle --> a month,
 under<!-- cmp:idle_bar --> the $800<!-- fig:bar --> bar, and a month with
-10 of them in use $68.69<!-- fig:month -->,
+10 of them in use $68.89<!-- fig:month -->,
 under<!-- cmp:month_bar --> it. The idle month is
 under<!-- cmp:idle_former --> the former $50<!-- fig:former_bar --> bar.
 Answer 10 of the PRD priced the same cases by hand at about
@@ -128,7 +128,7 @@ after, and $3.07<!-- fig:one_jobs --> for the database guard's
 cluster is awake. Ten apps in the same window share the cluster's time.
 Idle, the fixed lines are the WAF ($6.00<!-- fig:waf -->), three KMS keys
 ($3.00<!-- fig:kms -->), the alarms and metric reads
-($5.55<!-- fig:alarms -->) and the two secrets
+($5.75<!-- fig:alarms -->) and the two secrets
 ($0.80<!-- fig:secrets -->); the 1,000 images in ECR cost
 $7.62<!-- fig:ecr -->. The hourly figures job also mends the edge: it scans
 the name table and lists the edge's key value store, which costs
@@ -203,28 +203,28 @@ $1.00<!-- fig:others_max --> or less (`--sensitivity` prints them all).
 <!-- cost-model:sensitivity -->
 | Assumed input | Value | 1,000 idle apps: at 0.5× | at 2× | 10 of 1,000 in use 12 h a day: at 0.5× | at 2× |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `cluster_window_hours` | 12 hours a day | out of range | 28.39 | out of range | 104.28 |
-| `acu_awake` | 0.75 ACU | out of range | 28.39 | out of range | 101.85 |
-| `requests_per_hour` | 60 requests per app per hour in use | 28.39 | 28.39 | 66.77 | 72.52 |
+| `cluster_window_hours` | 12 hours a day | out of range | 28.59 | out of range | 104.48 |
+| `acu_awake` | 0.75 ACU | out of range | 28.59 | out of range | 102.05 |
+| `requests_per_hour` | 60 requests per app per hour in use | 28.59 | 28.59 | 66.97 | 72.72 |
 <!-- /cost-model:sensitivity -->
 
 If the cluster were awake all day while apps are in use
 (`--set measured_awake_hours_per_day=24`), the month with 10 in use would
-be $104.28<!-- fig:all_day_month -->, each app's traffic unchanged, and one
+be $104.48<!-- fig:all_day_month -->, each app's traffic unchanged, and one
 app in use would still add what it does. At the
 2<!-- fig:acu_cap --> ACU cap all that time
 (`--set measured_awake_hours_per_day=24 --set acu_awake=2`), that month
-would be $213.78<!-- fig:all_day_cap_month -->,
+would be $213.98<!-- fig:all_day_cap_month -->,
 under<!-- cmp:all_day_cap_bar --> the $800<!-- fig:bar --> bar.
 
 One more assumption matters, and halving cannot show it: **the cluster
 stays paused while every app is idle** (`idle_awake_hours` of
 0<!-- fig:input.idle_awake_hours -->). If something kept it awake all
-month, 1,000 idle apps would cost $100.25<!-- fig:idle_awake --> at
+month, 1,000 idle apps would cost $100.45<!-- fig:idle_awake --> at
 0.75<!-- fig:input.acu_awake --> ACU (`--set idle_awake_hours=730`),
 under<!-- cmp:idle_awake_bar --> the $800<!-- fig:bar --> bar and
 over<!-- cmp:idle_awake_former --> the former
-$50<!-- fig:former_bar --> one, or $78.35<!-- fig:idle_awake_floor --> at
+$50<!-- fig:former_bar --> one, or $78.55<!-- fig:idle_awake_floor --> at
 0.5<!-- fig:acu_floor --> ACU, under<!-- cmp:idle_awake_floor_bar --> the
 first and over<!-- cmp:idle_awake_floor_former --> the second. The guard
 issues Data API statements on each run while the cluster is awake; the
@@ -237,7 +237,7 @@ wake the database guard may run once more and back off, so the cluster
 stays awake about 9 to 17 minutes, more if it finds a connection held
 again (not measured); at 13 a day, about 6.6 hours a month,
 the idle month is
-$29.04<!-- fig:idle_daily_wake --> (`--set idle_awake_hours=6.6`).
+$29.24<!-- fig:idle_daily_wake --> (`--set idle_awake_hours=6.6`).
 
 The measured inputs can move too: whether ECR bills layers that images in
 different repositories share once is not known, so the ECR line may be
@@ -290,7 +290,7 @@ apps, and otherwise no app in use.
 | `idle_awake_hours` | 0 | 0 | — | The cluster stayed paused for about 31 hours with no app in use: 4 December 09:05 to 5 December 02:53 UTC, and 5 December 09:20 to 22:44 UTC, the guard running each minute. The daily wake at 04:00 UTC has not yet been seen apart from other work: on 4 December it came before the deploy, and on 5 December inside the verification work |
 | `acu_awake` | 0.75 | 1.07 | 1.43 | Mean `ServerlessDatabaseCapacity` in the 329 awake minutes on 5 December, at most 2.0, the cap; deploys, teardowns and cold wakes, not scripted visits |
 | `pause_delay_minutes` | 6.9 | 14 to 26 | 2.0 to 3.8 | Minutes from the last invocation of any hosting function to the first reading of 0, in the six awake spells after the guard fix was released at 06:03 UTC: 14 in three, 24 to 26 in three. Statements run outside the hosting functions, such as the operator's Data API checks, are not in these metrics, so the longer spells may not be the service's own (unverified) |
-| `alarm_metrics` | 51 | 49 | 0.96 | `DescribeAlarms`: 39 alarms, 34 on one metric and 5 metric math alarms on 15 metrics. Cost Explorer's alarm usage, about 0.067 alarm-months an hour, agrees. The input counts `alarms.yaml` on main, whose 41 alarms include the two of the daily wake, which the deployed release does not have yet; it was 23, a stale count, until it was corrected after this reading |
+| `alarm_metrics` | 53 | 49 | 0.92 | `DescribeAlarms`: 39 alarms, 34 on one metric and 5 metric math alarms on 15 metrics. Cost Explorer's alarm usage, about 0.067 alarm-months an hour, agrees. The input counts `alarms.yaml` on main, whose 43 alarms include the two of the daily wake and the two dropped-event alarms (D110), which the deployed release does not have yet; it was 23, a stale count, until it was corrected after this reading |
 | `request_seconds` + `router_overhead_seconds` | 0.61 | 0.18 | 0.30 | The router's mean duration in its 184 invocations from 03:00 to 04:00 UTC on 5 December, the busiest hour; it includes the app's answer |
 | `response_kb` | 30 | 0.6 | 0.02 | 152,725 bytes in 246 distribution requests on 5 December: test visits, many of them gate and "Waking up" answers |
 | Figures job, seconds a run with no app | 0 | 5.5 | not in the model | Hourly mean durations from 09:00 to 22:00 UTC on 5 December, 5.1 to 6.3 seconds; the model prices `figures_seconds_per_app` times the apps only, so this fixed time is unpriced |
