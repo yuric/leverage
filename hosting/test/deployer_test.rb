@@ -621,6 +621,28 @@ class DeployerTest < Minitest::Test
     assert_equal "image_invalid", run_deploy(grant, push: false)["failure"]["code"]
   end
 
+  # The image step refuses an image whose compressed size is over the cap,
+  # before any function, database or file is made.
+  def test_an_image_over_the_size_cap_is_refused_at_its_first_step
+    _, grant = @w.grant
+    app_id = grant["app"]["app_id"]
+    @w.registry.push(app_id, World::DIGEST, size_bytes: Hosting::Deployer::MAX_IMAGE_BYTES + 1)
+    @w.journal.clear
+    deploy = run_deploy(grant, push: false)
+    assert_equal ["failed", "image"], deploy.values_at("state", "step")
+    assert_equal "image_invalid", deploy["failure"]["code"]
+    assert_match "over #{Hosting::Deployer::MAX_IMAGE_BYTES} bytes", deploy["failure"]["message"]
+    refute(@w.journal.any? { |entry| %i[publish sql].include?(entry.first) }, "no function and no database")
+    assert_empty @w.sites.objects.keys.grep(%r{\Asites/#{app_id}/})
+  end
+
+  def test_an_image_at_the_size_cap_deploys
+    _, grant = @w.grant
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST, size_bytes: Hosting::Deployer::MAX_IMAGE_BYTES)
+    assert_equal "succeeded", run_deploy(grant, push: false)["state"]
+    assert_equal 1024**3, Hosting::Deployer::MAX_IMAGE_BYTES
+  end
+
   def test_running_a_finished_deploy_again_changes_nothing
     deploy = @w.deploy!
     @w.journal.clear

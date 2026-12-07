@@ -944,6 +944,8 @@ class FailureAlarmsTest(unittest.TestCase):
         "database_close_failed": "counted by test_a_failed_database_close_is_counted_from_both_jobs",
         "budget_stop": "not a failure; leverage-hosting-budget-stopped alarms on the stop",
         "edge_reconciled": "not a failure: the hourly repair's changes",
+        "image_store_size": "not a failure: the hourly figures' sum of the apps' image repositories, which "
+                            "leverage-hosting-image-store-size reads as a size (ImageStoreSizeTest)",
         "database_guard": "not a failure: the minute guard's path, whether it runs (jobs.rb, guard_path)",
         "database_wake": "not a failure: the daily wake's seconds to an answer (jobs.rb, wake_database); a wake "
                          "that never answered raises, which leverage-hosting-wake-database-errors counts",
@@ -2623,6 +2625,45 @@ class PushRoleTest(unittest.TestCase):
         self.assertIn("Effect: Allow", trust)
         [uploads] = [s for s in self.push.split("- Effect: ") if "ecr:PutImage" in s]
         self.assertIn("repository/apps/*'", uploads)
+
+
+class ImageStoreSizeTest(unittest.TestCase):
+    """The hourly figures log the sum of the apps' image repositories
+    (jobs.rb, figures) and one alarm fires on it (HA-29)."""
+
+    LIB = HERE.parent.parent / "hosting" / "lib" / "hosting"
+
+    def setUp(self):
+        alarms = (HERE / "alarms.yaml").read_text()
+        self.metric = "\n".join(resource_block(alarms, "ImageStoreSizeMetric") or [])
+        self.alarm = "\n".join(resource_block(alarms, "ImageStoreSize") or [])
+
+    def test_the_figures_line_is_read_as_bytes_from_the_figures_log_group(self):
+        self.assertIn("Type: AWS::Logs::MetricFilter", self.metric)
+        self.assertIn("LogGroupName: /aws/lambda/leverage-hosting-figures", self.metric)
+        self.assertIn("FilterPattern: '{ $.event = \"image_store_size\" }'", self.metric)
+        self.assertIn("MetricName: ImageStoreBytes, MetricValue: '$.bytes', Unit: Bytes", self.metric)
+        jobs = (self.LIB / "jobs.rb").read_text()
+        self.assertRegex(jobs, r'"event" => "image_store_size", "bytes" => \w+')
+
+    def test_one_alarm_fires_on_the_sum_past_300_gb(self):
+        self.assertIn("Type: AWS::CloudWatch::Alarm", self.alarm)
+        for line in ["AlarmName: leverage-hosting-image-store-size", "Namespace: Leverage/Hosting",
+                     "MetricName: ImageStoreBytes", "Statistic: Maximum", "Period: 3600",
+                     "Threshold: 300000000000", "ComparisonOperator: GreaterThanThreshold",
+                     "TreatMissingData: notBreaching", "AlarmActions: [!Ref Topic]", "DependsOn: ImageStoreSizeMetric"]:
+            with self.subTest(line=line):
+                self.assertIn(line, self.alarm)
+
+    def test_the_bounds_the_readme_states_are_the_codes(self):
+        readme = (HERE / "README.md").read_text()
+        registry = (self.LIB / "aws" / "registry.rb").read_text()
+        deployer = (self.LIB / "deployer.rb").read_text()
+        self.assertIn("KEPT_IMAGES = 3\n", registry)
+        self.assertIn("expires all but the newest 3 images", readme)
+        self.assertIn("MAX_IMAGE_BYTES = 1024**3\n", deployer)
+        self.assertIn("over 1 GiB", readme)
+        self.assertIn("ecr:PutLifecyclePolicy", readme)
 
 
 if __name__ == "__main__":

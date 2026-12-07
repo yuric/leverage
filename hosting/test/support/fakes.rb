@@ -215,6 +215,12 @@ module Fakes
       image && { size_bytes: image[:size_bytes] }
     end
 
+    # Every image in the app's repository; nil when it has none.
+    def repository_bytes(app_id)
+      return nil unless @repositories.key?(app_id)
+      @images[app_id].values.sum { |image| image[:size_bytes] }
+    end
+
     def delete_image(app_id, digest)
       @journal << [:delete_image, app_id, digest]
       @images[app_id].delete(digest)

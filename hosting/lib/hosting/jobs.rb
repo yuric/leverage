@@ -180,6 +180,11 @@ module Hosting
       sizes = cluster&.sizes
       limits = cluster&.limits
       sessions = cluster&.session_counts
+      # Every image the live and reserved apps' repositories hold, summed
+      # into one line a metric filter and an alarm read
+      # (infra/hosted-apps/alarms.yaml, ImageStoreSize).
+      store_bytes = 0
+      repositories = 0
 
       apps.each do |app|
         next unless %w[live reserved].include?(app["state"])
@@ -201,12 +206,19 @@ module Hosting
         end
         image = app["live_digest"] && @deps.registry.image(app_id, app["live_digest"])
         set["image_size_bytes"] = image[:size_bytes] if image
+        stored_bytes = @deps.registry.repository_bytes(app_id)
+        if stored_bytes
+          set["repository_size_bytes"] = stored_bytes
+          store_bytes += stored_bytes
+          repositories += 1
+        end
         if sizes&.key?(app_id)
           set["database_size_bytes"] = sizes[app_id]
           database_limit(app, sizes[app_id], limits[app_id], sessions.fetch(app_id, 0))
         end
         unless_busy(app_id, unwritten) { @store.update_app_figures(app_id, set) } unless set.empty?
       end
+      @deps.log.call({ "event" => "image_store_size", "bytes" => store_bytes, "repositories" => repositories })
       reconcile_edge
       counted = reconcile_web_places
       sweep

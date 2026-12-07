@@ -34,6 +34,10 @@ module Hosting
     UNPACK_MARGIN = 30
     RECEIPT_TRIES = 3
     UNPACK_FAILURES = %w[image_invalid image_not_found].freeze
+    # The largest image a deploy runs, by its compressed size in the
+    # registry (HA-29): 1 GiB, about thirteen times the measured to-do app's
+    # image and inside Lambda's 10 GB limit on an image's unpacked size.
+    MAX_IMAGE_BYTES = 1024**3
 
     FINISHED = %w[succeeded failed].freeze
 
@@ -359,8 +363,13 @@ module Hosting
 
     # Only the approved digest runs (HA-7): the grant's, checked in the app's
     # own repository.
+    # The image is there and its compressed size, as the registry reports
+    # it, is at most MAX_IMAGE_BYTES (HA-29).
     def step_image
-      raise DeployFailure, "image_not_found" unless @deps.registry.image(app_id, digest)
+      image = @deps.registry.image(app_id, digest)
+      raise DeployFailure, "image_not_found" unless image
+      return if image[:size_bytes].to_i <= MAX_IMAGE_BYTES
+      raise DeployFailure.new("image_invalid", "the image is #{image[:size_bytes]} bytes, over #{MAX_IMAGE_BYTES} bytes")
     end
 
     # Under the app's database lease (DatabaseLease; ADR 0035), held from

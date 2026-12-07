@@ -1020,6 +1020,42 @@ Apps that are no longer used keep their places; nothing expires them.
   until then, take down apps that are no longer used through the admin
   page.
 
+## Image store
+
+Each app's images live in its own ECR repository, `apps/<app id>`, and
+three things bound them (HA-29):
+
+- Every push grant puts the repository's lifecycle policy, so a
+  repository made before the policy gets it at its next grant: ECR
+  expires all but the newest 3 images. A deploy keeps at most two, the
+  live digest and, until its cleanup, the one it replaced.
+- A deploy whose image is over 1 GiB, by its compressed size in ECR,
+  fails `image_invalid` at its first step, before any function, database
+  or file is made.
+- The hourly figures record each app's `repository_size_bytes`, every
+  image its repository holds, beside `image_size_bytes`, the live image's,
+  and log their sum over the live and reserved apps as
+  `"event": "image_store_size"` with `bytes` and `repositories`.
+  `leverage-hosting-image-store-size` fires when the sum passes 300 GB,
+  twice the PRD's 1,000 apps of about 150 MB each. The apps'
+  `repository_size_bytes` in `leverage-hosting-records` show which
+  repository grew.
+
+The registry token a grant hands over is ECR's regional authorization
+token: it lasts 12 hours, whatever the role session it was made with,
+and keeps working after that session ends. The grant's own `expires_at`
+bounds only when a deploy may start.
+
+**Permission needed before this release.** The control function's role,
+`leverage-hosting` (`HostingRole` in `roles.yaml`), needs
+`ecr:PutLifecyclePolicy` on
+`arn:aws:ecr:<region>:<account>:repository/apps/*`, beside its
+`ecr:CreateRepository` and `ecr:DescribeImages`. `roles.yaml` does not
+grant it yet. Until it does, every push grant fails `500 internal`, so
+deploy the roles change first. The figures function's role,
+`leverage-hosting-jobs`, already has `ecr:DescribeImages` on the same
+repositories.
+
 ## The shared cluster's connections
 
 Every app's login may hold 5 connections, and each web app runs in up to 2

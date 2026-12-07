@@ -1062,6 +1062,39 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref Topic]
+  # The image store: every image the live and reserved apps' repositories
+  # hold, summed by the hourly figures into one image_store_size line
+  # (jobs.rb, figures; HA-29). Each repository keeps at most its newest 3
+  # images and a deploy runs none over 1 GiB, so the sum stays near one
+  # image per app; past the threshold, look at the apps'
+  # repository_size_bytes for the repository that grew.
+  ImageStoreSizeMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-figures
+      FilterName: leverage-hosting-image-store-size
+      FilterPattern: '{ $.event = "image_store_size" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: ImageStoreBytes, MetricValue: '$.bytes', Unit: Bytes}
+  # 300 GB: twice the PRD's 1,000 apps of about 150 MB each (answer 10),
+  # about $30 a month at ECR's 10 cents per GB-month. An hour with no line
+  # is not breaching: the figures function's Errors alarm reports a run
+  # that failed.
+  ImageStoreSize:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: ImageStoreSizeMetric
+    Properties:
+      AlarmName: leverage-hosting-image-store-size
+      AlarmDescription: The apps' image repositories hold more than 300 GB in all; each app's repository_size_bytes in the figures shows which grew (README, Image store).
+      Namespace: Leverage/Hosting
+      MetricName: ImageStoreBytes
+      Statistic: Maximum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 300000000000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
 Outputs:
   TopicArn: {Value: !Ref Topic}
   TopicKeyArn: {Value: !GetAtt TopicKey.Arn}

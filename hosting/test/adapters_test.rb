@@ -795,6 +795,55 @@ class AdaptersTest < Minitest::Test
     assert_equal "IMMUTABLE", create[:params][:image_tag_mutability]
   end
 
+  # Each repository keeps at most its newest Registry::KEPT_IMAGES images:
+  # the policy is put on every call, so a repository made before it is
+  # bounded at its next grant.
+  def test_every_repository_gets_the_lifecycle_policy_new_or_existing
+    ecr = Aws::ECR::Client.new(stub_responses: true, region: "us-east-1")
+    registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: nil, account_id: "123456789012", region: "us-east-1",
+                                                  push_role_arn: "arn", ecr_for_credentials: nil)
+    registry.ensure_repository("aaaaaaaaaaaa")
+    ecr.stub_responses(:create_repository, "RepositoryAlreadyExistsException")
+    registry.ensure_repository("aaaaaaaaaaaa")
+    policies = ecr.api_requests.select { |r| r[:operation_name] == :put_lifecycle_policy }
+    assert_equal 2, policies.length, "put after a create and after finding the repository there"
+    policies.each do |put|
+      assert_equal "apps/aaaaaaaaaaaa", put[:params][:repository_name]
+      rules = JSON.parse(put[:params][:lifecycle_policy_text])["rules"]
+      assert_equal [{ "rulePriority" => 1, "description" => "Keep the newest 3 images",
+                      "selection" => { "tagStatus" => "any", "countType" => "imageCountMoreThan", "countNumber" => 3 },
+                      "action" => { "type" => "expire" } }], rules
+    end
+    assert_equal 3, Hosting::AwsAdapters::Registry::KEPT_IMAGES
+  end
+
+  def test_a_failed_policy_put_fails_the_call
+    ecr = Aws::ECR::Client.new(stub_responses: true, region: "us-east-1")
+    ecr.stub_responses(:put_lifecycle_policy, "AccessDeniedException")
+    registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: nil, account_id: "123456789012", region: "us-east-1",
+                                                  push_role_arn: "arn", ecr_for_credentials: nil)
+    assert_raises(Aws::ECR::Errors::AccessDeniedException) { registry.ensure_repository("aaaaaaaaaaaa") }
+  end
+
+  # The hourly figures' size of a repository: every image's compressed
+  # size, over every page; nil when there is no repository.
+  def test_a_repositorys_size_sums_every_image_on_every_page
+    ecr = Aws::ECR::Client.new(stub_responses: true, region: "us-east-1")
+    ecr.stub_responses(:describe_images, [
+                         { image_details: [{ image_size_in_bytes: 100 }, { image_size_in_bytes: 250 }], next_token: "more" },
+                         { image_details: [{ image_size_in_bytes: 7 }] }
+                       ])
+    registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: nil, account_id: "123456789012", region: "us-east-1",
+                                                  push_role_arn: "arn", ecr_for_credentials: nil)
+    assert_equal 357, registry.repository_bytes("aaaaaaaaaaaa")
+    asked = ecr.api_requests.map { |r| r[:params] }
+    assert_equal ["apps/aaaaaaaaaaaa"] * 2, asked.map { |p| p[:repository_name] }
+    assert_equal [nil, "more"], asked.map { |p| p[:next_token] }
+
+    ecr.stub_responses(:describe_images, "RepositoryNotFoundException")
+    assert_nil registry.repository_bytes("aaaaaaaaaaaa")
+  end
+
   def test_push_credentials_are_a_session_scoped_to_one_repository
     sts = Aws::STS::Client.new(stub_responses: true, region: "us-east-1")
     sts.stub_responses(:assume_role, { credentials: { access_key_id: "ASIAEXAMPLE", secret_access_key: "made-up",
@@ -806,7 +855,9 @@ class AdaptersTest < Minitest::Test
                                                   push_role_arn: "arn:aws:iam::123456789012:role/leverage-hosting-push",
                                                   ecr_for_credentials: ->(_session) { ecr })
     credentials = registry.push_credentials("aaaaaaaaaaaa", 900)
-    assert_equal ["AWS", "made-up-token", Time.utc(2026, 12, 1, 10, 15)], credentials.values_at(:username, :password, :expires_at)
+    # The registry token's own expiry, 12 hours after it is made: it keeps
+    # working after the role session it was made with has ended.
+    assert_equal ["AWS", "made-up-token", Time.utc(2026, 12, 1, 22)], credentials.values_at(:username, :password, :expires_at)
     assume = sts.api_requests.last[:params]
     assert_equal 900, assume[:duration_seconds]
     policy = JSON.parse(assume[:policy])

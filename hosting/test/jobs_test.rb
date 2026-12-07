@@ -317,6 +317,32 @@ class JobsTest < Minitest::Test
                   "ALTER ROLE #{login} CONNECTION LIMIT 5"], @w.database.statements.drop(6)
   end
 
+  # The hourly figures record each app's whole image store, every image in
+  # its repository and not only the live one, and log the sum over every
+  # app for the alarm on it (infra/hosted-apps/alarms.yaml).
+  def test_figures_record_each_repositorys_size_and_log_the_sum
+    first = @w.deploy!["app"]["app_id"]
+    @w.registry.push(first, World::OTHER_DIGEST, size_bytes: 20_000_000)
+    @w.accounts.limits[World::ACCOUNT] = 3
+    _, grant = @w.grant(task: "00000000-0000-4000-8000-000000000402", action: "00000000-0000-4000-8000-000000000401")
+    second = grant["app"]["app_id"]
+    @w.registry.push(second, World::DIGEST, size_bytes: 5_000_000)
+    @w.lines.clear
+    @jobs.figures
+    assert_equal 170_000_000, @w.store.app(first)["repository_size_bytes"]
+    assert_equal 150_000_000, @w.store.app(first)["image_size_bytes"], "the live image's own size is kept as before"
+    assert_equal 5_000_000, @w.store.app(second)["repository_size_bytes"]
+    assert_equal [{ "event" => "image_store_size", "bytes" => 175_000_000, "repositories" => 2 }],
+                 @w.lines.select { |line| line["event"] == "image_store_size" }
+  end
+
+  def test_figures_log_an_empty_image_store_as_zero
+    @w.lines.clear
+    @jobs.figures
+    assert_equal [{ "event" => "image_store_size", "bytes" => 0, "repositories" => 0 }],
+                 @w.lines.select { |line| line["event"] == "image_store_size" }
+  end
+
   # One failing close never stops the guard from closing the next app.
   def test_one_database_that_will_not_close_does_not_stop_the_guard
     first = @w.deploy!["app"]["app_id"]
