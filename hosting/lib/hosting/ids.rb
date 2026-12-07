@@ -38,18 +38,28 @@ module Hosting
       RESERVED_NAMES.include?(name)
     end
 
+    # The random characters after a name's prefix, and the most a name may
+    # hold: a DNS label's 63 characters.
+    SUFFIX_LENGTH = 4
+    NAME_LENGTH = 63
+
     # The catalog entry's short name and four random letters and digits,
     # within the 63 characters of a DNS label, and never a reserved name.
+    # length: more random characters, which a new app's name takes after
+    # names were found taken (ControlApi#new_app!, HA-30); never so many
+    # that the name passes 63 characters.
     # The suffix keeps every name off the reserved list today; the check
     # keeps it so if the form ever changes. check_words: the name of a new
     # app and of a rename (HA-28), whose four characters never complete a
     # blocked word (blocked_name?): that draw is drawn again. The prefix is
     # checked by the caller (Check.new_short_name, rename_prefix?).
-    def app_name(short_name, random = SecureRandom, reserved: RESERVED_NAMES, check_words: false)
+    def app_name(short_name, random = SecureRandom, reserved: RESERVED_NAMES, check_words: false, length: SUFFIX_LENGTH)
       prefix = short_name || "app"
       raise ArgumentError, "bad short name" unless SHORT_NAME.match?(prefix)
+      raise ArgumentError, "bad suffix length" unless length.is_a?(Integer) && length >= SUFFIX_LENGTH
+      length = [length, NAME_LENGTH - prefix.length - 1].min
       NAME_ATTEMPTS.times do
-        name = "#{prefix}-#{token(4, NAME_SUFFIX, random)}"
+        name = "#{prefix}-#{token(length, NAME_SUFFIX, random)}"
         return name unless reserved.include?(name) || (check_words && blocked_name?(name))
       end
       raise ArgumentError, "no free or allowed name drawn"

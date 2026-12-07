@@ -3972,6 +3972,20 @@ skeleton's pull request description, as rule AR-004 asks.
     new app alike. Open: the owner confirms or reverses both
     ([HA-28](hosted-apps/PRD.md#requirements)).
 
+<!-- markdownlint-disable-next-line MD029 -->
+78. **Bounds on how a new hosted app's name is chosen (HA-30).** A new
+    app's name took any short name that passed HA-28's rule, an account
+    could make any number of new names, and a name found taken was drawn
+    again with the same four characters. *Chosen meanwhile, by an
+    overnight ruling of the orchestrator under the owner's delegation
+    (2026-12-07):* a new app's name starts with a short name from the
+    hosting service's list of catalog short names, or `app`; each
+    account makes at most 50 new app names a UTC day, refused over that
+    with `403 name_limit_reached`; and a drawn name found taken is drawn
+    again with one more character, up to 8 draws within 63 characters.
+    Open: the owner confirms or changes the limit of 50
+    ([HA-30](hosted-apps/PRD.md#requirements)).
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged
@@ -4116,6 +4130,11 @@ changes they need are separate pull requests.
   owner confirms. A new app's catalog short name follows a rename
   prefix's rule, and the rule reads more lookalike letters and digits
   ([question 74](#questions-for-the-owner)).
+- **Bounds on a new app's name (HA-30).** Proposed; overnight ruling by
+  the orchestrator under the owner's delegation; owner confirms. Catalog
+  short names come from a list, each account makes at most 50 new app
+  names a day, and a taken name is drawn again with a longer suffix
+  ([question 78](#questions-for-the-owner)).
 
 1. **The PRD and ADR 0030.** [Hosted apps](hosted-apps/PRD.md#proposed-answers)
    and [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) were accepted on 2026-12-01 under the owner's

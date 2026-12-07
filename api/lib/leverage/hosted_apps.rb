@@ -469,9 +469,12 @@ module Leverage
 
       # The hosting service refuses a new app whose short name a rename's
       # prefix would be refused for (prefix_problem), so such an id is named
-      # "app" instead of failing every deploy.
+      # "app" instead of failing every deploy; so is an id not in the task's
+      # published catalog revision (HA-30).
+      version = task.imaginarium_catalog_version
       short = id.downcase.gsub(/[^a-z0-9-]+/, "-")[0, 42].gsub(/\A-+|-+\z/, "")
-      { "id" => id, "version" => task.imaginarium_catalog_version, "short_name" => (short if short.match?(SHORT_NAME) && prefix_problem(short).nil?) || "app" }
+      known = short.match?(SHORT_NAME) && prefix_problem(short).nil? && ImaginariumCatalog.includes_entry?(version, id)
+      { "id" => id, "version" => version, "short_name" => (short if known) || "app" }
     end
 
     # --- the snapshot -------------------------------------------------------

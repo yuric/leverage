@@ -235,7 +235,11 @@ Request:
   app it also follows a rename prefix's rule (see "The name check"), or
   the grant is refused `400 invalid_request`. The app's name is it, a
   hyphen and four random characters of `[a-z0-9]` (HA-26), or `app` and
-  the four characters when `catalog_entry` is null. It is never one of
+  the four characters when `catalog_entry` is null or `short_name` is not
+  on the hosting service's list of catalog short names
+  (`hosting/lib/hosting/catalog_names.rb`, HA-30). A drawn name that is
+  already taken is drawn again with one more character, at most 8 times
+  and never past 63 characters. It is never one of
   HA-26's reserved names. `id` is at most 128
   characters and `version` a positive integer; the admin page shows both.
 - `manifest.stack` is `web_app` or `static_site`. For `web_app`, `port` is
@@ -308,7 +312,11 @@ stop holds, for a new app and for a redeploy of an app already there
 alike, with no app made and no place taken (HA-13, HA-21); `403
 app_limit_reached` when the task has
 no app yet and the account's apps holding a place already reach its live
-apps limit (HA-18); `403 web_app_places_full` when the task has no app
+apps limit (HA-18); `403 name_limit_reached` when the task has no app
+yet and the account already made 50 new app names that UTC day, with no
+app made and no name or place taken (HA-30); `503 unavailable` with
+`Retry-After: 1` when every drawn name was taken; `403
+web_app_places_full` when the task has no app
 yet, the manifest's stack is `web_app` and every web app place is taken,
 with no app made and no place taken (a redeploy of an app already there
 takes no new place); `503 unavailable` with `Retry-After: 1` when other
@@ -1861,6 +1869,7 @@ ending in `/`.
 | 403 | `account_locked` | The account is disabled (HA-23) |
 | 403 | `account_deleted` | The account is being torn down or was (HA-24) |
 | 403 | `app_limit_reached` | A new app over the account's live apps limit (HA-18) |
+| 403 | `name_limit_reached` | A new app over the account's new app names for the UTC day (HA-30) |
 | 403 | `web_app_places_full` | A new web app while every web app place the Lambda quota leaves is taken |
 | 403 | `budget_reached` | A push grant or a new deploy while the budget's stop holds, at the apps account's cost bar (HA-13, HA-21) |
 | 404 | `not_found` | No such grant, deploy, app or account for this caller |
