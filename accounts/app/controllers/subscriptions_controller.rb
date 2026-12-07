@@ -162,6 +162,13 @@ class SubscriptionsController < ActionController::API
     when :no_subscription then problem("There is no subscription to change or cancel.", :conflict)
     else render json: { portal: { url: result } }, status: :created
     end
+  rescue Stripe::InvalidRequestError => error
+    # Stripe was reached and refused the session, as when the flow is
+    # switched off in the portal configuration. That is not the 502 of an
+    # unreachable Stripe; the app can open the portal without the flow.
+    Rails.logger.warn("Stripe refused a portal session (#{error.class.name}, request #{error.request_id || 'none'})")
+    render json: { error: "That billing portal page is not available. Open the billing portal without it.",
+      code: "portal_flow_unavailable" }, status: :unprocessable_entity
   end
 
   private

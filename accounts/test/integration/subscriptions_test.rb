@@ -217,6 +217,30 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     assert_requested request, times: 3
   end
 
+  test "a portal flow Stripe refuses answers 422 portal_flow_unavailable, not that Stripe could not be reached" do
+    subscribe
+    refusal = { error: { type: "invalid_request_error",
+      message: "The subscription update feature in the portal configuration is disabled." } }
+    stub_stripe(:post, "/billing_portal/sessions", refusal, status: 400)
+
+    json_post "/subscription/portal", { flow: "subscription_update" }
+    assert_response :unprocessable_entity
+    assert_equal "portal_flow_unavailable", response.parsed_body.fetch("code")
+    assert_equal "That billing portal page is not available. Open the billing portal without it.", response.parsed_body.fetch("error")
+    assert_nil response.parsed_body["portal"]
+  end
+
+  test "a portal call that Stripe cannot answer, or rate-limits, still answers 502" do
+    subscribe
+    [[{ error: { type: "api_error", message: "Try later" } }, 500], [{ error: { type: "rate_limit", message: "Slow down" } }, 429]].each do |body, status|
+      WebMock.reset!
+      stub_stripe(:post, "/billing_portal/sessions", body, status: status)
+      json_post "/subscription/portal", { flow: "payment_method_update" }
+      assert_response :bad_gateway
+      assert_equal({ "error" => "Stripe could not be reached. Try again." }, response.parsed_body)
+    end
+  end
+
   test "the portal needs a bound customer, and a subscription for its subscription flows" do
     json_post "/subscription/portal"
     assert_response :conflict
