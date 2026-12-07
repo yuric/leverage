@@ -17,10 +17,8 @@ module Hosting
 
       # download: callable(url, max_bytes) { |file| } (Registry.download in
       # production), so the tests hand layers over without a network.
-      # log: one JSON line per call, as Deps#log (handlers.rb).
       def initialize(client:, sts:, account_id:, region:, push_role_arn:, ecr_for_credentials:,
-                     download: ->(url, max_bytes, &block) { self.class.download(url, max_bytes, &block) },
-                     log: ->(line) { $stdout.puts(JSON.generate(line)) })
+                     download: ->(url, max_bytes, &block) { self.class.download(url, max_bytes, &block) })
         @client = client
         @sts = sts
         @account_id = account_id
@@ -28,7 +26,6 @@ module Hosting
         @push_role_arn = push_role_arn
         @ecr_for_credentials = ecr_for_credentials
         @download = download
-        @log = log
       end
 
       def self.repository_name(app_id)
@@ -44,61 +41,33 @@ module Hosting
         "#{registry_host}/#{self.class.repository_name(app_id)}"
       end
 
-      # The images a repository keeps: ECR expires all but the newest
-      # KEPT_IMAGES, pushed or not deployed. A deploy keeps at most two
-      # (the live digest and, until its cleanup, the one it replaced), so
-      # the rule bounds only what pushes beyond that leave.
-      KEPT_IMAGES = 3
-      LIFECYCLE_POLICY = JSON.generate({ "rules" => [{
-                                         "rulePriority" => 1, "description" => "Keep the newest #{KEPT_IMAGES} images",
-                                         "selection" => { "tagStatus" => "any", "countType" => "imageCountMoreThan",
-                                                          "countNumber" => KEPT_IMAGES },
-                                         "action" => { "type" => "expire" }
-                                       }] })
-
-      # Makes the repository if it is not there, and puts its lifecycle
-      # policy on every call, so a repository made before the policy, or
-      # one whose policy was changed, gets it at its next grant. Putting
-      # the same policy again changes nothing. The control function's role
-      # needs ecr:PutLifecyclePolicy on the apps' repositories. A policy
-      # that cannot be put, for want of that permission or any other AWS
-      # error, is logged (image_lifecycle_failed) and the grant goes on:
-      # the size cap and the image store's alarm still hold, and the next
-      # grant tries the policy again. A repository that cannot be made
-      # still fails the call.
       def ensure_repository(app_id)
-        name = self.class.repository_name(app_id)
-        begin
-          @client.create_repository(repository_name: name,
-                                    image_tag_mutability: "IMMUTABLE", image_scanning_configuration: { scan_on_push: false },
-                                    encryption_configuration: { encryption_type: "AES256" })
-        rescue ::Aws::ECR::Errors::RepositoryAlreadyExistsException
-          nil
-        end
-        begin
-          @client.put_lifecycle_policy(repository_name: name, lifecycle_policy_text: LIFECYCLE_POLICY)
-        rescue ::Aws::Errors::ServiceError, ::Seahorse::Client::NetworkingError => e
-          @log.call({ "event" => "image_lifecycle_failed", "repository" => name, "error" => e.class.name })
-        end
+        @client.create_repository(repository_name: self.class.repository_name(app_id),
+                                  image_tag_mutability: "IMMUTABLE", image_scanning_configuration: { scan_on_push: false },
+                                  encryption_configuration: { encryption_type: "AES256" })
+      rescue ::Aws::ECR::Errors::RepositoryAlreadyExistsException
         nil
       end
 
-      # Every image in the app's repository, by its compressed size as ECR
-      # reports it, over every page; nil when there is no repository.
-      def repository_bytes(app_id)
-        @client.describe_images(repository_name: self.class.repository_name(app_id))
-               .each_page.sum { |page| page.image_details.sum { |detail| detail.image_size_in_bytes.to_i } }
+      # Every image in the app's repository, over every page: its digest,
+      # without "sha256:", and its compressed size as ECR reports it; nil
+      # when there is no repository.
+      def repository_images(app_id)
+        @client.describe_images(repository_name: self.class.repository_name(app_id)).each_page.flat_map do |page|
+          page.image_details.map do |detail|
+            { digest: detail.image_digest.to_s.delete_prefix("sha256:"), size_bytes: detail.image_size_in_bytes.to_i }
+          end
+        end
       rescue ::Aws::ECR::Errors::RepositoryNotFoundException
         nil
       end
 
       # A role session of `seconds` that may push only to this app's
       # repository, and a registry token made with it. The token is ECR's
-      # regional authorization token: it lasts 12 hours whatever the
-      # session's length and keeps working after the session ends, so
-      # expires_at is the token's own expiry. The grant that hands it over
-      # is shorter (ControlApi::GRANT_SECONDS), and a deploy runs only the
-      # grant's digest.
+      # regional authorization token, which lasts 12 hours whatever the
+      # session's length, so expires_at is the token's own expiry. The
+      # grant that hands it over is shorter (ControlApi::GRANT_SECONDS),
+      # and a deploy runs only the grant's digest.
       def push_credentials(app_id, seconds)
         arn = "arn:aws:ecr:#{@region}:#{@account_id}:repository/#{self.class.repository_name(app_id)}"
         policy = { "Version" => "2012-10-17", "Statement" => [

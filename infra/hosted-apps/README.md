@@ -1027,43 +1027,49 @@ Apps that are no longer used keep their places; nothing expires them.
 
 ## Image store
 
-Each app's images live in its own ECR repository, `apps/<app id>`, and
-three things bound them (HA-29):
+Each app's images live in its own ECR repository, `apps/<app id>`. The
+hosting service bounds them itself (HA-29); no ECR lifecycle policy is
+used, because an image count rule cannot spare the live image or the one
+a Waive would put back.
 
-- Every push grant puts the repository's lifecycle policy, so a
-  repository made before the policy gets it at its next grant: ECR
-  expires all but the newest 3 images. A deploy keeps at most two, the
-  live digest and, until its cleanup, the one it replaced.
-- A deploy whose image is over 1 GiB, by its compressed size in ECR,
-  fails `image_invalid` at its first step, before any function, database
-  or file is made.
-- The hourly figures record each app's `repository_size_bytes`, every
-  image its repository holds, beside `image_size_bytes`, the live image's,
-  and log their sum over the live and reserved apps as
+- A deploy whose image is over 1 GiB by its compressed size in ECR, or
+  whose size ECR does not report, fails `image_invalid` at its first
+  step, before any function, database or file is made. The cap bounds
+  the images a deploy runs, not what a push leaves in the repository.
+- The hourly figures, after the edge's and the places' mends and the
+  sweep, read each live or reserved app's repository whole. They record
+  its `repository_size_bytes` beside `image_size_bytes`, the live
+  image's, and hand every other image to a teardown worker, with its
+  digests. The worker deletes each through the check the cleanup and
+  Waive use (`images_pruned`), which keeps the live image, the one a
+  Waive would put back and the newest grant's while it may still go
+  live. That covers a failed deploy's image, an approved image whose
+  grant expired or was superseded before its deploy started, and any
+  other push. Retry deploy takes a new grant and pushes again. The
+  deploy worker itself deletes nothing at the end of a run (the table in
+  `deployer.rb`), and its role may not start a teardown worker. A repository that cannot be read logs `image_store_read_failed`
+  and is skipped; the run fails after every other app, so the figures
+  function's `Errors` alarm fires.
+- The figures log the sum over the live and reserved apps as
   `"event": "image_store_size"` with `bytes` and `repositories`.
-  `leverage-hosting-image-store-size` fires when the sum passes 300 GB,
-  twice the PRD's 1,000 apps of about 150 MB each. The apps'
+  `leverage-hosting-image-store-size` fires when the sum is over 300 GB
+  for two hours running, twice the PRD's 1,000 apps of about 150 MB each.
+  It is the backstop for what a push leaves within the hour. The apps'
   `repository_size_bytes` in `leverage-hosting-records` show which
   repository grew.
 
-The registry token a grant hands over is ECR's regional authorization
-token: it lasts 12 hours, whatever the role session it was made with,
-and keeps working after that session ends. The grant's own `expires_at`
-bounds only when a deploy may start.
+So a repository normally holds the live image, until a redeploy's
+cleanup the one it replaced, and the newest grant's while it may still go
+live; anything else lasts at most about an hour.
 
-**The permission the lifecycle policy needs.** The control function's
-role, `leverage-hosting` (`HostingRole` in `roles.yaml`), needs
-`ecr:PutLifecyclePolicy` on
-`arn:aws:ecr:<region>:<account>:repository/apps/*`, beside its
-`ecr:CreateRepository` and `ecr:DescribeImages`. Pull request
-[#450](https://github.com/yuric/leverage/pull/450) adds it. Until the
-owner applies that roles stack, push grants still succeed, but
-repositories get no lifecycle policy: each grant logs an
-`image_lifecycle_failed` line with the repository and the error, and the
-next grant tries again. No alarm counts that line. The 1 GiB size cap and
-`leverage-hosting-image-store-size` still apply in that window. The
-figures function's role, `leverage-hosting-jobs`, already has
-`ecr:DescribeImages` on the same repositories.
+The registry token a grant hands over is ECR's regional authorization
+token, which lasts 12 hours. The grant's own `expires_at` bounds only
+when a deploy may start.
+
+No new permission is needed. The teardown worker deletes with the
+`ecr:BatchDeleteImage` it already has and is handed the digests, so it
+lists no repository; the figures function reads with its
+`ecr:DescribeImages`.
 
 ## The shared cluster's connections
 
@@ -1977,8 +1983,10 @@ deploy, the verification deployment included.
   (docs/IMPLEMENTATION.md, Gates before the first Hosted apps deploy, and
   the pull request that fixed the grant script,
   [#153](https://github.com/yuric/leverage/pull/153)).
-- That a 15-minute ECR global token can be issued from the push session,
-  as ADR 0030 assumes. Deferred to the first deploy.
+- Resolved by the spike: the push session's registry token is ECR's
+  regional token, which lasts 12 hours, not a 15-minute global one
+  ([ADR 0030](../../docs/adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md),
+  correction of 7 December 2026; [Image store](#image-store)).
 - Resolved by the spike, item 6: the app's credentials used outside AWS
   were refused the calls they must not make, on the verification
   deployment of 5 December 2026
@@ -1993,9 +2001,6 @@ deploy, the verification deployment included.
 - That the figures' Logs Insights query accepts
   `by app, datefloor(@timestamp, 1d) as day`, and that its rows' times
   read as UTC. Deferred to the first deploy.
-- Whether the registry token made from the 15-minute push session stops
-  working when the session ends, or lasts its own lifetime. Deferred to
-  the first deploy.
 - Whether an Inactive app function comes back when other functions share
   its network interface (ADR 0030, Waking and warm invokes). Deferred to
   the first deploy.

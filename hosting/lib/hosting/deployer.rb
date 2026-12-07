@@ -364,12 +364,15 @@ module Hosting
     # Only the approved digest runs (HA-7): the grant's, checked in the app's
     # own repository.
     # The image is there and its compressed size, as the registry reports
-    # it, is at most MAX_IMAGE_BYTES (HA-29).
+    # it, is at most MAX_IMAGE_BYTES (HA-29). A size the registry does not
+    # report fails too.
     def step_image
       image = @deps.registry.image(app_id, digest)
       raise DeployFailure, "image_not_found" unless image
-      return if image[:size_bytes].to_i <= MAX_IMAGE_BYTES
-      raise DeployFailure.new("image_invalid", "the image is #{image[:size_bytes]} bytes, over #{MAX_IMAGE_BYTES} bytes")
+      size = image[:size_bytes]
+      raise DeployFailure.new("image_invalid", "the image's size is not known") unless size.is_a?(Integer)
+      return if size <= MAX_IMAGE_BYTES
+      raise DeployFailure.new("image_invalid", "the image is #{size} bytes, over #{MAX_IMAGE_BYTES} bytes")
     end
 
     # Under the app's database lease (DatabaseLease; ADR 0035), held from

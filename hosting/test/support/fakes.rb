@@ -216,9 +216,14 @@ module Fakes
     end
 
     # Every image in the app's repository; nil when it has none.
-    def repository_bytes(app_id)
+    # read_failure: raised by the next read of that app's repository.
+    attr_accessor :read_failures
+
+    def repository_images(app_id)
+      failure = (@read_failures ||= {})[app_id]
+      raise failure if failure
       return nil unless @repositories.key?(app_id)
-      @images[app_id].values.sum { |image| image[:size_bytes] }
+      @images[app_id].map { |digest, image| { digest: digest, size_bytes: image[:size_bytes] } }
     end
 
     def delete_image(app_id, digest)

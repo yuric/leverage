@@ -1098,10 +1098,11 @@ Resources:
       AlarmActions: [!Ref Topic]
   # The image store: every image the live and reserved apps' repositories
   # hold, summed by the hourly figures into one image_store_size line
-  # (jobs.rb, figures; HA-29). Each repository keeps at most its newest 3
-  # images and a deploy runs none over 1 GiB, so the sum stays near one
-  # image per app; past the threshold, look at the apps'
-  # repository_size_bytes for the repository that grew.
+  # (jobs.rb, image_stores; HA-29). The service deletes, hourly, the
+  # images nothing may still bring live, a failed deploy's among them, but
+  # nothing caps what a push leaves before then, and removing or removed
+  # apps are not summed. This alarm is the backstop: past the threshold, look at
+  # the apps' repository_size_bytes for the repository that grew.
   ImageStoreSizeMetric:
     Type: AWS::Logs::MetricFilter
     Properties:
@@ -1110,10 +1111,9 @@ Resources:
       FilterPattern: '{ $.event = "image_store_size" }'
       MetricTransformations:
         - {MetricNamespace: Leverage/Hosting, MetricName: ImageStoreBytes, MetricValue: '$.bytes', Unit: Bytes}
-  # 300 GB: twice the PRD's 1,000 apps of about 150 MB each (answer 10),
-  # about $30 a month at ECR's 10 cents per GB-month. An hour with no line
-  # is not breaching: the figures function's Errors alarm reports a run
-  # that failed.
+  # 300 GB: twice the PRD's 1,000 apps of about 150 MB each (answer 10).
+  # Two hours over in a row; an hour with no line is left out, and the
+  # figures function's Errors alarm reports a run that failed.
   ImageStoreSize:
     Type: AWS::CloudWatch::Alarm
     DependsOn: ImageStoreSizeMetric
@@ -1124,10 +1124,11 @@ Resources:
       MetricName: ImageStoreBytes
       Statistic: Maximum
       Period: 3600
-      EvaluationPeriods: 1
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
       Threshold: 300000000000
       ComparisonOperator: GreaterThanThreshold
-      TreatMissingData: notBreaching
+      TreatMissingData: missing
       AlarmActions: [!Ref Topic]
 Outputs:
   TopicArn: {Value: !Ref Topic}

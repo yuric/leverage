@@ -795,72 +795,25 @@ class AdaptersTest < Minitest::Test
     assert_equal "IMMUTABLE", create[:params][:image_tag_mutability]
   end
 
-  # Each repository keeps at most its newest Registry::KEPT_IMAGES images:
-  # the policy is put on every call, so a repository made before it is
-  # bounded at its next grant.
-  def test_every_repository_gets_the_lifecycle_policy_new_or_existing
-    ecr = Aws::ECR::Client.new(stub_responses: true, region: "us-east-1")
-    registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: nil, account_id: "123456789012", region: "us-east-1",
-                                                  push_role_arn: "arn", ecr_for_credentials: nil)
-    registry.ensure_repository("aaaaaaaaaaaa")
-    ecr.stub_responses(:create_repository, "RepositoryAlreadyExistsException")
-    registry.ensure_repository("aaaaaaaaaaaa")
-    policies = ecr.api_requests.select { |r| r[:operation_name] == :put_lifecycle_policy }
-    assert_equal 2, policies.length, "put after a create and after finding the repository there"
-    policies.each do |put|
-      assert_equal "apps/aaaaaaaaaaaa", put[:params][:repository_name]
-      rules = JSON.parse(put[:params][:lifecycle_policy_text])["rules"]
-      assert_equal [{ "rulePriority" => 1, "description" => "Keep the newest 3 images",
-                      "selection" => { "tagStatus" => "any", "countType" => "imageCountMoreThan", "countNumber" => 3 },
-                      "action" => { "type" => "expire" } }], rules
-    end
-    assert_equal 3, Hosting::AwsAdapters::Registry::KEPT_IMAGES
-  end
-
-  # A policy that cannot be put (the role without ecr:PutLifecyclePolicy,
-  # or any other AWS error) is logged and the repository is still made, so
-  # the grant goes on; the next grant tries the policy again.
-  def test_a_failed_policy_put_is_logged_and_the_call_goes_on
-    [["AccessDeniedException", "Aws::ECR::Errors::AccessDeniedException"], ["ServerException", "Aws::ECR::Errors::ServerException"],
-     [Seahorse::Client::NetworkingError.new(StandardError.new("made-up reset")), "Seahorse::Client::NetworkingError"]
-    ].each do |failure, error|
-      ecr = Aws::ECR::Client.new(stub_responses: true, region: "us-east-1")
-      ecr.stub_responses(:put_lifecycle_policy, failure)
-      lines = []
-      registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: nil, account_id: "123456789012", region: "us-east-1",
-                                                    push_role_arn: "arn", ecr_for_credentials: nil, log: ->(line) { lines << line })
-      registry.ensure_repository("aaaaaaaaaaaa")
-      assert_equal %i[create_repository put_lifecycle_policy], ecr.api_requests.map { |r| r[:operation_name] }
-      assert_equal [{ "event" => "image_lifecycle_failed", "repository" => "apps/aaaaaaaaaaaa", "error" => error }], lines
-    end
-  end
-
-  # A repository that cannot be made still fails the call.
-  def test_a_failed_create_still_fails_the_call
-    ecr = Aws::ECR::Client.new(stub_responses: true, region: "us-east-1")
-    ecr.stub_responses(:create_repository, "AccessDeniedException")
-    registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: nil, account_id: "123456789012", region: "us-east-1",
-                                                  push_role_arn: "arn", ecr_for_credentials: nil, log: ->(_) { flunk "nothing logged" })
-    assert_raises(Aws::ECR::Errors::AccessDeniedException) { registry.ensure_repository("aaaaaaaaaaaa") }
-  end
-
-  # The hourly figures' size of a repository: every image's compressed
-  # size, over every page; nil when there is no repository.
-  def test_a_repositorys_size_sums_every_image_on_every_page
+  # The hourly figures' read of a repository: every image's digest and
+  # compressed size, over every page; nil when there is no repository.
+  def test_a_repositorys_images_are_read_over_every_page
     ecr = Aws::ECR::Client.new(stub_responses: true, region: "us-east-1")
     ecr.stub_responses(:describe_images, [
-                         { image_details: [{ image_size_in_bytes: 100 }, { image_size_in_bytes: 250 }], next_token: "more" },
-                         { image_details: [{ image_size_in_bytes: 7 }] }
+                         { image_details: [{ image_digest: "sha256:#{"a" * 64}", image_size_in_bytes: 100 },
+                                           { image_digest: "sha256:#{"b" * 64}", image_size_in_bytes: 250 }], next_token: "more" },
+                         { image_details: [{ image_digest: "sha256:#{"c" * 64}", image_size_in_bytes: 7 }] }
                        ])
     registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: nil, account_id: "123456789012", region: "us-east-1",
                                                   push_role_arn: "arn", ecr_for_credentials: nil)
-    assert_equal 357, registry.repository_bytes("aaaaaaaaaaaa")
+    assert_equal [{ digest: "a" * 64, size_bytes: 100 }, { digest: "b" * 64, size_bytes: 250 }, { digest: "c" * 64, size_bytes: 7 }],
+                 registry.repository_images("aaaaaaaaaaaa")
     asked = ecr.api_requests.map { |r| r[:params] }
     assert_equal ["apps/aaaaaaaaaaaa"] * 2, asked.map { |p| p[:repository_name] }
     assert_equal [nil, "more"], asked.map { |p| p[:next_token] }
 
     ecr.stub_responses(:describe_images, "RepositoryNotFoundException")
-    assert_nil registry.repository_bytes("aaaaaaaaaaaa")
+    assert_nil registry.repository_images("aaaaaaaaaaaa")
   end
 
   def test_push_credentials_are_a_session_scoped_to_one_repository

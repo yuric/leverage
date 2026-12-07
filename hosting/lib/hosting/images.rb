@@ -49,6 +49,21 @@ module Hosting
       :deleted
     end
 
+    # Every image of the app's repository that nothing may still bring
+    # live, deleted through delete_unused (HA-29): a failed deploy's, an
+    # approved image whose grant expired or was superseded before its
+    # deploy started, or any other push. The live image, the one a Waive
+    # would put back and the newest grant's while it may still go live are
+    # kept. Run by the teardown worker on the digests the hourly figures
+    # read from the repository (Jobs#image_stores), so the worker itself
+    # never lists it. Returns the number deleted.
+    def prune(deps, app_id, digests)
+      wanted = Array(digests).grep(String).select { |digest| /\A[0-9a-f]{64}\z/.match?(digest) }.uniq
+      deleted = wanted.count { |digest| delete_unused(deps, app_id, digest) == :deleted }
+      deps.log.call({ "event" => "images_pruned", "app_id" => app_id, "deleted" => deleted }) if deleted.positive?
+      deleted
+    end
+
     # A revoked grant (a Waive) can no longer switch (Store#switch!).
     def may_go_live?(deps, grant, digest)
       return false unless grant["image_digest"] == digest && grant["revoked"] != true

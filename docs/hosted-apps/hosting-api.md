@@ -269,11 +269,10 @@ Response `201 Created`:
   --password-stdin`), tags the approved image as
   `<repository>@sha256:<image_digest>` or with any tag, and pushes it. The
   credentials are an ECR registry token made from a 15-minute role
-  session allowed to push only to `repository`. The token lasts 12 hours
-  from the grant, whatever the session's length, and keeps working after
-  the session ends. `expires_at` is the grant's own expiry, the time by
-  which [Start a deploy](#start-a-deploy) must be called, not the token's.
-  ECR keeps the repository's newest 3 images and expires the rest
+  session allowed to push only to `repository`. The token lasts 12 hours.
+  `expires_at` is the grant's own expiry, the time by which [Start a
+  deploy](#start-a-deploy) must be called, not the token's. An image no
+  deploy may still bring live is deleted by the hosting service
   ([Image store](../../infra/hosted-apps/README.md#image-store)). The
   credentials are a secret: the helper
   keeps them in memory, never in a log, an event or a file other than

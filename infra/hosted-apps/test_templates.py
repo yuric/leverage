@@ -944,12 +944,12 @@ class FailureAlarmsTest(unittest.TestCase):
         "database_close_failed": "counted by test_a_failed_database_close_is_counted_from_both_jobs",
         "budget_stop": "not a failure; leverage-hosting-budget-stopped alarms on the stop",
         "edge_reconciled": "not a failure: the hourly repair's changes",
-        "image_lifecycle_failed": "deliberately not alarmed: a push grant could not put its repository's lifecycle "
-                                  "policy (until the control role has ecr:PutLifecyclePolicy) and went on; the "
-                                  "size cap and leverage-hosting-image-store-size still hold, and the next grant "
-                                  "tries again (registry.rb, ensure_repository; README, Image store)",
-        "image_store_size":"not a failure: the hourly figures' sum of the apps' image repositories, which "
+        "image_store_size": "not a failure: the hourly figures' sum of the apps' image repositories, which "
                             "leverage-hosting-image-store-size reads as a size (ImageStoreSizeTest)",
+        "image_store_read_failed": "the figures run raises after every other app, the mends and the sweep "
+                                   "(jobs.rb, image_stores), so the figures function's Errors alarm counts it",
+        "images_pruned": "not a failure: a teardown worker deleted images nothing may still bring live "
+                         "(images.rb, prune)",
         "database_guard": "not a failure: the minute guard's path, whether it runs (jobs.rb, guard_path)",
         "database_wake": "not a failure: the daily wake's seconds to an answer (jobs.rb, wake_database); a wake "
                          "that never answered raises, which leverage-hosting-wake-database-errors counts",
@@ -2654,23 +2654,22 @@ class ImageStoreSizeTest(unittest.TestCase):
         self.assertIn("Type: AWS::CloudWatch::Alarm", self.alarm)
         for line in ["AlarmName: leverage-hosting-image-store-size", "Namespace: Leverage/Hosting",
                      "MetricName: ImageStoreBytes", "Statistic: Maximum", "Period: 3600",
+                     "EvaluationPeriods: 2", "DatapointsToAlarm: 2",
                      "Threshold: 300000000000", "ComparisonOperator: GreaterThanThreshold",
-                     "TreatMissingData: notBreaching", "AlarmActions: [!Ref Topic]", "DependsOn: ImageStoreSizeMetric"]:
+                     "TreatMissingData: missing", "AlarmActions: [!Ref Topic]", "DependsOn: ImageStoreSizeMetric"]:
             with self.subTest(line=line):
                 self.assertIn(line, self.alarm)
 
     def test_the_bounds_the_readme_states_are_the_codes(self):
         readme = (HERE / "README.md").read_text()
-        registry = (self.LIB / "aws" / "registry.rb").read_text()
         deployer = (self.LIB / "deployer.rb").read_text()
-        self.assertIn("KEPT_IMAGES = 3\n", registry)
-        self.assertIn("expires all but the newest 3 images", readme)
         self.assertIn("MAX_IMAGE_BYTES = 1024**3\n", deployer)
         self.assertIn("over 1 GiB", readme)
-        self.assertIn("ecr:PutLifecyclePolicy", readme)
-        # A grant goes on without the policy, and the README says so.
-        self.assertIn('"event" => "image_lifecycle_failed"', registry)
-        self.assertIn("push grants still succeed", readme)
+        # No ECR lifecycle policy: an image count rule could expire the
+        # live image or the one a Waive puts back.
+        for path in self.LIB.rglob("*.rb"):
+            self.assertNotIn("lifecycle_policy", path.read_text(), path.name)
+        self.assertNotIn("PutLifecyclePolicy", readme)
 
 
 class AsyncEventsDroppedAlarmsTest(unittest.TestCase):

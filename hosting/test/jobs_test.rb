@@ -318,8 +318,8 @@ class JobsTest < Minitest::Test
   end
 
   # The hourly figures record each app's whole image store, every image in
-  # its repository and not only the live one, and log the sum over every
-  # app for the alarm on it (infra/hosted-apps/alarms.yaml).
+  # its repository and not only the live one, and log the sum over the
+  # live and reserved apps for the alarm on it (infra/hosted-apps/alarms.yaml).
   def test_figures_record_each_repositorys_size_and_log_the_sum
     first = @w.deploy!["app"]["app_id"]
     @w.registry.push(first, World::OTHER_DIGEST, size_bytes: 20_000_000)
@@ -341,6 +341,54 @@ class JobsTest < Minitest::Test
     @jobs.figures
     assert_equal [{ "event" => "image_store_size", "bytes" => 0, "repositories" => 0 }],
                  @w.lines.select { |line| line["event"] == "image_store_size" }
+  end
+
+  # An approved image whose grant expired before its deploy started, and a
+  # push no grant names, are handed to a teardown worker, which deletes
+  # them; the live image stays.
+  def test_images_nothing_may_bring_live_are_pruned_and_the_live_one_stays
+    app_id = @w.deploy!["app"]["app_id"]
+    _, grant = @w.grant(digest: World::OTHER_DIGEST)
+    @w.registry.push(app_id, World::OTHER_DIGEST)
+    @w.registry.push(app_id, World::THIRD_DIGEST)
+    @w.functions.async.clear
+    @jobs.figures
+    assert_equal [{ "prune_images" => app_id, "digests" => [World::THIRD_DIGEST] }], prunes,
+                 "the newest grant may still start: only the stray image is extra"
+    @w.run_teardown_worker
+    assert_nil @w.registry.image(app_id, World::THIRD_DIGEST)
+    refute_nil @w.registry.image(app_id, World::OTHER_DIGEST), "its grant may still start a deploy"
+
+    @w.time = Time.iso8601(grant["expires_at"]) + Hosting::Images::GRANT_MARGIN + 1
+    @w.functions.async.clear
+    @jobs.figures
+    assert_equal [{ "prune_images" => app_id, "digests" => [World::OTHER_DIGEST] }], prunes
+    @w.run_teardown_worker
+    assert_nil @w.registry.image(app_id, World::OTHER_DIGEST), "an expired grant's image is deleted"
+    refute_nil @w.registry.image(app_id, World::DIGEST), "the live image stays"
+
+    @w.functions.async.clear
+    @jobs.figures
+    assert_empty prunes, "nothing more to prune"
+  end
+
+  # A repository that cannot be read is logged and left out; the other
+  # apps are sized, and the run fails afterwards so its alarm fires.
+  def test_one_unreadable_repository_does_not_stop_the_others
+    first = @w.deploy!["app"]["app_id"]
+    @w.accounts.limits[World::ACCOUNT] = 3
+    second = @w.deploy!(task: "00000000-0000-4000-8000-000000000402", action: "00000000-0000-4000-8000-000000000401")["app"]["app_id"]
+    @w.registry.read_failures = { first => RuntimeError.new("made-up ECR failure") }
+    @w.lines.clear
+    error = assert_raises(RuntimeError) { @jobs.figures }
+    assert_match first, error.message
+    assert_includes @w.lines, { "event" => "image_store_read_failed", "app_id" => first, "error" => "RuntimeError" }
+    assert_equal 150_000_000, @w.store.app(second)["repository_size_bytes"]
+    assert_includes @w.lines, { "event" => "image_store_size", "bytes" => 150_000_000, "repositories" => 1 }
+  end
+
+  private def prunes
+    @w.functions.async.select { |name, _| name == "leverage-hosting-teardown" }.map { |entry| entry[1] }.select { |payload| payload["prune_images"] }
   end
 
   # One failing close never stops the guard from closing the next app.
