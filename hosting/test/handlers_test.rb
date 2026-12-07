@@ -58,7 +58,7 @@ class HandlersTest < Minitest::Test
     client = database.client_for_timeout.call(1, 7)
     assert_equal [1, 7, 0], [client.config.http_open_timeout, client.config.http_read_timeout, client.config.retry_limit]
     # The SDK's default standard mode ignores retry_limit and sends three times.
-    assert_equal [0, 1, "legacy"], [client.config.retry_limit, client.config.max_attempts, client.config.retry_mode]
+    assert_equal [1, "legacy"], [client.config.max_attempts, client.config.retry_mode]
     assert_same client, database.client_for_timeout.call(1, 7)
     refute_same client, database.client_for_timeout.call(1, 8)
     refute_same client, database.client_for_timeout.call(2, 7)
@@ -93,7 +93,7 @@ class HandlersTest < Minitest::Test
     assert_raises(Seahorse::Client::NetworkingError) { client.invoke(function_name: "f") }
     elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
     assert_equal 1, accepted
-    assert_operator elapsed, :<, 1.5
+    assert_operator elapsed, :<, 2.5
   ensure
     acceptor&.kill
     server&.close

@@ -582,6 +582,29 @@ class DeployerTest < Minitest::Test
     assert_equal "function_failed", run_deploy(grant, push: false)["failure"]["code"], "only the image codes pass through"
   end
 
+  # A throttled invoke never ran, so the deploy worker asks the site
+  # unpacker once more after a short pause; a second throttle fails the step.
+  def test_a_throttled_unpacker_invoke_is_asked_once_more
+    _, grant = @w.grant(manifest: { "stack" => "static_site" })
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST, files: { "index.html" => "x" })
+    real = @w.functions.handlers["leverage-hosting-site-unpack"]
+    throttles = 1
+    @w.functions.handlers["leverage-hosting-site-unpack"] = lambda do |*args|
+      raise Hosting::InvokeThrottled if (throttles -= 1) >= 0
+
+      real.call(*args)
+    end
+    assert_equal "succeeded", run_deploy(grant, push: false)["state"]
+    assert_equal 2, @w.journal.count { |entry| entry.first == :invoke }
+
+    @w = World.new
+    _, grant = @w.grant(manifest: { "stack" => "static_site" })
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST, files: { "index.html" => "x" })
+    @w.functions.handlers["leverage-hosting-site-unpack"] = ->(*) { raise Hosting::InvokeThrottled }
+    assert_equal "function_failed", run_deploy(grant, push: false)["failure"]["code"]
+    assert_equal 2, @w.journal.count { |entry| entry.first == :invoke }
+  end
+
   # A dot file or folder in the image is never uploaded (HA-13).
   def test_a_static_site_skips_dot_files_and_folders
     _, grant = @w.grant(manifest: { "stack" => "static_site" })
