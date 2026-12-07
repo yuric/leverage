@@ -711,8 +711,9 @@ accepted for launch, and the wait is unchanged.
   (1,000 by default). It costs $5 a month, $1 for the rule and $0.60 per
   million requests.
 - The control API has no CloudFront in front of it, so it has no WAF rate
-  rule: its reserved concurrency (`ControlConcurrency`) and a per-address
-  limit of 60 calls a minute in each execution environment bound it. It
+  rule: its reserved concurrency (`ControlConcurrency`) and a per-client
+  limit of 60 calls a minute in each execution environment bound it, a
+  client being an IPv4 address or an IPv6 address's /64. It
   checks a hosting token's signature, audience and expiry with the account
   service's public keys (`HostingTokenKeys`, one, or two while the key is
   rotated) before it calls the account service, so a forged or random

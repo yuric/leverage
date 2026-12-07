@@ -96,10 +96,13 @@ never `401 session_invalid`.
 
 The control API's function URL is public, with no CloudFront in front of
 it. Its reserved concurrency caps the calls it runs at once, and each
-execution environment answers an address at most 60 calls a minute,
+execution environment answers a client at most 60 calls a minute,
 before anything else, so a flood of bad bearers costs no account service
 calls; the 61st call is refused `429 rate_limited` with `Retry-After`, the
-seconds to the minute's end.
+seconds to the minute's end. A client is an IPv4 address, or the /64
+prefix of an IPv6 address, so that one IPv6 client cannot escape the limit
+by moving through the addresses of its /64; an IPv4-mapped IPv6 address
+(`::ffff:a.b.c.d`) counts as its IPv4 address.
 
 The hosting service accepts up to two public keys at once, so the account
 service's signing key can be rotated without a gap: the new key's public
@@ -1799,7 +1802,7 @@ ending in `/`.
 | 409 | `rename_limit_reached` | A rename of an app renamed 20 times (HA-28) |
 | 409 | `rename_mismatch` | A rename's `rename_sequence` or `rename_id` that the app already applied with another prefix (HA-28) |
 | 413 | `too_large` | The request body is over 16 KiB |
-| 429 | `rate_limited` | Too many calls from this address; retry after `Retry-After` seconds |
+| 429 | `rate_limited` | Too many calls from this address (the control API counts an IPv6 address by its /64); retry after `Retry-After` seconds |
 | 500 | `internal` | An error in the hosting service; the message is hidden |
 | 502 | `account_service_unavailable` | The account service could not be asked |
 | 503 | `unavailable` | The hosting service cannot serve now; retry after `Retry-After` seconds |
