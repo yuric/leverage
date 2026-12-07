@@ -79,7 +79,7 @@ class AgentActionsOverrideTest < ActiveSupport::TestCase
     assert options.none? { |option| option.fetch(:recommended) }, "a recorded override recommendation is not shown"
   end
 
-  test "a recommended contract may change an agent's action's condition, never remove, re-create or re-describe it" do
+  test "a recommended contract keeps an agent's action as it is: never removed, re-created, re-described or re-conditioned" do
     saved = ENV.fetch(Leverage::AgentActions::SWITCH, nil)
     ENV[Leverage::AgentActions::SWITCH] = "true"
     task = scenario.task(state: "working", builder: own_seat, actions: [
@@ -93,14 +93,20 @@ class AgentActionsOverrideTest < ActiveSupport::TestCase
     job = scenario.job(kind: "propose_solutions", task: task, target: item, state: "claimed", seat: seat,
       input: { "revision" => item.reload.revision })
     note = { "kind" => "send", "description" => "Send the made-up note" }
-    page = { "kind" => "publish", "description" => "Publish the made-up page" }
-    [ [ note ], [ page.merge("description" => "Publish another page"), note ],
+    page = { "kind" => "publish", "description" => "Publish the made-up page", "condition" => "CI is green" }
+    [ [ note ],
+      [ page.merge("description" => "Publish another page"), note ],
       [ page.merge("id" => marked.id, "description" => "Publish another page"), note ],
-      [ page.merge("id" => marked.id, "kind" => "send"), note ], [ note, page.merge("kind" => "send") ] ].each do |actions|
+      [ page.merge("description" => "Publish the made-up page."), note ],
+      [ page.merge("id" => marked.id, "kind" => "send"), note ],
+      [ note, page.merge("kind" => "send") ],
+      [ page.merge("condition" => "CI and the review are green"), note ],
+      [ page.merge("id" => marked.id, "condition" => "CI and the review are green"), note ],
+      [ page.except("condition"), note ] ].each do |actions|
       assert_refused("invalid_state", submit_result(seat, job, recommended_contract(actions)))
     end
     assert_nil item.reload.recommended_choice
-    assert_completed submit_result(seat, job, recommended_contract([ page.merge("condition" => "CI and the review are green"), note ]))
+    assert_completed submit_result(seat, job, recommended_contract([ page.merge("condition" => " CI is green "), note ]))
     assert_equal "edit_contract", item.reload.recommended_choice
   ensure
     ENV[Leverage::AgentActions::SWITCH] = saved

@@ -237,6 +237,27 @@ class AgentActionsTest < ActiveSupport::TestCase
     assert_equal [ publish ], Leverage::Http::RequestSchema.body!("create_task", body).fetch("actions")
   end
 
+  test "a request property follows the switch its mark names, and a mark naming no switch is left out" do
+    schema = Leverage::Http::RequestSchema
+    marked = { "type" => "string", "x-leverage-switch" => "agent_actions" }
+    assert schema.switched?(marked, [ "agent_actions" ])
+    refute schema.switched?(marked, [])
+    assert schema.switched?(marked.merge("x-leverage-switch" => "a_later_switch"), []), "an unknown switch reads as off"
+    refute schema.switched?(marked.merge("x-leverage-switch-requests" => "kept"), [ "agent_actions" ])
+    refute schema.switch_on?("a_later_switch")
+    refute schema.switch_on?("agent_actions")
+    switch_on
+    assert schema.switch_on?("agent_actions")
+  end
+
+  test "an action read without its mark column fails closed" do
+    task = @scenario.task(state: "ready", actions: [ { kind: "publish", description: "Publish the made-up page" } ])
+    partial = Action.where(task_id: task.id).select(:id, :kind).sole
+    assert_raises(ArgumentError) { Leverage::AgentActions.agent_added?(partial) }
+    refute Leverage::AgentActions.agent_added?(Action.find_by!(task_id: task.id))
+    refute Leverage::AgentActions.agent_added?(nil)
+  end
+
   test "while it is off the owner's contract form may send back the id and condition of a marked action" do
     task = agent_task
     action = Leverage::Actions.for_task(task).sole

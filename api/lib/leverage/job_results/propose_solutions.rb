@@ -32,7 +32,7 @@ module Leverage
         params = values["agent"] || values["contract"]
         return true unless params
         # FR-212: a suggested contract keeps every action an agent added as
-        # it is, with at most its condition changed.
+        # it is: kind, description and condition.
         return false if values.key?("contract") && AgentActions.touches_marked?(Task.find(job.task_id), values["contract"]["actions"])
 
         # The editors share these read-only checks with their command entries.

@@ -1428,8 +1428,10 @@ that has none.
   the second only after the seat's join instructions say the switch is on,
   and then sends `notifications/tools/list_changed`; its `initialize`
   declares `tools.listChanged` whether the switch is on or off, since it
-  answers before any join instructions are read. While the switch is off
-  the API checks request bodies against the document without the marked
+  answers before any join instructions are read. The mark's value names
+  the switch (`agent_actions`), so a later switch can reuse it; the API
+  reads a mark that names a switch it does not know as off. While the
+  switch is off the API checks request bodies against the document without the marked
   properties, so a body that names one is refused with the words it was
   refused with before the switch. `ActionInput.id` and
   `ActionInput.condition` also carry `x-leverage-switch-requests: kept`:

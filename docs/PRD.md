@@ -255,7 +255,7 @@ Every Needs you item has choices that work, or has none and says what closes it.
 | --- | --- | --- | --- |
 | Question passed on | Task | `owner_question` | Answer. Other answers with the owner’s text. |
 | Approval | Task | `owner_approval` | Approve the action, or stop it. Other adds a task comment. |
-| Stopped action | Task | `action_stopped` | Waive the action, return the task for rework (only while no action has been announced as started or reported done), or cancel. When a rule check stopped the action: override that check once, which approves the action; for Deploy a live app it only clears the check, and the owner then approves the digest as a separate step. Other adds a task comment. |
+| Stopped action | Task | `action_stopped` | Waive the action, return the task for rework (only while no action has been announced as started or reported done), or cancel. When a rule check stopped the action: override that check once, which approves the action; for Deploy a live app, and for an action an agent added (FR-212), it only clears the check, and the owner then approves the digest or the action as a separate step. Other adds a task comment. |
 | Unconfirmed action | Task | `action_unconfirmed` | Offer the task again to the same builder, mark the action done, waive it, or cancel. Other adds a task comment. |
 | Past the round limit | Task | `rounds_exceeded` | Allow one more round, edit the contract, or cancel. One more round closes the hold, and the next failure opens it again. Other adds a task comment. |
 | Refused for every agent | Task | `claim_gate_failed` | Edit the contract, override the check once if offered, turn the rule off, or cancel. Other adds a task comment. |
@@ -485,7 +485,7 @@ A rule check result is one of `passed`, `failed`, `not_applicable`, `applied` (p
 - A transition refused because a gate failed is final for its key. The holder fixes the cause and sends the command again with a new key.
 - An override of a failed check completes nothing by itself. It stores the result, and the requester's next request with the same inputs reuses it and completes. The server raises the `command` kind of `GET /v1/next` for the refused command's key, so the seat knows to send it again. For a move to Ready the requester is the owner or a planner, and the Mac app sends Complete contract again after the override.
 - A check that ended in `error` is not a refusal. Its transition stays pending and completes in place when the check is re-run, overridden or withdrawn.
-- At `task.before_done` a failure has already become a failed review, so an override there is recorded against the rule and the rework goes on. At `action.requested` the server is the requester, so an override is the owner approving the stopped action, except for Deploy a live app, where it only clears the check and the owner approves the digest as a separate step.
+- At `task.before_done` a failure has already become a failed review, so an override there is recorded against the rule and the rework goes on. At `action.requested` the server is the requester, so an override is the owner approving the stopped action, except for Deploy a live app and an action an agent added (FR-212), where it only clears the check and the owner approves the digest or the action as a separate step.
 - Checks at `action.requested` are not pending transitions. They are keyed per action with an empty `command_id`, and the task's state does not change while they run.
 
 ### A rule on the move from Ready to In Progress

@@ -29,8 +29,16 @@ module Leverage
     # switch off, and refuses cleanly instead of failing on a column.
     def enabled? = ENV.fetch(SWITCH, nil) == "true" && columns?
 
-    # The action was written by a seat's Add task (FR-211).
-    def agent_added?(action) = action.has_attribute?(:added_by_seat_id) && action.added_by_seat_id.present?
+    # The action was written by a seat's Add task (FR-211). An action read
+    # without the column, on a database that has it, is refused rather
+    # than read as the owner's: it fails closed.
+    def agent_added?(action)
+      return false if action.nil?
+      return action.added_by_seat_id.present? if action.has_attribute?(:added_by_seat_id)
+      raise ArgumentError, "The action was read without added_by_seat_id." if columns?
+
+      false
+    end
 
     # Whether this database has the columns of FR-211 and FR-212. Today's
     # code also runs against an earlier build's database before its
@@ -38,10 +46,11 @@ module Leverage
     # has none of them and so none of what they record.
     def columns? = Action.column_names.include?("added_by_seat_id")
 
-    # FR-211, FR-212: whether a contract's actions would remove, re-create
-    # or re-describe an action an agent added. A recommendation may not
-    # suggest that, as it may not suggest letting such an action's failed
-    # check through: either would leave the owner's own approval behind.
+    # FR-211, FR-212: whether a contract's actions would remove, re-create,
+    # re-describe or re-condition an action an agent added. A
+    # recommendation may not suggest that, as it may not suggest letting
+    # such an action's failed check through: each would change what the
+    # owner alone approves. Only the owner's own form changes it.
     def touches_marked?(task, inputs)
       marked = columns? ? Actions.for_task(task).where.not(added_by_seat_id: nil).to_a : []
       return false if marked.empty?
@@ -49,8 +58,12 @@ module Leverage
 
       inputs = normalize(inputs)
       kept = Actions.match(Actions.for_task(task).to_a, inputs)
-        .select { |index, action| action.kind == inputs[index]["kind"] && action.description == inputs[index]["description"] }
+        .select { |index, action| same_action?(action, inputs[index]) }
       !(marked - kept.values).empty?
+    end
+
+    def same_action?(action, input)
+      action.kind == input["kind"] && action.description == input["description"] && action.condition == input["condition"]
     end
 
     # Whether an action of the task has an agent's mark or a condition.
@@ -197,6 +210,6 @@ module Leverage
 
     def invalid!(reason) = raise(Transitions::Invalid, reason)
 
-    private_class_method :invalid!
+    private_class_method :invalid!, :same_action?
   end
 end

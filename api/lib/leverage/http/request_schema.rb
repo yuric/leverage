@@ -14,7 +14,12 @@ module Leverage
       # The body fails its schema: 422 invalid.
       class Invalid < StandardError; end
 
+      # The API switches an x-leverage-switch mark can name, each with
+      # whether it is on now. A mark that names no switch here reads as off.
+      SWITCHES = { "agent_actions" => -> { AgentActions.enabled? } }.freeze
+
       @mutex = Mutex.new
+      @switched_off = {}
 
       module_function
 
@@ -49,13 +54,13 @@ module Leverage
       end
 
       # The JSON pointer of the operation's request body schema, or nil. A
-      # body marked x-leverage-switch is taken only while the API's agent
-      # actions switch is on (FR-210): while it is off the operation takes
-      # no body, as before the switch existed.
+      # body marked x-leverage-switch is taken only while the switch it
+      # names is on (FR-210): while it is off the operation takes no body,
+      # as before the switch existed.
       def schema_pointer(operation_id)
         template, verb, operation = operation(operation_id)
         return nil unless operation.key?("requestBody")
-        return nil if operation.fetch("requestBody")["x-leverage-switch"] && !AgentActions.enabled?
+        return nil if (name = operation.fetch("requestBody")["x-leverage-switch"]) && !switch_on?(name)
 
         "#/paths/#{escape(template)}/#{verb}/requestBody/content/application~1json/schema"
       end
@@ -99,33 +104,41 @@ module Leverage
         @schemer || @mutex.synchronize { @schemer ||= JSONSchemer.openapi(Contract.openapi) }
       end
 
-      # The schemer request bodies are checked with. While the API's agent
-      # actions switch is off (FR-210) it reads the document as it was
-      # before the switch existed: a property marked x-leverage-switch is
-      # not there, so a body that names one is refused with the words it
-      # was refused with then. One the owner's contract form sends back for
-      # an action that kept a mark or a condition from while the switch was
-      # on is marked x-leverage-switch-requests "kept" and stays.
-      def request_schemer
-        return schemer if AgentActions.enabled?
+      def switch_on?(name) = SWITCHES[name]&.call == true
 
-        @switched_off || @mutex.synchronize { @switched_off ||= JSONSchemer.openapi(switched_off(Contract.openapi)) }
+      # The schemer request bodies are checked with. While a switch is off
+      # (FR-210) it reads the document as it was before that switch existed:
+      # a property whose x-leverage-switch names it is not there, so a body
+      # that names one is refused with the words it was refused with then.
+      # One the owner's contract form sends back for an action that kept a
+      # mark or a condition from while the switch was on is marked
+      # x-leverage-switch-requests "kept" and stays.
+      def request_schemer
+        off = SWITCHES.keys.reject { |name| switch_on?(name) }.sort
+
+        @switched_off[off] || @mutex.synchronize do
+          @switched_off[off] ||= JSONSchemer.openapi(switched_off(Contract.openapi, off))
+        end
       end
 
-      def switched_off(node)
+      def switched_off(node, off)
         case node
-        when Array then node.map { |item| switched_off(item) }
+        when Array then node.map { |item| switched_off(item, off) }
         when Hash
           node.each_with_object({}) do |(key, value), fields|
-            value = value.reject { |_name, schema| switched?(schema) } if key == "properties" && value.is_a?(Hash)
-            fields[key] = switched_off(value)
+            value = value.reject { |_name, schema| switched?(schema, off) } if key == "properties" && value.is_a?(Hash)
+            fields[key] = switched_off(value, off)
           end
         else node
         end
       end
 
-      def switched?(schema)
-        schema.is_a?(Hash) && schema["x-leverage-switch"] && schema["x-leverage-switch-requests"] != "kept"
+      # A property left out: its mark names a switch that is off, or one
+      # this API does not know.
+      def switched?(schema, off)
+        return false unless schema.is_a?(Hash) && (name = schema["x-leverage-switch"])
+
+        (off.include?(name) || !SWITCHES.key?(name)) && schema["x-leverage-switch-requests"] != "kept"
       end
     end
   end
