@@ -1019,6 +1019,7 @@ public enum StepSubjectKind: String, Codable, CaseIterable, Sendable {
 public enum TagKind: String, Codable, CaseIterable, Sendable {
     case blocked
     case warning
+    case wait
 }
 
 /// registry.json `lists.tag_resolution_sources`.

@@ -780,7 +780,7 @@
   "lists": {
     "seat_capabilities": ["mention", "propose_solutions", "image_tool"],
     "delegate_clearing_reasons": ["owner_cleared", "seat_removed", "seat_disabled", "cannot_build", "gave_back", "escalated"],
-    "tag_kinds": ["blocked", "warning"],
+    "tag_kinds": ["blocked", "warning", "wait"],
     "tag_states": ["open", "resolved"],
     "tag_resolution_sources": ["holder", "owner", "named_task_done"],
     "mention_states": ["waiting", "started", "replied", "withdrawn"],

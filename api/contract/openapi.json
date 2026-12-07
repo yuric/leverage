@@ -12844,7 +12844,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "kind": {"type": "string", "enum": ["blocked", "warning"]},
+          "kind": {"type": "string", "enum": ["blocked", "warning", "wait"]},
           "target_task_id": {"type": "string", "format": "uuid"},
           "statement": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 200}
         },
@@ -12858,7 +12858,7 @@
         "properties": {
           "id": {"type": "string", "format": "uuid"},
           "task_id": {"type": "string", "format": "uuid"},
-          "kind": {"type": "string", "enum": ["blocked", "warning"]},
+          "kind": {"type": "string", "enum": ["blocked", "warning", "wait"]},
           "target_task_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
           "statement": {
             "anyOf": [
@@ -13819,7 +13819,7 @@
         "additionalProperties": false,
         "properties": {
           "revision": {"type": "integer", "minimum": 1},
-          "kind": {"type": "string", "enum": ["blocked", "warning"]}
+          "kind": {"type": "string", "enum": ["blocked", "warning", "wait"]}
         },
         "required": ["revision", "kind"],
         "examples": [{"revision": 1, "kind": "blocked"}]
@@ -14201,7 +14201,7 @@
                   "properties": {
                     "id": {"type": "string", "format": "uuid"},
                     "revision": {"type": "integer", "minimum": 1},
-                    "kind": {"type": "string", "enum": ["blocked", "warning"]}
+                    "kind": {"type": "string", "enum": ["blocked", "warning", "wait"]}
                   }
                 }
               ]
@@ -22498,6 +22498,10 @@
           "blocked_release_seat_ids": {
             "type": "array", "uniqueItems": true, "items": {"type": "string", "format": "uuid"},
             "description": "The complete current set of agents excluded by blocked releases, for the owner's Offer again command."
+          },
+          "wait_tags_offered": {
+            "type": "boolean",
+            "description": "Whether this server accepts new Wait tags (FR-222). False while its switch is off; open Wait tags still show."
           },
           "inverse_tags": {"type": "array", "items": {"$ref": "#/components/schemas/OwnerTaskTag"}},
           "labels": {
