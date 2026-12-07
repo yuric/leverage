@@ -3649,6 +3649,24 @@ skeleton's pull request description, as rule AR-004 asks.
     another label, or reading the hosting service from the API to settle
     the sharing.
 
+<!-- markdownlint-disable-next-line MD029 -->
+62. **A read-only board for a seat the owner allows (issue #59, item N6).**
+    An orchestrating seat reads only the task its job names, so it cannot
+    see the tasks it is asked to drive to Done. Proposed in
+    [PR_PLACEHOLDER](https://github.com/yuric/leverage/pull/PR_NUMBER), by the
+    orchestrator under the owner's delegation of 2026-12-07, as
+    [FR-213 to FR-215](PRD.md#reading-the-board-functional-requirements)
+    and [ADR 0044](adr/0044-a-project-scoped-board-read-for-seats.md): a
+    fourth permission, Read the board, off by default and set in Connect
+    and Change with a list of named projects, gating one read-only call,
+    `GET /v1/board`, that lists each task's state, holder, holds and Needs
+    you items and never a token, a credential or another project's data.
+    *Chosen meanwhile:* the narrowest reading; nothing is built until the
+    owner accepts. Open: whether only Orchestrator and General seats may
+    be given it, whether tasks without a project and the tasks' tags
+    should be readable, and whether the seat should name the projects
+    itself from those it already works in instead of the owner naming them.
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged
@@ -3680,6 +3698,7 @@ run is also listed here until the owner has read it.
 | [ADR 0039](adr/0039-seed-the-plans-of-an-empty-accounts-database.md), Proposed | Claude proposed it in [#400](https://github.com/yuric/leverage/pull/400), in a delegated run. A new account service database now gets the three default plans from `STRIPE_PRICE_*` through `db/seeds.rb` and the release job's `accounts:seed_plans`. Accept it, and ADR 0037's "The seed" bullet is marked as superseded in that step; reject it, and reverting #400 brings back a database with no plans until an admin creates them. |
 | [ADR 0040](adr/0040-deletion-reads-every-subscription-from-stripe.md), Proposed | Claude proposed it in [#405](https://github.com/yuric/leverage/pull/405), in a delegated run, at the Master Orchestration Thread's request. Account deletion now lists the Customer's subscriptions in Stripe and refuses while any would still bill, settles each completed Checkout attempt on its own, and has a bounded way out for a session or Customer Stripe no longer finds. Accept it, and ADR 0023's sentence "That is the only Stripe call deletion makes" is marked as superseded in that step; reject it, and the deletion check goes back to the one subscription row, which can miss a second subscription that bills. |
 | [ADR 0041](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md), Proposed | Claude proposed it in [#411](https://github.com/yuric/leverage/pull/411), in a delegated run, at the Master Orchestration Thread's request (tracker item P65). A design for the eight findings the first review of #312 left. Findings 1 to 3 are recorded as practically unreachable while there is one hosted account per workspace and per running process, an invariant guarded where a granted lease is saved by a check that ships with it and logs a mismatch, stopping only debug builds. Its known exception, a declined beta import, leaves a residual of finding 3, which is stated. A late deletion confirmation no longer resets the Sign in form, and a failed payment keeps the invoice id it was given. Its two halves, hosted access and invoice identity, can be accepted separately. Accept one or both, and each is implemented in its own pull request; reject it, and the findings stay as they are on `main`. |
+| [ADR 0044](adr/0044-a-project-scoped-board-read-for-seats.md), Proposed | Claude proposed it in [PR_PLACEHOLDER](https://github.com/yuric/leverage/pull/PR_NUMBER), as the orchestrator under the owner's delegation of 2026-12-07, for issue #59 item N6, with FR-213 to FR-215 ([question 62](#questions-for-the-owner)). Read the board is a seat permission scoped to the projects the owner names, answered by an allowlist read. Accept it and phase 2 builds it; reject it and no seat reads the board. |
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |
