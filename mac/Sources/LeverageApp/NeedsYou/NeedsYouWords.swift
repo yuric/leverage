@@ -152,6 +152,8 @@ struct NeedsYouButton: Identifiable, Equatable, Sendable {
         case grantAccess, raiseCap, changeBudget, resumeProject
         case updatePaymentMethod, openSubscription
         case verify, remove
+        /// Remove the wait on a task that waits for a cancelled task (FR-224).
+        case removeWait
         /// Retry snapshot, Retry build or Retry deploy, by the item's kind (FR-173, FR-175, FR-180).
         case tryAgain
     }
@@ -185,6 +187,8 @@ enum NeedsYouWords {
         case .appChangeFailed: true
         // A picture prompt waiting for an agent with an image tool (FR-038).
         case .noImageTool: true
+        // A task that waits for a cancelled task (FR-224).
+        case .waitCancelled: true
         }
     }
 
@@ -259,6 +263,7 @@ enum NeedsYouWords {
         case .snapshotFailed, .buildUnavailable, .deployFailed: return settledHeading(kind: item.kind)
         case .appChangeFailed: return NeedsYouCopy.appChangeFailedHeading.text
         case .noImageTool: return NeedsYouCopy.noImageToolHeading.text
+        case .waitCancelled: return NeedsYouCopy.waitCancelledHeading.text
         case .questionPassedOn:
             let page = names.page(for: item)
             let agent = agentName(question(in: item, page: page)?.askingSeatID, page: page, names: names)
@@ -318,6 +323,11 @@ enum NeedsYouWords {
                 return NeedsYouCopy.noImageToolBodyNoHarness.filled(["task": task])
             }
             return NeedsYouCopy.noImageToolBody.filled(["task": task, "harnesses": harnesses])
+        case .waitCancelled:
+            let ids = item.facts["cancelled_task_ids"]?.arrayValue?.compactMap { $0.stringValue.flatMap(UUID.init(uuidString:)) } ?? []
+            guard !ids.isEmpty else { return NeedsYouCopy.waitCancelledBodyUnknown.filled(["task": task]) }
+            let titles = ids.map { "“\(names.taskTitle($0))”" }
+            return NeedsYouCopy.waitCancelledBody.filled(["task": task, "cancelled": ListFormatter.localizedString(byJoining: titles)])
         case .reclaimedTaskWaiting:
             let seat = item.facts["seat_id"]?.stringValue.flatMap(UUID.init(uuidString:))
             let agent = agentName(seat, page: names.page(for: item), names: names)
@@ -410,7 +420,7 @@ enum NeedsYouWords {
                 return button(.completeContract, .completeContract)
             case .draftContract where kind == .agentTaskIncomplete:
                 return button(.draftContract, .draftContract)
-            case .cancel where [.pastRoundLimit, .refusedForEveryAgent, .checkPastRerunLimit, .agentTaskIncomplete, .noImageTool]
+            case .cancel where [.pastRoundLimit, .refusedForEveryAgent, .checkPastRerunLimit, .agentTaskIncomplete, .noImageTool, .waitCancelled]
                 .contains(kind):
                 return NeedsYouButton(action: .cancelTask, label: NeedsYouCopy.cancelTask.text)
             case .overrideOnce where [.refusedForEveryAgent, .checkPastRerunLimit, .checkCouldNotRun].contains(kind):
@@ -423,6 +433,10 @@ enum NeedsYouWords {
                 return NeedsYouButton(action: .connectAgent, label: NeedsYouCopy.connectAgent.text)
             case .start where kind == .agentRestartFailed && item.aboutKind == .seat:
                 return NeedsYouButton(action: .startAgent, label: AgentsCopy.start.text)
+            case .removeWait where kind == .waitCancelled:
+                return NeedsYouButton(action: .removeWait, label: NeedsYouCopy.removeWait.text)
+            case .openTask where kind == .waitCancelled && taskID(of: item) != nil:
+                return button(.openTask, .openTask)
             case .openAgents where kind == .agentRestartFailed || kind == .noImageTool:
                 return button(.openAgents, .openAgents)
             // On a failed teardown, Try again asks for it again (FR-180, FR-187).
@@ -678,6 +692,7 @@ enum NeedsYouWords {
         case .deployFailed: NeedsYouCopy.deployFailedHeading.text
         case .appChangeFailed: NeedsYouCopy.appChangeFailedHeading.text
         case .noImageTool: NeedsYouCopy.noImageToolHeading.text
+        case .waitCancelled: NeedsYouCopy.waitCancelledHeading.text
         case .questionPassedOn: NeedsYouCopy.kindQuestion.text
         case .approval: NeedsYouCopy.kindApproval.text
         case .stoppedAction: NeedsYouCopy.kindStopped.text
