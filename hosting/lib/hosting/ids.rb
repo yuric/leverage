@@ -79,12 +79,14 @@ module Hosting
     BRANDS = %w[paypal apple google microsoft amazon stripe].freeze
     BLOCKED_WORDS = (LEVERAGE_NAMES + SIGN_IN_WORDS + BRANDS).freeze
     # How a person may read a name. 1, i and l read as one letter, in the
-    # name and in the blocked words alike. The hyphens are dropped, and the
-    # digits are read two ways: 0, 3, 4, 5, 7 and 8 as o, e, a, s, t and b,
-    # or only 0, 3 and 5 as letters; the other digits are dropped. The same
-    # tables are the API's (HostedApps.prefix_problem): keep them equal.
+    # name and in the blocked words alike. The hyphens are dropped, and 0, 3
+    # and 5 read as o, e and s. Each 4, 7 and 8 reads as a, t and b or is
+    # dropped, each one either way whatever the others are read as. The
+    # other digits are dropped. The same tables are the API's
+    # (HostedApps.prefix_problem): keep them equal.
     ONE_LIKE = %w[1i ll].freeze
-    DIGIT_READINGS = [%w[034578 oeastb], %w[035 oes]].freeze
+    LETTER_DIGITS = %w[035 oes].freeze
+    EITHER_DIGITS = %w[478 atb].freeze
     # rn reads as m and vv as w: each blocked word is searched for in every
     # spelling these allow, in the name as it is written.
     LETTER_PAIRS = { "m" => %w[m rn], "w" => %w[w vv] }.freeze
@@ -95,13 +97,28 @@ module Hosting
       end
     end
 
-    BLOCKED_SPELLINGS = BLOCKED_WORDS.to_h { |word| [word, spellings(word)] }.freeze
+    # A blocked word as a read text may hold it: any of its spellings, with
+    # each a, t and b also written as its digit of EITHER_DIGITS, and any
+    # of those digits, dropped, before, between and after its letters.
+    def word_pattern(word)
+      digits, letters = EITHER_DIGITS
+      dropped = "[#{digits}]*"
+      either = letters.chars.zip(digits.chars).to_h { |letter, digit| [letter, "[#{letter}#{digit}]"] }
+      spelled = spellings(word).map { |spelling| spelling.chars.map { |char| either.fetch(char, char) }.join(dropped) }
+      "#{dropped}(?:#{spelled.join('|')})#{dropped}"
+    end
 
-    # The ways a person may read a text: in lower case, its hyphens
-    # dropped, read with each of DIGIT_READINGS.
-    def reads(text)
-      text = text.downcase.delete("-").tr(*ONE_LIKE)
-      DIGIT_READINGS.map { |from, to| text.tr(from, to).delete("0-9") }
+    # Each blocked word anywhere in a read text, as the whole of it, and at
+    # its start.
+    BLOCKED_ANYWHERE = BLOCKED_WORDS.to_h { |word| [word, /#{word_pattern(word)}/] }.freeze
+    BLOCKED_PART = BLOCKED_WORDS.to_h { |word| [word, /\A#{word_pattern(word)}\z/] }.freeze
+    BLOCKED_PART_START = BLOCKED_WORDS.to_h { |word| [word, /\A#{word_pattern(word)}/] }.freeze
+
+    # A text as a person may read it, its 4, 7 and 8 still to be read
+    # (word_pattern): in lower case, its hyphens dropped, with ONE_LIKE and
+    # LETTER_DIGITS read and the other digits dropped.
+    def read(text)
+      text.downcase.delete("-").tr(*ONE_LIKE).tr(*LETTER_DIGITS).delete("0-9", "^#{EITHER_DIGITS.first}")
     end
 
     # The blocked word a name holds, read as a person would read it, or nil:
@@ -119,20 +136,15 @@ module Hosting
     end
 
     def word_refusal_and_word(name, allow_brand: false)
-      whole = reads(name.to_s)
-      part_reads = name.to_s.split("-").flat_map { |part| reads(part) }
-      if (word = word_spelled(LEVERAGE_NAMES) { |spelling| whole.any? { |read| read.include?(spelling) } })
+      whole = read(name.to_s)
+      parts = name.to_s.split("-").map { |part| read(part) }
+      if (word = LEVERAGE_NAMES.find { |blocked| BLOCKED_ANYWHERE[blocked].match?(whole) })
         ["leverage", word]
-      elsif (word = word_spelled(SIGN_IN_WORDS) { |spelling| part_reads.include?(spelling) })
+      elsif (word = SIGN_IN_WORDS.find { |blocked| parts.any? { |part| BLOCKED_PART[blocked].match?(part) } })
         ["sign_in", word]
-      elsif !allow_brand && (word = word_spelled(BRANDS) { |spelling| part_reads.any? { |read| read.start_with?(spelling) } })
+      elsif !allow_brand && (word = BRANDS.find { |blocked| parts.any? { |part| BLOCKED_PART_START[blocked].match?(part) } })
         ["brand", word]
       end
-    end
-
-    # The first of words with a spelling the block accepts.
-    def word_spelled(words)
-      words.find { |word| BLOCKED_SPELLINGS[word].any? { |spelling| yield spelling } }
     end
 
     def blocked_name?(name, allow_brand: false)

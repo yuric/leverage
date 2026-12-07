@@ -91,6 +91,29 @@ struct LiveAppRenameTests {
         #expect(!AppNamePrefix.isBlocked("pay-pa-2"))
     }
 
+    /// Each 4, 7 and 8 is read as its letter or dropped whatever the others
+    /// are read as: each blocked word, as written and with each a, t and b
+    /// written as its digit, with more of those digits before, between or
+    /// after its letters, is refused.
+    @Test("each reading digit is read on its own")
+    func eachReadingDigit() {
+        let either: [Character: Character] = ["a": "4", "t": "7", "b": "8"]
+        for word in AppNamePrefix.leverageNames + AppNamePrefix.signInWords + AppNamePrefix.brands {
+            let letters = Array(word)
+            let written = [word] + letters.indices.compactMap { i in
+                either[letters[i]].map { digit in String(letters[..<i]) + String(digit) + String(letters[(i + 1)...]) }
+            }
+            for form in written {
+                for extra in ["4", "7", "8", "478"] {
+                    for i in 0...form.count {
+                        let name = String(form.prefix(i)) + extra + String(form.dropFirst(i))
+                        #expect(AppNamePrefix.isBlocked(name), "\(name)")
+                    }
+                }
+            }
+        }
+    }
+
     /// The shared cases of api/contract/app_names.json, which the API's and
     /// the hosting service's copies of the rule are checked against too.
     /// The owner can't allow a brand, so a case refused as `brand` is

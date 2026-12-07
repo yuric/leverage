@@ -26,24 +26,44 @@ enum AppNamePrefix {
     static let brands = ["paypal", "apple", "google", "microsoft", "amazon", "stripe"]
 
     /// How a person may read a name, as the hosting service reads it: 1, i
-    /// and l as one letter, and the digits two ways, 0, 3, 4, 5, 7 and 8 as
-    /// o, e, a, s, t and b, or only 0, 3 and 5 as letters; the other digits
-    /// are dropped. rn reads as m and vv as w.
+    /// and l as one letter, 0, 3 and 5 as o, e and s, and each 4, 7 and 8
+    /// as a, t and b or dropped, each one either way whatever the others are
+    /// read as; the other digits are dropped. rn reads as m and vv as w.
     private static let oneLike: [Character: Character] = ["1": "l", "i": "l"]
-    private static let digitReadings: [[Character: Character]] = [
-        ["0": "o", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b"], ["0": "o", "3": "e", "5": "s"],
-    ]
+    private static let letterDigits: [Character: Character] = ["0": "o", "3": "e", "5": "s"]
+    private static let eitherDigits: [(digit: Character, letter: Character)] = [("4", "a"), ("7", "t"), ("8", "b")]
     private static let letterPairs: [Character: [String]] = ["m": ["m", "rn"], "w": ["w", "vv"]]
 
-    /// The ways a person may read `text`, its hyphens dropped.
-    private static func reads(_ text: String) -> [String] {
-        let letters = text.lowercased().filter { $0 != "-" }.map { oneLike[$0] ?? $0 }
-        return digitReadings.map { reading in
-            String(letters.compactMap { character -> Character? in
-                if let letter = reading[character] { return letter }
-                return character.isASCII && character.isNumber ? nil : character
-            })
+    /// `text` as a person may read it, its hyphens dropped, its 4, 7 and 8
+    /// still to be read (`pattern`).
+    private static func read(_ text: String) -> String {
+        String(text.lowercased().filter { $0 != "-" }.map { oneLike[$0] ?? $0 }.compactMap { character -> Character? in
+            if let letter = letterDigits[character] { return letter }
+            if eitherDigits.contains(where: { $0.digit == character }) { return character }
+            return character.isASCII && character.isNumber ? nil : character
+        })
+    }
+
+    /// A blocked word as a read text may hold it: any of its spellings, each
+    /// a, t and b also written as its digit, and any 4, 7 or 8, dropped,
+    /// before, between and after its letters. `head` and `tail` anchor it.
+    private static func pattern(_ word: String, head: String = "", tail: String = "") -> NSRegularExpression {
+        let dropped = "[" + String(eitherDigits.map(\.digit)) + "]*"
+        let spelled = spellings(word).map { spelling in
+            spelling.map { character in
+                eitherDigits.first { $0.letter == character }.map { "[\($0.letter)\($0.digit)]" } ?? String(character)
+            }.joined(separator: dropped)
         }
+        // Built from the fixed lists above, so it always compiles.
+        return try! NSRegularExpression(pattern: head + dropped + "(?:" + spelled.joined(separator: "|") + ")" + dropped + tail)
+    }
+
+    private static let anywhere = leverageNames.map { pattern($0) }
+    private static let wholePart = signInWords.map { pattern($0, head: #"\A"#, tail: #"\z"#) }
+    private static let partStart = brands.map { pattern($0, head: #"\A"#) }
+
+    private static func matches(_ expression: NSRegularExpression, _ text: String) -> Bool {
+        expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
     /// Every spelling of a blocked word a reading may hold.
@@ -58,14 +78,11 @@ enum AppNamePrefix {
     /// `signInWords` as a whole part between hyphens; or a part that starts
     /// with one of `brands` (HA-28).
     static func isBlocked(_ name: String) -> Bool {
-        let whole = reads(name)
-        let parts = name.split(separator: "-", omittingEmptySubsequences: false).flatMap { reads(String($0)) }
-        func spelled(_ words: [String], _ match: (String) -> Bool) -> Bool {
-            words.contains { spellings($0).contains(where: match) }
-        }
-        return spelled(leverageNames) { spelling in whole.contains { $0.contains(spelling) } }
-            || spelled(signInWords) { parts.contains($0) }
-            || spelled(brands) { spelling in parts.contains { $0.hasPrefix(spelling) } }
+        let whole = read(name)
+        let parts = name.split(separator: "-", omittingEmptySubsequences: false).map { read(String($0)) }
+        return anywhere.contains { matches($0, whole) }
+            || wholePart.contains { expression in parts.contains { matches(expression, $0) } }
+            || partStart.contains { expression in parts.contains { matches(expression, $0) } }
     }
 
     /// The first thing wrong with `prefix`, or nil when it is allowed.

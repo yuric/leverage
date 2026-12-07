@@ -805,12 +805,13 @@ grant for a task whose app exists is not refused for its `short_name`,
 and a null `catalog_entry` makes the name `app` and four characters.
 
 The name is read in lower case, with `1`, `i` and `l` read as one letter,
-in the name and in the blocked words alike, and the hyphens dropped. The
-digits are read two ways, and a match in either refuses the name: `0`,
-`3`, `4`, `5`, `7` and `8` as `o`, `e`, `a`, `s`, `t` and `b`, or only
-`0`, `3` and `5` as letters; the other digits are dropped. `rn` reads as
-`m` and `vv` as `w`: each blocked word is searched for in every spelling
-these allow. A name is refused when:
+in the name and in the blocked words alike, and the hyphens dropped.
+`0`, `3` and `5` are read as `o`, `e` and `s`. Each `4`, `7` and `8` is
+read as `a`, `t` and `b` or dropped, each one either way whatever the
+others are read as, and a match in any such reading refuses the name.
+The other digits are dropped. `rn` reads as `m` and `vv` as `w`: each
+blocked word is searched for in every spelling these allow. A name is
+refused when:
 
 - read whole, it holds `leverage` or `ageoflever` anywhere, so
   `lever-age` is refused;

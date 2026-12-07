@@ -41,6 +41,27 @@ class HostedAppNamesContractTest < Minitest::Test
     assert_equal "brand", verdicts.fetch("apple-pie-recipes")
   end
 
+  # Each 4, 7 and 8 is read as its letter or dropped whatever the others
+  # are read as: each blocked word, as written and with each a, t and b
+  # written as its digit, with more of those digits before, between or
+  # after its letters, is refused as the word is.
+  def test_each_reading_digit_is_read_on_its_own
+    digits, letters = H::EITHER_DIGITS
+    { "leverage" => H::LEVERAGE_NAMES, "sign_in" => H::SIGN_IN_WORDS, "brand" => H::BRANDS }.each do |refusal, words|
+      words.each do |word|
+        written = [ word ] + word.chars.each_index.filter_map do |i|
+          (at = letters.index(word[i])) && word.dup.tap { |form| form[i] = digits[at] }
+        end
+        written.product(digits.chars + [ digits ]).each do |form, extra|
+          (0..form.length).each do |i|
+            name = form.dup.insert(i, extra)
+            assert_equal refusal, H.prefix_refusal(name), name
+          end
+        end
+      end
+    end
+  end
+
   def test_each_refusal_says_which_word
     assert_includes H.prefix_problem("my-leverage-app"), "\"leverage\""
     assert_includes H.prefix_problem("my-bank"), "\"bank\""

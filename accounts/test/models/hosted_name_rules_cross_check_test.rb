@@ -50,7 +50,7 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
       assert_equal @names.fetch(key), @hosting.const_get(constant), "hosting's #{constant}"
       assert_equal @names.fetch(key), @api.const_get(constant), "the API's #{constant}"
     end
-    %w[ONE_LIKE DIGIT_READINGS LETTER_PAIRS].each do |table|
+    %w[ONE_LIKE LETTER_DIGITS EITHER_DIGITS LETTER_PAIRS].each do |table|
       assert_equal @hosting.const_get(table), @api.const_get(table), table
     end
   end
@@ -134,8 +134,10 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
   # for every blocked word of either copy, each letter replaced by each
   # digit (a lookalike digit added, or a digit no longer dropped) and by
   # each letter pair, and each digit inserted at every position (digits
-  # dropped). Then every printable ASCII character before, between and
-  # after letters (the character class), and names at the rule's edges:
+  # dropped), also into the word with one letter written as its lookalike
+  # digit (a digit read as a letter beside one dropped). Then every
+  # printable ASCII character before, between and after letters (the
+  # character class), and names at the rule's edges:
   # each word alone, in a longer name, split by hyphens and digits, in
   # capitals; the hyphen, "xn--", anchor and length rules; ordinary names.
   # A few thousand names.
@@ -148,7 +150,13 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
           substitutes.map { |with| word[0...i] + with + word[(i + 1)..] }
         end
         inserted = (0..word.length).flat_map { |i| ("0".."9").map { |digit| word.dup.insert(i, digit) } }
-        replaced + inserted + [
+        lookalike = word.chars.each_index.filter_map do |i|
+          (at = "oeastb".index(word[i])) && word.dup.tap { |form| form[i] = "034578"[at] }
+        end
+        both = lookalike.flat_map do |form|
+          (0..form.length).flat_map { |i| %w[4 7 8].map { |digit| form.dup.insert(i, digit) } }
+        end
+        replaced + inserted + both + [
           word, word.upcase, "my-#{word}", "#{word}-shop", "x#{word}y", word.chars.join("-"), word.chars.join("1"),
           word.tr("oles", "0135"), word.tr("oles", "0135").upcase, word[0..-2], word[1..],
           "#{word[0..1]}-#{word[2..]}", "#{word}#{word}", "#{word}s", "#{word}s-shop", "my-#{word}s", "pre#{word}",

@@ -89,6 +89,28 @@ class IdsTest < Minitest::Test
     end
   end
 
+  # Each 4, 7 and 8 is read as its letter or dropped whatever the others
+  # are read as: each blocked word, as written and with each a, t and b
+  # written as its digit, with more of those digits before, between or
+  # after its letters, is refused as the word is.
+  def test_each_reading_digit_is_read_on_its_own
+    digits, letters = Hosting::Ids::EITHER_DIGITS
+    { "leverage" => Hosting::Ids::LEVERAGE_NAMES, "sign_in" => Hosting::Ids::SIGN_IN_WORDS,
+      "brand" => Hosting::Ids::BRANDS }.each do |refusal, words|
+      words.each do |word|
+        written = [word] + word.chars.each_index.filter_map do |i|
+          (at = letters.index(word[i])) && word.dup.tap { |form| form[i] = digits[at] }
+        end
+        written.product(digits.chars + [digits]).each do |form, extra|
+          (0..form.length).each do |i|
+            name = form.dup.insert(i, extra)
+            assert_equal refusal, Hosting::Ids.word_refusal(name), name
+          end
+        end
+      end
+    end
+  end
+
   # Each lookalike is read before the digits are dropped.
   def test_each_lookalike_is_mapped_before_digits_go
     { "g00gle" => "0", "paypa1" => "1", "s3cure" => "3", "5tripe" => "5" }.each do |name, digit|
