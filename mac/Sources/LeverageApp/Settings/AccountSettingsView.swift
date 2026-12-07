@@ -51,8 +51,8 @@ struct AccountDeletionSheet: View {
                 .textContentType(.password)
                 .onSubmit { Task { await model.submit() } }
             Toggle(AccountSettingsCopy.understood.text, isOn: $model.understood)
-            if let failure = model.failure {
-                Text(failure.text)
+            if let failure = model.failureText {
+                Text(failure)
                     .foregroundStyle(Tokens.Tone.stop.foreground)
             }
             HStack {

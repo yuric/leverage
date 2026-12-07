@@ -1187,7 +1187,8 @@ roles their rights again (`db:grants`) and runs the replay test
 (`leverage:verify_log`) there. Only then, in one transaction, does it
 rename the database to `<name>_before_restore_<hex>` and give the new one
 its name, so a database has the name at every moment; after that commits
-it drops the set-aside copy. A dump made before the migration that rebuilt the
+it marks the set-aside copy as the copy of a confirmed swap and drops it.
+A dump made before the migration that rebuilt the
 steps of Imaginarium ideas (see
 [Where the log is](#where-the-log-is-and-what-destroys-it)) has the same
 repair in the new database, before the replay test; a later dump is tested
@@ -1195,9 +1196,18 @@ as it is. A dump that cannot be restored, or whose log fails
 the replay test, or a rename that fails, leaves the database as it was and
 removes the new one. When the rename fails because a session is still
 connected to the database, the message says so: stop the API, the sweep
-and the backup, and run it again. A set-aside copy that cannot be dropped
-leaves the restore done: the message names the copy, and the next
-`bin/restore` drops it. This way of making the last step is
+and the backup, and run it again. When the swap's connection fails, as
+when the reply to its COMMIT is lost, `bin/restore` waits a few seconds
+at most for the swap's server session to end, then looks for the
+set-aside copy (or, when there was no database, for the restored one
+under the name): if it is there, the swap committed and the restore
+finishes. If the server cannot be reached to look, the message says the
+outcome is unknown and names the copies. The next `bin/restore` drops a
+staging copy that is still there but keeps a set-aside one; check which
+database has the name before dropping any copy by hand. A set-aside copy that cannot be dropped
+leaves the restore done: the message names the copy. The next
+`bin/restore` drops it when its mark was written; when the mark could
+not be written either, the message says to drop the copy by hand. This way of making the last step is
 [ADR 0038](adr/0038-swap-the-restored-database-in-by-rename.md), proposed
 and waiting for the owner.
 
@@ -1206,9 +1216,13 @@ copy beside the database, and the next one clears them up before
 anything else and says what it did, also in the message of a restore it
 then refuses. With no database under the name, the one set-aside copy
 takes the name back; when there are several, it stops, renames none and
-names them, to rename the one to keep by hand. Then set-aside copies, of
-a swap that finished, and staging copies, of a restore that never did,
-are dropped. A copy that refuses connections, which is a held runtime
+names them, to rename the one to keep by hand. Then marked set-aside
+copies, of a swap known to have finished, and staging copies, of a
+restore that never did, are dropped. An unmarked set-aside copy, of a
+restore whose outcome was unknown, of one killed before the mark, or left
+by a build before the mark, is kept, and every `bin/restore` names it
+until it is dropped by hand. `--stage-runtime` skips this
+clean-up. A copy that refuses connections, which is a held runtime
 stage, is never dropped. A copy named `<name>_restoring_<hex>`, the
 staging name of earlier builds, may be the only one left, because those
 builds dropped the database before the rename. It is dropped only when

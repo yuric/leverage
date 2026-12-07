@@ -82,6 +82,14 @@ module Leverage
     # While the restored copy takes the database's name, the database is
     # renamed <database>_before_restore_<hex>, and dropped after.
     SET_ASIDE = "_before_restore_".freeze
+    # The comment a set-aside copy takes once its swap is known to have
+    # committed. Only such a copy is dropped by a later run beside the
+    # database: an unmarked one may be the earlier database of a swap
+    # whose outcome was never confirmed (replace_with).
+    CONFIRMED_ASIDE = "leverage: set aside by a restore whose swap committed".freeze
+    # The longest a restore waits, in seconds, for the server session of a
+    # swap whose connection failed to end before it looks at the outcome.
+    SWAP_SETTLE = 10
     # The longest a statement comparing an earlier copy's events may run,
     # in seconds.
     DIGEST_TIMEOUT = 20
@@ -366,9 +374,13 @@ module Leverage
     # before the next one. Returns what it changed and what it kept, one
     # line each. With no database under the name, the one set-aside copy
     # takes it back; with several it stops, renaming none, for the
-    # maintainer to choose. Set-aside copies beside the database are of a
-    # swap that committed, and this build's staging copies of a restore
-    # that never published, so both are dropped; a staging copy that
+    # maintainer to choose. A set-aside copy beside the database is the
+    # earlier database of a swap that committed. It is dropped only when it
+    # carries CONFIRMED_ASIDE, that is when its restore knew the swap had
+    # committed; an unmarked one, whose restore reported an unknown outcome
+    # (or came from a build before the mark), is kept and named, as the
+    # maintainer may still count on it. This build's staging copies, of a
+    # restore that never published, are dropped; a staging copy that
     # refuses connections is a held runtime stage (RuntimeHandoff), and
     # stays. A copy with an earlier build's staging name may be the only one
     # left (that build dropped the database before the rename), so it is
@@ -376,9 +388,13 @@ module Leverage
     # within budget seconds of clock. earlier_only stops there, for a start.
     def recover_interrupted!(target, spawner, budget: EARLIER_COPIES_BUDGET, digest_timeout: DIGEST_TIMEOUT,
                              earlier_only: false, clock: method(:monotonic))
-      rows = with_pg(target, MAINTENANCE_DATABASE) { |pg| pg.exec("SELECT datname, datallowconn FROM pg_database").to_a }
+      rows = with_pg(target, MAINTENANCE_DATABASE) do |pg|
+        pg.exec("SELECT datname, datallowconn, shobj_description(oid, 'pg_database') AS note FROM pg_database").to_a
+      end
       left = ->(mark) { rows.select { |row| row["datname"].match?(/\A#{Regexp.escape(beside_prefix(target, mark))}\h{8}\z/) } }
-      asides = left.call(SET_ASIDE).map { |row| row["datname"] }
+      asides = left.call(SET_ASIDE)
+      confirmed = asides.select { |row| row["note"] == CONFIRMED_ASIDE }.map { |row| row["datname"] }
+      asides = asides.map { |row| row["datname"] }
       staged = left.call(STAGING).select { |row| row["datallowconn"] == "t" }.map { |row| row["datname"] }
       live = rows.any? { |row| row["datname"] == target.database }
       changed = []
@@ -426,10 +442,14 @@ module Leverage
                           "take the name back (rename it by hand): #{error.message}"
           end
           changed << "gave #{asides.first}, set aside by an interrupted restore, its name #{target.database} back"
-          asides = []
+          asides = confirmed = []
         end
       end
-      (asides + staged).each do |name|
+      (asides - confirmed).each do |name|
+        kept << "#{name} was set aside by a restore whose swap was never confirmed to have committed, and is kept, " \
+                "as it may be the earlier database: check which database #{target.database} is, then drop it by hand."
+      end
+      (confirmed + staged).each do |name|
         drop_database(target.with(database: name), spawner: spawner)
         changed << "dropped #{name}, left by an interrupted restore"
       end
@@ -592,43 +612,118 @@ module Leverage
     # Gives staging the target's name, in one transaction that first
     # renames the target (when there is one) to a set-aside name, so the
     # name always belongs to one of the two. A swap that fails rolls back:
-    # the target is kept as it was and staging is dropped. Only after the
-    # commit is the set-aside copy dropped; if that fails the restore has
-    # still happened, so the copy is named and the next run drops it.
-    def replace_with(target, staging, spawner)
+    # the target is kept as it was and staging is dropped. A swap whose
+    # connection fails may have committed all the same, as when the reply
+    # to its COMMIT is lost, so before it says anything the restore waits
+    # for the swap's server session to end and looks (swap_committed?);
+    # when the server cannot be reached to look, the outcome is unknown and
+    # is reported so, never as kept. The transaction clears any comment on
+    # the target, so a set-aside copy carries CONFIRMED_ASIDE only once
+    # the commit is confirmed and the mark is written; then it is dropped.
+    # If the drop fails the restore has still happened, so the copy is
+    # named and the next run drops it. The next run keeps an unmarked copy,
+    # which may be the earlier database.
+    def replace_with(target, staging, spawner, settle: SWAP_SETTLE)
       aside = beside(target, SET_ASIDE)
+      live = nil
+      backend = nil
       begin
-        swapped = with_pg(target, MAINTENANCE_DATABASE) do |pg|
+        with_pg(target, MAINTENANCE_DATABASE) do |pg|
+          backend = pg.backend_pid
           pg.transaction do
             live = pg.exec_params("SELECT 1 FROM pg_database WHERE datname = $1", [ target.database ]).ntuples == 1
-            rename_in(pg, target.database, aside.database) if live
+            if live
+              pg.exec("COMMENT ON DATABASE #{pg.quote_ident(target.database)} IS NULL")
+              rename_in(pg, target.database, aside.database)
+            end
             rename_in(pg, staging.database, target.database)
-            live
           end
         rescue PG::ObjectInUse => error
           raise InUse, first_line(error.message)
         end
+      rescue InUse => error
+        raise_kept(target, staging, spawner, error)
       rescue Failed => error
-        copy = if drop_quietly(staging, spawner)
-          "the restored copy #{staging.database} was removed"
-        else
-          "the restored copy #{staging.database} could not be removed (the next bin/restore drops it)"
+        committed = begin
+          swap_committed?(target, aside, staging, live: live, backend: backend, settle: settle)
+        rescue Failed => check
+          raise Failed, unknown_outcome(target, aside, staging, live, error, check)
         end
-        if error.is_a?(InUse)
-          raise Failed, "the database #{target.database} is in use, so it was kept as it was and #{copy}. " \
-                        "Stop the API, the sweep and the backup, then run bin/restore again (#{error.message})."
-        end
-        raise Failed, "the restored copy could not take the name #{target.database}, so the database was kept " \
-                      "as it was and #{copy}: #{error.message}"
-      end
-      return unless swapped
+        raise_kept(target, staging, spawner, error) unless committed
 
+        warn "The swap's connection failed (#{error.message}), but the swap had committed: " \
+             "#{target.database} is the restored database."
+      end
+      return unless live
+
+      confirmed = begin
+        with_pg(target, MAINTENANCE_DATABASE) do |pg|
+          pg.exec("COMMENT ON DATABASE #{pg.quote_ident(aside.database)} IS #{pg.escape_literal(CONFIRMED_ASIDE)}")
+        end
+        true
+      rescue Failed
+        false
+      end
       begin
         drop_database(aside, spawner: spawner)
       rescue Failed => error
+        later = confirmed ? "the next bin/restore drops it, or drop it by hand" : "drop it by hand"
         warn "The restore finished, but the earlier database, set aside as #{aside.database}, could not be dropped " \
-             "(the next bin/restore drops it, or drop it by hand): #{error.message}"
+             "(#{later}): #{error.message}"
       end
+    end
+
+    # Whether a swap whose connection failed committed. Waits up to settle
+    # seconds for its server session (backend) to end, so the look never
+    # reads the catalog from before a commit still under way. Only the
+    # commit makes the set-aside name; with no database under the name
+    # before the swap (live false), only the commit takes the staging name
+    # away and gives it to the target. Raises Failed when it cannot tell.
+    def swap_committed?(target, aside, staging, live:, backend:, settle:, clock: method(:monotonic))
+      with_pg(target, MAINTENANCE_DATABASE) do |pg|
+        deadline = clock.call + settle
+        while backend && pg.exec_params("SELECT 1 FROM pg_stat_activity WHERE pid = $1", [ backend ]).ntuples == 1
+          raise Failed, "the swap's server session #{backend} was still running after #{settle} s" if clock.call > deadline
+
+          sleep 0.1
+        end
+        names = pg.exec_params("SELECT datname FROM pg_database WHERE datname = ANY($1::text[])",
+          [ PG::TextEncoder::Array.new.encode([ aside, staging, target ].map(&:database)) ]).column_values(0)
+        next true if names.include?(aside.database)
+
+        live == false && names.include?(target.database) && !names.include?(staging.database)
+      end
+    end
+
+    def unknown_outcome(target, aside, staging, live, error, check)
+      either = if live == false
+        "The database #{target.database} may be the restored one, or there may be none, with the restored copy " \
+          "still named #{staging.database}."
+      else
+        "The database #{target.database} may be the restored one, with the earlier one set aside as " \
+          "#{aside.database}, or the earlier one, with the restored copy still named #{staging.database}. " \
+          "No bin/restore drops #{aside.database}."
+      end
+      "the outcome of the swap is unknown: its connection failed, possibly after its COMMIT (#{error.message}), " \
+        "and the server could not be reached to see whether it committed (#{check.message}). #{either} " \
+        "The next bin/restore drops #{staging.database} if it is still there. Once the server answers, check " \
+        "which database #{target.database} is before you drop any copy by hand or run bin/restore again."
+    end
+
+    # A swap that did not commit: the target is as it was. Drops staging and
+    # raises the Failed that says so.
+    def raise_kept(target, staging, spawner, error)
+      copy = if drop_quietly(staging, spawner)
+        "the restored copy #{staging.database} was removed"
+      else
+        "the restored copy #{staging.database} could not be removed (the next bin/restore drops it)"
+      end
+      if error.is_a?(InUse)
+        raise Failed, "the database #{target.database} is in use, so it was kept as it was and #{copy}. " \
+                      "Stop the API, the sweep and the backup, then run bin/restore again (#{error.message})."
+      end
+      raise Failed, "the restored copy could not take the name #{target.database}, so the database was kept " \
+                    "as it was and #{copy}: #{error.message}"
     end
 
     def rename_in(pg, from, to)
