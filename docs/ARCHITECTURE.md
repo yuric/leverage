@@ -315,7 +315,7 @@ flowchart LR
     client["An agent that connects through MCP"]
     mcp["LeverageMCP"]
     backups[("backups folder")]
-    subgraph docker["Docker containers (project leverage-app)"]
+    subgraph docker["Server: native runtime, or Docker containers in a source build"]
       api["api (Rails)"]
       sweep["sweep"]
       backup["backup"]
@@ -323,7 +323,7 @@ flowchart LR
     end
   end
   providerApi["Provider API"]
-  app -- "starts with docker compose" --> docker
+  app -- "starts the native runtime, or docker compose" --> docker
   app -- "credential messages on standard input" --> helper
   helper -- "HTTPS, token check and usage" --> providerApi
   helper -- "starts usage session" --> tool
@@ -343,9 +343,13 @@ flowchart LR
 ```
 
 Leverage runs on the owner's Mac. The Mac app starts the server's four
-containers through Docker Desktop ([ADR 0004](adr/0004-one-app-bundle-for-the-first-run.md)):
-the API, the sweep that applies due timers, the daily backup
-([ADR 0010](adr/0010-daily-backup-and-restore.md)) and PostgreSQL. Once
+parts: the API, the sweep that applies due timers, the daily backup
+([ADR 0010](adr/0010-daily-backup-and-restore.md)) and PostgreSQL. The
+public app runs them natively, from a signed Ruby, Rails and PostgreSQL
+runtime inside the app, with no Docker
+([ADR 0032](adr/0032-evaluate-an-app-managed-linux-runtime.md)). A build
+from source runs them as containers through Docker Desktop
+([ADR 0004](adr/0004-one-app-bundle-for-the-first-run.md)). Once
 the owner signs in, the app starts the helper, which polls the server for
 its requests: it adds and verifies credentials, reads usage, signs a
 login in again,
@@ -702,9 +706,15 @@ units that do not run on the owner's Mac.
 ### Mac app services (LeverageAppServices)
 
 - **Responsibility:** what the app does outside its window, without
-  SwiftUI: `DockerLocator` (the `docker` program in four known folders),
-  `ServerFiles` (the server folder), `ServerSupervisor` (Docker Desktop,
-  `docker compose up -d`, the wait for health), `HelperSupervisor` (the
+  SwiftUI: `ManagedGuestServer` (in the public build, the signed native
+  workspace in the app bundle: its start, the wait for its endpoint, and
+  its stop) with `InstalledBeta*` (the move of a Docker beta's workspace
+  into it, described in
+  [the native workspace's README](../scripts/runtime-prototype/native/README.md));
+  `ServerFiles` (the server folder) and `ServerSupervisor` (Docker
+  Desktop, `docker compose up -d`, the wait for health), which only a build
+  from source uses; `DockerLocator` (the `docker` program in four known
+  folders, for `ServerSupervisor` and the beta's move); `HelperSupervisor` (the
   helper's token, process, standard input, restart and stop), `AppLock` (one app
   per support folder), `SessionStore` (`KeychainSessionStore` and
   `MemorySessionStore`), `ProcessRunner` for docker's commands,
@@ -1096,8 +1106,11 @@ with `kern.bootsessionuuid` to compare elapsed readings from the same
 boot. It observes the budget while the app is open and persists a checkpoint
 after a minute of spending, at expiry, on a boot change, and on clean quit.
 
-The device API stores a separate budget in the session row and pairs Linux
-`CLOCK_BOOTTIME` with the guest boot ID. The sweep checks all hosted
+The device API stores a separate budget in the session row and pairs a
+clock that counts sleep with the boot it was read in
+(`LeaseClockSource`): Linux `CLOCK_BOOTTIME` and the kernel's boot ID in
+a container, the Mac's `CLOCK_MONOTONIC_RAW` and
+`kern.bootsessionuuid` in the native workspace. The sweep checks all hosted
 sessions every 15 seconds. A sweep or request checkpoints after a minute
 of spending and forces a checkpoint when it detects a boot change or
 expiry. Both sides initialize legacy budgets when they first read the
@@ -1701,7 +1714,7 @@ Each choice is recorded in the ADR named beside it.
 | Backend | Ruby on Rails, API mode, in `api/` | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) |
 | Datastore | PostgreSQL | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) |
 | Hosting | A server the owner controls, one installation per owner; for the first run, the owner's Mac | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) |
-| Docker containers | The backend ships as a container image; the backend and PostgreSQL run in Docker containers | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) |
+| Docker containers | In a build from source, the backend ships as a container image and the backend and PostgreSQL run in Docker containers; the public app runs both natively | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md), [ADR 0032](adr/0032-evaluate-an-app-managed-linux-runtime.md) |
 | Owner's interface | A native Mac app in Swift with SwiftUI, a thin client of the API, in `mac/` | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) |
 | Mac helper | Runs the providers' tools on the owner's Mac; written in Swift, in `mac/` | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) |
 | Ruby and Rails | Ruby 4.0.10 (image `ruby:4.0.10-slim`), Rails 8.1.4.1; gem versions fixed in `api/Gemfile.lock` | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
@@ -1712,7 +1725,7 @@ Each choice is recorded in the ADR named beside it.
 | Continuous integration | GitHub Actions: `ubuntu-24.04` for the API, the import check and the `e2e` job (the whole loop, with the helper and the runner built for Linux), `macos-26` for Swift and the app bundle | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md), [ADR 0005](adr/0005-code-units-of-the-core-loop.md) |
 | Code units | `api`, `accounts`, `hosting`, and the Swift units `LeverageKit`, `LeverageRunner`, `LeverageMCP`, `LeverageHelper`, `LeverageAppServices`, `LeverageApp`, with their test units, under [Components](#allowed-dependency-directions); build subsets by `LEVERAGE_ONLY` | [ADR 0005](adr/0005-code-units-of-the-core-loop.md), [ADR 0014](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-and-output.md), [ADR 0020](adr/0020-hosted-leverage-accounts.md) |
 | The contract | JSON data files with JSON Schema 2020-12, OpenAPI 3.1, `structure.sql`, the `leverage_app` role, `json_schemer` 2.5.0 | [ADR 0003](adr/0003-contract-format.md) |
-| Packaging | One app bundle starts the server through Docker Desktop and the helper as its child. Direct Apple Silicon distribution uses a signed disk image with the matching API image inside the app. | [ADR 0004](adr/0004-one-app-bundle-for-the-first-run.md), [ADR 0019](adr/0019-mac-release-disk-images.md) |
+| Packaging | One app bundle starts the server and the helper as its child. Direct Apple Silicon distribution uses a signed disk image whose app carries the signed native workspace and needs no Docker. A build from source starts the server through Docker Desktop. | [ADR 0004](adr/0004-one-app-bundle-for-the-first-run.md), [ADR 0019](adr/0019-mac-release-disk-images.md), [ADR 0032](adr/0032-evaluate-an-app-managed-linux-runtime.md) |
 | Owner sign-in and tokens | `bcrypt` 3.1.22 for the password; opaque prefixed tokens stored as SHA-256; plain HTTP on loopback | [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) |
 | Timers and the database login | A `sweep` service from the API's image, no job runner; long polls by looking again; the server and the sweep log in as `leverage_api` | [ADR 0007](adr/0007-sweep-service-and-database-login-role.md) |
 | Handoff between accounts | A run on one account for its whole life; the server asks the helper for a run on the account the work is recorded on; the runner tells the helper by exit code 5 and one line | [ADR 0008](adr/0008-how-a-run-moves-to-another-account.md) |
@@ -1771,7 +1784,7 @@ Recorded so far (`scripts/check_rules.py` fails when an ADR file is
 missing from this list):
 
 - [0001. Rails API with PostgreSQL, a Mac client and a Mac helper](adr/0001-rails-api-postgresql-and-a-mac-client.md)
-- [0002. Pinned versions, test tools and code units of the skeleton](adr/0002-pinned-versions-test-tools-and-code-units.md)
+- [0002. Pinned versions, test tools and code units of the skeleton](adr/0002-pinned-versions-test-tools-and-code-units.md) (Superseded by 0027)
 - [0003. The contract's format](adr/0003-contract-format.md)
 - [0004. One app bundle for the first run](adr/0004-one-app-bundle-for-the-first-run.md)
 - [0005. Code units of the core loop](adr/0005-code-units-of-the-core-loop.md)
@@ -1790,7 +1803,7 @@ missing from this list):
 - [0018. Usage readers and their tested versions](adr/0018-usage-readers-and-their-tested-versions.md)
 - [0019. Direct Mac releases on notarized disk images](adr/0019-mac-release-disk-images.md)
 - [0020. One hosted Leverage account for web and Mac](adr/0020-hosted-leverage-accounts.md)
-- [0021. Host the account service on AWS](adr/0021-host-the-account-service-on-aws.md)
+- [0021. Host the account service on AWS](adr/0021-host-the-account-service-on-aws.md) (Superseded by 0028)
 - [0022. Providers and harnesses](adr/0022-providers-and-harnesses.md)
 - [0023. The subscription service](adr/0023-the-subscription-service.md)
 - [0024. An API token carries out work through opencode](adr/0024-tokens-through-opencode.md)
@@ -1801,7 +1814,7 @@ missing from this list):
 - [0029. Bind a mention reply to one attempt](adr/0029-bind-a-mention-reply-to-one-attempt.md)
 - [0030. Host apps on Lambda and Aurora in a shared apps account](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
 - [0031. The account service's task roles call the hosting admin API](adr/0031-the-account-service-roles-call-the-hosting-admin-api.md)
-- [0032. Evaluate an app-managed Linux runtime](adr/0032-evaluate-an-app-managed-linux-runtime.md) (proposed)
+- [0032. Evaluate an app-managed Linux runtime](adr/0032-evaluate-an-app-managed-linux-runtime.md)
 - [0033. Best-effort isolation for app-run replies and recommendations](adr/0033-best-effort-isolation-for-app-run-replies.md)
 - [0034. Each source build tags its own API image](adr/0034-each-source-build-tags-its-own-api-image.md)
 - [0035. One fenced lease per app database](adr/0035-one-fenced-lease-per-app-database.md)
@@ -1817,3 +1830,5 @@ missing from this list):
 - [0045. What a build may run](adr/0045-what-a-build-may-run.md) (Proposed)
 - [0046. Subagents run inside the seat's run and report through it](adr/0046-subagents-run-inside-the-seats-run.md) (Proposed)
 - [0047. Waiting for other tasks as a third tag kind](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md) (Proposed)
+- [0048. Named writes beside the transition function](adr/0048-named-writes-beside-the-transition-function.md) (Proposed)
+- [0049. Hosted sessions expire, and a seat that connects on its own keeps its token](adr/0049-hosted-sessions-expire-and-a-self-connected-seat-keeps-its-token.md) (Proposed)

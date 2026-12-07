@@ -1,0 +1,62 @@
+# 0049. Hosted sessions expire, and a seat that connects on its own keeps its token
+
+Status: Proposed
+
+Proposed on 7 December 2026, in a delegated run. It waits for the owner.
+Once accepted, it amends two sentences of
+[ADR 0006](0006-owner-sign-in-and-tokens.md): in decision 3, "it has no
+expiry in version 1", and in decision 6, "The helper's token and a seat's
+token are only ever in the environment of the process that uses them,
+never in a file, a log, an argument or the Keychain." The rest of
+ADR 0006 stands.
+
+## Context
+
+ADR 0006 was written for the Core loop, before hosted sign-in and before
+seats that connect on their own. Both sentences are now narrower than the
+code and the PRD, and the code follows the PRD:
+
+- **Hosted sessions expire.** A public build signs the owner in through
+  the hosted account ([ADR 0020](0020-hosted-leverage-accounts.md)). The
+  API gives that session a lease of `HostedAccount::SESSION_LIFETIME`,
+  168 hours (`api/lib/leverage/hosted_account.rb`), and `Tokens.find`
+  refuses it once the lease is spent (`api/lib/leverage/tokens.rb`,
+  lines 160 to 175), as FR-053 and FR-054 require: offline access for up
+  to seven days, and renewal within a fixed maximum age. A session opened
+  by the development password sign-in has no expiry, as decision 3 says.
+- **A seat that connects on its own keeps its token outside Leverage.** Its
+  token reaches it only in the landing prompt (PRD, Terms). The prompt
+  (`api/config/landing_prompt.txt.erb`) and the HTTP join instructions
+  (`api/config/join_http.md.erb`) tell the agent to keep the token in one
+  file only its account can read, so that it is never on a command line.
+  An MCP client keeps it in the settings that start `LeverageMCP`. Neither
+  the app nor the runner writes it anywhere. The helper's token and the
+  token of a seat the app runs are still only in a process's environment
+  (`HelperSupervisor`, `EnvironmentKeys.seatToken`).
+
+## Decision
+
+1. **Decision 3, for the owner's session.** A session opened by the
+   development password sign-in lasts until sign-out. A session opened by
+   hosted sign-in also ends when its offline lease is spent, as FR-053
+   and FR-054 define; a fresh hosted grant renews it.
+2. **Decision 6, for a seat's token.** The helper's token and the token of
+   a seat the app runs are only in the environment of the process that
+   uses them. A seat that connects on its own keeps its token itself: in
+   one file only its account can read, as its instructions say, or in its
+   MCP client's settings. Leverage writes it to no file, log or argument.
+
+## Alternatives considered
+
+- **Change the code to match the sentences.** Removing the expiry would
+  break FR-053, and Leverage cannot keep a token out of a file on an agent
+  it does not run. Neither is wanted.
+- **Leave ADR 0006 as it is.** A reader of the accepted record would take
+  two false statements as the design.
+
+## Consequences
+
+- ADR 0006 and the [Trust boundaries](../ARCHITECTURE.md#trust-boundaries)
+  section agree.
+- Where a self-connected seat keeps its token is the agent's to keep, as
+  the architecture document already says.
