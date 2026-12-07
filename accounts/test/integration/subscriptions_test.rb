@@ -35,6 +35,14 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
       plan: "plus", status: "active", current_period_end: Time.utc(2027, 1, 15, 10, 30, 0) }.merge(attributes))
   end
 
+  # Stripe answers the next portal session with this error and status.
+  def portal_refusal(error, status)
+    WebMock.reset!
+    stub_stripe(:get, "/billing_portal/configurations", { object: "list", has_more: false, data: [{ id: "bpc_test",
+      object: "billing_portal.configuration", active: true, features: { customer_update: { enabled: false } } }] })
+    stub_stripe(:post, "/billing_portal/sessions", { error: error }, status: status)
+  end
+
   test "checkout opens a monthly subscription session for each plan with automatic tax and an idempotency key" do
     StripeStub::PRICES.each_key do |plan|
       CheckoutAttempt.delete_all
@@ -262,6 +270,39 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
       json_post "/subscription/portal", flow ? { flow: flow } : {}
       assert_response :bad_gateway, label
       assert_equal({ "error" => "Stripe could not be reached. Try again." }, response.parsed_body, label)
+    end
+  end
+
+  test "a subscription flow Stripe refuses with a 400 at the flow, or at no parameter, answers 422" do
+    subscribe
+    [
+      ["subscription_cancel with no param", "subscription_cancel", nil],
+      ["subscription_cancel at the flow's own param", "subscription_cancel", "flow_data[subscription_cancel][subscription]"],
+      ["subscription_update at the flow type", "subscription_update", "flow_data[type]"]
+    ].each do |label, flow, param|
+      portal_refusal({ type: "invalid_request_error", param: param, message: "This flow is disabled." }.compact, 400)
+      json_post "/subscription/portal", { flow: flow }
+      assert_response :unprocessable_entity, label
+      assert_equal "portal_flow_unavailable", response.parsed_body.fetch("code"), label
+    end
+  end
+
+  # Each case fails one condition of a flow refusal and meets the others.
+  test "a subscription flow's error that is not a 400 at the flow still answers 502" do
+    subscribe
+    [
+      ["a 404 resource_missing with no param", { code: "resource_missing" }, 404],
+      ["a 404 with no code and no param", {}, 404],
+      ["a 400 resource_missing with no param", { code: "resource_missing" }, 400],
+      ["a 400 at customer with no code", { param: "customer" }, 400],
+      ["a 400 at return_url", { param: "return_url" }, 400]
+    ].each do |label, detail, status|
+      %w[subscription_update subscription_cancel].each do |flow|
+        portal_refusal({ type: "invalid_request_error", message: "Refused." }.merge(detail), status)
+        json_post "/subscription/portal", { flow: flow }
+        assert_response :bad_gateway, "#{label}, #{flow}"
+        assert_equal({ "error" => "Stripe could not be reached. Try again." }, response.parsed_body, "#{label}, #{flow}")
+      end
     end
   end
 
