@@ -132,7 +132,8 @@ module Leverage
     #
     # releases: - the seats the give-back rule releases from the review, as
     # give_back_releases_by_review has them for all the waiting reviews,
-    # or nil to read them for this one.
+    # or nil to read them for this one: the reading before the bulk one,
+    # kept as the oracle the tests compare the bulk one to.
     def rule_without_reviewer(review, seats, at, provider, give_back, releases: nil)
       releases ||= give_back_releases(review, give_back)
       released, others = seats.partition { |seat| releases.key?(seat.id) }
@@ -163,8 +164,13 @@ module Leverage
     def give_back_releases_by_review(workspace_id, reviews, give_back)
       return {} if !give_back || reviews.empty?
 
-      tasks = Task.where(id: reviews.map(&:task_id)).index_by(&:id)
-      covered = reviews.select { |review| Rules::Scope.covers?(give_back.version, tasks.fetch(review.task_id)) }
+      tasks = Task.where(workspace_id: workspace_id, id: reviews.map(&:task_id)).index_by(&:id)
+      version = give_back.version
+      actions = Rules::Scope.contract_actions(workspace_id, tasks.keys) if version.scope_kind == "action_kinds"
+      covered = reviews.select do |review|
+        task = tasks.fetch(review.task_id)
+        Rules::Scope.covers?(version, task, contract_actions: actions && (actions[task.id] || []))
+      end
       Rules::Checkers::GiveBackExclusion.releases_by_review(workspace_id, covered.map(&:id))
     end
 

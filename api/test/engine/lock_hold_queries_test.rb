@@ -44,12 +44,23 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
   # A workspace with the shipped rules on ("specific details" off, as the
   # speed run has them), builders on one provider, reviewers on another,
   # and a task In review for each builder.
-  def workspace(reviews:, reviewers:)
+  # give_back_scope: - { kind:, values: } to scope the give-back rule to.
+  def workspace(reviews:, reviewers:, actions: [], give_back_scope: nil)
     scenario = Scenario.new
-    scenario.with_shipped_rules(off: [ "specific_details" ])
+    if give_back_scope
+      # with_shipped_rules, the give-back rule's scope given.
+      Leverage::Rules::Shipped.all.each do |record|
+        fields = record.key == "give_back_exclusion" ?
+          { scope_kind: give_back_scope.fetch(:kind), scope_values: give_back_scope.fetch(:values) } : {}
+        scenario.rule(key: record.key, origin: "shipped", enabled: record.enabled && record.key != "specific_details",
+          **record.version_fields.except(:key, :origin).merge(fields))
+      end
+    else
+      scenario.with_shipped_rules(off: [ "specific_details" ])
+    end
     builders = Array.new(reviews) { scenario.seat(role: "builder", provider: "claude") }
     seats = Array.new(reviewers) { scenario.seat(role: "reviewer", provider: "codex") }
-    builders.each { |builder| scenario.task(state: "in_review", builder: builder) }
+    builders.each { |builder| scenario.task(state: "in_review", builder: builder, actions: actions) }
     [ scenario, builders, seats ]
   end
 
@@ -196,8 +207,11 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
   # of another provider may take each review, so no item opens or resolves
   # and the statements measure the reads alone. give_back: false turns the
   # rule off, for what the reads cost without it.
-  def reevaluating_statements(command, reviews:, give_back: true)
-    scenario, seats = workspace(reviews: reviews, reviewers: 2)
+  # scope: - { kind:, values: } the give-back rule is scoped to; each task
+  # then has a "send" action, which an action_kinds scope reads.
+  def reevaluating_statements(command, reviews:, give_back: true, scope: nil)
+    actions = scope ? [ { kind: "send", description: "Send the made-up note." } ] : []
+    scenario, _builders, seats = workspace(reviews: reviews, reviewers: 2, actions: actions, give_back_scope: scope)
     Rule.where(workspace_id: scenario.workspace_id, key: "give_back_exclusion").update_all(enabled: false) unless give_back
     statements do
       outcome = if command == "change_seat"
@@ -211,10 +225,10 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
     end
   end
 
-  def give_back_cost_per_added_reviews(command, from:, to:)
+  def give_back_cost_per_added_reviews(command, from:, to:, scope: nil)
     growth = ->(give_back) do
-      reevaluating_statements(command, reviews: to, give_back: give_back).size -
-        reevaluating_statements(command, reviews: from, give_back: give_back).size
+      reevaluating_statements(command, reviews: to, give_back: give_back, scope: scope).size -
+        reevaluating_statements(command, reviews: from, give_back: give_back, scope: scope).size
     end
     [ growth.(true), growth.(false) ]
   end
@@ -229,6 +243,13 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
     with, without = give_back_cost_per_added_reviews("change_seat", from: 2, to: 8)
 
     assert_equal without, with, "change_seat sent #{with} more statements for 6 more waiting reviews with the give-back rule on, #{without} with it off"
+  end
+
+  test "the give-back rule scoped to action kinds reads no more per waiting review" do
+    scope = { kind: "action_kinds", values: [ "send" ] }
+    with, without = give_back_cost_per_added_reviews("reviewer_eligibility", from: 2, to: 8, scope: scope)
+
+    assert_equal without, with, "reviewer_eligibility sent #{with} more statements for 6 more waiting reviews with the give-back rule scoped to actions, #{without} with it off"
   end
 
   test "submit asks no more of the database with more app-run reviewers when none is eligible" do

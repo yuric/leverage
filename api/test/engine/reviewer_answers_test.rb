@@ -454,6 +454,25 @@ class ReviewerAnswersTest < ActiveSupport::TestCase
     assert_equal reviews.map(&:id).sort, opened.call.keys.sort
   end
 
+  # A review the give-back rule does not cover keeps its released seats:
+  # the rule is scoped to one project, and the codex reviewer, released from
+  # a review of that project and from one of no project, is given back the
+  # first only.
+  test "re-evaluating takes no release of a review the give-back rule's scope does not cover" do
+    codex = @scenario.seat(role: "reviewer", provider: "codex")
+    @scenario.seat(role: "reviewer", provider: "claude")
+    project = @scenario.project
+    covered = Review.find_by!(task_id: @scenario.task(state: "in_review", builder: @builder, project: project).id)
+    Rule.where(workspace_id: @scenario.workspace_id, key: GiveBack::KEY).update_all(key: "retired_give_back", enabled: false)
+    @scenario.rule(key: GiveBack::KEY, origin: "shipped", scope_kind: "named_projects", scope_values: [ project.id ])
+    release(codex, covered)
+    release(codex, @review)
+
+    assert_equal :completed, Leverage::Sweep.timer(@scenario.workspace_id, "reviewer_eligibility").outcome
+    items = InboxItem.where(workspace_id: @scenario.workspace_id, kind: RE::ITEM, state: "open")
+    assert_equal [ covered.id ], items.map { |item| item.facts["review_id"] }, "only the covered review has an item"
+  end
+
   test "with the provider rule off any reviewer not released may take the review" do
     provider_rule_off
     @scenario.seat(role: "reviewer", provider: "claude")
