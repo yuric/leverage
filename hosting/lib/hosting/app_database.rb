@@ -67,6 +67,9 @@ module Hosting
     # a lock, so a login it cannot change now (dropped meanwhile, or its
     # row held by another session, such as a deploy's) is passed over with
     # a notice and the others are still set. The next run tries it again.
+    # If the database cancels the statement itself (its own statement
+    # timeout, for one), the whole reset rolls back and the next run
+    # tries again.
     TIMEOUTS = %w[idle_session_timeout statement_timeout].freeze
     TIMEOUTS_AGAIN = (
       "DO $timeouts$ DECLARE app_login name; app_database name; BEGIN " \
