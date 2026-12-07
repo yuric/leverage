@@ -36,7 +36,7 @@ Ranked by severity.
 | ID | Title | Severity | Status |
 | --- | --- | --- | --- |
 | SP-1 | Hosting invokes and Data API statements are tried 3 times, not once | High | Fixed ([#440](https://github.com/yuric/leverage/pull/440)) |
-| SP-2 | Every command reads 3 statements per Finishing task waiting on a busy builder | Medium-High | In progress |
+| SP-2 | Every command reads 3 statements per Finishing task waiting on a busy builder | Medium-High | Fixed ([#477](https://github.com/yuric/leverage/pull/477)) |
 | SP-3 | Re-evaluating "No reviewer is eligible" reads 2 statements per waiting review | Medium | Fixed ([#462](https://github.com/yuric/leverage/pull/462)) |
 | SP-4 | The Mac reloads the full board on every event batch | Medium | Fixed ([#442](https://github.com/yuric/leverage/pull/442)) |
 | SP-8a | The public build waits for the release check before it starts the workspace | Medium | Open; owner decision |
@@ -133,7 +133,7 @@ The fix sets `retry_mode: "legacy"`, `retry_limit: 0` and
 
 ### SP-2. Every command reads 3 statements per waiting Finishing task (Medium-High)
 
-Status: in progress, no pull request yet.
+Status: fixed in [#477](https://github.com/yuric/leverage/pull/477).
 
 `Finishing.after_command` (`api/lib/leverage/finishing.rb:58-79`) runs
 after every command except chat and comments, under the workspace lock.
@@ -548,7 +548,6 @@ These are tracked in [#469](https://github.com/yuric/leverage/issues/469):
 
 Already tracked elsewhere:
 
-- SP-2: in progress.
 - SP-6: [#380](https://github.com/yuric/leverage/issues/380).
 - Open security items (SL-1, SA-3, SH-4 to SH-7, SL-4 and AX-12) are
   tracked privately, as [SECURITY.md](../../SECURITY.md) asks, and are not
