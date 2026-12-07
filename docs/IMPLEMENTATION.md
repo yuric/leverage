@@ -3720,6 +3720,47 @@ skeleton's pull request description, as rule AR-004 asks.
     on the installed opencode version.
 
 <!-- markdownlint-disable-next-line MD029 -->
+64. **What a build may run.** Item 5 of
+    [#59](https://github.com/yuric/leverage/issues/59) (tracker item N7):
+    app-run builders may be unable to run the project's checks or commit,
+    and a Claude Code build ran no command in one run on 2026-12-05
+    ([#376](https://github.com/yuric/leverage/issues/376)). *Proposed* in
+    [#424](https://github.com/yuric/leverage/pull/424) by the
+    orchestrator under the owner's delegation, 2026-12-07: FR-216 to
+    FR-218 and [ADR 0045](adr/0045-what-a-build-may-run.md). The owner
+    sets each project's build commands from an allow-list of characters,
+    with shells, interpreters, program runners, network tools and git
+    refused, and the runner passes them only to builds. The runner does
+    not commit and runs no git program: after a build's run that ends
+    with evidence it leaves the changes in the work folder and writes a
+    ready to commit summary to the run record and the transcript, with
+    the files changed (from two walks of the work folder it makes itself,
+    with content hashes), the check results and a suggested commit
+    message. All of it sits behind a server switch, off by default, that
+    the app cannot set. A listed command can still push with the owner's
+    credentials wherever the tool's sandbox does not stop the network, as
+    on opencode, and on Claude Code until three checks of its untried
+    Bash sandbox settings pass (no retry outside the sandbox, unlisted
+    commands still refused, the refusal holds under the runner's
+    permission mode). The summary's check results are the
+    tool's report, with each exact command line, not a run by Leverage.
+    Nothing is built until the owner accepts it. Not
+    chosen: letting the build run `git commit`, a list from the task's
+    criteria, a mode that skips permissions, and `can_run_commands:
+    false` for Claude Code. *Open:* the "and commit" half of item 5. Five
+    adversarial rounds of #424 reviewed a design in which the runner
+    committed through git plumbing of its own, and each found a new way
+    it diverged from the owner's git (filters and line endings, sparse
+    checkout, lazy fetch, a dirty start, case-insensitive matching,
+    `core.excludesFile`, nested repositories); its refusals already
+    excluded ordinary repositories, and the remaining risk was exposure
+    of data and secrets, so the orchestrator withdrew it on 2026-12-07.
+    If commits come back, they go through the owner's own git, behind an
+    explicit owner approval for each run, not through a raw-plumbing
+    commit. Also open: whether a reviewer may run the same list, and
+    whether a run that changed `.git` is reported or refused.
+
+<!-- markdownlint-disable-next-line MD029 -->
 65. **Let agents connect, land and remove other agents (#59, tracker item
     N3).** Proposed by the orchestrator under the owner's delegation on
     2026-12-07 in [#419](https://github.com/yuric/leverage/pull/419): FR-207 to FR-209 and
@@ -3828,6 +3869,7 @@ run is also listed here until the owner has read it.
 | [ADR 0042](adr/0042-agents-manage-agents-inside-the-owners-grant.md), Proposed | The orchestrator proposed it under the owner's delegation on 2026-12-07 in [#419](https://github.com/yuric/leverage/pull/419), with FR-207 to FR-209 (#59, tracker item N3): a seat with Manage agents connects, changes, pauses and removes only the agents it added, within the owner's limits, and those agents only build. Accept, change or reject it; [question 65](#questions-for-the-owner) lists the open choices. |
 | [ADR 0043](adr/0043-outward-actions-an-agent-adds.md), Proposed | Claude proposed it in [#423](https://github.com/yuric/leverage/pull/423), under the owner's delegation, for item 2 of issue #59, with FR-210 to FR-212 ([question 66](#questions-for-the-owner)). Accept it, and phase 2 builds the Add outward actions permission, advisory conditions the builder reports on and owner-only approval of every action an agent adds, all behind a server switch that stays off until the owner turns it on; reject it, and an agent's Add task keeps taking no outward actions. |
 | [ADR 0044](adr/0044-a-project-scoped-board-read-for-seats.md), Proposed | Claude proposed it in [#420](https://github.com/yuric/leverage/pull/420), as the orchestrator under the owner's delegation of 2026-12-07, for issue #59 item N6, with FR-213 to FR-215 ([question 67](#questions-for-the-owner)). Behind the server setting `LEVERAGE_BOARD_READ_ENABLED`, off by default and with no app control, Read the board is a seat permission scoped to the projects the owner names, answered by a paged, rate-limited allowlist read. Accept it and phase 2 builds it; reject it and no seat reads the board. |
+| [ADR 0045](adr/0045-what-a-build-may-run.md), Proposed | Claude proposed it in [#424](https://github.com/yuric/leverage/pull/424), as the orchestrator under the owner's delegation, for item 5 of [#59](https://github.com/yuric/leverage/issues/59), with FR-216 to FR-218 ([question 64](#questions-for-the-owner)). It lets the owner name each project's build commands, which the runner passes only to builds. The runner does not commit and runs no git program: it writes a ready to commit summary of the files changed, the check results and a suggested commit message, and the owner commits with the owner's own git; whether Leverage should commit stays open. It ships behind a server switch, off by default, that the app cannot set. A listed command runs code the project defines, so it is not a sandbox, and it can push with the owner's credentials wherever the tool's sandbox does not stop the network. Accept it, and FR-216 to FR-218 are built in their own pull requests; reject it, and builds keep today's flags ([#376](https://github.com/yuric/leverage/issues/376) stays open). |
 | [ADR 0046](adr/0046-subagents-run-inside-the-seats-run.md), Proposed | Proposed in [#422](https://github.com/yuric/leverage/pull/422) by the orchestrator under the owner's delegation, with FR-219 to FR-221 ([question 63](#questions-for-the-owner)). Read the ADR and accept, change or decline the requirements. |
 | [ADR 0047](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md), Proposed | Claude proposed it in [#421](https://github.com/yuric/leverage/pull/421), in a delegated run, under the owner's delegation, for item 7 of [#59](https://github.com/yuric/leverage/issues/59), with FR-222 to FR-224. A Wait tag keeps a task from being offered until the task it names is Done, and a cancelled named task opens a Needs you item. Accept it, and phase 2 builds it; reject it, and tasks are released by hand as today. |
 | A real probe of opencode's `subagent` deny rule | A precondition of FR-221 for opencode ([question 63](#questions-for-the-owner)), run by the maintainer once the owner accepts it: on the pinned opencode version, run a token build with the rule in `leverage-build`'s inline configuration and a prompt that asks for a subagent, and record whether a subagent started. It runs on opencode 2.4.3, the descriptor's version; the runner today accepts any opencode 2 or later (`OpenCodeTranslation.swift:167-177`). If a subagent started, `subagent_off` is recorded as none and token runs keep going as today until the owner accepts a reduced ceiling or a refusal. The rule is read from opencode's documentation only, not its source; until the probe passes, the runner does not rely on it. |

@@ -71,6 +71,7 @@ Non-goals for version 1:
 | Builder | The seat that last claimed a task. It is kept through In review and Finishing and cleared when the task returns to Ready or Backlog or is cancelled. A seat has held a task if it ever had a builder lease on it; reviews and jobs do not count. |
 | General seat | A seat whose role is General: it does the work of the other four roles, builds, reviews, drafts contracts and does the orchestrator's jobs, one piece of work at a time. It gets no role file. |
 | Briefing | What an agent must read before it works: the applicable rules, the project brief, its role file (a General seat has none) and the contract. |
+| Build commands | A project's list of command lines that a build of its tasks may run in its work folder without asking. Only the owner sets it (FR-216, proposed). |
 | Transcript | Leverage's own record of one run of a builder on a task: the prompts the runner sent and what the tool's output showed, kept so a later run can read it (FR-200). |
 | Credential | How a seat reaches its provider: a login or an API token, used through a harness. A login's harness is the provider's own tool. |
 | Provider | The vendor a credential belongs to. A login and an API token of one vendor are one provider; OpenRouter counts as its own. The provider rule and Handoff compare providers. |
@@ -1142,6 +1143,112 @@ The owner chose how a token carries out a task: through a command-line harness t
 | FR-083 | The Credentials tables of this PRD, under Two kinds and What each account shows, agree with the provider and harness files, and a check in continuous integration fails when they differ. |
 | FR-084 | While this architecture is built, the repository holds a guide to adding a provider at `api/contract/providers/README.md`, where every addition starts. Short READMEs in `api/contract/harnesses/` and `mac/Sources/LeverageRunner/Harnesses/` point to it, and AGENTS.md links to it. The guide explains a provider descriptor and a harness, the two ways a run is carried out (a command-line tool, or Leverage's own loop over a provider's API), the outcomes every run ends in, and where each kind of fact and code lives. For each kind of addition it names every file to add or change and the checks to run: a token provider on an existing wire family, a new wire family, a new command-line harness, a login provider, and a token through a command-line harness. It is updated in the same pull request as any change to those steps. |
 
+### What a build may run: functional requirements
+
+A build's tool is started in its work folder in a mode that lets it edit
+files. Whether it can also run the project's own checks is not settled. In
+one maintainer run on 2026-12-05 (Claude Code 2.1.325, the runner's build
+flags) a Claude Code build ran no command and asked for access
+([#376](https://github.com/yuric/leverage/issues/376)). Codex builds in a
+sandbox that lets it write only inside the work folder, and no real Codex
+build has been run to show whether it can run tests. These requirements
+say what a build may run, how the runner passes it to each tool, and what
+the runner reports so that the owner can commit a build's work. The
+design is [ADR 0045](adr/0045-what-a-build-may-run.md) (Proposed). (Proposed by the
+orchestrator under the owner's delegation, 2026-12-07, for item 5 of
+[#59](https://github.com/yuric/leverage/issues/59).)
+
+| ID | Requirement |
+| --- | --- |
+| FR-216 | Each project has build commands: an ordered list of command lines that a build of the project's tasks may run in its work folder, such as `swift test` or `npm run lint`. The list is empty until the owner sets it. An entry is words separated by single spaces, and every character is a letter, a digit, or one of `.`, `_`, `-`, `:`, `=`, `/` and `+`. Anything else is refused, among them quotes, parentheses, commas, `*`, `\`, `$`, `;`, `&`, `\|`, `<`, `>`, a backquote, a tab and a line break. The first word is the program's bare name, not a path, and a build may add arguments after the entry. An entry whose program is a shell, an interpreter or package runner that runs code given on its command line, a program that runs another program (such as `env`, `xargs`, `sudo` or `timeout`), a network tool, a version control program (`git`, `gh`, `hub`, `glab` among them), `arch`, `caffeinate`, `nice`, `time`, `sandbox-exec`, `script`, `osascript`, `open`, `launchctl`, `docker`, `find` (a build may add `-exec`), `pnpm dlx`, `yarn dlx`, `bundle exec`, `uv run` or `xcrun` is refused, and so is an entry that is only the leading part of a refused entry, since a build may add the rest: `bundle`, `uv`, `pnpm`, `yarn` and `xcrun`. A project that needs one of those wrappers lists the program it runs, such as `rspec`, `pytest` or `xcodebuild`. Whether `swift` runs code given on its command line (`swift -e`) is unverified, and phase 2 checks it. The contract keeps the list of refused programs. Refusing them limits only what an entry names directly; what a listed program runs is not limited. An entry longer than 200 characters, or a list of more than 20 entries, is refused. Only the owner sets the list, with an owner command on the project that writes an event. No seat, task text, comment, project brief or file in the work folder adds an entry. The briefing lists the project's build commands, and they are part of the briefing hash, like the project brief. A task with no project has no build commands. Where the owner sets the list, the app says that a listed command runs code the project defines, which a build can change, and that such code can reach the network and push with the owner's own credentials unless the tool's sandbox stops it. Build commands, and the summary of FR-218, are behind a server switch, off by default, that the owner turns on in the server's own configuration, and that no owner command, seat or app control can set. While it is off the server refuses the command that sets the list, the project's read says the list is not offered so the app shows no control for it, and every briefing carries an empty list and a field, false, that says whether the runner makes the walks and writes the summary of FR-218, so the runner makes no walk, passes nothing, writes no summary, and passes the tool today's arguments. Turning it off again has the same effect at once, and keeps what was set. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
+| FR-217 | The runner passes a build's project build commands to its tool, in the way its harness descriptor records with evidence. A build's run on a criterion or a blocker can then run each entry, with added arguments, in its work folder without asking. The runner passes them to no other run: not a review, a rule check, a job, a mention reply, a recommendation, or a run that carries out an outward action. It checks each entry again as FR-216 says before it passes it, and passes none of the list when one fails. It never passes a mode or flag that skips permissions, and it gives the tool no folder to write outside its work folder. Each harness descriptor records, with evidence, how an entry is written into the tool's rule, with a test of that rendering, whether the tool then runs only the listed commands, and whether its sandbox stops the network. Where the tool is not limited to the list, the list says what a build must be able to run and is not a limit, and [DEPLOY.md](DEPLOY.md#folders-a-tool-may-change) names that harness. No entry names a push, but only where the tool's sandbox stops the network can a listed command not push: elsewhere, as on opencode, code a listed command runs can push with the owner's credentials. Claude Code has a Bash sandbox setting that the runner does not turn on today and that has not been tried. By its documentation a command that fails under the sandbox may be retried outside it, and a matching allow rule approves the retry. The runner's `--settings` for it would set `sandbox.enabled: true`, `sandbox.network.allowedDomains: []`, `sandbox.allowUnsandboxedCommands: false` and `sandbox.autoAllowBashIfSandboxed: false`, with no `excludedCommands`. The harness facts check tries those settings and must show that a listed command that fails on the network is not retried outside the sandbox, that an unlisted command is still refused, and that the network refusal holds under the runner's permission mode. Only when all three are shown does the runner pass the settings and the descriptor record that Claude Code's sandbox stops the network. Until then, Claude Code counts as able to push. A harness's `can_run_commands` fact names, as its evidence, a run in which a build on that harness ran a project's build command under the runner's flags. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
+| FR-218 | Leverage does not commit a build's work: the runner runs no git program, and a build gets no git command. After each build's run on a criterion or a blocker that ends with evidence, the runner leaves the build's changes in the work folder and writes a ready to commit summary, as the last entry of the run's transcript and in the run record; the task page shows it with the run, and it is read as the transcript is (FR-202). It holds the files changed, the check results and a suggested commit message. The files changed are found by comparing two walks of the work folder the runner makes itself, before the tool runs and after the tool's process group has ended, each recording every path's kind, mode and a SHA-256 of its bytes (of its target, for a symbolic link); the summary lists the paths added, changed and removed. The walk opens each folder and file relative to its parent folder without following a symbolic link at any step, opens a file with `O_NONBLOCK` and reads it only if `fstat` of the open file shows a regular file, does not enter a folder named `.git`, and does not cross to another device: a mount point is recorded by its kind and not entered. It runs under a time limit, a depth limit and a limit on paths and bytes, on a thread or process of its own that the runner abandons at the time limit, so the limit holds even when a system call blocks; when it reaches a limit, the summary says the list is incomplete. The summary says that the list includes files the repository ignores and any change made in the work folder during the run by someone other than the build. It carries paths, never file contents, and the hashes stay on the Mac. Paths are stored as a structured list and shown with control characters escaped. The check results name each of the project's build commands with the exact command line the build ran, its added arguments included, and the exit status, or "not shown", and the evidence the build submitted. They come only from the tool's structured command events in the transcript, never from the agent's free text, and the summary says that they are what the tool reported, not a run by Leverage, and that the build could change what a check runs. The suggested commit message is made from the task's title and the criteria the run gave evidence for, with control characters stripped; the app shows it as plain text and copies it for use with `git commit -F`, never as a shell argument, and the runner passes it to no shell or program. File names reach later runs through the transcript and leave the Mac in Export Workspace, so they are shown as untrusted text. The runner never commits, pushes, fetches or merges; the owner commits with the owner's own git. FR-217 says where code a listed command runs can still push. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
+
+### What a build may run adds to the contract
+
+Proposed by the orchestrator under the owner's delegation, 2026-12-07.
+
+- The owner command that sets a project's build commands, in the owner
+  interface schema, and the event it writes, in the Event types table and
+  the registry.
+- A refusal code for an entry or a list that FR-216 refuses, in the
+  registry and the Specific refusals paragraph, and the list of refused
+  programs.
+- The project's build commands in the briefing and its hash, and the
+  briefing field that says whether the runner makes the walks and writes
+  the summary.
+- The server switch of FR-216, in the server's configuration only, and
+  whether build commands are offered in the project's read.
+- The ready to commit summary of FR-218 as a field of the run record, and
+  the runner's call that sends it.
+- In each harness descriptor and its schema: how an entry is rendered into
+  the tool's rule, whether the tool then runs only the listed commands,
+  and whether its sandbox stops the network, each with a source and its
+  evidence.
+
+### Acceptance criteria for what a build may run
+
+- [ ] Tests with stand-in tools show the list passed to a build's run on a
+  criterion and to no review, rule check, job, mention reply,
+  recommendation or outward action's run. They also show each entry FR-216
+  refuses refused by the server and by the runner, among them `env git
+  push`, `sh -c`, `bash`, `xargs`, `ssh`, `curl`, `node -e`, `npx`, `git
+  commit`, `gh`, `caffeinate`, `nice`, `time`, `osascript`, `open`,
+  `launchctl`, `docker`, `find`, `pnpm dlx`, `yarn dlx`, `bundle exec`,
+  `bundle exec /bin/sh`, `uv run`, `xcrun`, `xcrun --sdk macosx`,
+  `bundle`, `uv`, `pnpm` and `yarn`, and entries with a quote, a parenthesis, a comma, `*`,
+  `\` or a line break, such as `npm test) Bash(git push`; and a seat's
+  attempt to set the list refused.
+- [ ] For each harness, a test renders every admitted entry into the
+  tool's rule and shows that the rule admits that entry and nothing wider.
+- [ ] Tests show that with the switch off, its default, the server refuses
+  the command that sets the list, the project's read does not offer it,
+  the app shows no control for it, a briefing carries an empty list even
+  for a project that has one and its summary field is false, and the
+  runner makes no walk, passes no list, writes no summary and passes the
+  tool the same arguments as today; and that no owner command or seat
+  call can turn the switch on.
+- [ ] Tests of the ready to commit summary show that, with a recording
+  stand-in for git first on `PATH`, the runner runs no git program in a build's run, whether or not
+  the work folder is a repository; that the summary lists a file added,
+  an edited file whose size and modification time the build restored, a
+  removed file, a changed mode and a symbolic link whose target changed,
+  and lists no unchanged file; that a symbolic link to a file outside the
+  work folder is listed by its target path and the outside file is not
+  read; that a folder swapped for a link during a walk leads it nowhere
+  outside the work folder; that a named pipe is recorded by kind and not
+  read, also when a file is swapped for a named pipe during the walk; that
+  nothing under a `.git` folder is listed; that a folder deeper than the
+  depth limit, and a mount point on another device, are not entered and
+  the summary says so; that a walk that reaches its time limit, also when
+  a system call blocks, or its path or byte limit makes the summary say
+  the list is incomplete; that the summary holds paths and no file
+  content, with a file name holding a control character shown escaped;
+  that the check results show a build command the tool's structured
+  events show run, with its exit status, one run with an added filter
+  argument (`swift test --filter NoMatch`) with that exact command line,
+  one claimed only in the agent's text as "not shown", and the summary's
+  statement that the results are the tool's report; that a suggested
+  message from a title holding control characters has them stripped;
+  that a run that ends without evidence writes no summary; and that the
+  build's changes are left in the work folder and nothing is committed.
+- [ ] A real-tool check (`scripts/real_harness_facts.sh`) shows a Claude
+  Code builder and a Codex builder each running a project's test command,
+  and the runner writing a ready to commit summary of their work, in a
+  work folder that is a git worktree. Each harness descriptor's
+  `can_run_commands` evidence names that run. The same check runs Claude
+  Code with `sandbox.enabled: true`, `sandbox.network.allowedDomains: []`, `sandbox.allowUnsandboxedCommands: false` and
+  `sandbox.autoAllowBashIfSandboxed: false`, with no `excludedCommands`, and records
+  whether it showed three things: a listed command that fails on the
+  network is not retried outside the sandbox; an unlisted command is
+  still refused; and the network refusal holds under the runner's
+  permission mode. Until all three are shown, Claude Code's descriptor
+  says its sandbox does not stop the network.
+- [ ] [Folders a tool may change](DEPLOY.md#folders-a-tool-may-change)
+  says what a build may run, names each harness whose tool is not limited
+  to the list or whose sandbox does not stop the network, and says that
+  the runner does not commit and what its summary holds.
+
 ### Acceptance criteria for Providers and harnesses
 
 Criteria marked "Own loop" apply only if Leverage's own loop is chosen.
@@ -1239,7 +1346,7 @@ The Leverage server runs on the owner's Mac. Stripe needs a secret key and sends
 | --- | --- |
 | FR-007 | With no subscription, the Subscription page shows the offered plans in the order the subscription service gives, wrapping cards into additional rows as space requires ([admin plan catalog](admin/plan-catalog.md)). The plans, their names, prices, what each includes, its support line and their order are read from the subscription service each time the page opens, and an admin changes them on the admin page ([AD-18](admin/PRD.md#requirements)) without a new app. The app keeps the last list it read and shows it when a read fails; with no list it says the plans could not be read, with Try again. Each card shows its name, its monthly price in the plan's currency, what it includes, Support, and a Choose button. Under the cards one line says the owner can pay with Apple Pay, Link or a card, through Stripe. The service starts with three plans, in this order: Pro at $100, Starter at $7 and Plus at $20 a month, in US dollars. |
 | FR-008 | Choose opens a sheet naming the plan and its price, "starting today", and the three ways to pay: Apple Pay ("In Safari, with Touch ID or your iPhone"), Link, and a credit or debit card. One line says that checkout opens in the browser on Stripe's secure page and that Leverage never sees the card. The sheet has Cancel and Continue to checkout. |
-| FR-009 | Continue to checkout opens Stripe Checkout for that plan in the owner's default browser, as a monthly subscription, with Apple Pay, Link and cards turned on. Apple Pay is offered only where Stripe and the browser support it, which on a Mac means Safari. |
+| FR-009 | Continue to checkout opens Stripe Checkout for that plan in the owner's default browser, as a monthly subscription, with Apple Pay, Link and cards turned on. Apple Pay is offered only where Stripe and the browser support it, which on a Mac means Safari. The service limits the session it creates to card and Link through `allowed_payment_method_types` (Apple Pay comes through card), so it cannot add methods beyond card and Link; the payment method configuration in Stripe's Dashboard must keep card, Link and Apple Pay turned on, and other methods turned on there are never offered (proposed by the orchestrator under the owner's delegation, 2026-12-07). |
 | FR-010 | While checkout is open, the app shows "Finish paying in your browser" with Open checkout again and Cancel. It changes by itself when the payment goes through, to "You're on [plan]" with the next payment date. Cancel closes the sheet and charges nothing. |
 | FR-011 | Choosing twice, or pressing Continue to checkout twice, never starts two subscriptions. |
 
@@ -1267,7 +1374,7 @@ The Leverage server runs on the owner's Mac. Stripe needs a secret key and sends
 | ID | Requirement |
 | --- | --- |
 | FR-021 | A subscription service, run by the maintainer, holds the Stripe secret key, creates the Checkout and payment-method sessions, receives Stripe's events, and answers the app's question "what is this owner's subscription?". The secret key is never on the owner's Mac or in this repository. |
-| FR-022 | The app knows the owner to the service by the sign-in email and an id the service issues. Stripe receives the email to send receipts. The service stores no task, project, rule, credential or event of the owner's. |
+| FR-022 | The app knows the owner to the service by the sign-in email and an id the service issues. Stripe receives the email to send receipts. The account's email is the Stripe Customer's: when a Customer's email is changed in Stripe, through the customer portal or otherwise, the service puts the account's email back on the Customer, and the portal keeps opening whatever its configuration allows (proposed by the orchestrator under the owner's delegation, 2026-12-07). The service stores no task, project, rule, credential or event of the owner's. |
 | FR-023 | On the owner's Mac, the subscription's state (no subscription, active, payment due, cancelled at a date), the plan, the next payment date and the payment method summary of FR-016 are kept outside the event log. No event payload carries any of them. A refusal of the hosted session by the subscription service ends the session on this Mac as a refusal by the account service does; the saved subscription is shown only to the hosted account it belongs to. |
 | FR-024 | The service is a new external service under rule AR-004, and how the app reaches it is a new ADR. Both are written before any of FR-007 to FR-020 is built. They are in [ADR 0023](adr/0023-the-subscription-service.md). |
 | FR-025 | The app's copy and the design mockup use the words of the Terms table: a provider's login row reads "Login", not "Subscription login"; Leverage's own Needs you items always say "subscription", so that they are not read as an agent's Pay action; and no screen calls Leverage's subscription an "account". |
