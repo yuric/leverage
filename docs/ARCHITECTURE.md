@@ -627,7 +627,10 @@ units that do not run on the owner's Mac.
   (`TranscriptRecorder`, FR-200): the prompt is sent with
   `record_transcript` before the tool starts, then what the harness's
   translation reads from its output, redacted of the seat token and a
-  token run's key, and an interruption's note before the `RunEndReport`.
+  token run's key and then of any credential `Redaction.redactingTokens`
+  knows by its shape, also in JSON-escaped text, within a window of
+  about 25,000 characters past the 8,000 kept, and an interruption's note
+  before the `RunEndReport`.
   What it recorded is sent before a submit or a release, while the seat
   still holds the task; the server then ends the run, and the runner's
   next flow on the task records from position 0.
@@ -1854,3 +1857,4 @@ missing from this list):
 - [0048. Named writes beside the transition function](adr/0048-named-writes-beside-the-transition-function.md) (Proposed)
 - [0049. Hosted sessions expire, and a seat that connects on its own keeps its token](adr/0049-hosted-sessions-expire-and-a-seat-that-connects-on-its-own-keeps-its-token.md) (Proposed)
 - [0050. Limiting sign-in guesses per account](adr/0050-limiting-sign-in-guesses-per-account.md) (Proposed)
+- [0052. The hosting service's events carry a per-app token](adr/0052-the-hosting-services-events-carry-a-per-app-token.md) (Proposed)
