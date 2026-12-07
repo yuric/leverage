@@ -804,13 +804,25 @@ digits are read two ways, and a match in either refuses the name: `0`,
 `3`, `4`, `5`, `7` and `8` as `o`, `e`, `a`, `s`, `t` and `b`, or only
 `0`, `3` and `5` as letters; the other digits are dropped. `rn` reads as
 `m` and `vv` as `w`: each blocked word is searched for in every spelling
-these allow, in the name as it is written. A name that then holds any of
-these words anywhere is refused: `leverage`, `ageoflever`, `login`,
-`signin`, `verify`, `account`, `secure`, `wallet`, `bank`, `paypal`,
-`apple`, `google`, `microsoft`, `amazon` and `stripe`; a rename's prefix
-is refused `400 invalid_name`. The four characters drawn after the
-prefix, for a new app and for a rename, never complete a blocked word:
-such a draw is drawn again. A full brand check is the owner's decision.
+these allow. A name is refused when:
+
+- read whole, it holds `leverage` or `ageoflever` anywhere, so
+  `lever-age` is refused;
+- a part between its hyphens, read the same way, is `login`, `signin`,
+  `verify`, `account`, `secure`, `wallet` or `bank`, so `my-bank` is
+  refused and `bankside-cafe`, `blog-index`, `secured-notes` and
+  `sign-in` are not;
+- a part starts with `paypal`, `apple`, `google`, `microsoft`, `amazon`
+  or `stripe`, so `apple-pie-recipes` is refused and `pineapple-shop` is
+  not, unless an admin's rename allows a brand (`allow_brand`).
+
+A rename's prefix is refused `400 invalid_name`. The four characters
+drawn after the prefix, for a new app and for a rename, never make the
+whole name refused (with a brand the admin allowed): such a draw is
+drawn again. The API, the Mac app and this service hold the same rule,
+and [`api/contract/app_names.json`](../../api/contract/app_names.json)
+holds the word lists and the cases all three are tested against. A full
+brand check is the owner's decision.
 
 ### Remove app
 
@@ -1394,7 +1406,7 @@ worker sends it again, with the same `rename_id`, while the app is busy or
 the service could not answer (FR-206).
 
 ```json
-{ "prefix": "birthday-sam", "rename_id": "6b1f0e2a-3c4d-4e5f-8a9b-0c1d2e3f4a5b" }
+{ "prefix": "birthday-sam", "rename_id": "6b1f0e2a-3c4d-4e5f-8a9b-0c1d2e3f4a5b", "allow_brand": false }
 ```
 
 `rename_id` is the account service's ID of this rename, a UUID in lower
@@ -1402,6 +1414,11 @@ case: the app keeps every rename's ID with the name it gave, and a call
 with one of them, the last or an earlier one, answers the app as it is,
 so a repeated submission never draws a second name. The same ID with
 another prefix is no retry and is refused `409 rename_mismatch`.
+`allow_brand`, optional, `true` or `false` (absent is `false`): `true`
+when the admin allows a part of the prefix to start with a brand
+([The name check](#the-name-check)); the account service sends it only
+when it is `true`. Anything else is refused `400 invalid_request`. The
+owner's rename takes no such field.
 
 Response `200 OK`:
 `{"app_id": "...", "name": "birthday-sam-4x7m", "address": "https://birthday-sam-4x7m.apps.example", "previous_name": "pocket-to-do-7k2q"}`.

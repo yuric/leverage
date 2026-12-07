@@ -75,7 +75,7 @@ module Hosting
         # The account service's web task sends an admin's rename, and its
         # worker delivers it again while the web task could not (FR-206).
         allow!(role, [WEB, WORKER], method, "POST")
-        rename(Regexp.last_match(1), Http.body!(request, %w[prefix rename_id]))
+        rename(Regexp.last_match(1), Http.body!(request, %w[prefix rename_id allow_brand]))
       when %r{\A/admin/v1/apps/([^/]+)/take-down\z}
         allow!(role, WEB, method, "POST")
         Http.body!(request, [])
@@ -256,11 +256,13 @@ module Hosting
     # An admin's rename (HA-28, AD-19): any live app, whatever an admin's
     # Make private, with the prefix the admin typed. rename_id: the account
     # service's ID of this rename, which makes a repeated one answer the
-    # app as it is.
+    # app as it is. allow_brand: true when the admin allows a part of the
+    # prefix to start with a brand (Ids::BRANDS); absent is false.
     def rename(app_id, fields)
       rename_id = Check.uuid(fields, "rename_id")
-      prefix = Check.rename_prefix(fields["prefix"])
-      app = Renaming.new(@deps).admin(app!(app_id), prefix, rename_id)
+      allow_brand = fields.key?("allow_brand") && Check.boolean(fields, "allow_brand")
+      prefix = Check.rename_prefix(fields["prefix"], allow_brand: allow_brand)
+      app = Renaming.new(@deps).admin(app!(app_id), prefix, rename_id, allow_brand: allow_brand)
       left = (app[Store::PREVIOUS_NAMES] || []).last
       Http.json(200, { "app_id" => app_id, "name" => app["name"], "address" => @deps.config.address(app["name"]),
                        "previous_name" => left && left["name"] })

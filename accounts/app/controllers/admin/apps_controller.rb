@@ -92,12 +92,14 @@ module Admin
       app_id = params[:id]
       rename_id = request.request_parameters["rename_id"].to_s
       prefix = request.request_parameters["prefix"].to_s.strip
+      # HA-28: the admin allows a part of the prefix to start with a brand.
+      @allow_brand = request.request_parameters["allow_brand"] == "1"
       unless Hosting::ACCOUNT_ID.match?(rename_id) && prefix.present?
         return problem("Open Rename again and type the new name’s prefix.")
       end
       return refuse_rename(prefix, Admin::AppsHelper::RENAME_REFUSALS["invalid_name"]) if prefix.length > HostingRename::PREFIX_LIMIT
 
-      kind, row = HostingRename.queue(app_id, prefix, rename_id, @app["name"]) { record_rename }
+      kind, row = HostingRename.queue(app_id, prefix, rename_id, @app["name"], allow_brand: @allow_brand) { record_rename }
       return refuse_rename(prefix, "#{helpers.admin_rename_status(row)} Wait for it before asking for another.") if kind == :waiting
 
       outcome, detail = row.state == "pending" ? HostingRename.deliver_now(rename_id, @admin_api) : [row.state.to_sym, row.outcome]
