@@ -30,13 +30,28 @@ public enum Redaction {
     /// Sendable everywhere this builds (Linux), and logging is not on a hot
     /// path.
     private static let tokenRules: [Rule] = [
-        Rule(#"\b((?:lv[sho]|lwg)_)[A-Za-z0-9_\-]{8,}"#, "$1[removed]"),
-        Rule(#"\blht2\.[A-Za-z0-9_-]{1,400}\.[A-Za-z0-9_-]{1,100}"#, "lht2.[removed]"),
+        Rule(#"((?:lv[sho]|lwg)_)[A-Za-z0-9_\-]{8,}"#, "$1[removed]"),
+        Rule(#"\blht2\.[A-Za-z0-9_-]{1,512}\.[A-Za-z0-9_-]{1,512}"#, "lht2.[removed]"),
         // A JWT (a Codex or ChatGPT access token) and a Google access token.
-        Rule(#"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"#, "[removed]"),
+        Rule(#"\beyJ[A-Za-z0-9_-]{10,4096}\.[A-Za-z0-9_-]{10,4096}\.[A-Za-z0-9_-]{10,4096}"#, "[removed]"),
         Rule(#"\bya29\.[A-Za-z0-9_-]{20,}"#, "[removed]"),
-        // The value of an Authorization header, whatever its shape.
-        Rule(#"(?i)\b(authorization\s*[:=]\s*["']?bearer)\s+[^\s"',;]+"#, "$1 [removed]",
+        // GitHub, npm and AWS access key id tokens.
+        Rule(#"\bgh[pousr]_[A-Za-z0-9]{36,}"#, "[removed]"),
+        Rule(#"\bgithub_pat_[A-Za-z0-9_]{22,}"#, "[removed]"),
+        Rule(#"\bnpm_[A-Za-z0-9]{36}"#, "[removed]"),
+        Rule(#"\b(?:AKIA|ASIA)[0-9A-Z]{16}"#, "[removed]"),
+        // A PEM private key block, whole.
+        Rule(#"-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----[\s\S]{0,16384}?-----END [A-Z ]{0,20}PRIVATE KEY-----"#,
+            "[removed]"),
+        // The password of a URL; its scheme, user and host stay.
+        Rule(#"(://[^/\s:@]+:)[^@\s/]+(?=@)"#, "$1[removed]", keptBeforeMark: "$1"),
+        // The value of a secret-named key in a JSON credentials file (a
+        // refresh token, a client secret); the key stays.
+        Rule(#"(?i)("(?:refresh_token|access_token|id_token|client_secret|private_key|api_key|password)"\s*:\s*")[^"]{8,}"#,
+            "$1[removed]", keptBeforeMark: "$1"),
+        // The value of an Authorization header, whatever its shape and
+        // however its key is quoted.
+        Rule(#"(?i)\b(authorization["']?\s*[:=]\s*["']?bearer)\s+[^\s"',;]+"#, "$1 [removed]",
             keptBeforeMark: "$1 "),
         // Otherwise only a value that looks like a credential: the word
         // "bearer" in prose is left.

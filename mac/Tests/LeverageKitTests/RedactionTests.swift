@@ -147,4 +147,83 @@ struct LogTests {
             == "curl -H 'x: Bearer [removed]'")
         #expect(Redaction.redactingTokens(in: "Bearer abcdefghij0123456789;", with: "[x]") == "Bearer [x];")
     }
+
+    private func both(_ line: String, _ logged: String, _ transcript: String,
+                      sourceLocation: SourceLocation = #_sourceLocation) {
+        #expect(Redaction.redact(line) == logged, sourceLocation: sourceLocation)
+        #expect(Redaction.redactingTokens(in: line, with: "[x]") == transcript, sourceLocation: sourceLocation)
+    }
+
+    private func untouched(_ lines: [String], sourceLocation: SourceLocation = #_sourceLocation) {
+        for line in lines {
+            #expect(Redaction.redact(line) == line, "\(line)", sourceLocation: sourceLocation)
+            #expect(Redaction.redactingTokens(in: line, with: "[x]") == line, "\(line)", sourceLocation: sourceLocation)
+        }
+    }
+
+    @Test("an Authorization header's value is removed in JSON and dictionary forms, whatever its length")
+    func headerForms() {
+        both(#"{"authorization": "Bearer x"}"#, #"{"authorization": "Bearer [removed]"}"#,
+             #"{"authorization": "Bearer [x]"}"#)
+        both(#"["Authorization": "Bearer x"]"#, #"["Authorization": "Bearer [removed]"]"#,
+             #"["Authorization": "Bearer [x]"]"#)
+        both(#"Authorization: Bearer x"#, #"Authorization: Bearer [removed]"#, #"Authorization: Bearer [x]"#)
+    }
+
+    @Test("a refresh token, client secret and the like in a credentials file keep their key and lose the value")
+    func credentialFileValues() {
+        let codex = #"{"tokens": {"id_token": "made-up-id-token-0001", "access_token": "made-up-access-0001", "refresh_token": "rt_made-up-refresh-0001", "account_id": "acct-1"}}"#
+        both(codex,
+             #"{"tokens": {"id_token": "[removed]", "access_token": "[removed]", "refresh_token": "[removed]", "account_id": "acct-1"}}"#,
+             #"{"tokens": {"id_token": "[x]", "access_token": "[x]", "refresh_token": "[x]", "account_id": "acct-1"}}"#)
+        let gcloud = #"{"client_id": "made-up.apps.example.invalid", "client_secret": "d-madeUpSecret0001", "refresh_token": "1//0made-up-refresh-token", "type": "authorized_user"}"#
+        both(gcloud,
+             #"{"client_id": "made-up.apps.example.invalid", "client_secret": "[removed]", "refresh_token": "[removed]", "type": "authorized_user"}"#,
+             #"{"client_id": "made-up.apps.example.invalid", "client_secret": "[x]", "refresh_token": "[x]", "type": "authorized_user"}"#)
+        untouched([#"{"password": "short"}"#, #"{"refresh_token": null}"#, "the refresh_token is stored elsewhere"])
+    }
+
+    @Test("GitHub, npm and AWS key id tokens are removed; look-alikes are not")
+    func vendorTokens() {
+        let ghp = "ghp_" + String(repeating: "aB3", count: 12)
+        both("t \(ghp) u", "t [removed] u", "t [x] u")
+        let pat = "github_pat_" + String(repeating: "aB_3", count: 8)
+        both("t \(pat) u", "t [removed] u", "t [x] u")
+        let npm = "npm_" + String(repeating: "aB3", count: 12)
+        both("t \(npm) u", "t [removed] u", "t [x] u")
+        both("id AKIAABCDEFGHIJKLMNOP and ASIA0123456789ABCDEF.", "id [removed] and [removed].", "id [x] and [x].")
+        untouched(["ghp_short", "ghx_" + String(repeating: "a", count: 36), "github_pat_short",
+                   "npm_install ran", "npm_config_cache=/tmp", "npm_" + String(repeating: "a", count: 20),
+                   "AKIAIOSFODNN7EXAMPL", "akiaabcdefghijklmnop", "ASIA is a region"])
+    }
+
+    @Test("a password in a URL is removed; the scheme, user and host stay")
+    func urlPassword() {
+        both("postgres://app:s3cretpass@db.example.invalid:5432/x",
+             "postgres://app:[removed]@db.example.invalid:5432/x", "postgres://app:[x]@db.example.invalid:5432/x")
+        untouched(["http://example.invalid:8080/path", "https://host.example.invalid/a:b",
+                   "see http://host:80/a@b"])
+    }
+
+    @Test("a PEM private key block is removed whole")
+    func pemBlock() {
+        let pem = "-----BEGIN PRIVATE KEY-----\nTUFERS1VUC1LRVk=\nbWFkZS11cA==\n-----END PRIVATE KEY-----"
+        both("key:\n\(pem)\nafter", "key:\n[removed]\nafter", "key:\n[x]\nafter")
+        both("-----BEGIN RSA PRIVATE KEY-----\nQUJD\n-----END RSA PRIVATE KEY-----", "[removed]", "[x]")
+        untouched(["-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----", "-----BEGIN PRIVATE KEY----- alone"])
+    }
+
+    @Test("a hosting token with segments up to 512 characters is removed whole")
+    func longHostingToken() {
+        let token = "lht2." + String(repeating: "a", count: 500) + "." + String(repeating: "b", count: 100)
+        both("x \(token) y", "x lht2.[removed] y", "x [x] y")
+    }
+
+    @Test("a Leverage token directly after other word characters, such as an ANSI colour code, is removed")
+    func tokenAfterWordCharacters() {
+        let token = "lvs_" + String(repeating: "aB3-_", count: 9).prefix(43)
+        both("\u{1B}[31m\(token)\u{1B}[0m", "\u{1B}[31mlvs_[removed]\u{1B}[0m", "\u{1B}[31m[x]\u{1B}[0m")
+        both("\n\(token)\n", "\nlvs_[removed]\n", "\n[x]\n")
+        untouched(["lvs_ alone", "lvs_short", "lvx_" + String(repeating: "a", count: 43)])
+    }
 }
