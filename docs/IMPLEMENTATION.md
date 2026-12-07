@@ -3896,7 +3896,7 @@ skeleton's pull request description, as rule AR-004 asks.
 <!-- markdownlint-disable-next-line MD029 -->
 73. **The hosting service's events carry a per-app token (ADR 0052).** A web
     app's events front cannot tell the hosting service's migrate and warm
-    events from a visitor's request to the same path, so the handler has
+    events from any other request on its port, so the handler has
     no check of its own. Proposed on 2026-12-07 in a delegated
     run as [ADR 0052](adr/0052-the-hosting-services-events-carry-a-per-app-token.md),
     and approved overnight by the orchestrator under the owner's

@@ -34,10 +34,11 @@ visitors' requests away from the events handler rests on how the router
 decides which paths reach an app (`router.rb`): one layer, at a distance
 from the handler.
 
-A later change to the router or to the adapter's path handling, or a second
-way into the app function, would leave the handler without a check of its
-own. A second, independent check belongs in the front itself, and it needs something a visitor's
-request cannot carry: a credential only the hosting service holds.
+A later change to the router or the adapter, or a second way into the app
+function, would leave the handler without a check of its own. A second,
+independent check belongs in the front itself, and it needs something a
+visitor's request cannot carry: a credential only the hosting service
+holds.
 
 The credential cannot be a request header. The adapter builds the
 pass-through request itself and the invoker's own headers never reach it:
@@ -70,7 +71,8 @@ passes through unchanged.
    from named fields), so a new field reaches no answer unless one adds it.
 
 2. **Replacing a token is an operator step, not a schedule.** The operator
-   writes a new token on the record and the app is deployed again. The new
+   writes a new token on the record and the app is deployed again; the
+   redeploy must start after that write. The new
    version's environment and migrate event carry the new token. Until then
    the live version holds the old one and refuses the weekly warm event with
    400. That costs nothing that matters: the warm invoke's purpose is to run
@@ -98,13 +100,14 @@ passes through unchanged.
    never relies on memory: it reads the token from the published version's
    own environment, as `DatabaseUse` reads `DATABASE_URL` from a version
    (`database_use.rb:58`), and sends exactly what that version holds. If
-   that environment cannot be read or holds no token, the step fails as
-   `migration_failed` and sends no event. Replacing the token during a
-   deploy therefore fails closed: the version keeps the token it was
-   published with, and any mismatch between what the deploy sends and what
-   the version holds is refused by the front with 400, which is not the
-   migrated answer, so the deploy fails as `migration_failed`
-   (`app_events.rb:29-45`).
+   that environment cannot be read, the step fails as `migration_failed`
+   and sends no event. If it holds no token, the version was published
+   before this change and its front has no token to check, so the event
+   goes without one, as today. Replacing the token during a deploy does not
+   change that deploy: the version keeps the token it was published with,
+   and the migrate event carries that same token. The new token takes
+   effect on the next deploy that starts after the operator's write
+   (item 2).
 
 4. **The front checks the token before it does anything.** When
    `LEVERAGE_EVENTS_TOKEN` is set and not empty, the front compares the
@@ -167,9 +170,9 @@ passes through unchanged.
 
 ## Alternatives considered
 
-1. **The router's path rules alone.** One layer, at a distance from the handler it protects,
-   which every later change of the router or of the adapter's path handling
-   has to keep in step. Kept, as the first layer; this decision adds the
+1. **The router's path rules alone.** One layer, at a distance from the
+   handler it protects, which every later change of the router or the
+   adapter has to keep in step. Kept, as the first layer; this decision adds the
    second.
 2. **A credential in a header.** The simplest check, and not possible: the
    adapter's pass-through request carries no header the invoker sets
