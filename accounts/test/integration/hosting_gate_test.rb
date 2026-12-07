@@ -84,6 +84,31 @@ class HostingGateTest < ActionDispatch::IntegrationTest
     assert_equal [admin.id, @owner.id, "open_app"], [change.actor_id, change.target_id, change.field]
   end
 
+  test "the destination of a gate visit and of an admin's confirmation is kept out of the logs" do
+    admin = account("operator@example.test", role: "admin")
+    stub_host(@owner.id)
+    sign_in(admin)
+    io = StringIO.new
+    logger = ActiveSupport::Logger.new(io)
+    Rails.logger.broadcast_to(logger)
+    begin
+      mark = Hosting::AdminOpen.token(HOST)
+      get "/hosting/gate", params: { host: HOST, return: "/doc?invite=SECRET123", admin: mark }
+      assert_response :success
+      confirm_open
+      assert_response :found
+      log = io.string
+      assert_includes log, "/hosting/gate"
+      assert_not_includes log, "SECRET123"
+      assert_not_includes log, HOST
+      # The admin page's mark is signed, not encrypted: it carries the host in base64.
+      assert_not_includes log, mark
+      assert_not_includes log, mark.split("--").first.delete("=")
+    ensure
+      Rails.logger.stop_broadcasting_to(logger)
+    end
+  end
+
   test "the admin's confirmation needs the form's token" do
     admin = account("operator@example.test", role: "admin")
     stub_host(@owner.id)

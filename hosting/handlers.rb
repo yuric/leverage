@@ -126,7 +126,8 @@ module Hosting
 
       clients = Hash.new do |hash, (connect, read)|
         hash[[connect, read]] = ::Aws::RDSDataService::Client.new(region: REGION, http_open_timeout: connect,
-                                                                  http_read_timeout: read, retry_limit: 0)
+                                                                  http_read_timeout: read, retry_mode: "legacy", retry_limit: 0,
+                                                                  max_attempts: 1)
       end
       AwsAdapters::DataApi.new(
         client: ::Aws::RDSDataService::Client.new(region: REGION), cluster_arn: ENV["CLUSTER_ARN"], secret_arn: ENV["CLUSTER_SECRET_ARN"],
@@ -139,7 +140,8 @@ module Hosting
         config = Config.from_env
         lambda_client = ::Aws::Lambda::Client.new(region: REGION)
         clients = Hash.new do |hash, seconds|
-          hash[seconds] = ::Aws::Lambda::Client.new(region: REGION, http_read_timeout: seconds, retry_limit: 0)
+          hash[seconds] = ::Aws::Lambda::Client.new(region: REGION, http_read_timeout: seconds,
+                                                      retry_mode: "legacy", retry_limit: 0, max_attempts: 1)
         end
         for_timeout = ->(seconds) { clients[seconds] }
         functions = AwsAdapters::Functions.new(client: lambda_client, client_for_timeout: for_timeout)

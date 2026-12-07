@@ -88,8 +88,8 @@ struct SetupChecklistContent: Equatable {
     private static func body(_ step: SetupModel.Step, facts: SetupModel.Facts, done: Bool) -> String {
         switch step {
         case .logins:
-            if done { return SetupChecklistCopy.names.filled(["names": joined(facts.credentials.map(\.label))]) }
-            return counted(SetupChecklistCopy.loginsBody, facts.credentialProviders.count, SetupChecklistCopy.loginsOneAdded)
+            if done { return SetupChecklistCopy.names.filled(["names": joined(facts.logins.map(\.label))]) }
+            return counted(SetupChecklistCopy.loginsBody, facts.loginProviders.count, SetupChecklistCopy.loginsOneAdded)
         case .agents:
             if done { return SetupChecklistCopy.agentsDone.filled(["names": joined(facts.agents.map(\.name))]) }
             return counted(
@@ -125,8 +125,8 @@ enum SetupChecklistHelp {
     /// Add credential's line above the providers: on the checklist, when
     /// exactly one provider has a login.
     static func addCredentialHint(_ setup: SetupModel) -> String? {
-        guard setup.presentation == .checklist, setup.facts.credentialProviders.count == 1,
-              let provider = setup.facts.credentialProviders.first
+        guard setup.presentation == .checklist, setup.facts.loginProviders.count == 1,
+              let provider = setup.facts.loginProviders.first
         else { return nil }
         return SetupChecklistCopy.addCredentialHint.filled(["provider": ProviderNames.name(provider)])
     }

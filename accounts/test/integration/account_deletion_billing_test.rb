@@ -1113,6 +1113,11 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     bill_an_older_subscription
     @saved_environment["STRIPE_PORTAL_CONFIGURATION"] = ENV["STRIPE_PORTAL_CONFIGURATION"]
     ENV["STRIPE_PORTAL_CONFIGURATION"] = "bpc_test_deletion"
+    # A configuration that lets the customer change their email still
+    # opens (FR-022): the drift is set back on customer.updated.
+    stub_stripe(:get, "/billing_portal/configurations/bpc_test_deletion", { id: "bpc_test_deletion",
+      object: "billing_portal.configuration", active: true,
+      features: { customer_update: { enabled: true, allowed_updates: %w[name email address phone] } } })
     stub_stripe(:post, "/billing_portal/sessions", { id: "bps_test_1", object: "billing_portal.session", url: PORTAL_URL })
     submit_form "/session/new", "/session", session: { email_address: EMAIL, password: PASSWORD }
     submit_form "/account_deletion/new", "/account_deletion", account_deletion: { password: PASSWORD, confirmation: "delete" }

@@ -368,6 +368,10 @@ module Leverage
       "The name can't contain \"#{word}\"." if word
     end
 
+    # The prefix of a name the hosting service made: the name without its
+    # hyphen and four drawn characters (Hosting::Ids.prefix_of).
+    def prefix_of(name) = name.sub(/-[a-z0-9]{4}\z/, "")
+
     # An app's address as the helper reports it from the hosting service: a
     # web address with a host only, as the app.renamed payload takes it.
     ADDRESS = %r{\Ahttps?://[^\s/?#@]{1,253}/?\z}
@@ -406,7 +410,7 @@ module Leverage
       return if of_action.call(CHANGE_KINDS).where("requested_at > ?", request.requested_at).exists?
 
       name = request.result["app_name"].to_s
-      prefix = name.sub(/-[a-z0-9]{4}\z/, "")
+      prefix = prefix_of(name)
       owners = of_action.call(RENAME_APP).where("params->>'prefix' = ?", prefix).where(state: "failed")
       last_done = of_action.call(RENAME_APP).where(state: "finished").maximum(:requested_at)
       owners = owners.where("requested_at > ?", last_done) if last_done
@@ -462,12 +466,6 @@ module Leverage
     def image_snapshot_hash(action)
       Event.where(workspace_id: action.workspace_id, type: "action.image_recorded", subject_id: action.id)
         .order(:seq).last&.payload&.fetch("snapshot_hash", nil)
-    end
-
-    # Whether a review is still waiting for its snapshot: the task has an
-    # open deploy and the round has none recorded (FR-173).
-    def awaiting_snapshot?(task)
-      open_deploy(task).present? && snapshot_hash(task).nil?
     end
 
     # --- starts, grants and the app ----------------------------------------

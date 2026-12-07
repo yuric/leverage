@@ -516,6 +516,26 @@ the receipts and start the next deployment from a corrected commit. If
 CAIO rejects a candidate before promotion, withdraw its registered UUID
 and archive that file before starting the corrected release.
 
+Do this by hand when a draft was withdrawn or aborted without a run to
+do it, for example when you withdraw a draft that a later run has not
+yet seen, and a newer `main` commit must be selected. First confirm that
+`in-flight.json` in the private release directory records that draft's
+`commit` and `tag`; if it records another release, leave it. Then rename
+it, within the private release directory, to the name
+`archive_checkpoint` in `scripts/deploy_mac_beta.py` gives it:
+
+```sh
+cd "<private release directory>"
+mv -n in-flight.json "in-flight-withdrawn-$tag.json"
+test ! -e in-flight.json || echo "name taken: use the next free -2, -3 suffix"
+```
+
+If that name is taken, the script writes `in-flight-withdrawn-$tag-2.json`,
+then `-3`, and so on; do the same. `mv -n` never overwrites an archive, and
+the `test` shows when it refused. With
+no `in-flight.json` the next run selects current `main`. v0.1.0-beta.10
+was set aside this way before v0.1.0-beta.11 was released.
+
 Omit `--replacement` when withdrawing the current build with no safe
 alternative. The permanent link then serves availability information.
 Preserve build IDs, withdrawals, sequences and release history. Verify
@@ -564,6 +584,26 @@ operator action. Known limits when it is done anyway:
   earlier build finds no file and shows none of the later build's notes.
 - An earlier build announces a failed payment by its own record, so it
   can announce one the later build already announced.
+
+### Native runtime budgets
+
+The native workspace's first start and installed size have budgets. They
+are the figures measured on signed v0.1.0-beta.9 on the shared
+development Mac on 6 December 2026. The first start is a new workspace's
+start to a healthy `GET /v1/health`, 10.05 s, as opposed to the 5.49 s
+reopen of an existing workspace. The app was 637 MiB
+([runtime evaluation](beta-setup/runtime-evaluation.md#native-workspace-resources-against-the-beta-december-6-2026)).
+A release whose first start on that Mac is over 12 seconds, or whose size
+is over 700 MiB, is flagged in the release record for the owner. No
+automated check enforces this; whoever cuts the release measures both and
+compares them. Both figures were accepted as shipped by an overnight
+ruling of the orchestrator under the owner's delegation on 2026-12-07,
+which the owner confirms
+([question 70](IMPLEMENTATION.md#questions-for-the-owner)).
+
+Option, not built: fetch the image builder on the first Deploy instead
+of bundling it, which would bring the app to about 247 MiB (an estimate
+from the ruling, not measured).
 
 ### Opening an existing workspace with a public build
 

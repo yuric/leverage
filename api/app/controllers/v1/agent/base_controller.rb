@@ -24,7 +24,8 @@ module V1
       def run(operation_id, command, ids: [])
         body = checked_body(operation_id)
         command = command.call(body) if command.respond_to?(:call)
-        run_command(command, params: ids.to_h { |name| [ name.to_s, uuid_param!(name) ] }.merge(body))
+        # The path's ids go last, so a body field of the same name cannot override one.
+        run_command(command, params: body.merge(ids.to_h { |name| [ name.to_s, uuid_param!(name) ] }))
       end
     end
   end
