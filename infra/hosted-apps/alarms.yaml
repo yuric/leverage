@@ -657,6 +657,39 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref Topic]
+  # The workers are invoked asynchronously and retry twice; an event Lambda
+  # drops after its retries raises no Errors and no line of the worker's own
+  # (D110).
+  DeployAsyncEventsDropped:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-deploy-async-events-dropped
+      AlarmDescription: Lambda dropped an asynchronous event for the deploy worker after its retries; the work it carried never ran.
+      Namespace: AWS/Lambda
+      MetricName: AsyncEventsDropped
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-deploy}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  TeardownAsyncEventsDropped:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-teardown-async-events-dropped
+      AlarmDescription: Lambda dropped an asynchronous event for the teardown worker after its retries; the work it carried never ran.
+      Namespace: AWS/Lambda
+      MetricName: AsyncEventsDropped
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-teardown}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
   AdminErrors:
     Type: AWS::CloudWatch::Alarm
     Properties:
