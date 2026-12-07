@@ -3734,16 +3734,27 @@ skeleton's pull request description, as rule AR-004 asks.
     commits after a build, through a temporary git folder of its own and
     plumbing commands only, so no hook, monitor, filter, diff or signing
     program of the repository runs, and then rewrites the repository's
-    index to the new commit. It commits only a work folder that is a
-    repository's top level. All of it sits behind a server switch, off by
-    default, that the app cannot set. A listed command can still push with
+    index to the new commit. After four adversarial reviews, one
+    principle governs that commit: the runner commits only a plain
+    repository from a clean starting state, and anything it cannot show
+    to be plain it does not commit and says why, leaving the build's
+    changes for the owner. So a work folder below the top level, a
+    repository with a filter or end-of-line attribute (Git LFS,
+    git-crypt, `* text=auto`), a sparse checkout, a partial clone, any
+    repository extension, an index with a skip-worktree,
+    assume-unchanged, unmerged or staged entry, and a work folder with
+    uncommitted changes before the run are all left uncommitted. All of
+    it sits behind a server switch, off by default, that the app cannot
+    set. A listed command can still push with
     the owner's credentials wherever the tool's sandbox does not stop the
     network, as on Claude Code. Nothing is built until the owner accepts
     it. Not chosen: letting the build run `git commit`, a list from the
-    task's criteria, a mode that skips permissions, or
-    `can_run_commands: false` for Claude Code. Open: whether a reviewer
-    may run the same list, and whether a run that changed `.git` is
-    refused.
+    task's criteria, a mode that skips permissions,
+    `can_run_commands: false` for Claude Code, or applying filters and
+    end-of-line conversion in the runner's commit. Open: whether a
+    reviewer may run the same list, whether a run that changed `.git` is
+    refused, and whether refusing every repository that is not plain
+    leaves too few repositories committed.
 
 <!-- markdownlint-disable-next-line MD029 -->
 65. **Let agents connect, land and remove other agents (#59, tracker item

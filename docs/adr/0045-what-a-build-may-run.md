@@ -6,7 +6,8 @@ Proposed on 7 December 2026 by the orchestrator under the owner's
 delegation, for item 5 of
 [#59](https://github.com/yuric/leverage/issues/59) (tracker item N7), in
 pull request [#424](https://github.com/yuric/leverage/pull/424), and
-revised there after its first, second and third adversarial reviews. It
+revised there after its first, second, third and fourth adversarial
+reviews. It
 waits for the owner.
 It changes what a build's tool may do on the owner's Mac, so it needs the
 owner's acceptance and a security review before any code follows it. Its
@@ -114,30 +115,81 @@ version answers both.
 5. **The runner commits, not the build** (FR-218). A build gets no git
    entry and no write access to a git folder outside its work folder. When
    the owner turns on Commit after each build, the runner commits after a
-   build's run that ends with evidence. It commits only when the work
-   folder is the repository's top level. A work folder below the top is
-   left uncommitted, and the runner says so in the seat's log and the
-   run's transcript: a tree read with `--full-tree` set against a walk of
-   one subfolder would drop every path outside it, and `check-ignore`
-   would skip the `.gitignore` files above it. Before the tool runs, and
-   again after it ends, the runner records the repository's folders, its
-   top level, the branch and its commit with the recording commands
-   below, and commits nothing if any changed. Its second review showed
-   that plumbing run in the repository still runs what the repository configures: `update-index
-   --add <path>` and `diff-files` ran a planted clean filter, and `git
-   commit` ran a `gpg.program` reached through an included configuration
-   with `commit.gpgsign`, with a stripped environment and
+   build's run that ends with evidence. One principle governs the commit,
+   after four reviews each found another way a raw commit can differ from
+   what the owner's git would make: **the runner commits only a plain
+   repository from a clean starting state. Anything it cannot show to be
+   plain, it does not commit, and it says why in the seat's log and the
+   run's transcript; the build's changes stay in the work folder for the
+   owner.** It never tries to reproduce what git would do for a feature it
+   does not handle.
+
+   The runner checks, before the tool runs and again after it ends:
+
+   - **The top level and the branch.** The work folder is the repository's
+     top level, a branch is checked out, and the repository's folders, its
+     top level, the branch and its commit, read by the recording commands
+     below, are the same after the run as before. A work folder below the
+     top is not committed: a tree read with `--full-tree` set against a
+     walk of one subfolder would drop every path outside it, and
+     `check-ignore` would skip the `.gitignore` files above it.
+   - **A plain configuration.** The repository's configuration, read with
+     its includes by `config -z --list`, has `core.repositoryformatversion`
+     0 or unset and no `extensions.*` key, which keeps out partial clones,
+     worktree configuration and every other extension, and sets none of
+     `core.sparseCheckout`, `index.sparse`, `core.splitIndex` or
+     `core.autocrlf` to anything but false, and no `core.attributesFile`.
+     The refusal names the key.
+   - **A plain index.** The runner copies the index of the recorded
+     `--absolute-git-dir`, opened without following a link and only if it
+     is a regular file, into its own git folder and reads the copy with
+     `ls-files -s -v -z`. It refuses when the copy cannot be read (a split
+     index cannot, because its shared index is not beside the copy), when
+     any entry is skip-worktree (`S`, which a sparse checkout sets),
+     assume-unchanged (a lowercase letter) or unmerged, and when the
+     entries are not exactly the recorded commit's tree, which also
+     refuses a staged change and an intent-to-add entry. The walk below
+     would otherwise read a path missing from disk as deleted, and commit
+     a local edit git was told to ignore.
+   - **No attribute the runner does not apply.** The runner hashes each
+     file's bytes as they are, so a clean filter (git-crypt, Git LFS) or an
+     end-of-line conversion would be skipped: a secret committed in plain
+     text, a large file committed whole, a CRLF file not normalized. So
+     `check-attr -z --stdin filter text eol ident working-tree-encoding`,
+     run in its own git folder with `--work-tree` and a copy of
+     `info/attributes`, is given every path to commit, and the runner
+     refuses when any has one of those attributes set to anything but
+     unset or unspecified (`text=auto` included), or when `check-attr`
+     fails or reaches its time limit.
+   - **A clean start.** Before the tool runs, the walk below matches the
+     recorded tree: every recorded file is there with the same mode and
+     blob (hashed without writing), and no new file is there that is not
+     ignored. Otherwise the run commits nothing and says "work folder had
+     uncommitted changes", so the owner's own uncommitted work is never
+     committed as the build's. The owner commits or stashes it first; a
+     build whose commit was refused leaves the folder unclean, so the next
+     build also commits nothing until the owner does.
+
+   Its second review showed that plumbing run in the repository still runs
+   what the repository configures: `update-index --add <path>` and
+   `diff-files` ran a planted clean filter, and `git commit` ran a
+   `gpg.program` reached through an included configuration with
+   `commit.gpgsign`, with a stripped environment and
    `core.hooksPath=/dev/null`. Git cannot turn off includes in a
    repository's own configuration, which a build can write. So the runner
-   keeps the repository's configuration out of every step that could run
-   a program:
-   - **Its own git folder.** For each commit it makes a temporary git
-     folder: `HEAD`, empty `refs` and `objects`, a `config` that sets only
-     `core.bare` and its author and committer, and a copy of the
-     repository's `info/exclude` read without following a link. Every
-     step but the last runs with `GIT_DIR` on that folder,
-     `GIT_INDEX_FILE` on an index in it, `GIT_OBJECT_DIRECTORY` on the
-     repository's object folder, and that folder as the working directory.
+   keeps the repository's configuration out of every step that could run a
+   program:
+
+   - **Its own git folder.** For each check and commit it makes a
+     temporary git folder: `HEAD`, empty `refs` and `objects`, a `config`
+     that sets only `core.bare` and its author and committer, and copies
+     of the repository's `info/exclude` and `info/attributes`, each opened
+     with `O_NOFOLLOW` and `O_NONBLOCK` and copied only if it is a regular
+     file (a missing one is fine; anything else commits nothing). Every
+     step but the recording commands and `update-ref` runs with `GIT_DIR`
+     on that folder, `GIT_INDEX_FILE` on an index in it,
+     `GIT_OBJECT_DIRECTORY` on the repository's object folder, and that
+     folder as the working directory.
    - **The tool has ended.** Before the walk the runner ends the tool's
      whole process group, as it does on a stop, so nothing the build
      started is still changing the work folder.
@@ -153,69 +205,86 @@ version answers both.
      committed as `100644` or `100755`, a symbolic link is committed as a
      link (`120000`) whose blob is its target path, and anything else is
      left out. It never asks git which files changed.
-   - **A time limit on every step.** Each git command below runs under a
-     time limit, and a step that reaches it is ended and nothing is
-     committed: a `.gitignore` that is a named pipe would otherwise hold
-     `check-ignore` forever. The runner copies `info/exclude` by opening it
-     with `O_NOFOLLOW` and `O_NONBLOCK` and commits nothing unless it is a
-     regular file.
+   - **A time limit on every step.** Each git command runs under a time
+     limit, and a step that reaches it is ended and nothing is committed:
+     a `.gitignore` that is a named pipe would otherwise hold
+     `check-ignore` forever.
    - **The recording commands**, run in the work folder with the
      repository's own configuration, before the tool runs and after it
-     ends: `rev-parse --absolute-git-dir --git-common-dir --show-toplevel`,
-     `symbolic-ref -q HEAD` and `rev-parse --verify -q HEAD^{commit}`.
-     They read configuration and refs and run no hook, filter, monitor,
-     diff or signing program.
-   - **Only these git commands** to commit, in this order:
-     1. `ls-tree -r -z --full-tree <recorded commit>`, which reads the
+     ends: `config -z --list`, then `rev-parse --absolute-git-dir
+     --git-common-dir --show-toplevel`, `symbolic-ref -q HEAD` and
+     `rev-parse --verify -q HEAD^{commit}`, each with `-c
+     protocol.allow=never`. They read configuration, refs and objects. An
+     earlier version of this ADR said they run no program; the fourth
+     review showed one did: in a partial clone whose commit was missing,
+     `rev-parse --verify HEAD^{commit}` fetched it through a planted
+     `core.sshCommand`. So every step runs with `GIT_NO_LAZY_FETCH=1`,
+     the recording commands and `update-ref` also refuse every transport,
+     and the configuration read comes first and refuses a partial clone
+     before any object is read.
+   - **Only these git commands** to commit, in this order, after the
+     after-run checks above:
+     1. The runner creates the repository's `index.lock`, beside the
+        recorded index, with `O_CREAT|O_EXCL`; if it exists, the owner's
+        git is at work and nothing is committed. It holds the lock until
+        step 11 and removes it on any failure, so no owner command can
+        write the index between the index check and the new index.
+     2. `ls-tree -r -z --full-tree <recorded commit>`, which reads the
         recorded tree so that a deleted file drops out and a submodule
         entry is kept;
-     2. `--work-tree <work folder> check-ignore -z --stdin`, given the new
+     3. `ls-files -s -v -z` on the copy of the index, read under the lock,
+        which must still be the recorded tree with no bit set, so a change
+        the owner staged during the run means nothing is committed;
+     4. `--work-tree <work folder> check-ignore -z --stdin`, given the new
         paths, which reads `.gitignore` files and the copied exclude file
         to leave ignored new files out;
-     3. `hash-object -w --no-filters --stdin`, given each file's bytes by
+     5. `--work-tree <work folder> check-attr -z --stdin filter text eol
+        ident working-tree-encoding`, given every path to commit;
+     6. `hash-object -w --no-filters --stdin`, given each file's bytes by
         the runner, so git opens no path;
-     4. `update-index -z --index-info`, which builds the runner's index
+     7. `update-index -z --index-info`, which builds the runner's index
         from those entries;
-     5. `write-tree`;
-     6. `commit-tree --no-gpg-sign <tree> -p <recorded commit>`;
-     7. `--git-dir <the repository's common git folder> -c
-        core.hooksPath=/dev/null update-ref --no-deref -m <message>
-        refs/heads/<the recorded branch> <new> <recorded commit>`, run
-        from the runner's own folder, so the branch moves only if it still
-        points at the recorded commit, and `--no-deref` writes that ref
-        itself, never a branch a symbolic ref names. Besides the recording
-        commands, this is the only step that reads the repository's
-        configuration; `update-ref` runs no filter, monitor or signing
-        program, and the option turns off the `reference-transaction`
-        hook.
-     8. `read-tree <tree>`, run with `GIT_DIR` on the runner's own git
-        folder, `GIT_OBJECT_DIRECTORY` on the repository's object folder
-        and `GIT_INDEX_FILE` on the index of the recorded
-        `--absolute-git-dir`, so the repository's index matches the new
-        commit. Without it the index still holds the old tree, the owner's
-        `git status` shows the build reversed as staged, and the owner's
-        next commit undoes the build. A change the owner staged during the
-        run is replaced; the walk has already committed the work folder's
-        files. If this step fails, for example while the owner's own git
-        holds `index.lock`, the commit stands and the runner says in the
-        seat's log and the run's transcript that the index was not
-        updated.
+     8. `write-tree`;
+     9. `commit-tree --no-gpg-sign <tree> -p <recorded commit>`;
+     10. `read-tree -m <tree>`, with `GIT_INDEX_FILE` on the held lock
+         file, into which the runner first wrote the copy it checked in
+         step 3. `-m` keeps the stat data of unchanged entries, so the
+         owner's next `git status` rereads only the changed files. Git
+         writes it through `index.lock.lock` and renames it over the lock.
+     11. `--git-dir <the repository's common git folder> -c
+         protocol.allow=never -c core.hooksPath=/dev/null update-ref
+         --no-deref -m <message> refs/heads/<the recorded branch> <new>
+         <recorded commit>`, run from the runner's own folder, so the
+         branch moves only if it still points at the recorded commit, and
+         `--no-deref` writes that ref itself, never a branch a symbolic
+         ref names. Besides the recording commands, this is the only step
+         that reads the repository's configuration; `update-ref` runs no
+         filter, monitor or signing program, and the option turns off the
+         `reference-transaction` hook. When it succeeds the runner renames
+         the lock over the index, so the index holds the new tree and the
+         owner's `git status` shows no staged change; without this the
+         owner's next commit would undo the build. If that rename fails
+         the commit stands, and the runner removes the lock and says that
+         the index was not updated.
    - **Forbidden:** `git commit`, `add`, `status`, `diff`, `diff-files`,
-     `update-index` given a path, `hash-object` given a path, and any
-     command run with the repository as `GIT_DIR` other than the recording
-     commands and step 7.
+     `update-index` given a path, `hash-object` given a path, `read-tree`
+     with `-u`, and any command run with the repository as `GIT_DIR` other
+     than the recording commands and step 11.
    - **The environment, exactly:** git is run as `/usr/bin/git`, by its
      absolute path, in an emptied environment that holds only
      `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`,
-     `GIT_PAGER=cat` and `GIT_TERMINAL_PROMPT=0`, plus `GIT_DIR`,
-     `GIT_INDEX_FILE` and `GIT_OBJECT_DIRECTORY` for steps 1 to 6 and 8. No
-     `HOME`, `PATH`, SSH, credential or other git variable is passed.
-     Each item has its own test (FR-218's acceptance criteria).
+     `GIT_PAGER=cat`, `GIT_TERMINAL_PROMPT=0` and `GIT_NO_LAZY_FETCH=1`,
+     plus `GIT_DIR`, `GIT_INDEX_FILE` and `GIT_OBJECT_DIRECTORY` for the
+     steps in its own git folder. No `HOME`, `PATH`, SSH, credential or
+     other git variable is passed. Each item has its own test (FR-218's
+     acceptance criteria).
 
    It never pushes, fetches or merges. Its commit stays on the Mac until
    an outward action the owner approves pushes or merges it. Because the
-   owner's global excludes file is not read, a new file ignored only there
-   is committed unless a `.gitignore` or `info/exclude` names it.
+   owner's global configuration is not read, a new file ignored only by
+   the owner's global excludes file is committed unless a `.gitignore` or
+   `info/exclude` names it, and attributes or `core.autocrlf` set only in
+   the owner's global configuration are not checked.
 
    This was tried on 2026-12-07 with Apple git 2.50.1 (`/usr/bin/git`), in
    a scratch repository whose configuration included a file that planted
@@ -225,27 +294,48 @@ version answers both.
    `gpg.ssh.program`, with `* filter=x diff=x` in both `.gitattributes`
    and `.git/info/attributes`, `reference-transaction`,
    `post-index-change` and the commit hooks in both hook folders, and a
-   symbolic link to a file outside the repository. The steps above ran no
-   planted program, wrote an unsigned commit with the edit, the deletion
-   and the new file, left out the ignored file, committed the link as
-   `120000` with its target path as its blob, and moved `main`. In the
-   same environment, `update-index --add`, `diff-files` and `git commit`
-   ran the planted monitor and `process` filter, `git commit` with those
-   two turned off ran the planted `gpg.program` or `gpg.ssh.program`, and
-   `hash-object --no-filters link` hashed the outside file's content. The
-   script was not kept; phase 2's tests repeat each case.
+   symbolic link to a file outside the repository. The steps then in this
+   ADR ran no planted program, wrote an unsigned commit with the edit, the
+   deletion and the new file, left out the ignored file, committed the
+   link as `120000` with its target path as its blob, and moved `main`. In
+   the same environment, `update-index --add`, `diff-files` and `git
+   commit` ran the planted monitor and `process` filter, `git commit` with
+   those two turned off ran the planted `gpg.program` or
+   `gpg.ssh.program`, and `hash-object --no-filters link` hashed the
+   outside file's content.
 
-   The third review, the same day with the same git, repeated it and
-   found that the index kept the old tree, that a named pipe as
-   `.gitignore` held `check-ignore`, and that `check-ignore` with a
-   subfolder as its work tree did not read the `.gitignore` above it.
-   Step 8, the time limits and the top-level rule answer those. In a
-   repeat with the planted repository, the recording commands, step 7
-   with `--no-deref` and step 8 ran no planted program, and the owner's
-   `git status` then showed no staged change; `update-ref --no-deref` on
-   a branch made a symbolic ref replaced that ref and left the branch it
-   named where it was; and the time limit ended a `check-ignore` held by a
-   named pipe.
+   The third review, the same day with the same git, found that the index
+   kept the old tree, that a named pipe as `.gitignore` held
+   `check-ignore`, and that `check-ignore` with a subfolder as its work
+   tree did not read the `.gitignore` above it. The new index, the time
+   limits and the top-level rule answer those.
+
+   The fourth review, the same day with the same git, found that hashing
+   raw bytes skipped a filter (a secret committed in plain text) and
+   `text=auto`; that the walk read a sparse checkout's absent paths as
+   deleted and committed a local edit under skip-worktree; that the
+   recording commands ran a planted `core.sshCommand` through a partial
+   clone's lazy fetch; that the owner's uncommitted work from before the
+   run was committed as the build's; and that the owner's git could write
+   the index between `update-ref` and `read-tree`. The principle above and
+   its checks answer those. A script of the steps above was then run
+   against each case with the same git: a filter named in
+   `.gitattributes`, `text=auto` on a CRLF file and an LFS-style filter
+   named only in `info/attributes` were each refused before the run; a
+   sparse checkout was refused by its configuration and, with that
+   configuration removed, by its skip-worktree entry, as were a lone
+   skip-worktree entry, an assume-unchanged entry, an intent-to-add entry
+   and a split index; the partial clone was refused by its configuration
+   with no planted program run, and its `rev-parse` alone ran none with
+   `GIT_NO_LAZY_FETCH=1` (with `protocol.allow=never` alone git refused
+   the transport; with neither it ran the program); an owner's edit and an
+   untracked file before the run were refused; an `index.lock` taken
+   during the run was refused and left in place; the planted repository,
+   with no attribute naming a filter, was committed with no planted
+   program run, an unsigned commit, the link as a link and `git status`
+   clean afterwards, as was a linked worktree; and the same repository
+   with `* filter=x` added by the build was refused after the run. The
+   scripts were not kept; phase 2's tests repeat each case.
 6. **`can_run_commands` gets real evidence.** A harness's fact names, as
    its evidence, a run of `scripts/real_harness_facts.sh` in which its
    build ran a project's build command under the runner's flags. Until
@@ -309,6 +399,11 @@ only the listed commands.
   own configuration sits in the work folder, git cannot turn off its
   includes, and `update-index --add`, `diff-files` and `git commit` ran a
   planted filter or signing program.
+- **Apply filters and end-of-line conversion in the runner's commit**, or
+  handle sparse checkouts and partial clones. Rejected after the fourth
+  review: each needs the repository's configuration or a fetch, which can
+  run code the build wrote, and each review found another feature the raw
+  commit got wrong. Refusing what is not plain is the narrowest rule.
 - **Refuse characters by a denylist.** Rejected after review: quotes,
   parentheses, commas, `*`, `\` and line breaks slipped through and could
   widen a tool's rule.
@@ -334,6 +429,11 @@ only the listed commands.
 - On Codex the list adds nothing to what a build can run.
 - Commits come from the runner on every harness, so they do not depend on
   what a tool lets a build do.
+- Many ordinary repositories are not committed: one that uses Git LFS, a
+  filter or an end-of-line attribute (`* text=auto` is common), a sparse
+  checkout, a partial clone or any repository extension, and any work
+  folder with uncommitted changes before the run. The build's changes
+  stay in the work folder, and the run's transcript says why.
 - The owner has to set the list per project, and turn on the commit,
   after turning on the server switch. An empty list and the commit off
   keep today's behaviour.
