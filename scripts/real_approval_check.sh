@@ -180,7 +180,6 @@ def start_runner(executable, run_dir, api, seat, role, selected_provider, select
     environment = {key: os.environ[key] for key in ("HOME", "TMPDIR", "LANG", "USER", "PATH") if key in os.environ}
     environment.update({
         "LEVERAGE_API_URL": api.base,
-        "LEVERAGE_SEAT_TOKEN": seat["seat_token"],
         "LEVERAGE_SEAT_ROLE": role,
         "LEVERAGE_PROVIDER": selected_provider,
         "LEVERAGE_TOOL_PATH": str(selected_tool),
@@ -196,7 +195,13 @@ def start_runner(executable, run_dir, api, seat, role, selected_provider, select
         environment["LEVERAGE_TOOL_DIR"] = str(selected_tool.parent)
         if settings is not None:
             environment["LEVERAGE_SETTINGS_DIR"] = str(settings)
-    return subprocess.Popen([str(executable)], cwd=run_dir, env=environment, stdout=log, stderr=log)
+    # The seat token is the first line of the runner's standard input, as
+    # the helper gives it; never its environment.
+    runner = subprocess.Popen([str(executable)], cwd=run_dir, env=environment, stdin=subprocess.PIPE,
+                              stdout=log, stderr=log)
+    runner.stdin.write(seat["seat_token"].encode() + b"\n")
+    runner.stdin.close()
+    return runner
 
 
 def stop_runners(runners):

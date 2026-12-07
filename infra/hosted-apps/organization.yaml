@@ -208,8 +208,10 @@ Resources:
               ArnLike:
                 'aws:PrincipalArn':
                   - !Sub 'arn:${AWS::Partition}:iam::*:role/leverage-hosting'
+                  - !Sub 'arn:${AWS::Partition}:iam::*:role/leverage-hosting-admin'
                   - !Sub 'arn:${AWS::Partition}:iam::*:role/leverage-hosting-jobs'
                   - !Sub 'arn:${AWS::Partition}:iam::*:role/leverage-hosting-deploy'
+                  - !Sub 'arn:${AWS::Partition}:iam::*:role/leverage-hosting-teardown'
                   - !Sub 'arn:${AWS::Partition}:iam::*:role/leverage-hosting-site-unpack'
           - Sid: AppRoleOnlyToLambda
             Effect: Deny

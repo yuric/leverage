@@ -17,6 +17,14 @@
   "reply_restricts_tools": true,
   "has_image_tool": false,
   "key_hidden_from_commands": false,
+  "subagent_usage_read": {
+    "value": "unknown",
+    "tool_version": null
+  },
+  "subagent_off": {
+    "way": "build_agent_deny_rule",
+    "tool_version": "2.4.3"
+  },
   "tool": {
     "name": "opencode",
     "version_arguments": [
@@ -160,6 +168,16 @@
       "source": "https://github.com/yuric/leverage/blob/14bd5254ff27792259338b0a86a08645eda2cff1/docs/IMPLEMENTATION.md?plain=1#L2526-L2538",
       "evidence": "unverified",
       "note": "Not installed on the test Mac on 2026-12-03 and never run; false until a run shows otherwise (IMPLEMENTATION.md question 36)."
+    },
+    "subagent_usage_read": {
+      "source": "https://github.com/yuric/leverage/blob/03a44b9842c612d0cdec274416d70b33faf6a2f5/mac/Sources/LeverageRunner/Harnesses/OpenCode/OpenCodeTranslation.swift#L192-L198",
+      "evidence": "unverified",
+      "note": "The runner sums each step_finish part's tokens as the line arrives (also L227). Whether a subagent's requests reach the parent's output as such lines was never checked (opencode spike, section 10)."
+    },
+    "subagent_off": {
+      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/services/site/src/docs/content/permissions.mdx#L104-L124",
+      "evidence": "documented",
+      "note": "A deny rule for the subagent action in leverage-build's permissions (opencode spike, sections 6 and 10). Read in opencode's documentation at release 2.4.3 only, not in its source, and never run. The runner applies it only once the maintainer's probe records evidence probe (IMPLEMENTATION.md question 63); until then it changes no run."
     }
   }
 }

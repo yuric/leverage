@@ -193,6 +193,49 @@ control_rule="$glob"'
 check 'control role: no Data API, no database secret, no invoke on app functions' \
   "${control_rule//ACCOUNT/$APPS_ACCOUNT_ID}" \
   "$(jq -c --argjson d "$edge_document" '. + [$d]' <<<"$control_documents")"
+# The admin API's role (AdminRole): no Data API, no secret, and an invoke of
+# exactly the teardown worker, none on an app function. The teardown
+# worker's role (TeardownRole): no KMS action (it signs nothing), no invoke
+# and no iam:PassRole. Neither allows by exclusion.
+# shellcheck disable=SC2016
+admin_rule="$glob"'
+  [.[].Statement | arr[] | select(.Effect == "Allow")] as $s
+  | ($s | length) > 0
+  and all($s[]; has("NotAction") or has("NotResource") | not)
+  and all($s[]; (.Action | arr | any(hit("rds-data:ExecuteStatement") or hit("rds-data:BatchExecuteStatement")
+        or hit("rds-data:BeginTransaction") or hit("rds-data:CommitTransaction")
+        or hit("rds-data:RollbackTransaction") or hit("rds-data:ExecuteSql")
+        or hit("secretsmanager:GetSecretValue"))) | not)
+  and ([$s[] | select(.Action | arr | any(hit("lambda:InvokeFunction") or hit("lambda:InvokeAsync")
+        or hit("lambda:InvokeFunctionUrl"))) | .Resource | arr[]] | unique)
+      == ["arn:aws:lambda:us-east-1:ACCOUNT:function:leverage-hosting-teardown"]'
+check 'admin role: no Data API, no database secret, invoke only of the teardown worker' \
+  "${admin_rule//ACCOUNT/$APPS_ACCOUNT_ID}" "$(role_documents leverage-hosting-admin)"
+# shellcheck disable=SC2016
+teardown_rule="$glob"'
+  [.[].Statement | arr[] | select(.Effect == "Allow")] as $s
+  | ($s | length) > 0
+  and all($s[]; has("NotAction") or has("NotResource") | not)
+  and all($s[]; (.Action | arr | any(ascii_downcase | startswith("kms:"))) | not)
+  and all($s[]; (.Action | arr | any(hit("kms:Sign") or hit("kms:Verify") or hit("kms:GetPublicKey") or hit("kms:Decrypt")
+        or hit("lambda:InvokeFunction") or hit("lambda:InvokeAsync") or hit("lambda:InvokeFunctionUrl")
+        or hit("iam:PassRole"))) | not)'
+check 'teardown role: no kms action, no invoke, no iam:PassRole' \
+  "$teardown_rule" "$(role_documents leverage-hosting-teardown)"
+# Both roles carry exactly one managed policy, the edge writes (EdgeWrites),
+# the account's own as for the control role.
+for role in leverage-hosting-admin leverage-hosting-teardown; do
+  check "$role: only the managed policy leverage-hosting-edge-writes" \
+    ". | length == 1 and .[0].PolicyArn == \"$edge_arn\"" \
+    "$("${aws_cmd[@]}" iam list-attached-role-policies --role-name "$role" --query AttachedPolicies)"
+done
+# Each function runs as the role made for it (service.yaml): a role of its
+# own is no use if the function still runs as another.
+for pair in leverage-hosting-admin:leverage-hosting-admin leverage-hosting-teardown:leverage-hosting-teardown; do
+  check "${pair%%:*}: runs as role ${pair##*:}" \
+    ". == \"arn:aws:iam::$APPS_ACCOUNT_ID:role/${pair##*:}\"" \
+    "$("${aws_cmd[@]}" lambda get-function-configuration --function-name "${pair%%:*}" --query Role)"
+done
 # roles.yaml's SiteUnpackRole: each action on exactly its own resource, as
 # "action resource" pairs, and nothing allowed by exclusion.
 # shellcheck disable=SC2016
