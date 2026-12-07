@@ -3765,8 +3765,8 @@ skeleton's pull request description, as rule AR-004 asks.
     N3).** Proposed by the orchestrator under the owner's delegation on
     2026-12-07 in [#419](https://github.com/yuric/leverage/pull/419): FR-207 to FR-209 and
     [ADR 0042](adr/0042-agents-manage-agents-inside-the-owners-grant.md),
-    Proposed. Nothing is built until the owner accepts them. *Chosen as
-    the narrowest safe reading:* all of it is behind the server setting
+    accepted on the owner's behalf in the overnight ruling of 2026-12-07;
+    the owner may reverse it. *Chosen as the narrowest safe reading:* all of it is behind the server setting
     `LEVERAGE_AGENT_MANAGEMENT_ENABLED`, off unless the operator sets it,
     as the owner's condition of 2026-12-07 requires, so nothing the owner
     sees changes until it is on; Manage agents is off for every seat until
@@ -3781,13 +3781,25 @@ skeleton's pull request description, as rule AR-004 asks.
     checked at the claim and again at the result; an agent's Connect is
     refused until the app has sent the plan's agents count, which the
     server trusts as the owner's session wrote it. *Residual:* seats the
-    owner connected can still collude with one another, as today; an
-    orchestrator cannot add an orchestrator, a reviewer or a planner, so
-    the issue's "orchestrator creates an orchestrator" is not delivered. Open for
-    the owner: whether agents should ever add a judging role, and with what
-    approval; whether removing a seat removes the agents it added; whether
-    the cap of 10 is right; and whether each new agent should need the
-    owner's approval instead.
+    owner connected can still collude with one another, as today.
+    *Overnight ruling, by the orchestrator under the owner's delegation,
+    2026-12-07:* agents add builders only and never a judging role; an
+    orchestrator does not create another orchestrator, and that criterion
+    of #59 item 1 is closed as not planned, because an orchestrator a seat
+    added could not judge its adder's builders under the lineage rule, and
+    the first orchestrated run needed a second orchestrator seat only
+    because a job claim cost a seat Create tasks, which #157 fixed
+    (`AgentTasks::CLAIMS` no longer counts `job.claimed`). A seat may grant
+    only Work on tasks, Deliver tasks and Create tasks, and only those it
+    has (FR-208). Removal does not cascade: removing a seat that added
+    agents lists them and offers to remove them too, with none chosen by
+    default, the narrowest reading consistent with removal that does not
+    cascade. The most agents at
+    once stays from 1 to 10, with no default. No new agent needs the
+    owner's approval. Phase 2 may continue. Nothing sets
+    `LEVERAGE_AGENT_MANAGEMENT_ENABLED`; turning it on stays the owner's.
+    *Owner confirms:* item 10 hands an added agent's token to the seat
+    that added it, which goes beyond ADR 0006 decision 6.
 
 <!-- markdownlint-disable-next-line MD029 -->
 66. **Outward actions an agent adds (issue #59, item 2).** Proposed by the
@@ -3894,7 +3906,7 @@ run is also listed here until the owner has read it.
 | [ADR 0039](adr/0039-seed-the-plans-of-an-empty-accounts-database.md), Proposed; overnight ruling by the orchestrator under the owner's delegation: accept as written; owner confirms | Claude proposed it in [#400](https://github.com/yuric/leverage/pull/400), in a delegated run. A new account service database now gets the three default plans from `STRIPE_PRICE_*` through `db/seeds.rb` and the release job's `accounts:seed_plans`. Accept it, and ADR 0037's "The seed" bullet is marked as superseded in that step; reject it, and reverting #400 brings back a database with no plans until an admin creates them. |
 | [ADR 0040](adr/0040-deletion-reads-every-subscription-from-stripe.md), Proposed | Claude proposed it in [#405](https://github.com/yuric/leverage/pull/405), in a delegated run, at the Master Orchestration Thread's request. Account deletion now lists the Customer's subscriptions in Stripe and refuses while any would still bill, settles each completed Checkout attempt on its own, and has a bounded way out for a session or Customer Stripe no longer finds. Accept it, and ADR 0023's sentence "That is the only Stripe call deletion makes" is marked as superseded in that step; reject it, and the deletion check goes back to the one subscription row, which can miss a second subscription that bills. |
 | [ADR 0041](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md), Proposed | Claude proposed it in [#411](https://github.com/yuric/leverage/pull/411), in a delegated run, at the Master Orchestration Thread's request (tracker item P65). A design for the eight findings the first review of #312 left. Findings 1 to 3 are recorded as practically unreachable while there is one hosted account per workspace and per running process, an invariant guarded where a granted lease is saved by a check that ships with it and logs a mismatch, stopping only debug builds. Its known exception, a declined beta import, leaves a residual of finding 3, which is stated. A late deletion confirmation no longer resets the Sign in form, and a failed payment keeps the invoice id it was given. Its two halves, hosted access and invoice identity, can be accepted separately. Accept one or both, and each is implemented in its own pull request; reject it, and the findings stay as they are on `main`. |
-| [ADR 0042](adr/0042-agents-manage-agents-inside-the-owners-grant.md), Proposed | The orchestrator proposed it under the owner's delegation on 2026-12-07 in [#419](https://github.com/yuric/leverage/pull/419), with FR-207 to FR-209 (#59, tracker item N3): a seat with Manage agents connects, changes, pauses and removes only the agents it added, within the owner's limits, and those agents only build. Accept, change or reject it; [question 65](#questions-for-the-owner) lists the open choices. |
+| [ADR 0042](adr/0042-agents-manage-agents-inside-the-owners-grant.md), Accepted on the owner's behalf; the owner may reverse it | The orchestrator proposed it under the owner's delegation on 2026-12-07 in [#419](https://github.com/yuric/leverage/pull/419), with FR-207 to FR-209 (#59, tracker item N3): a seat with Manage agents connects, changes, pauses and removes only the agents it added, within the owner's limits, and those agents only build. The overnight ruling of the same day accepted it on the owner's behalf: agents add builders only, and an orchestrator creating an orchestrator is not planned; a seat grants only Work on tasks, Deliver tasks and Create tasks; Remove offers a removed seat's agents without cascading; the cap stays 1 to 10 with no default; no per-agent approval ([question 65](#questions-for-the-owner)). The owner confirms one point: item 10 hands a token to the adding seat, beyond ADR 0006 decision 6. Phase 2 may continue; nothing sets `LEVERAGE_AGENT_MANAGEMENT_ENABLED`, and turning it on stays the owner's. |
 | [ADR 0043](adr/0043-outward-actions-an-agent-adds.md), Proposed | Claude proposed it in [#423](https://github.com/yuric/leverage/pull/423), under the owner's delegation, for item 2 of issue #59, with FR-210 to FR-212 ([question 66](#questions-for-the-owner)). Accept it, and phase 2 builds the Add outward actions permission, advisory conditions the builder reports on and owner-only approval of every action an agent adds, all behind a server switch that stays off until the owner turns it on; reject it, and an agent's Add task keeps taking no outward actions. |
 | [ADR 0044](adr/0044-a-project-scoped-board-read-for-seats.md), Proposed | Claude proposed it in [#420](https://github.com/yuric/leverage/pull/420), as the orchestrator under the owner's delegation of 2026-12-07, for issue #59 item N6, with FR-213 to FR-215 ([question 67](#questions-for-the-owner)). Behind the server setting `LEVERAGE_BOARD_READ_ENABLED`, off by default and with no app control, Read the board is a seat permission scoped to the projects the owner names, answered by a paged, rate-limited allowlist read. Accept it and phase 2 builds it; reject it and no seat reads the board. |
 | [ADR 0045](adr/0045-what-a-build-may-run.md), Proposed | Claude proposed it in [#424](https://github.com/yuric/leverage/pull/424), as the orchestrator under the owner's delegation, for item 5 of [#59](https://github.com/yuric/leverage/issues/59), with FR-216 to FR-218 ([question 64](#questions-for-the-owner)). It lets the owner name each project's build commands, which the runner passes only to builds. The runner does not commit and runs no git program: it writes a ready to commit summary of the files changed, the check results and a suggested commit message, and the owner commits with the owner's own git; whether Leverage should commit stays open. It ships behind a server switch, off by default, that the app cannot set. A listed command runs code the project defines, so it is not a sandbox, and it can push with the owner's credentials wherever the tool's sandbox does not stop the network. Accept it, and FR-216 to FR-218 are built in their own pull requests; reject it, and builds keep today's flags ([#376](https://github.com/yuric/leverage/issues/376) stays open). |
