@@ -77,7 +77,7 @@ struct HandoffTabNoSwitchTests {
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 900), styleMask: [.titled], backing: .buffered,
             defer: false)
         window.contentView = host
-        window.orderFront(nil)
+        window.orderInWithoutAnimation(front: true)
         host.layoutSubtreeIfNeeded()
         for _ in 0..<10 { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
         Self.windows.append(window)

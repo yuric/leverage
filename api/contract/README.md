@@ -26,6 +26,7 @@ and leaves its meaning to the PRD.
 | `needs_you.json` | The Needs you items, their choices and the facts each stores. |
 | `readers.json` | The credential readers per provider, and which are provisional. |
 | `goal_fold.json` | How a task's goal was folded into its details, with examples (decisions.md, UI-1). |
+| `app_names.json` | The word lists of a hosted app name's check and the cases the API's, the hosting service's and the Mac app's copies of it are tested against (HA-28). |
 | `models.json` | The model catalog: each login provider's models, the efforts each accepts and its default model, and each token provider's priced model snapshot, each with how it is known (decisions.md, UX-4; FR-070). |
 | `providers/<provider>.json` | One provider descriptor per registry credential provider: display name, whether it carries out work, single login, and a token's API, each fact with its source ([ADR 0022](../../docs/adr/0022-providers-and-harnesses.md)). [Its README](providers/README.md) is the guide to adding a provider or a harness. |
 | `harnesses/<harness>.json` | One harness descriptor per harness: runtime, the logins it accepts, what work it can do and its command-line tool, each fact with its source. |
@@ -1034,20 +1035,25 @@ Export workspace is [FR-085](../../docs/PRD.md#hosted-workspace-access).
   `read`, tag `owner`, security `ownerSession`), answered with
   `Cache-Control: no-store`. It is final, not `x-provisional`.
 - It returns `WorkspaceExport`: `format` (`leverage-workspace-export`),
-  `format_version` (2), `exported_at`, `as_of_seq`, the projects whose
+  `format_version` (3), `exported_at`, `as_of_seq`, the projects whose
   content is present (`ExportProject` with its `ExportBriefEntry` list),
   their tasks (`ExportTask` with `ExportCriterion`, `ExportEvidence`,
   `ExportAction`, `ExportQuestion`, `ExportComment`, `ExportReview` and
   `ExportEvent`), and how many projects and tasks were left out because
   their content was deleted. Version 2 adds each task's delegate, tags
   and label IDs, the label list, saved views, and retained chat
-  ([FR-153](../../docs/PRD.md#directing-agents)). A retained delegate and
+  ([FR-153](../../docs/PRD.md#directing-agents)). Version 3 adds each
+  outward action's `app_address` and `grant_id`, null except on a deploy
+  action that has them: the live app's address, null once the app is
+  removed, and the identifier of its latest push grant (#229). Neither is
+  a secret; the grant's registry
+  credentials are never stored, so never exported. A retained delegate and
   a retained chat message written by a seat carry the seat's ID and
   name. Each view carries removed label IDs and names for the seats its
   filters reference. Other people are named in the export. The owner is
   `Owner` and the app is `Leverage`. An event carries its `seq`, time,
   type and actor. It omits its payload. A shape change raises
-  `format_version`. The Mac reads versions 1 and 2.
+  `format_version`. The Mac reads versions 1, 2 and 3.
 - It adds no command, event, state table row or Needs you item.
 
 ## Saving a view

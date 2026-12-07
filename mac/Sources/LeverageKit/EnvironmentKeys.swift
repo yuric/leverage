@@ -9,8 +9,11 @@ public enum EnvironmentKeys {
 
     // Read by the helper.
 
-    /// The helper's token. Set only by the app's helper supervisor and by
-    /// the end-to-end test.
+    /// Never set and never read as the helper's token: the app writes that
+    /// token as the first line of the helper's standard input
+    /// (`LocalHelperMessage.helperToken`), since any process of the same
+    /// user can read another's startup environment. The helper drops a
+    /// stray value from what it hands on.
     public static let helperToken = "LEVERAGE_HELPER_TOKEN"
     /// The runner program; the default is the one next to the helper.
     public static let runnerPath = "LEVERAGE_RUNNER_PATH"
@@ -38,7 +41,11 @@ public enum EnvironmentKeys {
 
     // Read by the runner.
 
-    /// The seat's token. Set only by the helper's launcher.
+    /// The seat's token, read only by `LeverageMCP`, which an outside
+    /// client starts with it in its environment. The runner never reads it:
+    /// the helper's launcher writes the seat token as the first line of the
+    /// runner's standard input, and keeps it out of the runner's
+    /// environment, which any process of the same user can read.
     public static let seatToken = "LEVERAGE_SEAT_TOKEN"
     public static let seatRole = "LEVERAGE_SEAT_ROLE"
     /// The seat's id, which scopes what the runner keeps on disk for it.

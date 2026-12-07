@@ -15898,6 +15898,11 @@
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/+-]*$"
+          },
+          "subagents_enabled": {
+            "type": "boolean",
+            "const": true,
+            "description": "Present, and true, only while the server's LEVERAGE_SUBAGENTS_ENABLED switch is on (FR-219): the seat may run subagents in this build or review run. Absent while it is off."
           }
         },
         "required": [
@@ -16127,6 +16132,11 @@
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/+-]*$"
+          },
+          "subagents_enabled": {
+            "type": "boolean",
+            "const": true,
+            "description": "Present, and true, only while the server's LEVERAGE_SUBAGENTS_ENABLED switch is on (FR-219): the seat may run subagents in this build or review run. Absent while it is off."
           }
         },
         "required": [
@@ -23132,7 +23142,7 @@
           },
           "format_version": {
             "type": "integer",
-            "const": 2
+            "const": 3
           },
           "exported_at": {
             "type": "string",
@@ -23184,7 +23194,7 @@
         "examples": [
           {
             "format": "leverage-workspace-export",
-            "format_version": 2,
+            "format_version": 3,
             "exported_at": "2026-01-01T00:00:00Z",
             "as_of_seq": 12,
             "projects": [
@@ -23240,7 +23250,9 @@
                     "position": 1,
                     "kind": "publish",
                     "description": "Publish the made-up page.",
-                    "state": "contracted"
+                    "state": "contracted",
+                    "app_address": null,
+                    "grant_id": null
                   }
                 ],
                 "questions": [
@@ -23557,7 +23569,9 @@
                 "position": 1,
                 "kind": "publish",
                 "description": "Publish the made-up page.",
-                "state": "contracted"
+                "state": "contracted",
+                "app_address": null,
+                "grant_id": null
               }
             ],
             "questions": [
@@ -23705,7 +23719,7 @@
       "ExportAction": {
         "type": "object",
         "additionalProperties": false,
-        "description": "An outward action of the task's contract.",
+        "description": "An outward action of the task's contract. Version 3 adds app_address and grant_id, null except on a deploy action that has them (FR-085).",
         "properties": {
           "position": {
             "type": "integer",
@@ -23737,20 +23751,39 @@
               "revoked",
               "done"
             ]
+          },
+          "app_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^https://",
+            "description": "A deploy action's app address as the server records it, while the app is live; null once the app is removed, before a deploy has an app, and on any other action."
+          },
+          "grant_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The identifier of the push grant the deploy action's last Start action recorded; null on any other action and before a start. It is not a credential: the grant's registry credentials are never stored or exported."
           }
         },
         "required": [
           "position",
           "kind",
           "description",
-          "state"
+          "state",
+          "app_address",
+          "grant_id"
         ],
         "examples": [
           {
             "position": 1,
             "kind": "publish",
             "description": "Publish the made-up page.",
-            "state": "contracted"
+            "state": "contracted",
+            "app_address": null,
+            "grant_id": null
           }
         ]
       },

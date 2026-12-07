@@ -63,7 +63,7 @@ The picture is a screenshot of the design mockup of the Task board
 ([onboarding design](docs/onboarding/PRD.md)), in the dark appearance, with
 sample data. It is not a capture of the shipped app.
 
-Install the public beta, `v0.1.0-beta.9`, the newest supported beta
+Install the public beta, `v0.1.0-beta.11`, the newest supported beta
 ([SECURITY.md](SECURITY.md)):
 
 1. You need an Apple Silicon Mac with macOS 14 or later and an internet

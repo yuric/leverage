@@ -34,6 +34,10 @@ module Hosting
     UNPACK_MARGIN = 30
     RECEIPT_TRIES = 3
     UNPACK_FAILURES = %w[image_invalid image_not_found].freeze
+    # The largest image a deploy runs, by its compressed size in the
+    # registry (HA-29): 1 GiB, about thirteen times the measured to-do app's
+    # image and inside Lambda's 10 GB limit on an image's unpacked size.
+    MAX_IMAGE_BYTES = 1024**3
 
     FINISHED = %w[succeeded failed].freeze
 
@@ -53,6 +57,14 @@ module Hosting
     # method: the router's file loads after this one.)
     def self.cleanup_pause
       Router::CACHE_SECONDS + Router::OTHER_WAIT + 5
+    end
+
+    # The pause before a throttled invoke is sent again: 100 to 300 ms,
+    # jittered so requests that were throttled together do not return
+    # together. A throttled invoke never ran (InvokeThrottled), so sending
+    # it again is safe for any method.
+    def self.throttle_pause(random)
+      0.1 + random.rand * 0.2
     end
 
     def initialize(deps)
@@ -271,9 +283,10 @@ module Hosting
     # deletes may all have come before this deploy made the function), so
     # Remover#run is asked to sweep. Other apps of an account being torn
     # down are the teardown worker's; this run only marks the account torn
-    # down once none is left. The deploy worker runs with the teardown
-    # worker's role, and every step is safe to repeat, also alongside the
-    # teardown worker's own run.
+    # down once none is left. The deploy worker runs with the deploy
+    # role, which holds the rights of a removal too (the teardown worker has
+    # a role of its own), and every step is safe to repeat, also alongside
+    # the teardown worker's own run.
     def finish_removal!
       app = @store.app(app_id)
       tearing_down = %w[tearing_down torn_down].include?(@store.account(app["account_id"])["state"])
@@ -351,8 +364,16 @@ module Hosting
 
     # Only the approved digest runs (HA-7): the grant's, checked in the app's
     # own repository.
+    # The image is there and its compressed size, as the registry reports
+    # it, is at most MAX_IMAGE_BYTES (HA-29). A size the registry does not
+    # report fails too.
     def step_image
-      raise DeployFailure, "image_not_found" unless @deps.registry.image(app_id, digest)
+      image = @deps.registry.image(app_id, digest)
+      raise DeployFailure, "image_not_found" unless image
+      size = image[:size_bytes]
+      raise DeployFailure.new("image_invalid", "the image's size is not known") unless size.is_a?(Integer)
+      return if size <= MAX_IMAGE_BYTES
+      raise DeployFailure.new("image_invalid", "the image is #{size} bytes, over #{MAX_IMAGE_BYTES} bytes")
     end
 
     # Under the app's database lease (DatabaseLease; ADR 0035), held from
@@ -1018,8 +1039,17 @@ module Hosting
       prefix = self.class.site_prefix(@deploy)
       unpack, ends_by = begin_unpack
       begin
-        result = @deps.functions.invoke(@config.unpack_function_name, nil,
-                                        { "app_id" => app_id, "image_digest" => digest, "prefix" => prefix }, timeout: UNPACK_WAIT)
+        throttled = false
+        begin
+          result = @deps.functions.invoke(@config.unpack_function_name, nil,
+                                          { "app_id" => app_id, "image_digest" => digest, "prefix" => prefix }, timeout: UNPACK_WAIT)
+        rescue InvokeThrottled
+          # Never ran, so asked once more after a short pause.
+          raise if throttled
+          throttled = true
+          @deps.sleeper.call(self.class.throttle_pause(@deps.random))
+          retry
+        end
       rescue InvokeTimeout => e
         # Never later than the record already says.
         ends_by = [ends_by, @deps.now + UNPACKER_TIMEOUT + UNPACK_MARGIN].min

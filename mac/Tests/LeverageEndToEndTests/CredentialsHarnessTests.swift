@@ -4,19 +4,30 @@ import LeverageTestSupport
 import Testing
 
 struct CredentialsHarnessTests {
-    @Test("The helper launch keeps standard input open for local credential messages")
+    @Test("The helper launch writes the token line first and keeps standard input open for credential messages")
     func helperInput() async throws {
+        let token = ["made", "up", "helper", "value"].joined(separator: "-")
         let child = try RunningHelper.launch(.init(
             executable: "/bin/cat", arguments: [], environment: [:],
-            timeLimit: Patience.scaled(.seconds(30))))
+            timeLimit: Patience.scaled(.seconds(30))), token: token)
         try await withCleanup {
-            let message = LocalHelperMessage.forget(credentialID: UUID())
-            let line = try message.encodeLine()
+            let id = UUID()
+            let line = try LocalHelperMessage.forget(credentialID: id).encodeLine()
             try await child.writeLine(line)
             child.closeInput()
             let result = await child.wait()
             #expect(result.succeeded)
-            #expect(result.standardOutput == line + Data([0x0a]))
+            // Decoded, since JSON key order may differ between encodings.
+            let lines = result.standardOutput.split(separator: 0x0A, omittingEmptySubsequences: false)
+            #expect(lines.count == 3 && lines.last?.isEmpty == true)
+            let first = lines.first.flatMap { try? LocalHelperMessage.decodeLine(Data($0)) }
+            let second = lines.dropFirst().first.flatMap { try? LocalHelperMessage.decodeLine(Data($0)) }
+            guard case .helperToken(let received)? = first, case .forget(let forgotten)? = second else {
+                Issue.record("the helper token line did not come first, then the credential message")
+                return
+            }
+            #expect(received == token)
+            #expect(forgotten == id)
         } cleanup: {
             child.stop()
             _ = await child.wait()

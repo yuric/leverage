@@ -75,7 +75,7 @@ struct WorkspaceExportErasureIntegrationTests {
         let retainedText = [retainedTitle, retainedDetails, retainedChat, delegateName, viewName]
         try checkFiles(before, include: taskText + retainedText + [chatOpening, labelName], exclude: [])
         let beforeJSON = try readJSON(before)
-        #expect(beforeJSON.formatVersion == 2)
+        #expect(beforeJSON.formatVersion == 3)
         #expect(beforeJSON.views?.first { $0.view.id == viewID }?.missingLabelIDs == [])
         #expect(Set(beforeJSON.tasks.map(\.id)) == [task.contractString, retained.contractString])
         #expect(beforeJSON.deletedTasks == 0)
@@ -105,7 +105,7 @@ struct WorkspaceExportErasureIntegrationTests {
         #expect(afterJSON.deletedTasks == 1)
         #expect(afterJSON.tasks.first?.delegateSeatID == delegate.contractString)
         #expect(afterJSON.tasks.first?.delegateName == delegateName)
-        #expect(afterJSON.formatVersion == 2)
+        #expect(afterJSON.formatVersion == 3)
         let exportedView = try #require(afterJSON.views?.first { $0.view.id == viewID })
         #expect(exportedView.missingLabelIDs == [label])
         #expect(exportedView.filterAgents?.map(\.name) == [delegateName])

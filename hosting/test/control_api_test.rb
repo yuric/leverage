@@ -59,6 +59,116 @@ class ControlApiTest < Minitest::Test
     assert_equal 201, @w.call("POST", "/v1/push-grants", @w.grant_body.merge("catalog_entry" => nil)).first
   end
 
+  # A new app's short name follows a rename prefix's rule (HA-28). A
+  # refusal writes no app and no name.
+  def test_a_new_apps_short_name_with_a_blocked_word_is_refused_and_writes_nothing
+    tables = @w.kv.instance_variable_get(:@tables)
+    snapshot = -> { tables.to_h { |name, rows| [name, Marshal.load(Marshal.dump(rows.to_h))] } }
+    before = snapshot.call
+    %w[leverage-tools piggy-bank].each do |short_name|
+      assert_equal ["invalid_request", 400], refusal(@w.grant(short_name: short_name)), short_name
+    end
+    assert_equal before, snapshot.call
+    assert_empty @w.registry.repositories
+  end
+
+  # The four drawn characters of a new app's name are drawn again when they
+  # complete a blocked word.
+  def test_a_new_apps_draw_that_completes_a_blocked_word_is_drawn_again
+    # b, a, n, k would make the part "bank". (Before D51b this drew l, e, 2,
+    # 3, "app-le23"; a brand split by the hyphen is now kept.)
+    script = [0] * 12 + [1, 0, 13, 10] + [0] * 4
+    @w.deps.random = Class.new(Random) do
+      define_method(:rand) { |*args| script.empty? ? super(*args) : script.shift }
+    end.new(7)
+    _, body = @w.call("POST", "/v1/push-grants", @w.grant_body.merge("catalog_entry" => nil))
+    assert_equal "app-aaaa", body["app"]["name"]
+  end
+
+  # The short name is checked when a grant makes an app; an app that exists
+  # deploys again under its name.
+  def test_an_existing_app_deploys_again_under_its_name
+    assert_equal 201, @w.grant.first
+    status, body = @w.grant(short_name: "piggy-bank")
+    assert_equal 201, status
+    refute body["new_app"]
+    assert_match(/\Apocket-to-do-[a-z0-9]{4}\z/, body["app"]["name"])
+  end
+
+  def test_catalog_short_names_are_granted
+    %w[pocket-to-do habit-streaks link-in-bio-page].each do |short_name|
+      @w = World.new
+      status, body = @w.grant(short_name: short_name)
+      assert_equal 201, status, short_name
+      assert_match(/\A#{short_name}-[a-z0-9]{4}\z/, body["app"]["name"])
+    end
+  end
+
+  # A new app's name starts with a listed catalog short name or "app"
+  # (HA-30).
+  def test_a_short_name_not_on_the_list_names_the_app_app
+    status, body = @w.grant(short_name: "my-notes")
+    assert_equal 201, status
+    assert_match(/\Aapp-[a-z0-9]{4}\z/, body["app"]["name"])
+  end
+
+  # Each account makes at most Store::NEW_NAMES_PER_DAY new app names a
+  # UTC day (HA-30): the next is refused and writes nothing, an app that
+  # exists still deploys, and the next day the account may make more.
+  def test_new_app_names_per_day_are_limited
+    @w.accounts.limits[World::ACCOUNT] = 1000
+    site = { "stack" => "static_site" }
+    task = ->(n) { format("00000000-0000-4000-8000-%012d", 1000 + n) }
+    limit = Hosting::Store::NEW_NAMES_PER_DAY
+    assert_equal 50, limit
+    limit.times { |n| assert_equal 201, @w.grant(task: task.call(n), action: task.call(n), manifest: site).first, n }
+    tables = @w.kv.instance_variable_get(:@tables)
+    names = tables[:names].size
+    assert_equal ["name_limit_reached", 403], refusal(@w.grant(task: task.call(limit), action: task.call(limit), manifest: site))
+    assert_equal names, tables[:names].size, "a refused grant claims no name"
+    assert_nil @w.store.app_for_task(World::ACCOUNT, World::WORKSPACE, task.call(limit))
+    status, body = @w.grant(task: task.call(0), action: task.call(0), manifest: site)
+    assert_equal 201, status, "an app that exists deploys again"
+    refute body["new_app"]
+    assert_equal 201, @w.grant(task: task.call(0), action: task.call(0), manifest: site, token: World::OTHER_TOKEN).first,
+                 "another account has its own allowance"
+    @w.time += 86_400
+    assert_equal 201, @w.grant(task: task.call(limit), action: task.call(limit), manifest: site).first
+  end
+
+  # A web app's grant also counts toward the day, after its web app place
+  # in the same write; over the limit it takes no place either.
+  def test_new_web_app_names_per_day_are_limited
+    @w.accounts.limits[World::ACCOUNT] = 1000
+    task = ->(n) { format("00000000-0000-4000-8000-%012d", 2000 + n) }
+    limit = Hosting::Store::NEW_NAMES_PER_DAY
+    limit.times { |n| assert_equal 201, @w.grant(task: task.call(n), action: task.call(n)).first, n }
+    places = @w.kv.get(:records, Hosting::Store::WEB_APP_PLACES)["places"]
+    assert_equal ["name_limit_reached", 403], refusal(@w.grant(task: task.call(limit), action: task.call(limit)))
+    assert_equal places, @w.kv.get(:records, Hosting::Store::WEB_APP_PLACES)["places"], "no web app place is taken"
+    assert_equal limit, @w.store.account(World::ACCOUNT)["places"]
+  end
+
+  # A name found taken is drawn again with one more character, up to
+  # ControlApi::NAME_ATTEMPTS draws; then the grant is refused 503
+  # unavailable and writes nothing.
+  def test_a_taken_name_is_drawn_again_with_a_longer_suffix
+    @w.kv.put(:names, { "name" => "pocket-to-do-aaaa", "app_id" => "aaaaaaaaaaaa", "state" => "removed" })
+    @w.deps.random = Class.new(Random) { define_method(:rand) { |*_| 0 } }.new(7)
+    _, body = @w.grant
+    assert_equal "pocket-to-do-aaaaa", body["app"]["name"]
+  end
+
+  def test_the_grant_is_refused_when_every_drawn_name_is_taken
+    attempts = Hosting::ControlApi::NAME_ATTEMPTS
+    attempts.times { |i| @w.kv.put(:names, { "name" => "pocket-to-do-#{"a" * (4 + i)}", "app_id" => "aaaaaaaaaaaa", "state" => "removed" }) }
+    @w.deps.random = Class.new(Random) { define_method(:rand) { |*_| 0 } }.new(7)
+    status, body = @w.grant
+    assert_equal [503, "unavailable"], [status, body.dig("error", "code")]
+    assert_nil @w.store.app_for_task(World::ACCOUNT, World::WORKSPACE, World::TASK)
+    assert_equal 0, @w.store.account(World::ACCOUNT)["places"].to_i
+  end
+
   # HA-18: by app, not by deploy, and atomic.
   def test_limit_one_refuses_a_second_app_but_not_a_second_deploy_of_the_same_app
     first = @w.deploy!
@@ -651,6 +761,43 @@ class ControlApiTest < Minitest::Test
     assert_equal 200, control.call(@w.request("GET", "/v1/keys", token: nil, source_ip: "203.0.113.9")).status, "another address"
     @w.time += 60
     assert_equal 200, control.call(@w.request("GET", "/v1/keys", token: nil)).status, "the next minute"
+  end
+
+  # D45: an IPv6 client counts by its /64, so rotating through the
+  # addresses of one /64 shares one budget. IPv4 counts per address, and an
+  # IPv4-mapped IPv6 address counts as its IPv4 address.
+  def test_ipv6_addresses_in_one_slash_64_share_a_budget
+    control = Hosting::ControlApi.new(@w.deps)
+    60.times { |i| assert_equal 200, control.call(@w.request("GET", "/v1/keys", token: nil, source_ip: "2001:db8:1:2::#{i + 1}")).status }
+    assert_equal 429, control.call(@w.request("GET", "/v1/keys", token: nil, source_ip: "2001:db8:1:2:ffff:ffff:ffff:ffff")).status, "the same /64"
+    assert_equal 429, control.call(@w.request("GET", "/v1/keys", token: nil, source_ip: "2001:0DB8:0001:0002:0:0:0:abc")).status, "the same /64 written longhand"
+    assert_equal 200, control.call(@w.request("GET", "/v1/keys", token: nil, source_ip: "2001:db8:1:3::1")).status, "the next /64"
+  end
+
+  def test_the_limiter_key_of_each_kind_of_address
+    key = Hosting::RateLimiter.method(:client_key)
+    assert_equal key.("2001:db8:1:2::1"), key.("2001:db8:1:2:abcd:ef01:2345:6789")
+    refute_equal key.("2001:db8:1:2::1"), key.("2001:db8:1:3::1")
+    refute_equal key.("2001:db8:1:2::1"), key.("2001:db9:1:2::1")
+    assert_equal "198.51.100.7", key.("198.51.100.7")
+    refute_equal key.("198.51.100.7"), key.("198.51.100.8"), "IPv4 counts per address"
+    assert_equal "198.51.100.7", key.("::ffff:198.51.100.7"), "IPv4-mapped counts as IPv4"
+    assert_equal "198.51.100.7", key.("::FFFF:c633:6407"), "IPv4-mapped in hex"
+    refute_equal key.("::ffff:198.51.100.7"), key.("::ffff:198.51.100.8")
+    ["", "not an address", "198.51.100.300", "2001:db8::/32", "10.0.0.0/8", "2001:db8::1%eth0", "::ffff:", "a" * 5000, nil].each do |bad|
+      result = key.(bad)
+      assert_kind_of String, result, bad.inspect
+      assert_operator result.bytesize, :<=, 64, "a malformed key is bounded: #{bad.to_s[0, 20].inspect}"
+      refute_equal key.("198.51.100.7"), result, "a malformed address shares no address's budget"
+    end
+    assert_equal key.("not an address"), key.("not an address"), "a malformed address still counts against itself"
+  end
+
+  def test_a_malformed_source_ip_is_limited_not_an_error
+    control = Hosting::ControlApi.new(@w.deps)
+    60.times { assert_equal 200, control.call(@w.request("GET", "/v1/keys", token: nil, source_ip: "garbage")).status }
+    assert_equal 429, control.call(@w.request("GET", "/v1/keys", token: nil, source_ip: "garbage")).status
+    assert_equal 200, control.call(@w.request("GET", "/v1/keys", token: nil)).status, "a real address has its own budget"
   end
 
   def test_the_limiter_keeps_a_bounded_number_of_addresses

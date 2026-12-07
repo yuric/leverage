@@ -36,16 +36,17 @@ module Hosting
     # rename; a rename the app has had with the same ID, its last or an
     # earlier one, is answered with the app as it is, so a repeated
     # submission never draws a second name. An ID the app had with
-    # another prefix is no retry (rename_mismatch).
-    def admin(app, prefix, rename_id)
-      run(app, prefix, by: "admin", owner: false, rename_id: rename_id) do |current|
+    # another prefix is no retry (rename_mismatch). allow_brand: the admin
+    # allowed a brand in the prefix, so a draw is not refused for it.
+    def admin(app, prefix, rename_id, allow_brand: false)
+      run(app, prefix, by: "admin", owner: false, rename_id: rename_id, allow_brand: allow_brand) do |current|
         made?(current, Store::RENAME_ID, rename_id, prefix)
       end
     end
 
     private
 
-    def run(app, prefix, by:, owner:, sequence: nil, rename_id: nil, &applied)
+    def run(app, prefix, by:, owner:, sequence: nil, rename_id: nil, allow_brand: false, &applied)
       TRIES.times do
         if applied.call(app)
           @store.resync_rename(app)
@@ -54,8 +55,9 @@ module Hosting
         refuse!(app, owner)
         entry = @store.name(app["name"])
         raise Error.new(503, "unavailable", "the app has no name entry", headers: { "retry-after" => BUSY_RETRY }) unless entry
-        renamed = @store.rename!(app, entry, Ids.app_name(prefix, @deps.random, rename: true), by: by, owner: owner,
-                                                                                  sequence: sequence, rename_id: rename_id)
+        name = Ids.app_name(prefix, @deps.random, check_words: true, allow_brand: allow_brand)
+        renamed = @store.rename!(app, entry, name, by: by, owner: owner, sequence: sequence, rename_id: rename_id,
+                                                  allow_brand: allow_brand)
         raise Error.new(409, "app_busy") if renamed == :busy
         return renamed
       rescue ConditionFailed, Busy

@@ -40,7 +40,7 @@ final class HostedViewProbe {
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.orderBack(nil)
+        window.orderInWithoutAnimation()
         window.makeKey()
         settle()
     }
@@ -122,10 +122,7 @@ final class HostedViewProbe {
             bytesPerRow: 0, bitsPerPixel: 0))
         bitmap.size = host.bounds.size
         host.cacheDisplay(in: host.bounds, to: bitmap)
-        let request = VNRecognizeTextRequest()
-        request.recognitionLanguages = ["en-US"]
-        try VNImageRequestHandler(cgImage: try #require(bitmap.cgImage)).perform([request])
-        return (request.results ?? []).compactMap { observation in
+        return (try RecognizedText.observations(in: try #require(bitmap.cgImage)) ?? []).compactMap { observation in
             guard let text = observation.topCandidates(1).first?.string else { return nil }
             let box = observation.boundingBox
             return Line(

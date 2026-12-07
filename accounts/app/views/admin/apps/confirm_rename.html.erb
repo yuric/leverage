@@ -10,6 +10,11 @@
     <%= label_tag :prefix, "New name’s prefix" %>
     <%= text_field_tag :prefix, @prefix, required: true, maxlength: 42, autocomplete: "off", spellcheck: false %>
     <p class="field-help">1 to 42 lowercase letters, digits and single hyphens.</p>
+    <label>
+      <%= check_box_tag :allow_brand, "1", @allow_brand, id: "allow_brand" %>
+      Allow a part of the name that starts with a brand, such as apple-pie
+    </label>
+    <p class="field-help">Without this, a part that starts with a brand sign-in pages imitate, such as apple or paypal, is refused. Leverage’s own name and sign-in words are refused either way.</p>
     <div class="form-actions">
       <%= link_to "Cancel", admin_app_path(@app["app_id"]), class: "button" %>
       <button type="submit" class="button-primary">Rename</button>

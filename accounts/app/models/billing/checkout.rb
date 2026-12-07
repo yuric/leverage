@@ -35,8 +35,8 @@ module Billing
     # which CheckoutRequest.place! keeps, and its upper bound.
     SESSION_LIFETIME = 24.hours
 
-    # How many resource_missing answers make a completed attempt's session
-    # gone (settle_completion), and the subscription statuses that have
+    # How many resource_missing answers make an attempt's session gone
+    # (settle_completion, close_open), and the subscription statuses that have
     # ended for good.
     MISSING_READS = 2
     ENDED = %w[canceled incomplete_expired].freeze
@@ -81,14 +81,17 @@ module Billing
       # is checked against its Stripe session, including older attempts
       # that predate the public id and are named by their plan and expiry.
       def status(attempt)
-        return attempt.status unless attempt.status == "open" && attempt.stripe_session_id
-        return attempt.status if attempt.expires_at&.future?
+        return attempt.status unless reads_stripe?(attempt)
 
         session = Billing.client.v1.checkout.sessions.retrieve(attempt.stripe_session_id)
         return unless bound?(attempt, session)
 
         verify_customer!(session, StripeCustomer.for(attempt.user))
         session.status
+      end
+
+      def reads_stripe?(attempt)
+        attempt.status == "open" && !attempt.stripe_session_id.nil? && !attempt.expires_at&.future?
       end
 
       # Cancel of one attempt, named by its public id: expires its session
@@ -128,7 +131,7 @@ module Billing
 
         attempt = CheckoutAttempt.open_for(user)
         if attempt
-          close_attempt(attempt)
+          close_open(attempt)
           return if attempt.status == "open"
         end
 
@@ -492,6 +495,28 @@ module Billing
         attempt.user.with_lock do
           CheckoutAttempt.where(id: attempt.id, status: "complete").update_all(status: "missing", updated_at: Time.current)
         end
+      end
+
+      # Closes the open attempt for account deletion. A session Stripe twice
+      # answers as resource_missing can be neither expired nor read, and
+      # would refuse every deletion: it is set aside much as a completed one
+      # is (settle_completion), refused while Stripe would still bill any of
+      # the Customer's subscriptions and otherwise marked expired, not
+      # missing: the subscriptions controller reports a missing attempt to
+      # the app as complete, and this one was never recorded as paid, so
+      # the app is told it expired. The attempt in hand takes the status
+      # it was given, without a reload: a parallel deletion may have removed
+      # the account and its rows since, and the next deletion step finds
+      # that.
+      def close_open(attempt)
+        session = read_session(attempt)
+        return close_attempt(attempt, session) if session
+
+        record_running(attempt)
+        marked = attempt.user.with_lock do
+          CheckoutAttempt.where(id: attempt.id, status: "open").update_all(status: "expired", updated_at: Time.current)
+        end
+        attempt.status = "expired" if marked == 1
       end
 
       def read_session(attempt)

@@ -63,7 +63,7 @@
     "figures_insights_days": {"value": 9, "unit": "days of router lines per hourly run", "provenance": "set in the hosting code, Jobs#figures: in steady hourly runs one query from midnight of yesterday, at most 2 days, priced at that most, and one over 7 days; a fold after missed runs reads back further once (Jobs::FIGURE_REACH_DAYS), not priced here"},
     "router_log_retention_days": {"value": 14, "unit": "days", "provenance": "set in the templates, data.yaml, RouterLog RetentionInDays 14"},
     "job_log_retention_days": {"value": 30, "unit": "days", "provenance": "set in the templates, service.yaml, the hosting functions' log groups, RetentionInDays 30"},
-    "alarm_metrics": {"value": 51, "unit": "alarm metrics", "provenance": "set in the templates, alarms.yaml: 41 alarms, 36 on one metric each and five metric math alarms on 1, 2, 2, 6 and 4 metrics; CloudWatch bills each metric an alarm watches, not a math expression"},
+    "alarm_metrics": {"value": 54, "unit": "alarm metrics", "provenance": "set in the templates, alarms.yaml: 44 alarms, 39 on one metric each and five metric math alarms on 1, 2, 2, 6 and 4 metrics; CloudWatch bills each metric an alarm watches, not a math expression"},
     "kms_keys": {"value": 3, "unit": "keys", "provenance": "set in the templates, receipt-key.yaml twice (current and next) and alarms.yaml TopicKey"},
     "secrets": {"value": 2, "unit": "secrets", "provenance": "set in the templates, database.yaml AdminSecret and data.yaml RouterKey"},
     "waf_rules": {"value": 1, "unit": "rules", "provenance": "set in the templates, service.yaml, WebAcl rate-per-address"},

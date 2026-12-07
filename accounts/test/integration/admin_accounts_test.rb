@@ -111,6 +111,24 @@ class AdminAccountsTest < ActionDispatch::IntegrationTest
     assert_equal [1, 1], counts
   end
 
+  test "a profile save keeps the names out of the logs" do
+    sign_in(@admin)
+    io = StringIO.new
+    logger = ActiveSupport::Logger.new(io)
+    Rails.logger.broadcast_to(logger)
+    begin
+      admin_patch @path, user: { first_name: "Zephyrine", last_name: "Quillfeather" }
+      assert_response :redirect
+      log = io.string
+      assert_includes log, "PATCH \"#{@path}\""
+      assert_not_includes log, "Zephyrine"
+      assert_not_includes log, "Quillfeather"
+    ensure
+      Rails.logger.stop_broadcasting_to(logger)
+    end
+    assert_equal "Zephyrine", @ada.reload.first_name
+  end
+
   test "profile saves all changed fields except plan and can save one field" do
     sign_in(@admin)
     admin_patch @path, user: { first_name: "Eve", last_name: "Stone", email_address: "eve@example.test", role: "admin", plan: "plus" }

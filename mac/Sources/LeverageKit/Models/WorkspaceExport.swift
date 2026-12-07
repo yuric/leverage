@@ -8,7 +8,7 @@ import Foundation
 
 /// `WorkspaceExport`.
 public struct WorkspaceExport: Codable, Equatable, Sendable {
-    public static let currentFormatVersion = 2
+    public static let currentFormatVersion = 3
 
     public let format: String
     public let formatVersion: Int
@@ -47,7 +47,7 @@ public struct WorkspaceExport: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         format = try c.decode(String.self, forKey: .format)
         formatVersion = try c.decode(Int.self, forKey: .formatVersion)
-        guard formatVersion == 1 || formatVersion == Self.currentFormatVersion else {
+        guard (1...Self.currentFormatVersion).contains(formatVersion) else {
             throw DecodingError.dataCorruptedError(
                 forKey: .formatVersion, in: c, debugDescription: "Unsupported workspace export version.")
         }
@@ -66,6 +66,11 @@ public struct WorkspaceExport: Codable, Equatable, Sendable {
             labels = try c.decode([WorkspaceLabel].self, forKey: .labels)
             views = try c.decode([ExportSavedView].self, forKey: .views)
             chat = try c.decode([ExportChatMessage].self, forKey: .chat)
+        }
+        // Version 3 requires each action's app address and grant (FR-085).
+        if formatVersion >= 3, tasks.contains(where: { $0.actions.contains { !$0.carriesHostedFields } }) {
+            throw DecodingError.dataCorruptedError(
+                forKey: .tasks, in: c, debugDescription: "A version 3 action lacks app_address or grant_id.")
         }
     }
 
@@ -274,18 +279,61 @@ public struct ExportEvidence: Codable, Equatable, Sendable {
     }
 }
 
-/// `ExportAction`: an outward action of the contract.
+/// `ExportAction`: an outward action of the contract. Version 3 adds a
+/// deploy's live app address, `null` once the app is removed, and the
+/// identifier of its latest push grant (FR-085), both `null` on any other
+/// action. An action read from a
+/// version 1 or 2 file has neither key and is written back without them.
 public struct ExportAction: Codable, Equatable, Sendable {
     public let position: Int
     public let kind: String
     public let description: String
     public let state: String
+    public let appAddress: String?
+    public let grantID: String?
+    /// Whether the action carries the version 3 keys `app_address` and `grant_id`.
+    public let carriesHostedFields: Bool
 
-    public init(position: Int, kind: String, description: String, state: String) {
+    public init(
+        position: Int, kind: String, description: String, state: String, appAddress: String? = nil,
+        grantID: String? = nil
+    ) {
         self.position = position
         self.kind = kind
         self.description = description
         self.state = state
+        self.appAddress = appAddress
+        self.grantID = grantID
+        carriesHostedFields = true
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case position, kind, description, state
+        case appAddress = "app_address"
+        case grantID = "grant_id"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        position = try c.decode(Int.self, forKey: .position)
+        kind = try c.decode(String.self, forKey: .kind)
+        description = try c.decode(String.self, forKey: .description)
+        state = try c.decode(String.self, forKey: .state)
+        carriesHostedFields = c.contains(.appAddress) && c.contains(.grantID)
+        appAddress = try c.decodeIfPresent(String.self, forKey: .appAddress)
+        grantID = try c.decodeIfPresent(String.self, forKey: .grantID)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(position, forKey: .position)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(description, forKey: .description)
+        try c.encode(state, forKey: .state)
+        if carriesHostedFields {
+            try c.encode(appAddress, forKey: .appAddress)
+            try c.encode(grantID, forKey: .grantID)
+        }
     }
 }
 

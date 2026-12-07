@@ -73,10 +73,13 @@ public struct TaskClaim: Codable, Equatable, Sendable {
     public let credentialID: UUID?
     /// Null for the tool's default.
     public let model: String?
+    /// True only while the server's subagents switch is on; absent, nil,
+    /// while it is off (FR-219).
+    public let subagentsEnabled: Bool?
 
     public init(
         task: TaskSummary, lease: Lease, briefing: Briefing, workReference: String?, credentialID: UUID?,
-        model: String?
+        model: String?, subagentsEnabled: Bool? = nil
     ) {
         self.task = task
         self.lease = lease
@@ -84,10 +87,12 @@ public struct TaskClaim: Codable, Equatable, Sendable {
         self.workReference = workReference
         self.credentialID = credentialID
         self.model = model
+        self.subagentsEnabled = subagentsEnabled
     }
 
     enum CodingKeys: String, CodingKey {
         case task, lease, briefing, model
+        case subagentsEnabled = "subagents_enabled"
         case workReference = "work_reference"
         case credentialID = "credential_id"
     }
@@ -102,10 +107,13 @@ public struct ReviewClaim: Codable, Equatable, Sendable {
     public let workReference: String?
     public let credentialID: UUID?
     public let model: String?
+    /// True only while the server's subagents switch is on; absent, nil,
+    /// while it is off (FR-219).
+    public let subagentsEnabled: Bool?
 
     public init(
         review: Review, lease: Lease, briefing: Briefing, workReference: String?, credentialID: UUID?,
-        model: String?
+        model: String?, subagentsEnabled: Bool? = nil
     ) {
         self.review = review
         self.lease = lease
@@ -113,10 +121,12 @@ public struct ReviewClaim: Codable, Equatable, Sendable {
         self.workReference = workReference
         self.credentialID = credentialID
         self.model = model
+        self.subagentsEnabled = subagentsEnabled
     }
 
     enum CodingKeys: String, CodingKey {
         case review, lease, briefing, model
+        case subagentsEnabled = "subagents_enabled"
         case workReference = "work_reference"
         case credentialID = "credential_id"
     }

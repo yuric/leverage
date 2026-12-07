@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "harnesses/<id>.json",
-  "description": "A harness descriptor (ADR 0022, PRD FR-059): what carries out the work on a credential. Its runtime is cli_tool, a provider's own command-line tool that the runner starts, or leverage_loop, a loop Leverage runs over a provider's API (not built). It names the logins and the token wire families it accepts, what work it can do, whether it has an image tool, and for cli_tool the tool: its program, version arguments, account folder variable, the key variable of a harness that runs tokens, sign-in status check, sign-in command, installer, extra environment and extra search folders. A harness that runs tokens also records whether it hides the key from its commands (FR-069). Each fact cites its source under sources. providers_contract_test.rb checks the files against the registry and the provider files; scripts/generate_swift_contract.py refuses an unknown schema_version.",
+  "description": "A harness descriptor (ADR 0022, PRD FR-059): what carries out the work on a credential. Its runtime is cli_tool, a provider's own command-line tool that the runner starts, or leverage_loop, a loop Leverage runs over a provider's API (not built). It names the logins and the token wire families it accepts, what work it can do, whether it has an image tool, and for cli_tool the tool: its program, version arguments, account folder variable, the key variable of a harness that runs tokens, sign-in status check, sign-in command, installer, extra environment and extra search folders. A harness that runs tokens also records whether it hides the key from its commands (FR-069). Every harness states its two subagent facts, subagent_usage_read and subagent_off, each with the tool version it was checked on (FR-221). Each fact cites its source under sources. providers_contract_test.rb checks the files against the registry and the provider files; scripts/generate_swift_contract.py refuses an unknown schema_version.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "harness", "display_name", "runtime", "accepts", "can_review", "can_act", "can_run_commands", "can_disable_file_and_shell_tools", "best_effort_isolation", "reply_restricts_tools", "has_image_tool", "sources"],
+  "required": ["schema_version", "harness", "display_name", "runtime", "accepts", "can_review", "can_act", "can_run_commands", "can_disable_file_and_shell_tools", "best_effort_isolation", "reply_restricts_tools", "has_image_tool", "subagent_usage_read", "subagent_off", "sources"],
   "allOf": [
     {
       "if": {"required": ["tool"], "properties": {"tool": {"required": ["key_variable"]}}},
@@ -33,6 +33,26 @@
     "best_effort_isolation": {"description": "Whether the owner accepts best-effort isolation for this harness (FR-131, owner's decision of 2026-12-03): with can_disable_file_and_shell_tools false, the reference runner still takes mentions and recommendations and runs them with what the tool offers: read-only flags where it has them, none on Antigravity, which runs with full tools in an empty folder. The note says which. The isolation is not verified.", "type": "boolean"},
     "reply_restricts_tools": {"description": "Whether the isolated invocation of a mention reply or a recommendation passes a flag meant to restrict the tool's file and shell tools: read-only flags, a read-only agent or plan mode (FR-131). False when it runs with full tools, as Antigravity's does. It says what is passed, not that it holds: can_disable_file_and_shell_tools says that. The orchestrator alias prefers a seat whose harness sets it (FR-154).", "type": "boolean"},
     "has_image_tool": {"description": "Whether an agent the app runs on this harness can make picture files with an image-generation tool, so that the reference runner declares image_tool for it (FR-038). False when no run has shown it.", "type": "boolean"},
+    "subagent_usage_read": {
+      "description": "Whether the runner's usage reading includes every subagent's usage (FR-221, ADR 0046 item 3): true only when it does and, for a harness that runs tokens, when it reads each subagent request's usage as it arrives, so that the spend meter of FR-077 counts it while the run goes. tool_version is the tool version it was checked on, null when it was never checked; a run on another version counts it as unknown.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "tool_version"],
+      "properties": {
+        "value": {"enum": ["true", "false", "unknown"]},
+        "tool_version": {"$ref": "#/$defs/tool_version"}
+      }
+    },
+    "subagent_off": {
+      "description": "The way the runner turns subagents off for this tool (FR-221, ADR 0046 item 3): none when no way is known, or build_agent_deny_rule, a deny rule for the subagent action in the build agent's inline configuration (opencode). tool_version is the tool version it was read or checked on, null for none. For now, as a temporary narrowing while IMPLEMENTATION.md question 63 waits for the owner and the maintainer's probe, the reference runner applies a way only once its source's evidence is probe, so a way read from documentation changes no run; FR-221 itself applies a named way even when it was never run.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["way", "tool_version"],
+      "properties": {
+        "way": {"enum": ["none", "build_agent_deny_rule"]},
+        "tool_version": {"$ref": "#/$defs/tool_version"}
+      }
+    },
     "key_hidden_from_commands": {"description": "For a harness that accepts a token wire family: whether the commands it runs are kept from reading the provider key it is given (FR-069). Recorded with its evidence; required exactly when tool.key_variable is set.", "type": "boolean"},
     "tool": {
       "description": "A cli_tool harness's tool. Absent for leverage_loop.",
@@ -93,6 +113,7 @@
     "variable": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"},
     "home_folder": {"description": "A folder relative to the home folder: names joined by /, none of them . or ..", "type": "string", "pattern": "^(?!(.*/)?\\.\\.?(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$"},
     "knowledge": {"enum": ["yes", "no", "unknown"]},
+    "tool_version": {"description": "A tool version, major.minor.patch, or null when the fact was never checked on one.", "oneOf": [{"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"}, {"type": "null"}]},
     "https": {"type": "string", "pattern": "^https://[a-z0-9.-]+(/\\S*)?$"},
     "hosts": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9.-]+$"}},
     "evidence": {

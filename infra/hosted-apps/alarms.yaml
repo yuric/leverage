@@ -657,6 +657,40 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref Topic]
+  # The workers are invoked asynchronously and retry twice. An event dropped
+  # after three failed attempts is already counted by the -errors alarms; this
+  # alarm alone catches an event that expired or was throttled before it ran,
+  # which raises no Errors (D110).
+  DeployAsyncEventsDropped:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-deploy-async-events-dropped
+      AlarmDescription: Lambda dropped an asynchronous event for the deploy worker without it succeeding (after its attempts failed, or because it expired or was throttled before it ran).
+      Namespace: AWS/Lambda
+      MetricName: AsyncEventsDropped
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-deploy}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  TeardownAsyncEventsDropped:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-teardown-async-events-dropped
+      AlarmDescription: Lambda dropped an asynchronous event for the teardown worker without it succeeding (after its attempts failed, or because it expired or was throttled before it ran).
+      Namespace: AWS/Lambda
+      MetricName: AsyncEventsDropped
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-teardown}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
   AdminErrors:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -1061,6 +1095,41 @@ Resources:
       Threshold: 1
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  # The image store: every image the live and reserved apps' repositories
+  # hold, summed by the hourly figures into one image_store_size line
+  # (jobs.rb, image_store; HA-29). The service deletes, hourly, the
+  # images nothing may still bring live, a failed deploy's among them.
+  # Removing and removed apps are not summed. Past the threshold, look at
+  # the apps' repository_size_bytes for the repository that grew.
+  ImageStoreSizeMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-figures
+      FilterName: leverage-hosting-image-store-size
+      FilterPattern: '{ $.event = "image_store_size" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: ImageStoreBytes, MetricValue: '$.bytes', Unit: Bytes}
+  # 300 GB: twice the PRD's 1,000 apps of about 150 MB each (answer 10).
+  # Two hours over in a row. The line is logged before the run's mends,
+  # with a repository that was not read counted as last recorded; an
+  # hour with no line is left out, and the figures function's Errors
+  # alarm reports a run that failed.
+  ImageStoreSize:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: ImageStoreSizeMetric
+    Properties:
+      AlarmName: leverage-hosting-image-store-size
+      AlarmDescription: The apps' image repositories hold more than 300 GB in all; each app's repository_size_bytes in the figures shows which grew (README, Image store).
+      Namespace: Leverage/Hosting
+      MetricName: ImageStoreBytes
+      Statistic: Maximum
+      Period: 3600
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 300000000000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: missing
       AlarmActions: [!Ref Topic]
 Outputs:
   TopicArn: {Value: !Ref Topic}

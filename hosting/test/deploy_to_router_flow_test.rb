@@ -162,8 +162,12 @@ class DeployToRouterFlowTest < Minitest::Test
     # WEB_APP_PLACES is the service's own count of web app places, not the
     # account's (infra/hosted-apps/README.md, Web app places), and
     # APP_ACTIVITY the database guard's clock, a time with no app in it.
-    assert_equal({ "WEB_APP_PLACES" => 1, "APP_ACTIVITY" => 1, "ACCOUNT" => 1, "TASK" => 2, "APP" => 2, "GRANT" => 2, "DEPLOY" => 2, "REPO" => 2 }, kinds,
-                 "no record of any other kind is left")
+    # NAMES is the account's count of new names for the day (HA-30), which
+    # the table's time to live deletes a day after the day ends.
+    assert_equal({ "WEB_APP_PLACES" => 1, "APP_ACTIVITY" => 1, "ACCOUNT" => 1, "NAMES" => 1, "TASK" => 2, "APP" => 2, "GRANT" => 2, "DEPLOY" => 2,
+                   "REPO" => 2 }, kinds, "no record of any other kind is left")
+    day = records.find { |item| item["sk"].start_with?("NAMES#") }
+    assert_operator day["ttl"], :<=, @w.time.to_i + (2 * 86_400), "the day's count expires"
     account = records.find { |item| item["sk"] == "ACCOUNT" }
     assert_equal ["torn_down", 0], account.values_at("state", "places"), "no place is held"
     assert_equal 0, records.find { |item| item["sk"] == "WEB_APP_PLACES" }["places"], "no web app place is held"

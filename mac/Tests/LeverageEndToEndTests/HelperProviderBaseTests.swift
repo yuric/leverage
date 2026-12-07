@@ -42,6 +42,9 @@ struct HelperProviderBaseTests {
         let received = printed.split(separator: "\n").filter { $0.hasPrefix(prefix) }
             .map { String($0.dropFirst(prefix.count)) }
         #expect(received == [sink.endpoint.absoluteString])
+        // The helper's token goes on its standard input, never its environment.
+        #expect(!printed.contains(Self.launcherToken))
+        #expect(!printed.contains(EnvironmentKeys.helperToken))
         #expect(sink.endpoint.host() == "127.0.0.1")
         #expect((sink.endpoint.port ?? 0) > 1)
         // The helper builds its executor from that address alone; a request
@@ -61,7 +64,7 @@ struct HelperProviderBaseTests {
         let folder = try TestFolder("provider-base-named")
         let named = URL(string: "http://127.0.0.1:49155")!
         let request = try RunningHelper.request(
-            token: Self.launcherToken, folder: folder, tools: nil, providerAPIBase: named,
+            folder: folder, tools: nil, providerAPIBase: named,
             executable: "/usr/bin/env")
         #expect(request.environment[EnvironmentKeys.providerAPIBase] == named.absoluteString)
     }

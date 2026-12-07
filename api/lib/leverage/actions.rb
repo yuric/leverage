@@ -263,10 +263,15 @@ module Leverage
       !for_task(task).where.not(id: except&.id).where.not(state: OPEN + RESOLVED).exists?
     end
 
-    def last_open?(action)
-      !Action.where(workspace_id: action.workspace_id, task_id: action.task_id).where.not(id: action.id)
-        .where.not(state: RESOLVED).exists?
-    end
+    # The one decision whether a task has an action left (ADR 0015): one
+    # that is not done or waived. A task with none left is Done.
+    def all_resolved?(task) = !unresolved(task.workspace_id, task.id).exists?
+
+    # Whether action is the task's only action left: once it is done or
+    # waived, the task is Done.
+    def last_open?(action) = !unresolved(action.workspace_id, action.task_id).where.not(id: action.id).exists?
+
+    def unresolved(workspace_id, task_id) = Action.where(workspace_id: workspace_id, task_id: task_id).where.not(state: RESOLVED)
 
     # Overturn changes an action to stopped even if it has already begun.
     # Its start remains binding across review rounds until the owner settles it.
@@ -284,10 +289,6 @@ module Leverage
     # The first approved or started action a builder carries out: never
     # Deploy a live app, which only the helper carries out (FR-179).
     def first_approved_open(task) = for_task(task).where(state: OPEN).where.not(kind: HostedApps::DEPLOY).first
-
-    def stopped_by_check?(action)
-      action.state == "stopped" && holds_for(action, "action_stopped").any? { |hold| hold.rule_check_id.present? }
-    end
 
     def owner_approval_holds(action) = holds_for(action, "owner_approval")
 
@@ -369,6 +370,6 @@ module Leverage
     end
 
     private_class_method :transitions, :eligible, :transition!, :move, :remove_definition, :task_of, :unconfirmed_holds,
-      :kept_deploy, :identity?, :by_identity, :same?
+      :kept_deploy, :identity?, :by_identity, :same?, :unresolved
   end
 end

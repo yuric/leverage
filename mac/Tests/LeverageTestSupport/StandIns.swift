@@ -423,6 +423,10 @@ public struct StandInTokenRunnerStart: Decodable, Sendable {
     public let inputLines: Int
     public let endsWithNewline: Bool
     public let holdsMarker: Bool
+    /// For each whole line, whether it holds the test's marker.
+    public let linesHoldingMarker: [Bool]
+    /// The first line when it is a seat token (`lvs_`), else nil.
+    public let seatTokenLine: String?
     public let argv: [String]
     public let env: [String: String]
 
@@ -433,6 +437,8 @@ public struct StandInTokenRunnerStart: Decodable, Sendable {
         case inputLines = "input_lines"
         case endsWithNewline = "ends_with_newline"
         case holdsMarker = "holds_marker"
+        case linesHoldingMarker = "lines_holding_marker"
+        case seatTokenLine = "seat_token_line"
     }
 }
 
@@ -442,9 +448,13 @@ public struct StandInRunnerStart: Decodable, Sendable {
     public let cwd: String
     public let pid: Int32
     public let childPid: Int32
+    /// The first line of its standard input, where the helper writes the
+    /// seat token; nil when none arrived.
+    public let stdinFirstLine: String?
 
     enum CodingKeys: String, CodingKey {
         case argv, env, cwd, pid
         case childPid = "child_pid"
+        case stdinFirstLine = "stdin_first_line"
     }
 }

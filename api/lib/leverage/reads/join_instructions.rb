@@ -20,7 +20,8 @@ module Leverage
 
       Call = Data.define(:id, :method, :path)
 
-      Page = Data.define(:role, :seat_name, :address, :operations, :calls, :lease_seconds, :mcp_command, :permissions, :models, :enabled, :comments_renew_claim, :add_actions) do
+      Page = Data.define(:role, :seat_name, :address, :operations, :calls, :lease_seconds, :mcp_command, :permissions, :models, :enabled, :comments_renew_claim, :subagents_enabled,
+        :add_actions) do
         def article = role == "orchestrator" ? "an" : "a"
         def builds? = Roles.acts_as?(role, "builder")
         def reviews? = Roles.acts_as?(role, "reviewer")
@@ -33,6 +34,7 @@ module Leverage
         def agent_actions? = !add_actions.nil?
         def may_add_actions? = may_create? && add_actions == true
         def turned_off? = !enabled
+        def may_run_subagents? = subagents_enabled && (builds? || reviews?)
         def mention_context = MENTION_CONTEXT
         def role_file? = Roles.role_file?(role)
         def job_rules = Roles.job_rules(role)
@@ -62,7 +64,7 @@ module Leverage
           calls: (http_calls(operations) if connection == "http"), lease_seconds: lease_seconds(seat),
           mcp_command: (mcp_command if connection == "mcp"), permissions: permissions, models: models,
           enabled: seat.enabled, comments_renew_claim: Leverage::Rules::Catalog.at(seat.workspace_id, "comment.added").any?,
-          add_actions: (seat.may_add_actions if AgentActions.enabled?))
+          subagents_enabled: Leverage::Subagents.enabled?, add_actions: (seat.may_add_actions if AgentActions.enabled?))
         source = Rails.root.join("config", template).read
         text = ERB.new(source, trim_mode: "-").result(page.get_binding)
         read = { role: role, connection: connection, permissions: permissions, models: models, text: "#{text.strip}\n" }

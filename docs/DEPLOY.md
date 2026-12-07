@@ -240,6 +240,17 @@ switch. Turning it off later keeps what was added in force: an agent's
 action still waits for the owner's own approval, and a condition is still
 shown, but a start no longer needs the builder's evidence.
 
+Subagents inside a seat's build or review run (FR-219, FR-220) have a switch
+of their own in the API: `LEVERAGE_SUBAGENTS_ENABLED`, off unless it is
+exactly `true` in the API's environment. No owner command, screen or agent
+call sets it. While it is on, the result of a task claim and of a review's
+start carries `subagents_enabled` true, which the runner reads for that run,
+and the join instructions of a seat that builds or reviews say that it may
+run subagents. While it is off the result has no such field and the join
+instructions have no such text. A source build may set it in the API's
+environment; the public app's native workspace never sets it, so it is off in
+every public build.
+
 Share's change sequence sets a deploy order. The helper sends each Share's
 `share_sequence` to Set share
 ([hosting-api.md](hosted-apps/hosting-api.md#set-share)). A hosting
@@ -533,6 +544,26 @@ the receipts and start the next deployment from a corrected commit. If
 CAIO rejects a candidate before promotion, withdraw its registered UUID
 and archive that file before starting the corrected release.
 
+Do this by hand when a draft was withdrawn or aborted without a run to
+do it, for example when you withdraw a draft that a later run has not
+yet seen, and a newer `main` commit must be selected. First confirm that
+`in-flight.json` in the private release directory records that draft's
+`commit` and `tag`; if it records another release, leave it. Then rename
+it, within the private release directory, to the name
+`archive_checkpoint` in `scripts/deploy_mac_beta.py` gives it:
+
+```sh
+cd "<private release directory>"
+mv -n in-flight.json "in-flight-withdrawn-$tag.json"
+test ! -e in-flight.json || echo "name taken: use the next free -2, -3 suffix"
+```
+
+If that name is taken, the script writes `in-flight-withdrawn-$tag-2.json`,
+then `-3`, and so on; do the same. `mv -n` never overwrites an archive, and
+the `test` shows when it refused. With
+no `in-flight.json` the next run selects current `main`. v0.1.0-beta.10
+was set aside this way before v0.1.0-beta.11 was released.
+
 Omit `--replacement` when withdrawing the current build with no safe
 alternative. The permanent link then serves availability information.
 Preserve build IDs, withdrawals, sequences and release history. Verify
@@ -581,6 +612,26 @@ operator action. Known limits when it is done anyway:
   earlier build finds no file and shows none of the later build's notes.
 - An earlier build announces a failed payment by its own record, so it
   can announce one the later build already announced.
+
+### Native runtime budgets
+
+The native workspace's first start and installed size have budgets. They
+are the figures measured on signed v0.1.0-beta.9 on the shared
+development Mac on 6 December 2026. The first start is a new workspace's
+start to a healthy `GET /v1/health`, 10.05 s, as opposed to the 5.49 s
+reopen of an existing workspace. The app was 637 MiB
+([runtime evaluation](beta-setup/runtime-evaluation.md#native-workspace-resources-against-the-beta-december-6-2026)).
+A release whose first start on that Mac is over 12 seconds, or whose size
+is over 700 MiB, is flagged in the release record for the owner. No
+automated check enforces this; whoever cuts the release measures both and
+compares them. Both figures were accepted as shipped by an overnight
+ruling of the orchestrator under the owner's delegation on 2026-12-07,
+which the owner confirms
+([question 70](IMPLEMENTATION.md#questions-for-the-owner)).
+
+Option, not built: fetch the image builder on the first Deploy instead
+of bundling it, which would bring the app to about 247 MiB (an estimate
+from the ruling, not measured).
 
 ### Opening an existing workspace with a public build
 
@@ -1153,7 +1204,8 @@ roles their rights again (`db:grants`) and runs the replay test
 (`leverage:verify_log`) there. Only then, in one transaction, does it
 rename the database to `<name>_before_restore_<hex>` and give the new one
 its name, so a database has the name at every moment; after that commits
-it drops the set-aside copy. A dump made before the migration that rebuilt the
+it marks the set-aside copy as the copy of a confirmed swap and drops it.
+A dump made before the migration that rebuilt the
 steps of Imaginarium ideas (see
 [Where the log is](#where-the-log-is-and-what-destroys-it)) has the same
 repair in the new database, before the replay test; a later dump is tested
@@ -1161,9 +1213,18 @@ as it is. A dump that cannot be restored, or whose log fails
 the replay test, or a rename that fails, leaves the database as it was and
 removes the new one. When the rename fails because a session is still
 connected to the database, the message says so: stop the API, the sweep
-and the backup, and run it again. A set-aside copy that cannot be dropped
-leaves the restore done: the message names the copy, and the next
-`bin/restore` drops it. This way of making the last step is
+and the backup, and run it again. When the swap's connection fails, as
+when the reply to its COMMIT is lost, `bin/restore` waits a few seconds
+at most for the swap's server session to end, then looks for the
+set-aside copy (or, when there was no database, for the restored one
+under the name): if it is there, the swap committed and the restore
+finishes. If the server cannot be reached to look, the message says the
+outcome is unknown and names the copies. The next `bin/restore` drops a
+staging copy that is still there but keeps a set-aside one; check which
+database has the name before dropping any copy by hand. A set-aside copy that cannot be dropped
+leaves the restore done: the message names the copy. The next
+`bin/restore` drops it when its mark was written; when the mark could
+not be written either, the message says to drop the copy by hand. This way of making the last step is
 [ADR 0038](adr/0038-swap-the-restored-database-in-by-rename.md), proposed
 and waiting for the owner.
 
@@ -1172,9 +1233,13 @@ copy beside the database, and the next one clears them up before
 anything else and says what it did, also in the message of a restore it
 then refuses. With no database under the name, the one set-aside copy
 takes the name back; when there are several, it stops, renames none and
-names them, to rename the one to keep by hand. Then set-aside copies, of
-a swap that finished, and staging copies, of a restore that never did,
-are dropped. A copy that refuses connections, which is a held runtime
+names them, to rename the one to keep by hand. Then marked set-aside
+copies, of a swap known to have finished, and staging copies, of a
+restore that never did, are dropped. An unmarked set-aside copy, of a
+restore whose outcome was unknown, of one killed before the mark, or left
+by a build before the mark, is kept, and every `bin/restore` names it
+until it is dropped by hand. `--stage-runtime` skips this
+clean-up. A copy that refuses connections, which is a held runtime
 stage, is never dropped. A copy named `<name>_restoring_<hex>`, the
 staging name of earlier builds, may be the only one left, because those
 builds dropped the database before the rename. It is dropped only when

@@ -582,6 +582,29 @@ class DeployerTest < Minitest::Test
     assert_equal "function_failed", run_deploy(grant, push: false)["failure"]["code"], "only the image codes pass through"
   end
 
+  # A throttled invoke never ran, so the deploy worker asks the site
+  # unpacker once more after a short pause; a second throttle fails the step.
+  def test_a_throttled_unpacker_invoke_is_asked_once_more
+    _, grant = @w.grant(manifest: { "stack" => "static_site" })
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST, files: { "index.html" => "x" })
+    real = @w.functions.handlers["leverage-hosting-site-unpack"]
+    throttles = 1
+    @w.functions.handlers["leverage-hosting-site-unpack"] = lambda do |*args|
+      raise Hosting::InvokeThrottled if (throttles -= 1) >= 0
+
+      real.call(*args)
+    end
+    assert_equal "succeeded", run_deploy(grant, push: false)["state"]
+    assert_equal 2, @w.journal.count { |entry| entry.first == :invoke }
+
+    @w = World.new
+    _, grant = @w.grant(manifest: { "stack" => "static_site" })
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST, files: { "index.html" => "x" })
+    @w.functions.handlers["leverage-hosting-site-unpack"] = ->(*) { raise Hosting::InvokeThrottled }
+    assert_equal "function_failed", run_deploy(grant, push: false)["failure"]["code"]
+    assert_equal 2, @w.journal.count { |entry| entry.first == :invoke }
+  end
+
   # A dot file or folder in the image is never uploaded (HA-13).
   def test_a_static_site_skips_dot_files_and_folders
     _, grant = @w.grant(manifest: { "stack" => "static_site" })
@@ -598,6 +621,69 @@ class DeployerTest < Minitest::Test
     assert_equal "image_invalid", run_deploy(grant, push: false)["failure"]["code"]
   end
 
+  # The image step refuses an image whose compressed size is over the cap,
+  # before any function, database or file is made.
+  def test_an_image_over_the_size_cap_is_refused_at_its_first_step
+    _, grant = @w.grant
+    app_id = grant["app"]["app_id"]
+    @w.registry.push(app_id, World::DIGEST, size_bytes: Hosting::Deployer::MAX_IMAGE_BYTES + 1)
+    @w.journal.clear
+    deploy = run_deploy(grant, push: false)
+    assert_equal ["failed", "image"], deploy.values_at("state", "step")
+    assert_equal "image_invalid", deploy["failure"]["code"]
+    assert_match "over #{Hosting::Deployer::MAX_IMAGE_BYTES} bytes", deploy["failure"]["message"]
+    refute(@w.journal.any? { |entry| %i[publish sql].include?(entry.first) }, "no function and no database")
+    assert_empty @w.sites.objects.keys.grep(%r{\Asites/#{app_id}/})
+  end
+
+  def test_an_image_at_the_size_cap_deploys
+    _, grant = @w.grant
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST, size_bytes: Hosting::Deployer::MAX_IMAGE_BYTES)
+    assert_equal "succeeded", run_deploy(grant, push: false)["state"]
+    assert_equal 1024**3, Hosting::Deployer::MAX_IMAGE_BYTES
+  end
+
+  def test_an_image_whose_size_is_not_reported_is_refused
+    _, grant = @w.grant
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST, size_bytes: nil)
+    deploy = run_deploy(grant, push: false)
+    assert_equal ["failed", "image", "image_invalid"], [deploy["state"], deploy["step"], deploy["failure"]["code"]]
+    assert_match "not known", deploy["failure"]["message"]
+  end
+
+  # HA-29: failed deploys' images are deleted by the hourly pass, so
+  # failed redeploys never pile up, and the live image is never touched.
+  # The newest failed deploy's image goes too: its grant can no longer
+  # bring it live.
+  def test_the_live_image_survives_failed_redeploys_and_each_failed_image_is_deleted
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    failing = [World::OTHER_DIGEST, World::THIRD_DIGEST, "0f" * 32, "1e" * 32]
+    failing.each { |digest| assert_equal "failed", failing_redeploy(app_id, digest)["state"] }
+    assert_equal [World::DIGEST] + failing, @w.registry.images[app_id].keys, "nothing is deleted before the hourly pass"
+    hourly_pass
+    failing.each { |digest| assert_nil @w.registry.image(app_id, digest), "a failed deploy's image is deleted" }
+    assert_equal [World::DIGEST], @w.registry.images[app_id].keys
+    assert_equal World::DIGEST, @w.store.app(app_id)["live_digest"]
+    assert_equal %w[live 1], @w.store.name(first["app"]["name"]).values_at("state", "target")
+    assert @w.functions.functions["app-#{app_id}"][:versions].key?("1")
+  end
+
+  # The version a Waive of the live deploy would put back keeps its image
+  # through a failed redeploy.
+  def test_the_waive_target_survives_a_failed_redeploy
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    second = @w.deploy!(digest: World::OTHER_DIGEST)
+    assert_equal "succeeded", second["state"]
+    assert_equal "failed", failing_redeploy(app_id, World::THIRD_DIGEST)["state"]
+    hourly_pass
+    assert_nil @w.registry.image(app_id, World::THIRD_DIGEST)
+    refute_nil @w.registry.image(app_id, World::OTHER_DIGEST), "the live image"
+    refute_nil @w.registry.image(app_id, World::DIGEST), "the image a Waive would put back"
+    assert_equal World::DIGEST, @w.store.deploy(second["deploy_id"])["previous_digest"]
+  end
+
   def test_running_a_finished_deploy_again_changes_nothing
     deploy = @w.deploy!
     @w.journal.clear
@@ -606,6 +692,23 @@ class DeployerTest < Minitest::Test
   end
 
   private
+
+  # A redeploy of the app that fails at its first step: its image is over
+  # the size cap.
+  def failing_redeploy(app_id, digest)
+    _, grant = @w.grant(digest: digest)
+    @w.registry.push(app_id, digest, size_bytes: Hosting::Deployer::MAX_IMAGE_BYTES + 1)
+    _, deploy = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => digest })
+    Hosting::Deployer.new(@w.deps).run(deploy["deploy_id"])
+    @w.call("GET", "/v1/deploys/#{deploy["deploy_id"]}", token: World::TOKEN).last
+  end
+
+  # The hourly figures, and the teardown workers they start.
+  def hourly_pass
+    @w.functions.async.clear
+    Hosting::Jobs.new(@w.deps).figures
+    @w.run_teardown_worker
+  end
 
   def run_deploy(grant, push: true)
     @w.registry.push(grant["app"]["app_id"], World::DIGEST) if push
