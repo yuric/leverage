@@ -3795,7 +3795,7 @@ skeleton's pull request description, as rule AR-004 asks.
     is acceptable is the owner's call.
 
     *Built behind the switch* in
-    [#PR_NUMBER](https://github.com/yuric/leverage/pull/PR_NUMBER), on
+    [#472](https://github.com/yuric/leverage/pull/472), on
     2026-12-07: the read, the permission, Connect and Change, the join
     instructions and the tests the ADR plans, all behind
     `LEVERAGE_BOARD_READ_ENABLED`, which stays off. The ADR stays Proposed
