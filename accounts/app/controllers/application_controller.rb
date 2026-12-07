@@ -55,6 +55,28 @@ class ApplicationController < ActionController::Base
     false
   end
 
+  # A password check on the email, inside the "sign-in/failures" throttle's
+  # block. The account's backoff (SignInLimit) comes first: an attempt it
+  # refuses never reaches the password and counts as no failure for the
+  # address. Answers what the check answered, or true when refused, which
+  # the caller then answers with refuse_account_attempt.
+  def account_attempt(email)
+    @account_wait = SignInLimit.attempt(email, request.remote_ip)
+    return true if @account_wait
+
+    passed = yield
+    SignInLimit.passed(email, request.remote_ip) if passed
+    passed
+  end
+
+  def refuse_account_attempt
+    return false unless @account_wait
+
+    response.set_header("Retry-After", @account_wait.to_s)
+    problem("Too many sign-in attempts. Try again in a minute.", :too_many_requests)
+    true
+  end
+
   def notice(message, status: :accepted)
     if native_request?
       render json: { message: message }, status: status

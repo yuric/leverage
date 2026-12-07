@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_06_110000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_07_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -207,6 +207,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_110000) do
 
   create_table "request_limits", id: :string, force: :cascade do |t|
     t.integer "attempts", null: false
+    t.datetime "available_at"
     t.datetime "expires_at", null: false
     t.index ["expires_at"], name: "index_request_limits_on_expires_at"
   end

@@ -12,10 +12,13 @@ class SessionsController < ApplicationController
     kind = native_request? ? "native" : "browser"
     user = token = nil
     allowed = throttle("sign-in/failures", 10) do
-      user, token = UserSession.sign_in(input[:email_address], input[:password], kind)
-      user.present?
+      account_attempt(input[:email_address]) do
+        user, token = UserSession.sign_in(input[:email_address], input[:password], kind)
+        user.present?
+      end
     end
     return unless allowed
+    return if refuse_account_attempt
     return problem("Check your email and password, and verify your email before signing in.", :unauthorized) unless user
 
     if native_request?

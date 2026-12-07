@@ -22,6 +22,9 @@ class PasswordResetsController < ApplicationController
       # interrupted. This replaces any password from an unsolicited signup.
       user.update!(password: input[:password], verified_at: user.verified_at || Time.current)
       user.end_sessions!
+      # The mailbox's owner: this address is not slowed down by the
+      # account's sign-in backoff (SignInLimit).
+      SignInLimit.known(user.email_address, request.remote_ip)
       true
     end
     return problem("This reset link is invalid or expired. Request a new password reset.") unless changed

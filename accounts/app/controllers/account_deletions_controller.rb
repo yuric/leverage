@@ -12,7 +12,9 @@ class AccountDeletionsController < ApplicationController
 
   # A session alone cannot delete the account: the request also carries the
   # current password and an explicit confirmation. Wrong passwords share the
-  # sign-in failure allowance, so a stolen session cannot guess faster.
+  # sign-in failure allowance of the address and the account's sign-in
+  # backoff (SignInLimit), so a stolen session cannot guess faster than
+  # sign-in allows, from one address or many.
   def create
     user_session = current_session
     unless user_session
@@ -27,7 +29,13 @@ class AccountDeletionsController < ApplicationController
     # The rate limit's counter lock covers the password check only: the
     # deletion may wait on Stripe, and must not hold a lock meanwhile.
     digest = false
-    return unless throttle("sign-in/failures", 10) { digest = User.confirm_password(user_session.user, password) }
+    email = user_session.user.email_address
+    allowed = throttle("sign-in/failures", 10) do
+      account_attempt(email) { digest = User.confirm_password(user_session.user, password) }
+    end
+    return unless allowed
+    return if refuse_account_attempt
+
     outcome = digest && User.delete_confirmed(user_session, digest)
     return problem("Check your password.", :forbidden) unless outcome
     if outcome == :last_admin

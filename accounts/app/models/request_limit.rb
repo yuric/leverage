@@ -26,6 +26,44 @@ class RequestLimit < ApplicationRecord
     reserve(scope, value, 2**31 - 1)
   end
 
+  # An allowance that slows down instead of shutting. The first `free`
+  # attempts go ahead at once; after that each attempt waits 1, 2, 4 ...
+  # seconds, at most `longest`, from the one before. Each attempt that goes
+  # ahead is counted before it runs and starts the WINDOW again, so the
+  # count ends after a quiet WINDOW, or when forget clears it after a
+  # success. A refused attempt changes nothing, so refusals never lengthen
+  # the wait. Returns nil when the attempt may go ahead, else the whole
+  # seconds to wait. The row lock is held to the end of the caller's
+  # transaction, if there is one.
+  def self.backoff(scope, value, free, longest)
+    id = key(scope, value)
+    transaction do
+      now = Time.current
+      insert_all([{ id: id, attempts: 0, expires_at: now + WINDOW }])
+      row = lock.find(id)
+      row.assign_attributes(attempts: 0, available_at: nil) if row.expires_at <= now
+      next (row.available_at - now).ceil if row.available_at && row.available_at > now
+
+      row.attempts += 1
+      row.available_at = (now + [2**[row.attempts - free, 16].min, longest].min if row.attempts >= free)
+      row.update!(expires_at: now + WINDOW)
+      nil
+    end
+  end
+
+  def self.forget(scope, value)
+    where(id: key(scope, value)).delete_all
+  end
+
+  # Marks the value for `duration`, for remembered?.
+  def self.remember(scope, value, duration)
+    upsert({ id: key(scope, value), attempts: 0, expires_at: Time.current + duration })
+  end
+
+  def self.remembered?(scope, value)
+    where(id: key(scope, value)).where("expires_at > ?", Time.current).exists?
+  end
+
   def self.key(scope, value)
     OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base, "#{scope}\0#{value}")
   end
