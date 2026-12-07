@@ -161,7 +161,7 @@ class StateTableFinishingOwnerTest < ActiveSupport::TestCase
 
     Leverage::Leases.end_lease(ctx, task)
     task.update!(state: "done", holder_seat_id: nil)
-    ctx.emit("task.done", task: task)
+    ctx.completing_task { ctx.emit("task.done", task: task) }
   end
 
   def assert_calls_and_lease(written)

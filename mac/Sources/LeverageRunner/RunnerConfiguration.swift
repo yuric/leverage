@@ -31,6 +31,11 @@ enum RunnerConfigurationError: Error, Equatable, CustomStringConvertible {
     case workNotForRole(String)
     /// `LEVERAGE_CREDENTIAL_KIND` is neither `login` nor `api_token`.
     case unsupportedCredentialKind(String)
+    /// No usable seat token arrived as the first line of standard input.
+    /// The reason never holds a byte of what was read.
+    case seatToken(StandardInputLine.Failure)
+    /// The first line of standard input is not a seat token (`lvs_`).
+    case notSeatToken
     /// A run on an API token got no usable token on its standard input
     /// (FR-069). The reason never holds a byte of what was read.
     case providerToken(ProviderSecret.ReadFailure)
@@ -69,7 +74,14 @@ enum RunnerConfigurationError: Error, Equatable, CustomStringConvertible {
         case .workNotForRole(let name): "\(name) is not work for this seat's role"
         case .unsupportedCredentialKind(let kind):
             "\(EnvironmentKeys.credentialKind) is not a credential kind this runner takes: \(kind)"
-        case .providerToken(let failure): failure.description
+        case .seatToken(let failure):
+            failure.description(
+                naming: "seat token", limit: RunnerConfiguration.seatTokenLimit,
+                timeout: RunnerConfiguration.seatTokenTimeout)
+        case .notSeatToken: "the first line on standard input is not a seat token"
+        case .providerToken(let failure):
+            failure.description(
+                naming: "API token", limit: ProviderSecret.maximumBytes, timeout: ProviderSecret.readTimeout)
         case .credentialKindNotProviders(let provider, let kind):
             "\(provider.rawValue) has no credential of kind \(kind.rawValue)"
         case .noTokenModel(let provider):
@@ -147,6 +159,10 @@ struct RunConfiguration: Sendable, Equatable {
     /// `LEVERAGE_RUN_SPEND_CEILING`; nil when none is set, and then no run
     /// is stopped for its spend (ADR 0024 item 16).
     let spendCeiling: Decimal?
+    /// The tool version the helper read (`LEVERAGE_TOOL_VERSION`), nil when
+    /// it gave none: a harness's subagent facts hold only on the version
+    /// they were checked on (FR-221).
+    let toolVersion: String?
 
     /// `readProviderToken` is called once, and only for a run on an API
     /// token, after everything else is read. A run on a token is refused
@@ -201,6 +217,7 @@ struct RunConfiguration: Sendable, Equatable {
         self.provider = provider
         self.harness = harness
         self.model = model
+        toolVersion = value(EnvironmentKeys.toolVersion)
         effort = value(EnvironmentKeys.effort)
         timeoutSeconds = timeout
         supportFolder = value(EnvironmentKeys.supportDir) ?? "\(home)/Library/Application Support/leverage"
@@ -361,8 +378,18 @@ struct ToolSettings: Sendable, Equatable {
 }
 
 /// A seat's run, from the environment the helper's launcher gives it
-/// (plan §2.4). It fails closed: no seat token, no run.
+/// (plan §2.4) and the seat token, the first line of its standard input.
+/// The token is never in the runner's environment: any process of the same
+/// user can read another's startup environment. It fails closed: no seat
+/// token, no run.
 struct RunnerConfiguration: Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    /// The longest seat token read, in bytes, without its line feed.
+    static let seatTokenLimit = 1 << 10
+    /// How long the runner waits for the seat token's line at start.
+    static let seatTokenTimeout: Duration = .seconds(5)
+    /// Every seat token the server issues starts with it.
+    static let seatTokenPrefix = "lvs_"
+
     let apiBaseURL: URL
     let seatToken: String
     let role: SeatRole
@@ -379,13 +406,14 @@ struct RunnerConfiguration: Sendable, CustomStringConvertible, CustomDebugString
     /// cost reports in memory only.
     let seatID: UUID?
 
+    /// `readSeatToken` is called once, before `readProviderToken`: the
+    /// helper writes the seat token's line first, then a run on an API
+    /// token's line (FR-069).
     init(
         environment: [String: String],
+        readSeatToken: () throws -> String = { try Self.readSeatToken(from: STDIN_FILENO) },
         readProviderToken: () throws -> ProviderSecret = { try ProviderSecret.readLine(from: STDIN_FILENO) }
     ) throws {
-        guard let token = environment[EnvironmentKeys.seatToken], !token.isEmpty else {
-            throw RunnerConfigurationError.missing(EnvironmentKeys.seatToken)
-        }
         guard let roleName = environment[EnvironmentKeys.seatRole], !roleName.isEmpty else {
             throw RunnerConfigurationError.missing(EnvironmentKeys.seatRole)
         }
@@ -394,6 +422,13 @@ struct RunnerConfiguration: Sendable, CustomStringConvertible, CustomDebugString
         guard let role = SeatRole(rawValue: roleName) else {
             throw RunnerConfigurationError.unsupportedRole(roleName)
         }
+        let token: String
+        do {
+            token = try readSeatToken()
+        } catch let failure as StandardInputLine.Failure {
+            throw RunnerConfigurationError.seatToken(failure)
+        }
+        guard token.hasPrefix(Self.seatTokenPrefix) else { throw RunnerConfigurationError.notSeatToken }
         let run = try RunConfiguration(environment: environment, readProviderToken: readProviderToken)
         if role == .reviewer, !run.harness.descriptor.canReview {
             throw RunnerConfigurationError.reviewerNotOffered(run.provider)
@@ -430,6 +465,11 @@ struct RunnerConfiguration: Sendable, CustomStringConvertible, CustomDebugString
         case (_?, _?):
             throw RunnerConfigurationError.twoWorksToContinue
         }
+    }
+
+    /// The seat token: the first line of `fd`.
+    static func readSeatToken(from fd: Int32) throws -> String {
+        try StandardInputLine.read(from: fd, limit: seatTokenLimit, timeout: seatTokenTimeout)
     }
 
     /// The id a variable holds; nil when it is absent or empty.

@@ -361,7 +361,9 @@ class Scenario
       fields[:project_id] = project_id if project_id
       fields[:round] = round if round
       fields[:effective_at] = effective_at if effective_at
-      ctx.emit(type, **fields)
+      # A Done task's history: only Finishing.complete writes task.done
+      # in a command (ADR 0015).
+      ctx.completing_task { ctx.emit(type, **fields) }
     end
   end
 

@@ -327,8 +327,8 @@ flowchart LR
   app -- "credential messages on standard input" --> helper
   helper -- "HTTPS, token check and usage" --> providerApi
   helper -- "starts usage session" --> tool
-  app -- "starts, token in its environment" --> helper
-  helper -- "starts, seat token, account and work in its environment" --> runner
+  app -- "starts, token first on standard input" --> helper
+  helper -- "starts, seat token on standard input, account and work in its environment" --> runner
   runner -- "exit code 5 and one line: limit or signed out" --> helper
   runner -- "starts, no Leverage token" --> tool
   app -- "HTTP, 127.0.0.1" --> api
@@ -473,6 +473,18 @@ units that do not run on the owner's Mac.
   to completed work, helper requests and Needs you items. Replay checks
   the count and item. The roster read uses `RolePresence` to evaluate
   the last poll for a seat that connects on its own (FR-050).
+
+  A task reaches Done in one place, `Finishing.complete`, which
+  `Finishing.settle` ([ADR 0015](adr/0015-one-method-decides-what-a-finishing-task-does-next.md)),
+  Report action done, Record deploy receipt and Review passes with no
+  outward action call. It ends the lease, sets Done with no holder and
+  no resume pending, writes `task.done` and withdraws question jobs.
+  `Actions.all_resolved?` and `Actions.last_open?` decide whether an
+  action is left. `Transitions::Context#emit` raises for a `task.done`
+  written outside `Finishing.complete`; `api/test/engine/one_completion_test.rb`
+  shows the raise and scans the code as a backstop. Review passes still
+  sets the task's state from its state table row, `done` here, before it
+  calls `Finishing.complete`.
 - **Owns:** the PostgreSQL database and the HTTP interface under `/v1`.
 - **Depends on:** PostgreSQL, and the gems in `api/Gemfile`. In a build
   for hosted sign-in (its sealed `leverage-owner-auth` is `hosted`: under
@@ -627,7 +639,10 @@ units that do not run on the owner's Mac.
   (`TranscriptRecorder`, FR-200): the prompt is sent with
   `record_transcript` before the tool starts, then what the harness's
   translation reads from its output, redacted of the seat token and a
-  token run's key, and an interruption's note before the `RunEndReport`.
+  token run's key and then of any credential `Redaction.redactingTokens`
+  knows by its shape, also in JSON-escaped text, within a window of
+  about 25,000 characters past the 8,000 kept, and an interruption's note
+  before the `RunEndReport`.
   What it recorded is sent before a submit or a release, while the seat
   still holds the task; the server then ends the run, and the runner's
   next flow on the task records from position 0.
@@ -673,7 +688,8 @@ units that do not run on the owner's Mac.
   installed, signed in, test prompt), with progress per check; installing
   a provider's tool from its catalog source after the owner confirmed;
   starting a seat's run (seat-token pickup, then `LeverageRunner` with the
-  token, the account and the work to continue in its environment) and
+  token on its standard input and the account and the work to continue in
+  its environment) and
   stopping it; and Sign in again (`SignInAgain`: the provider's own
   sign-in, then the verify checks). A start for a seat whose run is alive
   is a hand-over: the new token first, then the old run is stopped, then
@@ -929,7 +945,7 @@ the first change that needs one chooses it and adds it here.
 | How a run ends for a reason | `report_limit` and `report_signed_out` (`report_job_limit` and `report_job_signed_out` for a job's run) through the transition function; `Leverage::Handoff` decides what follows. | The harness translation's detection in LeverageRunner for a tool run, LeverageKit's `HTTPOutcomes` for a failed provider request, and `SignInStatus` in LeverageKit, asked by the runner's `Interruption`; exit code 5 with one `RunEndReport` line on standard output; the helper's `InterruptionReporter` sends the report ([ADR 0008](adr/0008-how-a-run-moves-to-another-account.md)). |
 | Child processes | None. | `Subprocess` in LeverageKit uses an absolute program path, an allow-listed environment, its own process group, drained outputs and a time limit or stop that ends the group. Standard input defaults to `/dev/null`. The session form keeps input open for the helper channel and Codex app-server. `ProviderCatalog.toolEnvironment` builds the tool environment and `HelperSupervisor` builds the helper's environment. Docker gets only `HOME` and `PATH`. |
 | Requests to a provider's API | None. | `ProviderHTTP` in LeverageKit uses an ephemeral `URLSession` for a single bounded GET and returns only the catalog's allowed response headers. The helper sends its token checks and usage reads through it; the runner's `RunnerHTTP` builds it from the runner's own program. The runner's one provider request is the token sign-in check: after a token's tool run fails in a way no rule names, `ProviderSecret.signInAnswer` sends one authenticated GET to the provider's model listing ([ADR 0024](adr/0024-tokens-through-opencode.md) item 13). That check is not a run's work: no run sends its own provider request yet, whose record `HTTPOutcomes` would judge. In a test process `ProviderHTTPTestGuard` lets it send only to the loopback override or an in-memory `ProviderHTTP.StandIn` (FR-074). The Leverage API's `HTTPTransport` uses separate authentication and exposes no headers. |
-| App to helper | Helper work is queued through the owner interface. | `HelperSupervisor` starts and stops the helper and sends the two messages in [Interfaces](#interfaces) on standard input. The support folder holds the pending cleanup queue described in [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md). |
+| App to helper | Helper work is queued through the owner interface. | `HelperSupervisor` starts and stops the helper and sends the messages in [Interfaces](#interfaces) on standard input, its token first. The support folder holds the pending cleanup queue described in [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md). |
 | Shared helpers | `Leverage::Contract` (`api/lib/leverage/contract.rb`) reads `api/contract/` and validates a payload against its schema with `json_schemer`. | LeverageKit. |
 
 The hosting service (`hosting/`) has one mechanism for each concern: errors
@@ -943,10 +959,14 @@ the project, chosen in
 [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#hosting-service)
 so that serving a page never wakes the shared cluster.
 
-The helper's environment includes the API address, its own token, the
-support folder and the allowed launch settings, including
-`LEVERAGE_TOKEN_STORE`. A runner gets its seat token, the run's inputs,
-`HOME`, `TMPDIR`, `LANG`, `USER` and `PATH=/usr/bin:/bin`. A provider's
+The helper's environment includes the API address, the support folder
+and the allowed launch settings, including `LEVERAGE_TOKEN_STORE`; its own
+token is the first line of its standard input. A runner's environment
+holds the run's inputs, `HOME`, `TMPDIR`, `LANG`, `USER` and
+`PATH=/usr/bin:/bin`; its seat token is the first line of its standard
+input. No token is in a process environment the app or the helper sets,
+since any process of the same user can read another's startup
+environment. A provider's
 tool gets `PATH`, `HOME`, `TMPDIR`, `LANG`, its account folder variable,
 and `USER` for Claude.
 
@@ -1336,8 +1356,10 @@ issued once by the owner command `issue_landing_prompt`. The contract
 README records the routes and how they connect.
 
 On standard input, the helper accepts one UTF-8 JSON object per line.
-Both `token` (version 2) and `forget` (version 1) of
-`LocalHelperMessage` carry `credential_id`. The `token` message also
+The first line is `helper_token` (version 1), which carries the helper's
+own token and nothing else; the helper reads it at start, does not start
+without it, and ignores one that comes later. Both `token` (version 2) and
+`forget` (version 1) of `LocalHelperMessage` carry `credential_id`. The `token` message also
 carries the selected provider and the pasted value. The message decoder
 refuses malformed lines and uses a payload-free diagnostic.
 
@@ -1541,10 +1563,13 @@ the server. Security review starts here; see [SECURITY.md](../SECURITY.md).
     way; a session that is already open is not affected. A restart of
     the server clears the count.
   - The helper's token is made by the app's `issue_helper_token` each time
-    the app starts the helper, lives only in the helper's environment, and
-    ends when the next one is issued.
+    the app starts the helper, reaches the helper only as the first line
+    of its standard input and lives only in the helper's memory, and ends
+    when the next one is issued.
   - A seat's token is made by the helper's seat-token pickup for a seat
-    the app runs, and lives only in its runner's environment; it ends at
+    the app runs, reaches its runner only as the first line of the
+    runner's standard input and lives only in the runner's memory, never
+    in its environment; it ends at
     the next pickup, when the run is reported stopped, and when the seat is
     removed. A seat that connects on its own receives its token only in
     the landing prompt issued by Connect. Remove ends the token, and the
@@ -1649,10 +1674,10 @@ the server. Security review starts here; see [SECURITY.md](../SECURITY.md).
   vault before it asks for the seat token; a token that is missing, cannot
   be read or was saved for another provider fails the start as a sign-in
   does. It sets `LEVERAGE_CREDENTIAL_KIND=api_token` and writes the token
-  once, as one line, to the runner's standard input, which it then closes
-  (`Subprocess.start(_:input:)`); a login's runner reads `/dev/null`. The
-  runner reads that line only for `api_token`, at most 8 KiB within
-  5 seconds, and holds it as a `ProviderSecret`, which prints a mask and is
+  once, as the line after the seat token's, to the runner's standard
+  input, which it then closes (`Subprocess.start(_:input:)`); a login's
+  runner reads only the seat token's line. The runner reads the API token's
+  line only for `api_token`, at most 8 KiB within 5 seconds, and holds it as a `ProviderSecret`, which prints a mask and is
   not Codable. A token run needs no account folder. The tool's environment
   never holds the token: `ToolSettings.keyEnvironment(variable:)` gives it
   to a harness whose descriptor names a key variable, opencode's
@@ -1845,7 +1870,7 @@ missing from this list):
 - [0039. Seed the plans of an empty account service database](adr/0039-seed-the-plans-of-an-empty-accounts-database.md) (Proposed)
 - [0040. Account deletion reads every subscription from Stripe](adr/0040-deletion-reads-every-subscription-from-stripe.md) (Proposed)
 - [0041. One hosted account per workspace, a deletion notice that keeps Sign in, and invoice identity kept across unnamed refreshes](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md) (Proposed)
-- [0042. Agents manage agents inside the owner's grant](adr/0042-agents-manage-agents-inside-the-owners-grant.md) (Proposed)
+- [0042. Agents manage agents inside the owner's grant](adr/0042-agents-manage-agents-inside-the-owners-grant.md)
 - [0043. Outward actions an agent adds](adr/0043-outward-actions-an-agent-adds.md) (Proposed)
 - [0044. A project-scoped board read for seats](adr/0044-a-project-scoped-board-read-for-seats.md) (Proposed)
 - [0045. What a build may run](adr/0045-what-a-build-may-run.md) (Proposed)
@@ -1853,3 +1878,6 @@ missing from this list):
 - [0047. Waiting for other tasks as a third tag kind](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md) (Proposed)
 - [0048. Named writes beside the transition function](adr/0048-named-writes-beside-the-transition-function.md) (Proposed)
 - [0049. Hosted sessions expire, and a seat that connects on its own keeps its token](adr/0049-hosted-sessions-expire-and-a-seat-that-connects-on-its-own-keeps-its-token.md) (Proposed)
+- [0050. Limiting sign-in guesses per account](adr/0050-limiting-sign-in-guesses-per-account.md) (Proposed)
+- [0051. Tokens reach the helper and the runner on standard input](adr/0051-tokens-reach-the-helper-and-runner-on-standard-input.md) (Proposed)
+- [0052. The hosting service's events carry a per-app token](adr/0052-the-hosting-services-events-carry-a-per-app-token.md) (Proposed)

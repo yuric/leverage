@@ -93,3 +93,23 @@ test("anything else stays on the router with a cache key of its own", async () =
   assert.deepEqual(selected, [], "the bucket is never chosen");
   assert.equal(nonces.size, cases.length, "no two router requests share a cache key");
 });
+
+test("a path holding an escaped dot, slash or backslash stays on the router", async () => {
+  const { handler, selected } = load(STORE);
+  for (const uri of ["/%2e%2e/x", "/%2E%2E/x", "/%2e./x", "/x/%2e%2e/y", "/a%2f..%2fb", "/a%5cb"]) {
+    const out = await handler(request("pocket-to-do-7k2q.apps.example", uri));
+    assert.equal(out.uri, uri, `${uri} is not rewritten`);
+    assert.notEqual(out.headers["x-leverage-nonce"].value, "sites");
+  }
+  assert.deepEqual(selected, [], "the bucket is never chosen");
+});
+
+test("ordinary paths, including other escapes, still go to the bucket", async () => {
+  const { handler, selected } = load(STORE);
+  const uris = ["/", "/a/b.css", "/a%20b.html", "/caf%C3%A9.html", "/_next/static/chunks/%5Bid%5D.js"];
+  for (const uri of uris) {
+    const out = await handler(request("pocket-to-do-7k2q.apps.example", uri));
+    assert.ok(out.uri.startsWith(`/${PREFIX}`), `${uri} goes to the bucket`);
+  }
+  assert.equal(selected.length, uris.length);
+});

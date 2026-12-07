@@ -223,6 +223,17 @@ helper's rename `404`, which the card shows as a failed rename. The
 card's read of a renamed app (`read_app_name`) is not behind the switch,
 since an admin's rename can change an app's address while it is off.
 
+Subagents inside a seat's build or review run (FR-219, FR-220) have a switch
+of their own in the API: `LEVERAGE_SUBAGENTS_ENABLED`, off unless it is
+exactly `true` in the API's environment. No owner command, screen or agent
+call sets it. While it is on, the result of a task claim and of a review's
+start carries `subagents_enabled` true, which the runner reads for that run,
+and the join instructions of a seat that builds or reviews say that it may
+run subagents. While it is off the result has no such field and the join
+instructions have no such text. A source build may set it in the API's
+environment; the public app's native workspace never sets it, so it is off in
+every public build.
+
 Share's change sequence sets a deploy order. The helper sends each Share's
 `share_sequence` to Set share
 ([hosting-api.md](hosted-apps/hosting-api.md#set-share)). A hosting
@@ -584,6 +595,26 @@ operator action. Known limits when it is done anyway:
   earlier build finds no file and shows none of the later build's notes.
 - An earlier build announces a failed payment by its own record, so it
   can announce one the later build already announced.
+
+### Native runtime budgets
+
+The native workspace's first start and installed size have budgets. They
+are the figures measured on signed v0.1.0-beta.9 on the shared
+development Mac on 6 December 2026. The first start is a new workspace's
+start to a healthy `GET /v1/health`, 10.05 s, as opposed to the 5.49 s
+reopen of an existing workspace. The app was 637 MiB
+([runtime evaluation](beta-setup/runtime-evaluation.md#native-workspace-resources-against-the-beta-december-6-2026)).
+A release whose first start on that Mac is over 12 seconds, or whose size
+is over 700 MiB, is flagged in the release record for the owner. No
+automated check enforces this; whoever cuts the release measures both and
+compares them. Both figures were accepted as shipped by an overnight
+ruling of the orchestrator under the owner's delegation on 2026-12-07,
+which the owner confirms
+([question 70](IMPLEMENTATION.md#questions-for-the-owner)).
+
+Option, not built: fetch the image builder on the first Deploy instead
+of bundling it, which would bring the app to about 247 MiB (an estimate
+from the ruling, not measured).
 
 ### Opening an existing workspace with a public build
 
@@ -1174,8 +1205,9 @@ finishes. If the server cannot be reached to look, the message says the
 outcome is unknown and names the copies. The next `bin/restore` drops a
 staging copy that is still there but keeps a set-aside one; check which
 database has the name before dropping any copy by hand. A set-aside copy that cannot be dropped
-leaves the restore done: the message names the copy, and the next
-`bin/restore` drops it. This way of making the last step is
+leaves the restore done: the message names the copy. The next
+`bin/restore` drops it when its mark was written; when the mark could
+not be written either, the message says to drop the copy by hand. This way of making the last step is
 [ADR 0038](adr/0038-swap-the-restored-database-in-by-rename.md), proposed
 and waiting for the owner.
 

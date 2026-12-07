@@ -384,17 +384,13 @@ class RenameTest < Minitest::Test
     assert_equal 200, rename("birthday-sam", 100).first
   end
 
-  # The check is a rename's only: a new app whose short name holds a
-  # blocked word deploys under that short name as before, and the same
-  # word typed as a rename's prefix is refused.
-  def test_a_new_apps_short_name_is_not_held_to_the_check
+  # A short name with a blocked word is refused for a new app's grant and
+  # as a rename's prefix.
+  def test_a_short_name_with_a_blocked_word_is_refused_for_a_new_app_and_a_rename
     %w[piggy-bank bankside-cafe blog-index].each_with_index do |short_name, i|
       @w = World.new
-      deploy = @w.deploy!(short_name: short_name)
-      assert_equal "succeeded", deploy["state"], short_name
-      assert_match(/\A#{short_name}-[a-z0-9]{4}\z/, deploy["app"]["name"])
+      assert_equal ["invalid_request", 400], refusal(@w.grant(short_name: short_name)), short_name
       assert_equal ["invalid_name", 400], refusal(rename(short_name, 10 + i)), short_name
-      assert_equal ["invalid_name", 400], refusal(admin_rename(deploy["app"]["app_id"], short_name)), short_name
     end
   end
 

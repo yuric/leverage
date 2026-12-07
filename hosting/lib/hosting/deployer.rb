@@ -279,9 +279,10 @@ module Hosting
     # deletes may all have come before this deploy made the function), so
     # Remover#run is asked to sweep. Other apps of an account being torn
     # down are the teardown worker's; this run only marks the account torn
-    # down once none is left. The deploy worker runs with the teardown
-    # worker's role, and every step is safe to repeat, also alongside the
-    # teardown worker's own run.
+    # down once none is left. The deploy worker runs with the deploy
+    # role, which holds the rights of a removal too (the teardown worker has
+    # a role of its own), and every step is safe to repeat, also alongside
+    # the teardown worker's own run.
     def finish_removal!
       app = @store.app(app_id)
       tearing_down = %w[tearing_down torn_down].include?(@store.account(app["account_id"])["state"])

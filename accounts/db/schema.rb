@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_06_110000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_07_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -231,6 +231,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_110000) do
     t.string "customer_id", limit: 255, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.datetime "stripe_reread_at"
     t.index ["customer_id"], name: "index_stripe_customers_on_customer_id", unique: true
     t.index ["user_id", "livemode"], name: "index_stripe_customers_on_user_id_and_livemode", unique: true
   end
