@@ -543,7 +543,7 @@ class AgentManagementTest < ActiveSupport::TestCase
     SeatCapability.create!(workspace_id: scenario.workspace_id, seat_id: agent.id, capability: "mention")
     asker = scenario.seat(role: "builder")
     counted_unless_added(agent) do
-      Leverage::MentionTargets.new(asker, nil, []).send(:orchestrator).include?(agent)
+      Leverage::MentionTargets.new(asker, nil, []).send(:orchestrator) == agent
     end
   end
 
