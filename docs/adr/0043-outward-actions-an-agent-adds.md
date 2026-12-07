@@ -18,8 +18,11 @@ Whoever orchestrates lands every finished task by hand outside Leverage.
 Until now every outward action was written by the owner, and the shipped
 approval instruction leans on that: it tells the orchestrator to approve a
 Publish or Send action when the contract names it. If a seat can write the
-action and the contract, the contract naming the action proves nothing, and
-an orchestrator seat that added a task could approve its own merge.
+action and the contract, nothing in the task traces back to the owner.
+Judging the action "within the task's details and criteria" is circular,
+because the same seat wrote those. And an orchestrator can steer another
+seat, through a mention, a comment or a delegation, into adding the action
+it then approves, so excluding only the adder does not close the path.
 
 A merge is also often only right at a moment: when CI is green on the pull
 request. Leverage's server reaches no outside service and never opens a work
@@ -39,33 +42,42 @@ reference or an evidence link, and it has no hook at the start of an action.
    connected before it existed gains the power. It is read with Create
    tasks, only at Add task. Agents may add Publish and Send only; Pay,
    Delete and Deploy a live app stay the owner's.
-3. **Authorship travels with the action.** Each action records whether a
-   seat or the owner wrote it, and which seat. The owner's Edit contract of
-   an action makes it the owner's.
-4. **The author's lineage never approves.** The seat that added an
-   action never takes its gate checks or its approval job, and neither
-   does any seat in its lineage: the seats that held the task, the seat
-   whose mention asked for it, and the adder and holders of the task whose
-   work the adding seat held when it added this one, which the task
-   records. An approval from any of them is refused. The approval job
-   quotes the agent's action as that seat's text, and the shipped
-   instruction passes it to the owner unless it stays within the task's
-   details and criteria. The approval eval suite gains
-   cases of agent-added actions before the permission ships.
-5. **Conditions are checked by the builder, not the server.** A condition
-   is text the server stores and shows but never evaluates. The builder
-   checks it just before Start action and sends evidence, which Start
-   action requires and `action.started` records. A condition that does not
-   hold becomes a blocking question through the existing question rule.
-6. **Nothing else in Finishing changes.** Actions are still requested only
-   when the review passes, at `action.requested`, with the gates first and
-   the approval policy after.
+3. **Only the owner approves an action an agent added.** After the gate
+   rules, it always holds the task with `owner_approval`, as Deploy a live
+   app does (FR-176). The approval policy does not run and no approval job
+   is queued, so no orchestrator approves it, however it came to be added,
+   and a seat's approval or override of it is refused. This closes
+   self-approval and every laundering path at once, and needs no change to
+   the approval instruction or its eval suite.
+4. **Authorship travels with the action.** Each action records whether a
+   seat or the owner wrote it, and which seat. The owner's Edit contract
+   makes it the owner's only when it changes that action's kind,
+   description or condition; actions are matched by identity, not
+   position, so an unrelated edit keeps the mark.
+5. **The adder does not review.** Beyond past holders, the seat that added
+   the task, and the seat that added or held the task it was added from,
+   are excluded at `review.assign`. The task records where it was added
+   from: the adding seat's held work, else its latest task or review
+   claim, as the Add task limits read it.
+6. **Conditions are advisory.** A condition is text the server stores and
+   shows but never evaluates. The builder checks it just before Start
+   action and sends evidence, which Start action requires and
+   `action.started` records; the owner sees it, marked as the builder's
+   own report. A merge that must wait for CI relies on the code host's
+   branch protection, and the approval item says so. A condition that does
+   not hold becomes a blocking question through the existing question
+   rule.
+7. **Nothing else in Finishing changes.** Actions are still requested only
+   when the review passes, at `action.requested`, with the gates first.
 
 ## Alternatives considered
 
-- **Every agent-added action waits for the owner**, as Deploy a live app
-  does (FR-176). The safest, and one click per action, but the orchestrator
-  could never land a routine merge. Kept as an open question for the owner.
+- **The orchestrator approves agent-added actions**, with the adder and
+  its lineage (holders, every seat that mentioned, commented to or
+  delegated to the adder, the origin task's seats) excluded, and the
+  approval instruction tied to owner-written text. More autonomous, but
+  the lineage is hard to bound and the judgment would need new eval cases.
+  Kept as an open question for the owner.
 - **The server checks the condition**, for example by reading a pull
   request's checks. It would make the server call a provider of the
   owner's code hosting, which no part of Leverage does today, and tie the
@@ -83,11 +95,13 @@ reference or an evidence link, and it has no hook at the start of an action.
   (a `condition`), `CreateTaskRequest` (an `actions` field), the
   `start_action` request (evidence) and the `action.started` payload
   change, with the generated Swift copy.
+- The owner approves each agent-added action, one click per action; the
+  orchestrator cannot land a merge on its own.
 - A builder's evidence that a condition held is the builder's word, as
-  criterion evidence is; the approval and the independent review before it
-  are what keep an agent's action from running unchecked.
-- The approval rule's bar must be met again with the new cases.
-- A task records the task it was added from, so that the lineage can be
-  read without replaying the log.
+  criterion evidence is. Branch protection at the code host, not
+  Leverage, is what enforces CI.
+- The exclusions compare seats. One agent connected as two Prompt seats is
+  two seats to Leverage and could review its own task; the owner's
+  approval still stands before any action.
 - The switch is one more environment value the operator must set by hand;
   a build that never sets it behaves exactly as today.
