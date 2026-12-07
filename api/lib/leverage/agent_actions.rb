@@ -47,24 +47,29 @@ module Leverage
     def columns? = Action.column_names.include?("added_by_seat_id")
 
     # FR-211, FR-212: whether a contract's actions would remove, re-create,
-    # re-describe or re-condition an action an agent added. A
+    # re-describe or re-condition an action an agent added, or add a new
+    # action of the same kind and description beside it. A
     # recommendation may not suggest that, as it may not suggest letting
     # such an action's failed check through: each would change what the
-    # owner alone approves. Only the owner's own form changes it.
+    # owner alone approves, and the copy would be the owner's, open to the
+    # approval policy. Only the owner's own form changes it.
     def touches_marked?(task, inputs)
       marked = columns? ? Actions.for_task(task).where.not(added_by_seat_id: nil).to_a : []
       return false if marked.empty?
       return true unless inputs.is_a?(Array)
 
       inputs = normalize(inputs)
-      kept = Actions.match(Actions.for_task(task).to_a, inputs)
-        .select { |index, action| same_action?(action, inputs[index]) }
-      !(marked - kept.values).empty?
+      matched = Actions.match(Actions.for_task(task).to_a, inputs)
+      kept = matched.select { |index, action| same_action?(action, inputs[index]) }
+      return true unless (marked - kept.values).empty?
+
+      added = inputs.each_index.reject { |index| kept.key?(index) }.map { |index| inputs[index] }
+      added.any? { |input| marked.any? { |action| same_definition?(action, input) } }
     end
 
-    def same_action?(action, input)
-      action.kind == input["kind"] && action.description == input["description"] && action.condition == input["condition"]
-    end
+    def same_action?(action, input) = same_definition?(action, input) && action.condition == input["condition"]
+
+    def same_definition?(action, input) = action.kind == input["kind"] && action.description == input["description"]
 
     # Whether an action of the task has an agent's mark or a condition.
     def marked?(task)
@@ -210,6 +215,6 @@ module Leverage
 
     def invalid!(reason) = raise(Transitions::Invalid, reason)
 
-    private_class_method :invalid!, :same_action?
+    private_class_method :invalid!, :same_action?, :same_definition?
   end
 end

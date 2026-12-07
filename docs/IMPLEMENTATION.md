@@ -3903,7 +3903,8 @@ skeleton's pull request description, as rule AR-004 asks.
     description, so the owner's changed condition keeps the mark also in a
     form filled in from a recommendation, which the Mac sends with the ids
     it finds; a recommended contract that would remove, re-create,
-    re-describe or change the condition of an agent's action is refused,
+    re-describe or change the condition of an agent's action, or add a
+    copy of its kind and description beside it, is refused,
     so only the owner's own form changes one; an action read without its
     mark column is refused rather than read as the owner's; the switch's state is read
     in the roster, rules and task page reads, so Add task and Edit

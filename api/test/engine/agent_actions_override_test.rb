@@ -103,7 +103,11 @@ class AgentActionsOverrideTest < ActiveSupport::TestCase
       [ note, page.merge("kind" => "send") ],
       [ page.merge("condition" => "CI and the review are green"), note ],
       [ page.merge("id" => marked.id, "condition" => "CI and the review are green"), note ],
-      [ page.except("condition"), note ] ].each do |actions|
+      [ page.except("condition"), note ],
+      # A copy of the agent's action beside it would be the owner's, open to policy.
+      [ page, page, note ],
+      [ page, note, page.except("condition") ],
+      [ page.merge("id" => marked.id), note, page.merge("condition" => "Later") ] ].each do |actions|
       assert_refused("invalid_state", submit_result(seat, job, recommended_contract(actions)))
     end
     assert_nil item.reload.recommended_choice
