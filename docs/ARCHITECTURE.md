@@ -628,8 +628,8 @@ units that do not run on the owner's Mac.
   `record_transcript` before the tool starts, then what the harness's
   translation reads from its output, redacted of the seat token and a
   token run's key and then of any credential `Redaction.redactingTokens`
-  knows by its shape, also in JSON-escaped text, within a window of a
-  few thousand characters past the 8,000 kept, and an interruption's note
+  knows by its shape, also in JSON-escaped text, within a window of
+  about 25,000 characters past the 8,000 kept, and an interruption's note
   before the `RunEndReport`.
   What it recorded is sent before a submit or a release, while the seat
   still holds the task; the server then ends the run, and the runner's

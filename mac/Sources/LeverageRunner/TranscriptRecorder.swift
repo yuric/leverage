@@ -14,13 +14,17 @@ struct TranscriptRedaction: Sendable, HidesToken {
     static let none = TranscriptRedaction()
     /// What is dropped from the end of a redacted window when the window
     /// cut the text. It guarantees that a value of up to this many
-    /// characters that the cut broke in two is never kept in part. A longer
-    /// value cut there, such as a JWT (up to about 12,300 characters), may
-    /// keep its start. A private key needs no such guarantee: its body is
-    /// removed even without its END line.
-    static let margin = 4_096
+    /// characters that the cut broke in two is never kept in part, however
+    /// much the values before it shrank. The longest value a cut can leave
+    /// unrecognised is a JWT: up to 64 characters kept before it, `eyJ` and
+    /// three segments of 4,096 with their two dots, 12,357 in all. Other
+    /// rules still recognise a value cut short: a private key's body is
+    /// removed without its END line, and a secret-named or Authorization
+    /// value is found by what comes before it.
+    static let margin = 12_400
     /// The most characters the shape rules see at once: an entry's most and
-    /// twice the margin, so that redaction never takes unbounded time.
+    /// twice the margin, so that redaction never takes unbounded time and,
+    /// unless values before the cut shrank, the 8,000 are still kept.
     static var window: Int { TranscriptEntry.maximumTextLength + 2 * margin }
 
     private let seatToken: String?

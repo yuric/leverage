@@ -322,6 +322,37 @@ struct TranscriptFlowTests {
         }
     }
 
+    @Test("a JWT of 10,000 characters cut at the window's edge leaves no part of itself, however much shrank before it")
+    func longJWTAtWindowEdge() async throws {
+        let api = FakeAgentAPI()
+        let recorder = TranscriptRecorder(taskID: taskID, api: api, redaction: TranscriptRedaction(seatToken: "lvs_mine-0000000000"))
+        let jwt = "eyJ" + String(repeating: "hdr0", count: 1_000) + "." + String(repeating: "pay1", count: 1_000) + "."
+            + String(repeating: "sig2", count: 500)
+        #expect(jwt.count > 10_000)
+        // Private keys before it shrink to the mark and pull it forward.
+        let key = "-----BEGIN PRIVATE KEY-----\n" + String(repeating: "QUJD", count: 1_000) + "\n-----END PRIVATE KEY-----\n"
+        var cuts = 0
+        for inside in stride(from: 500, to: jwt.count, by: 500) {
+            // The JWT's first `inside` characters are inside the window.
+            let before = TranscriptRedaction.window - inside - 1
+            let keys = String(repeating: key, count: before / key.count)
+            let text = keys + String(repeating: "x", count: before - keys.count) + " " + jwt + " after"
+            #expect(String(text.unicodeScalars.prefix(TranscriptRedaction.window)).hasSuffix(String(jwt.prefix(inside))))
+            await recorder.record(.toolResult, text)
+            cuts += 1
+        }
+        await recorder.flush(state: .complete)
+        let entries = try sentEntries(api)
+        #expect(entries.count == cuts)
+        for entry in entries {
+            #expect(entry.truncated)
+            #expect(entry.text.unicodeScalars.count <= TranscriptEntry.maximumTextLength)
+            for part in ["eyJhdr0", "hdr0hdr0", "pay1pay1", "sig2sig2"] {
+                #expect(!entry.text.contains(part), "a JWT was kept in part: \(part)")
+            }
+        }
+    }
+
     @Test("text over 8,000 characters is cut and marked, and the transcript says truncated")
     func longText() async throws {
         let harness = try Harness()
