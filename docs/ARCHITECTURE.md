@@ -1856,3 +1856,4 @@ missing from this list):
 - [0047. Waiting for other tasks as a third tag kind](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md) (Proposed)
 - [0048. Named writes beside the transition function](adr/0048-named-writes-beside-the-transition-function.md) (Proposed)
 - [0049. Hosted sessions expire, and a seat that connects on its own keeps its token](adr/0049-hosted-sessions-expire-and-a-seat-that-connects-on-its-own-keeps-its-token.md) (Proposed)
+- [0052. The hosting service's events carry a per-app token](adr/0052-the-hosting-services-events-carry-a-per-app-token.md) (Proposed)
