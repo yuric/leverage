@@ -501,8 +501,10 @@ module Billing
       # answers as resource_missing can be neither expired nor read, and
       # would refuse every deletion: it is set aside much as a completed one
       # is (settle_completion), refused while Stripe would still bill any of
-      # the Customer's subscriptions and otherwise marked expired, so the
-      # app is never told it was paid. The attempt in hand takes the status
+      # the Customer's subscriptions and otherwise marked expired, not
+      # missing: the subscriptions controller reports a missing attempt to
+      # the app as complete, and this one was never recorded as paid, so
+      # the app is told it expired. The attempt in hand takes the status
       # it was given, without a reload: a parallel deletion may have removed
       # the account and its rows since, and the next deletion step finds
       # that.
