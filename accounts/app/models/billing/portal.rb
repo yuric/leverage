@@ -5,6 +5,7 @@ module Billing
   # allows. A flow opens the portal straight at one of those pages.
   module Portal
     FLOWS = %w[payment_method_update subscription_update subscription_cancel].freeze
+    SUBSCRIPTION_FLOWS = %w[subscription_update subscription_cancel].freeze
 
     class UnsafeClassicGrant < StandardError; end
 
@@ -61,7 +62,10 @@ module Billing
     # Open the chosen flow under the same account lock as granting and
     # returning the paid price, so concurrent changes cannot skip the check.
     # Every session reads the configuration again, since it can change in
-    # Stripe at any time.
+    # Stripe at any time. Returns the session's URL, or :no_customer,
+    # :no_subscription, :grant_portal_unavailable or, when Stripe refuses
+    # the flow (flow_refusal?), :flow_unavailable. Any other Stripe error
+    # is raised.
     def self.open(user, flow)
       user.with_lock do
         customer = StripeCustomer.for(user)
@@ -82,11 +86,31 @@ module Billing
         verify_classic_grant!(config) if subscription&.ongoing? && subscription.grant_funded_plan
         # A portal session is not a row of the service's own, so each request
         # carries a fresh key; the gem reuses it on its own retries.
-        session = Billing.client.v1.billing_portal.sessions.create(params, { idempotency_key: "portal-#{SecureRandom.uuid}" })
+        begin
+          session = Billing.client.v1.billing_portal.sessions.create(params, { idempotency_key: "portal-#{SecureRandom.uuid}" })
+        rescue Stripe::InvalidRequestError => error
+          raise unless flow_refusal?(flow, error)
+
+          Rails.logger.warn("Stripe refused a portal flow (#{error.class.name}, request #{error.request_id || 'none'})")
+          next :flow_unavailable
+        end
         session.url
       end
     rescue UnsafeClassicGrant
       :grant_portal_unavailable
+    end
+
+    # Whether Stripe, reached, refused the session because of its flow.
+    # stripe-ruby raises InvalidRequestError for every 400 and 404, so only
+    # this counts: a subscription flow, a 400 that is not a missing object,
+    # and no parameter named or one under flow_data. Stripe's public
+    # reference does not give the error a session gets for a flow its
+    # configuration has off, so this matches by where the error points and
+    # not by its message. Only the session's own call is judged: an error
+    # of the configuration read or of the expiry read is never a refusal.
+    def self.flow_refusal?(flow, error)
+      SUBSCRIPTION_FLOWS.include?(flow) && error.http_status == 400 &&
+        error.code != "resource_missing" && (error.param.nil? || error.param.start_with?("flow_data"))
     end
 
     @warning_mutex = Mutex.new

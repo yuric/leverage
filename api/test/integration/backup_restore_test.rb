@@ -1236,6 +1236,34 @@ class BackupRestoreTest < CommittingTestCase
     assert_equal [ @scratch, aside ].sort, restoring_databases.sort
   end
 
+  # Review of #468: the look at the catalog waits for the swap's server
+  # session to end, so it never reads from before a commit still under way.
+  # A session that outlives the wait is an unknown outcome, not a guess.
+  test "the look at a failed swap waits for its server session to end, and gives up when it does not" do
+    create_database_from_schema(@scratch)
+    session = PG.connect(host: config[:host], port: config[:port], user: config[:username],
+      password: config[:password], dbname: B::MAINTENANCE_DATABASE)
+    backend = session.backend_pid
+    aside = B.beside(target(@scratch), B::SET_ASIDE)
+    staging = B.beside(target(@scratch), B::STAGING)
+    ticks = [ 0.0, 0.0, 100.0 ]
+    clock = -> { ticks.shift || 100.0 }
+
+    error = assert_raises(B::Failed) do
+      B.swap_committed?(target(@scratch), aside, staging, live: false, backend: backend, settle: 5, clock: clock)
+    end
+    assert_match(/server session #{backend} was still running after 5 s/, error.message)
+
+    closer = Thread.new { sleep 0.5; session.close }
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert B.swap_committed?(target(@scratch), aside, staging, live: false, backend: backend, settle: 20),
+      "with its session ended, the target there and the staging name gone show the commit"
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :>=, 0.4, "it waited for the session"
+    closer.join
+  ensure
+    session&.close unless session&.finished?
+  end
+
   # With no database under the name before the swap, there is no set-aside
   # copy to find: the staging name gone and the target there show the
   # commit.

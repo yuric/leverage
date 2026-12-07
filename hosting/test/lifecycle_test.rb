@@ -653,6 +653,55 @@ class LifecycleTest < Minitest::Test
     assert_equal :limit, store.create_app(app, entry, limit: 0)
   end
 
+  # The account's count of new names for the UTC day is raised in the same
+  # transaction, below Store::NEW_NAMES_PER_DAY, and expires a day after
+  # the day ends (HA-30).
+  def test_a_new_apps_name_counts_toward_its_accounts_day_in_the_same_transaction
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    clock = -> { Time.utc(2026, 12, 7, 23, 59, 0) }
+    store = Hosting::Store.new(Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" }),
+                               clock: clock)
+    app = { "app_id" => "k7q2m4xpa3bd", "account_id" => World::ACCOUNT, "workspace_id" => World::WORKSPACE,
+            "task_id" => World::TASK, "state" => "reserved" }
+    entry = { "name" => "pocket-to-do-ab12", "app_id" => "k7q2m4xpa3bd" }
+    assert_equal :created, store.create_app(app, entry, limit: 1)
+    day = client.api_requests.last[:params][:transact_items].last[:update]
+    assert_equal({ "pk" => { s: "ACCOUNT##{World::ACCOUNT}" }, "sk" => { s: "NAMES#2026-12-07" } }, day[:key])
+    assert_match(/< :c/, day[:condition_expression])
+    assert_includes day[:expression_attribute_values].values, { n: Hosting::Store::NEW_NAMES_PER_DAY.to_s }
+    assert_includes day[:expression_attribute_values].values, { n: Time.utc(2026, 12, 9).to_i.to_s }
+
+    reasons = %w[None None None None ConditionalCheckFailed].map { |code| Aws::DynamoDB::Types::CancellationReason.new(code: code) }
+    client.stub_responses(:transact_write_items, Aws::DynamoDB::Errors::TransactionCanceledException.new(
+      nil, "cancelled", cancellation_reasons: reasons
+    ))
+    assert_equal :name_limit, store.create_app(app, entry, limit: 1)
+  end
+
+  # A web app's transaction holds its web app place fifth and the day's
+  # count sixth: a refused count is the day's limit, a refused place is not.
+  def test_a_web_apps_day_count_follows_its_web_app_place_on_dynamodb
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    store = Hosting::Store.new(Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" }),
+                               clock: -> { Time.utc(2026, 12, 7, 12, 0, 0) })
+    app = { "app_id" => "k7q2m4xpa3bd", "account_id" => World::ACCOUNT, "workspace_id" => World::WORKSPACE,
+            "task_id" => World::TASK, "state" => "reserved", "stack" => "web_app" }
+    entry = { "name" => "pocket-to-do-ab12", "app_id" => "k7q2m4xpa3bd" }
+    assert_equal :created, store.create_app(app, entry, limit: 1, web_places: 5)
+    items = client.api_requests.last[:params][:transact_items]
+    assert_equal 6, items.length
+    assert_equal({ s: "WEB_APP_PLACES" }, items[4][:update][:key]["pk"])
+    assert_equal({ s: "NAMES#2026-12-07" }, items[5][:update][:key]["sk"])
+
+    cancel = lambda do |*codes|
+      client.stub_responses(:transact_write_items, Aws::DynamoDB::Errors::TransactionCanceledException.new(
+        nil, "cancelled", cancellation_reasons: codes.map { |code| Aws::DynamoDB::Types::CancellationReason.new(code: code) }
+      ))
+    end
+    cancel.call("None", "None", "None", "None", "None", "ConditionalCheckFailed")
+    assert_equal :name_limit, store.create_app(app, entry, limit: 1, web_places: 5)
+  end
+
   def test_the_fake_store_refuses_a_second_app_for_a_task_and_writes_nothing_of_it
     app = { "app_id" => "k7q2m4xpa3bd", "account_id" => World::ACCOUNT, "workspace_id" => World::WORKSPACE,
             "task_id" => World::TASK, "state" => "reserved" }

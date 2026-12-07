@@ -777,20 +777,29 @@ accepted for launch, and the wait is unchanged.
   A minute with no CloudWatch datapoint counts as no request and no
   connection. Otherwise the guard sends nothing. Each awake run logs
   `{"event":"database_guard","path":…}`: `app_requests`, `draining`,
-  `backing_off`, `connections_held` or `quiet`. When it runs, it makes four passes
-  14 seconds apart in one invocation, ending statements past 30 seconds
-  (the 25-second timeout, which the login can turn off for its session,
-  and a margin). Its first pass also closes any app database over 1 GB, as
-  the hourly figures do: connection limit 0, then the login's sessions
-  ended, then read-only and the revoke, best effort. One app's failure is
-  logged and the others are still closed.
+  `backing_off`, `connections_held` or `quiet`. When it runs, it makes
+  four passes 14 seconds apart in one invocation, ending statements past
+  30 seconds (the 25-second timeout, which the login can turn off for its
+  session, and a margin) and sessions idle past 70 seconds (the 60-second
+  idle timeout and a margin). Once a run it also sets both timeouts again
+  on every app login that does not hold both values already, and removes
+  either one set for a login in one database only. Each login waits at
+  most a second for a lock, and one it cannot change is left for the next
+  run. The statement is given at most 3 seconds; a failure logs
+  `database_timeouts_failed` and the passes go on. Its first pass also
+  closes any app database over 1 GB, as the hourly figures do: connection
+  limit 0, then the login's sessions ended, then read-only and the revoke,
+  best effort. One app's failure is logged and the others are still
+  closed.
   The same pass drops what a stopped making or drop of an app database
   left on the cluster (`making_app_…`, `dropping_app_…`), for up to five
   apps the service may work on, each under its database lease
   (`database_leftovers_dropped`); a failure logs `database_close_failed`
   too.
 - The timeouts are set on each login only (`ALTER ROLE … SET`), never on
-  its database, which the login owns.
+  its database, which the login owns. A login can change its own role's
+  settings too, so the guard sets them again and ends what they would
+  have ended.
 - The receipt key policy also requires `ECDSA_SHA_256` for signing.
 - The router may list the sites bucket, so that a read of a file that is
   not there answers 404 rather than 403.
@@ -1028,6 +1037,86 @@ Apps that are no longer used keep their places; nothing expires them.
   update the alarms stack's and the service stack's `ConcurrencyQuota`;
   until then, take down apps that are no longer used through the admin
   page.
+
+## Image store
+
+Each app's images live in its own ECR repository, `apps/<app id>`. The
+hosting service bounds them itself (HA-29); no ECR lifecycle policy is
+used, because an image count rule cannot spare the images listed under
+"What is kept".
+
+- A deploy whose image is over 1 GiB by its compressed size in ECR, or
+  whose size ECR does not report, fails `image_invalid` at its first
+  step, before any function, database or file is made. The cap applies
+  to the image a deploy runs.
+- The hourly figures read each live or reserved app's repository once,
+  1,000 images to a call. They record `image_size_bytes`, the live
+  image's size, and `repository_size_bytes`, the sum over every image.
+- Every image read that the app is not keeping is handed to a teardown
+  worker by its digest, at most 500 for an app each hour. The worker
+  reads the app again and deletes each through the check the cleanup and
+  a Waive use, and logs `images_pruned` with the number deleted. An app
+  with more than 500 such images takes more than one hour: each hour's
+  500 begin where the last hour's ended.
+- An image ECR answers that it did not delete, such as one an image
+  index still names, logs `image_delete_refused` with the app, the
+  digest and ECR's `code`. It stays and is handed over again in a later
+  hour.
+- The figures log the sum over the live and reserved apps as
+  `"event": "image_store_size"` with `bytes`, `repositories` and
+  `unread`, before the mends and the sweep.
+  `leverage-hosting-image-store-size` fires when the sum is over 300 GB
+  for two hours running, twice the PRD's 1,000 apps of about 150 MB each.
+  The apps' `repository_size_bytes` in `leverage-hosting-records` show
+  which repository grew.
+
+### What is kept
+
+- The live image.
+- Every image a Waive could put back: the one the live deploy replaced,
+  the one the deploy before it replaced, and so on back, up to a deploy
+  whose replaced version was already deleted. A succeeded deploy's
+  cleanup deletes the version two back, so this is normally one image.
+- The same images while the app is reserved after a repair withdrew
+  its route, when it names no live image. That covers a repair that has
+  yet to put the earlier version back. It also covers one that ended
+  with nothing to put back: the app stays reserved, and those images
+  are kept until its next deploy goes live.
+- The newest grant's image while its deploy runs or may still start.
+
+A deletion is marked first, and only while the app still has the same
+newest grant and the same live or withdrawn deploy as when it was read.
+A grant for a digest being deleted is refused until the deletion ends.
+The deploy worker itself deletes nothing at the end of a failed run
+(the table in `deployer.rb`); the hourly pass does. Retry deploy takes a
+new grant and pushes again.
+
+### When a repository is not read
+
+The reads of all repositories have 240 seconds between them in one run,
+and one repository is read for at most 10 calls. A repository that is
+not read whole logs `image_store_read_failed` with the app and `error`: the
+error's class, `out_of_time` or `too_large`. Then:
+
+- its `repository_size_bytes` stays as last recorded, and the sum counts
+  that value, or what was read of it when that is more;
+- what was read of it is still handed over for deletion;
+- the other apps, the mends and the sweep go on, and the run fails at
+  its end, so the figures function's `Errors` alarm fires.
+
+Each hour starts from another app, so the same repositories are not the
+ones left unread every time. A hand-over to the teardown worker that
+fails logs `image_prune_not_started` and fails the run at its end in the
+same way; the next hour hands the digests over again.
+
+The registry token a grant hands over is ECR's regional authorization
+token, which AWS documents as valid for 12 hours. The grant's own `expires_at` bounds only
+when a deploy may start.
+
+No new permission is needed. The teardown worker deletes with the
+`ecr:BatchDeleteImage` it already has and is handed the digests, so it
+lists no repository; the figures function reads with its
+`ecr:DescribeImages`.
 
 ## The shared cluster's connections
 
@@ -1941,8 +2030,11 @@ deploy, the verification deployment included.
   (docs/IMPLEMENTATION.md, Gates before the first Hosted apps deploy, and
   the pull request that fixed the grant script,
   [#153](https://github.com/yuric/leverage/pull/153)).
-- That a 15-minute ECR global token can be issued from the push session,
-  as ADR 0030 assumes. Deferred to the first deploy.
+- The push session's registry token is ECR's regional authorization
+  token, which AWS documents as valid for 12 hours, not a 15-minute
+  global one. No run has measured how long it works
+  ([ADR 0030](../../docs/adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md),
+  correction of 7 December 2026; [Image store](#image-store)).
 - Resolved by the spike, item 6: the app's credentials used outside AWS
   were refused the calls they must not make, on the verification
   deployment of 5 December 2026
@@ -1957,9 +2049,6 @@ deploy, the verification deployment included.
 - That the figures' Logs Insights query accepts
   `by app, datefloor(@timestamp, 1d) as day`, and that its rows' times
   read as UTC. Deferred to the first deploy.
-- Whether the registry token made from the 15-minute push session stops
-  working when the session ends, or lasts its own lifetime. Deferred to
-  the first deploy.
 - Whether an Inactive app function comes back when other functions share
   its network interface (ADR 0030, Waking and warm invokes). Deferred to
   the first deploy.

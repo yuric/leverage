@@ -48,7 +48,7 @@ class WorkspaceExportTest < ActionDispatch::IntegrationTest
   test "the export holds the readable projects, task descriptions and results" do
     export = read_export
 
-    assert_equal [ "leverage-workspace-export", 2 ], export.values_at("format", "format_version")
+    assert_equal [ "leverage-workspace-export", 3 ], export.values_at("format", "format_version")
     project = export.fetch("projects").find { |row| row.fetch("id") == @project.id }
     assert_equal "Made-up garden", project.fetch("name")
     assert_equal [ { "kind" => "rule", "text" => "Keep made-up pages plain." } ], project.fetch("brief")
@@ -127,6 +127,37 @@ class WorkspaceExportTest < ActionDispatch::IntegrationTest
     row = read_export.fetch("tasks").find { |entry| entry["id"] == @task.id }
     assert_equal [ nil, nil ], row.values_at("delegate_seat_id", "delegate_name")
     assert row.key?("delegate_seat_id") && row.key?("delegate_name")
+  end
+
+  # The live and removed cases, with real starts and a receipt, are in
+  # test/engine/hosted_apps_test.rb. Here: the wire shape, and an address
+  # no accepted receipt made live is not exported.
+  test "every outward action carries app_address and grant_id, null unless a deploy has them, and no secret" do
+    scope = { workspace_id: @scenario.workspace_id, task_id: @task.id }
+    deploy = Action.create!(**scope, position: 1, kind: "deploy", description: "Deploy the made-up garden app.",
+      state: "done", image_digest: "a" * 64, grant_id: "grant_abcdefghijklmnopqrstuvwxyz",
+      app_address: "https://made-up-garden-7k2q.apps.example")
+    unreached = Action.create!(**scope, position: 2, kind: "deploy", description: "A made-up deploy not started.",
+      state: "contracted")
+    publish = Action.create!(**scope, position: 3, kind: "publish", description: "Publish the made-up page.",
+      state: "contracted")
+
+    actions = read_export.fetch("tasks").sole.fetch("actions")
+
+    assert_equal [ deploy.position, unreached.position, publish.position ], actions.map { |row| row.fetch("position") }
+    assert_equal [ nil, "grant_abcdefghijklmnopqrstuvwxyz" ], actions[0].values_at("app_address", "grant_id"),
+      "no receipt made the app live"
+    [ actions[1], actions[2] ].each do |row|
+      assert row.key?("app_address") && row.key?("grant_id")
+      assert_equal [ nil, nil ], row.values_at("app_address", "grant_id")
+    end
+    text = JSON.generate(actions)
+    refute_includes text, deploy.image_digest
+    refute_match TOKEN_SHAPE, text
+    refute_match BEARER_SHAPE, text
+    keys = []
+    collect_keys(actions, keys)
+    assert_equal %w[app_address description grant_id kind position state], keys.uniq.sort
   end
 
   test "the export carries no token, session, credential or other secret" do

@@ -138,5 +138,5 @@ On 7 December 2026 the orchestrator ruled overnight, under the owner's
 delegation: accept with changes. The changes are the open Checkout's way
 out, the Mac showing the service's running-subscription refusal,
 Accounts Read in the runbook's key recipe and the known limits above.
-The rule stays: refuse while billed, never cancel. The ADR stays Proposed until the owner
-confirms.
+The rule stays: refuse while billed, never cancel. The ADR stays Proposed
+until the owner confirms.
