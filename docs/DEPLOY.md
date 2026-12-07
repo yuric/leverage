@@ -230,13 +230,15 @@ exactly `true`. No command, workspace setting or file the Mac app writes
 sets it, and neither `compose.yaml` nor the native workspace's
 `runtime.rb` passes it, so it is off in every build until an operator
 sets it in the API's own environment by hand. While it is off an agent's
-Add task that names actions, a new or changed action condition and
-turning Add outward actions on are refused `invalid`, and the roster read
-carries no `agent_actions_enabled`, so the Mac shows none of its
-controls. Turning it off later keeps what was added
-in force: an agent's action still waits for the owner's own approval, and
-a condition is still shown and needs the builder's evidence at Start
-action.
+Add task that names actions, a new or changed action condition, an
+action id or condition on a task that has neither, and turning Add
+outward actions on are refused `invalid`; `start_action` takes no body;
+the roster read and the join instructions carry no
+`agent_actions_enabled`, so the Mac shows none of its controls and the
+bundled MCP server lists the agents' tools as they were before the
+switch. Turning it off later keeps what was added in force: an agent's
+action still waits for the owner's own approval, and a condition is still
+shown, but a start no longer needs the builder's evidence.
 
 Share's change sequence sets a deploy order. The helper sends each Share's
 `share_sequence` to Set share

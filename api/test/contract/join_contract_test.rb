@@ -71,11 +71,15 @@ class JoinContractTest < Minitest::Test
     # App round 2 adds the seat's permissions and, for a seat that connects
     # on its own, its provider's model catalog (UX-9, UX-10).
     assert_equal %w[connection models permissions role text], shape.fetch("required").sort
-    assert_equal %w[connection models permissions role text], shape.fetch("properties").keys.sort
+    # FR-210: agent_actions_enabled is present only while the API's agent
+    # actions switch is on, so it is never required.
+    assert_equal %w[agent_actions_enabled connection models permissions role text], shape.fetch("properties").keys.sort
+    assert_equal true, shape.dig("properties", "agent_actions_enabled", "const")
     assert_equal Leverage::Contract.list("seat_roles"), shape.dig("properties", "role", "enum")
     assert_equal %w[http mcp], shape.dig("properties", "connection", "enum")
     assert_includes shape.fetch("description"), "never"
-    assert_equal %w[text role connection permissions models].sort, ColumnsTest::NOT_COLUMNS.fetch("JoinInstructions").sort
+    assert_equal %w[text role connection permissions models agent_actions_enabled].sort,
+      ColumnsTest::NOT_COLUMNS.fetch("JoinInstructions").sort
   end
 
   # GA-13: the read became a command that issues the token and the prompt.

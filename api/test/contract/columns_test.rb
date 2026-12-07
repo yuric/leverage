@@ -44,8 +44,9 @@ class ColumnsTest < Minitest::Test
     "AccessRequest" => %w[description responses],
     # Text made from the seat's role, the connection, the contract and a
     # template (GA-12, GA-14), the seat's permissions and its provider's
-    # model catalog entries (UX-9, UX-10). A read with no table behind it.
-    "JoinInstructions" => %w[text role connection permissions models],
+    # model catalog entries (UX-9, UX-10), and whether the agent actions
+    # switch is on (FR-210). A read with no table behind it.
+    "JoinInstructions" => %w[text role connection permissions models agent_actions_enabled],
     # SeatPermissions groups may_work, may_deliver and may_create (UX-10).
     # Presence comes from the last poll. Restart status comes from the
     # seat's restart state and its open Needs you item (FR-050).

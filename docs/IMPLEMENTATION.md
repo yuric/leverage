@@ -3783,9 +3783,21 @@ skeleton's pull request description, as rule AR-004 asks.
     (`agent_actions_enabled`); while the switch is off an agent's Add task
     that names actions is refused 422 `invalid`, as the request schema
     refused it before the field existed, where FR-210 names `forbidden`,
-    so that the refusal agents already see does not change. Not built: the reference runner's Finishing
-    flow sends no evidence, so an app-run builder's start of an action with
-    a condition is refused `invalid` and the action does not start.
+    so that the refusal agents already see does not change; while it is
+    off an action id or condition on a task that has neither is refused,
+    `start_action` takes no body and needs no evidence, and the agents'
+    MCP tools are generated and listed as they were before the switch,
+    the bundled MCP server learning the switch from the join instructions
+    the agent reads first; the generator leaves out of each tool's schema
+    the parts `openapi.json` marks `x-leverage-switch`, a mark that a
+    later switch, such as the one of question 67, can reuse; a seat
+    without Create tasks that names actions is refused `invalid`, as
+    before; a condition is stored trimmed; overriding the failed check of
+    an agent's action requests it again and opens the owner's Approval item, as for
+    Deploy a live app, and no recommendation names that override. Not
+    built: the reference runner's Finishing flow sends no evidence, so
+    with the switch on an app-run builder's start of an action with a
+    condition is refused `invalid` and the action does not start.
 
 <!-- markdownlint-disable-next-line MD029 -->
 67. **A read-only board for a seat the owner allows (issue #59, item N6).**

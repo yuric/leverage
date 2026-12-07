@@ -204,6 +204,41 @@ struct ScriptedSessionTests {
         #expect(await api.requests.map(\.operation) == [.declareCapabilities, .claimNextTask])
     }
 
+    @Test func toolsListGainsTheSwitchFieldsOnlyAfterJoinSaysItIsOn() async throws {
+        for enabled in [false, true] {
+            let join = JSONValue.object([
+                "text": .string("Join."), "role": .string("general"), "connection": .string("mcp"),
+                "permissions": .object(["work": .bool(true), "deliver": .bool(true), "create": .bool(true)]),
+                "models": .null
+            ].merging(enabled ? ["agent_actions_enabled": .bool(true)] : [:]) { first, _ in first })
+            let requests = RecordingTransport([completed(), ToolResponse(status: 200, body: join)])
+            try await withSession(transport: requests.send) { client in
+                _ = try client.initialize()
+                #expect(try createTaskProperties(client, id: 20)["actions"] == nil)
+                _ = try client.call(name: "get_join", arguments: [:])
+                if enabled {
+                    let notice = try #require(try client.receive() as? [String: Any])
+                    #expect(notice["method"] as? String == "notifications/tools/list_changed")
+                    #expect(notice["id"] == nil)
+                }
+                #expect((try createTaskProperties(client, id: 21)["actions"] != nil) == enabled)
+            }
+            let seen = await requests.requests
+            #expect(seen.map(\.operation) == [.declareCapabilities, .getJoin])
+        }
+    }
+
+    private func createTaskProperties(_ client: ScriptedMCPClient, id: Int) throws -> [String: Any] {
+        try client.send(["jsonrpc": "2.0", "id": id, "method": "tools/list"])
+        let response = try #require(try client.receive() as? [String: Any])
+        #expect(response["id"] as? Int == id)
+        let result = try #require(response["result"] as? [String: Any])
+        let tools = try #require(result["tools"] as? [[String: Any]])
+        let create = try #require(tools.first { $0["name"] as? String == "create_task" })
+        let schema = try #require(create["inputSchema"] as? [String: Any])
+        return try #require(schema["properties"] as? [String: Any])
+    }
+
     private func request(_ method: String, id: Int, params: [String: Any] = [:]) -> [String: Any] {
         ["jsonrpc": "2.0", "method": method, "id": id, "params": params]
     }

@@ -13,9 +13,10 @@ module Leverage
       # fails, and the server asks again when the last hold closes (the
       # re-review, N7).
       #
-      # An action with a condition (FR-212) needs the builder's evidence,
-      # an https link or a note, else 422 invalid; it is kept on the action
-      # as the builder's own report, out of the event log.
+      # While the agent actions switch is on, an action with a condition
+      # (FR-212) needs the builder's evidence, an https link or a note, else
+      # 422 invalid; it is kept on the action as the builder's own report,
+      # out of the event log. While it is off the call takes no body.
       #
       # Params: the builder's id (the task), aid (the action) and evidence;
       # the helper's id (the action), helper_request_id and grant_id.
@@ -54,8 +55,8 @@ module Leverage
             raise(NotFound, "No such task")
           @action = Action.find_by(id: ctx.request.params["aid"], task_id: @task.id, workspace_id: ctx.workspace.id) ||
             raise(NotFound, "No such action")
-          # FR-212: an action with a condition starts only with the builder's
-          # evidence that it holds, whether or not the switch is on.
+          # FR-212: while the switch is on, an action with a condition starts
+          # only with the builder's evidence that it holds.
           @evidence = AgentActions.start_evidence!(@action, ctx.request.params["evidence"])
         end
 

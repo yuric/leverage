@@ -508,6 +508,9 @@ public struct JoinInstructions: Codable, Equatable, Sendable {
     public let permissions: SeatPermissions
     /// The provider's models for a Prompt seat. Nil for a seat the app runs.
     public let models: [Model]?
+    /// True only while the API's agent actions switch is on (FR-210); the
+    /// server leaves it out otherwise.
+    public let agentActionsEnabled: Bool?
 
     public struct Model: Codable, Equatable, Sendable {
         public let id: String
@@ -521,17 +524,19 @@ public struct JoinInstructions: Codable, Equatable, Sendable {
 
     public init(
         text: String, role: SeatRole, connection: LandingPromptConnection,
-        permissions: SeatPermissions = .init(), models: [Model]? = nil
+        permissions: SeatPermissions = .init(), models: [Model]? = nil, agentActionsEnabled: Bool? = nil
     ) {
         self.text = text
         self.role = role
         self.connection = connection
         self.permissions = permissions
         self.models = models
+        self.agentActionsEnabled = agentActionsEnabled
     }
 
     enum CodingKeys: String, CodingKey {
         case text, role, connection, permissions, models
+        case agentActionsEnabled = "agent_actions_enabled"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -541,6 +546,7 @@ public struct JoinInstructions: Codable, Equatable, Sendable {
         try container.encode(connection, forKey: .connection)
         try container.encode(permissions, forKey: .permissions)
         try container.encode(models, forKey: .models)
+        try container.encodeIfPresent(agentActionsEnabled, forKey: .agentActionsEnabled)
     }
 }
 

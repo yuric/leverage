@@ -48,10 +48,14 @@ module Leverage
         body
       end
 
-      # The JSON pointer of the operation's request body schema, or nil.
+      # The JSON pointer of the operation's request body schema, or nil. A
+      # body marked x-leverage-switch is taken only while the API's agent
+      # actions switch is on (FR-210): while it is off the operation takes
+      # no body, as before the switch existed.
       def schema_pointer(operation_id)
         template, verb, operation = operation(operation_id)
         return nil unless operation.key?("requestBody")
+        return nil if operation.fetch("requestBody")["x-leverage-switch"] && !AgentActions.enabled?
 
         "#/paths/#{escape(template)}/#{verb}/requestBody/content/application~1json/schema"
       end

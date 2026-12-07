@@ -49,6 +49,11 @@ struct MCPServer: Sendable {
             } else if let reply = await dispatch(value) {
                 try stdio.write(reply)
             }
+            // FR-210: the join instructions said the agent actions switch
+            // changed, so the tools gain or lose its fields.
+            if await caller.takeAgentActionsChange() {
+                try stdio.write(["jsonrpc": "2.0", "method": "notifications/tools/list_changed"] as JSONRPC.Object)
+            }
         }
     }
 
@@ -69,7 +74,8 @@ struct MCPServer: Sendable {
         case "ping":
             return JSONRPC.result([:], id: id)
         case "tools/list":
-            return JSONRPC.result(["tools": catalog.tools.map(\.wireValue)], id: id)
+            let agentActions = await caller.agentActionsEnabled
+            return JSONRPC.result(["tools": catalog.tools(agentActions: agentActions).map(\.wireValue)], id: id)
         case "tools/call":
             guard let name = params?["name"] as? String, let tool = catalog.tool(named: name),
                   let arguments = Self.arguments(params?["arguments"]) else {

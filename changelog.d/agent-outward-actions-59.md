@@ -7,4 +7,7 @@
   the owner approves each such action; the Approval item names the agent
   and says Leverage does not check the condition. The builder sends
   evidence that a condition holds when it starts the action, and the task
-  page shows it as the builder's own report (FR-210 to FR-212, proposed).
+  page shows it as the builder's own report. Letting the failed check of
+  such an action through once opens the owner's Approval item rather than
+  approving it. With the switch off, the agents' tools and every request
+  and read stay as they were (FR-210 to FR-212, proposed).

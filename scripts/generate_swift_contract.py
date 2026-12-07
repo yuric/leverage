@@ -1152,7 +1152,39 @@ def resolve_references(node, document, chain=()):
     return resolved | fields
 
 
-def tool_input_schema(openapi, path, operation):
+SWITCH = "x-leverage-switch"
+SWITCH_DESCRIPTION = "x-leverage-switch-description"
+
+
+def switched(node, on):
+    """The schema as an agent sees it with the API's agent actions switch
+    off or on (FR-210): while off, a property marked x-leverage-switch is
+    left out, so the schema is what it was before the switch existed; while
+    on, x-leverage-switch-description replaces the description. Neither
+    marker is kept."""
+    if isinstance(node, list):
+        return [switched(item, on) for item in node]
+    if not isinstance(node, dict):
+        return node
+    replaced = on and SWITCH_DESCRIPTION in node
+    fields = {}
+    for key, value in node.items():
+        if key == SWITCH or (key == "description" and replaced):
+            continue
+        if key == SWITCH_DESCRIPTION:
+            if on:
+                fields["description"] = value
+            continue
+        if key == "properties" and not on and isinstance(value, dict):
+            value = {name: schema for name, schema in value.items()
+                     if not (isinstance(schema, dict) and schema.get(SWITCH))}
+        fields[key] = switched(value, on)
+    if not on and isinstance(fields.get("properties"), dict) and "required" in fields:
+        fields["required"] = [name for name in fields["required"] if name in fields["properties"]]
+    return fields
+
+
+def tool_input_schema(openapi, path, operation, on=False):
     path_item = openapi["paths"][path]
     parameters = {}
     required = []
@@ -1164,7 +1196,10 @@ def tool_input_schema(openapi, path, operation):
             if parameter.get("required", False):
                 required.append(name)
 
-    body = resolve_references(operation.get("requestBody", {}), openapi)
+    body = operation.get("requestBody", {})
+    if body.get(SWITCH) and not on:
+        body = {}
+    body = switched(resolve_references(body, openapi), on)
     schema = body["content"]["application/json"]["schema"] if body else {
         "type": "object", "additionalProperties": False}
     if schema.get("type") != "object":
@@ -1204,6 +1239,9 @@ public struct AgentTool: Sendable {
     public let summary: String
     public let inputSchema: String
     public let roles: [SeatRole]
+    /// The input schema while the API's agent actions switch is on, when
+    /// it differs (FR-210); `inputSchema` is the schema while it is off.
+    public var agentActionsInputSchema: String? = nil
 }
 
 public enum AgentTools {
@@ -1219,11 +1257,12 @@ public enum AgentTools {
                                if tool_id in role["operations"])
         if not tool_roles:
             raise Problem(f"roles.json: no role lists {tool_id}")
-        schema = json.dumps(tool_input_schema(openapi, path, operation), separators=(",", ":"),
-                            ensure_ascii=False)
+        schema, switched_on = (json.dumps(tool_input_schema(openapi, path, operation, on), separators=(",", ":"),
+                                          ensure_ascii=False) for on in (False, True))
+        extra = f", agentActionsInputSchema: {swift_string(switched_on)}" if switched_on != schema else ""
         lines.append(f"        .init(id: {swift_string(tool_id)}, method: .{method}, "
                      f"path: {swift_string(path)}, summary: {swift_string(operation['summary'])}, "
-                     f"inputSchema: {swift_string(schema)}, roles: [{tool_roles}]),")
+                     f"inputSchema: {swift_string(schema)}, roles: [{tool_roles}]{extra}),")
     lines += ["    ]", "}", ""]
     lines += role_facts(roles)
     return "\n".join(lines)

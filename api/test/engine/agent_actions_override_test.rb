@@ -1,0 +1,76 @@
+require "test_helper"
+require_relative "entries/jobs_support"
+
+# FR-212, ADR 0043 (proposed): "Let it through once" on the gate that
+# stopped an action an agent added clears that gate and requests the action
+# again, as for Deploy a live app (FR-176). Only the owner's own Approval
+# item approves it, and no recommendation names that override.
+class AgentActionsOverrideTest < ActiveSupport::TestCase
+  include JobsSupport
+
+  REASON = "Made-up override reason.".freeze
+
+  setup do
+    use_scenario
+    @agent = scenario.seat(role: "general", may_add_actions: true)
+    scenario.rule(key: "orchestrator_approves_actions", origin: "shipped")
+    @gate = scenario.rule(hook: "action.requested", kind: "gate", checker: "app", checker_function: "minimum_criteria_count",
+      parameters: { "minimum_count" => 99 }, route: "owner")
+    @task = scenario.finishing_task(holder: false,
+      actions: [ { kind: "publish", description: "Publish the made-up page", added_by_seat_id: @agent.id } ])
+    @action = Action.find_by!(task_id: @task.id)
+    Leverage::Transitions::Gate.request_action(scenario.context, @action)
+    assert_equal "stopped", @action.reload.state
+    @check = RuleCheck.where(task_id: @task.id, rule_id: @gate.id).sole
+    @item = InboxItem.find_by!(kind: "stopped_action", about_id: @task.id, state: "open")
+    @from = Event.where(workspace_id: scenario.workspace_id).maximum(:seq)
+  end
+
+  def owner_approval = Hold.find_by(task_id: @task.id, reason: "owner_approval", closed_at: nil)
+
+  test "overriding the gate that stopped an agent's action opens the owner's Approval item instead of approving it" do
+    assert_completed owner_command("override_check", { "id" => @check.id, "reason" => REASON })
+
+    assert_equal "requested", @action.reload.state
+    refute Event.exists?(workspace_id: scenario.workspace_id, subject_id: @action.id, type: "action.approved")
+    hold = owner_approval
+    assert hold, "the owner's approval holds the task"
+    assert InboxItem.exists?(hold_id: hold.id, kind: "approval", state: "open")
+    assert_empty Job.where(task_id: @task.id, kind: %w[approval]), "no approval policy runs for it"
+    assert_empty Leverage::LogAudit.call(scenario.workspace_id, after_seq: @from), "log audit"
+    assert_empty Leverage::Replay.diff(scenario.workspace_id), "replay"
+
+    assert_completed owner_command("approve_action", { "id" => @action.id })
+    assert_equal "approved", @action.reload.state
+  end
+
+  test "the same override of an action the owner wrote still approves it, as before" do
+    @action.update_columns(added_by_seat_id: nil)
+    assert_completed owner_command("override_check", { "id" => @check.id, "reason" => REASON })
+    assert_equal "approved", @action.reload.state
+    assert_nil owner_approval
+  end
+
+  test "no recommendation names the override of an agent's stopped action" do
+    seat = own_seat(role: "general")
+    assert_completed seat_command(seat, "declare_capabilities", { "capabilities" => [ "propose_solutions" ] })
+    claim = claim_job(seat)
+    assert_completed claim
+    job = Job.find_by!(kind: "propose_solutions", target_id: @item.id, state: "claimed")
+    choices = claim.result.dig("input", "material", "choices").pluck("choice")
+    refute_includes choices, "override_once", "the job is not offered it"
+    assert_includes choices, "waive"
+    assert_includes Leverage::InboxSolutions.options(@item).pluck(:choice), "override_once", "the owner still is"
+
+    override = { "recommended_choice" => "override_once", "reason" => REASON, "suggested_value" => { "reason" => REASON } }
+    assert_refused("invalid_state", submit_result(seat, job, override))
+    assert_nil @item.reload.recommended_choice
+    waive = { "recommended_choice" => "waive", "reason" => REASON, "suggested_value" => {} }
+    assert_completed submit_result(seat, job, waive)
+    assert_equal "waive", @item.reload.recommended_choice
+
+    @item.update_columns(recommended_choice: "override_once")
+    options = Leverage::InboxSolutions.options(@item)
+    assert options.none? { |option| option.fetch(:recommended) }, "a recorded override recommendation is not shown"
+  end
+end

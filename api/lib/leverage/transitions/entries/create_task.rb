@@ -16,9 +16,13 @@ module Leverage
           @seat = Seat.find_by(workspace_id: ctx.workspace.id, id: ctx.request.caller_id, removed_at: nil)
           raise NotFound, "No such seat" unless @seat
 
+          body = ctx.request.params
+          # FR-210: refused as the request schema refused it before the
+          # field existed, before any permission is read.
+          raise Invalid, "Outward actions are not taken in an agent's Add task on this server." if
+            body.key?("actions") && !AgentActions.enabled?
           return unless creator?
 
-          body = ctx.request.params
           params = body.slice("title", "details", "priority", "project_id", "work_reference", "tags", "label_names")
           if body.key?("mention_id")
             load_request(ctx, body["mention_id"], body["attempt_id"], params)
@@ -70,11 +74,10 @@ module Leverage
         # FR-210, FR-211: outward actions in an agent's Add task, only while
         # the switch is on and from a seat with Add outward actions; they are
         # written by the same Complete contract, with the seat's mark. While
-        # the switch is off the body is refused invalid, as it was before the
-        # field existed, so that nothing changes (FR-210 names forbidden).
+        # the switch is off load refuses the body invalid, as it was refused
+        # before the field existed, so that nothing changes (FR-210 names
+        # forbidden).
         def load_actions(body)
-          raise Invalid, "Outward actions are not taken in an agent's Add task on this server." unless AgentActions.enabled?
-
           @actions_forbidden = !@seat.may_add_actions
           return if @actions_forbidden
 

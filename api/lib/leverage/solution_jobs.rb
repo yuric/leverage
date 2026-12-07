@@ -41,7 +41,8 @@ module Leverage
     def input(item, task)
       stopped = Reads::Inbox.action_stop_details(task.workspace_id, [ [ item, nil ] ])[item.hold_id] if item.kind == "stopped_action"
       fields = InboxSolutions.new(task.workspace_id, [ item ]).fields(item, detail: stopped)
-      choices = fields.fetch(:solutions).reject { |option| option.fetch(:choice) == "other" }
+      unrecommended = InboxSolutions.unrecommended_choice(item)
+      choices = fields.fetch(:solutions).reject { |option| [ "other", unrecommended ].include?(option.fetch(:choice)) }
       return if choices.empty?
 
       detail = [ fields[:tried], stopped ].compact.uniq.join("\n").presence

@@ -11,7 +11,7 @@ module Leverage
       def acceptable?(ctx, job, answer)
         item = SolutionJobs.current_item(job)
         selected = answer.fetch("recommended_choice")
-        return false unless item && selected != "other"
+        return false unless item && selected != "other" && selected != InboxSolutions.unrecommended_choice(item)
 
         solutions = InboxSolutions.new(job.workspace_id, [ item ])
         return false unless solutions.options(item).any? { |option| option.fetch(:choice) == selected }

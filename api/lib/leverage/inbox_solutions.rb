@@ -31,6 +31,16 @@ module Leverage
         .where("kind = ? OR added_by_seat_id IS NOT NULL", HostedApps::DEPLOY).exists?
     end
 
+    # FR-212: the solution no recommendation may name. Overriding the failed
+    # check that stopped an action an agent added only clears that check;
+    # the owner's own approval follows, and no agent's advice leads to it.
+    def self.unrecommended_choice(item)
+      return unless item.kind == "stopped_action" && AgentActions.columns?
+
+      "override_once" if Action.where(workspace_id: item.workspace_id, task_id: item.about_id, id: item.facts["action_id"])
+        .where.not(added_by_seat_id: nil).exists?
+    end
+
     def self.navigation(workspace_id, item_id, revision, choice)
       item = InboxItem.find_by(id: item_id, workspace_id: workspace_id) || raise(Transitions::NotFound, "No such item")
       return unless item.state == "open" && item.revision == revision && !item.content_deleted_at
@@ -184,9 +194,14 @@ module Leverage
       item.kind == "approval" && AgentActions.owner_only?(@actions[item.facts["action_id"]])
     end
 
+    def unrecommended_choice(item)
+      "override_once" if item.kind == "stopped_action" && AgentActions.agent_added?(@actions[item.facts["action_id"]])
+    end
+
     def current_recommendation(item)
       choice = item.recommended_choice
       return unless choice && item.about_kind == "task" && !item.content_deleted_at && !owner_only_approval(item)
+      return if choice == unrecommended_choice(item)
       return unless available?(item, choice) && valid_suggested_limit?(item, choice, item.suggested_value)
 
       choice

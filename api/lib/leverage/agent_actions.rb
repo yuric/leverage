@@ -4,13 +4,14 @@ module Leverage
   # Everything new sits behind one switch the API reads from its own
   # environment, on only at exactly "true", as HostedApps.renames_enabled?
   # reads its own. No command, workspace setting or file the Mac app writes
-  # sets it. While it is off an agent's Add task that names actions is
-  # refused forbidden, a new or changed condition and turning Add outward
-  # actions on are refused invalid, no origin is recorded and review.assign
-  # excludes no one more; the owner's reads carry none of the new fields
-  # for a task that has none. What was added while it was on stays in
-  # force: an agent's action keeps its mark and waits for the owner, and a
-  # condition is still shown and enforced at Start action.
+  # sets it. While it is off an agent's Add task that names actions, a
+  # new or changed condition, an action id or condition on a task that has
+  # neither, and turning Add outward actions on are refused invalid, as
+  # before the switch existed; no origin is recorded, review.assign
+  # excludes no one more, a start needs no evidence, and the agents' tools
+  # and the owner's reads carry none of the new fields for a task that has
+  # none. What was added while it was on stays in force: an agent's action
+  # keeps its mark and waits for the owner, and a condition is still shown.
   module AgentActions
     SWITCH = "LEVERAGE_AGENT_ACTIONS_ENABLED".freeze
     # The kinds an agent may add (FR-211); Pay, Delete and Deploy a live
@@ -34,7 +35,13 @@ module Leverage
     # has none of them and so none of what they record.
     def columns? = Action.column_names.include?("added_by_seat_id")
 
-    def condition_of(action) = (action.condition if action.has_attribute?(:condition))
+    # Whether an action of the task has an agent's mark or a condition.
+    def marked?(task)
+      columns? && Action.where(workspace_id: task.workspace_id, task_id: task.id)
+        .where("added_by_seat_id IS NOT NULL OR condition IS NOT NULL").exists?
+    end
+
+    def condition_of(action) =(action.condition if action.has_attribute?(:condition))
 
     # Only the owner approves it: Deploy a live app (FR-176) and an action
     # an agent added (FR-212). No approval policy runs for it, no
@@ -49,6 +56,17 @@ module Leverage
     # Raises Transitions::Invalid.
     def check_inputs!(task, inputs, agent: false)
       inputs = normalize(inputs)
+      if !columns? && (agent || inputs.any? { |input| input["id"] || input["condition"] })
+        # A database before this build's migration has nowhere to keep a
+        # mark, an id's identity or a condition: refuse, never drop them.
+        invalid!("This server's database has not been migrated for outward actions an agent adds or conditions yet.")
+      end
+      if !enabled? && inputs.any? { |input| input.key?("id") || input.key?("condition") } && !(task && marked?(task))
+        # FR-210: as before the switch existed, an action input takes
+        # neither, unless the task kept a mark or a condition from while it
+        # was on, which the owner's contract form sends back.
+        invalid!("Action ids and conditions are off on this server.")
+      end
       ids = inputs.filter_map { |input| input["id"] }
       invalid!("An action you add has no id.") if ids.any? && (task.nil? || agent)
       invalid!("An action is named twice.") if ids.uniq.size != ids.size
@@ -110,12 +128,15 @@ module Leverage
     end
 
     # The evidence a builder's start sends (FR-212): required for an action
-    # with a condition, refused as criterion evidence is when it carries
-    # sign-in details. Returns the evidence to store, or nil.
+    # with a condition while the switch is on, refused as criterion
+    # evidence is when it carries sign-in details. While the switch is off
+    # the join instructions do not ask for it, so a start without it is
+    # accepted, as before the switch existed. Returns the evidence to
+    # store, or nil.
     #
     # Raises Transitions::Invalid.
     def start_evidence!(action, evidence)
-      return unless condition_of(action).present? || evidence
+      return unless evidence || (enabled? && condition_of(action).present?)
 
       unless evidence.is_a?(Hash) && %w[link note].include?(evidence["kind"]) && evidence["value"].is_a?(String) &&
           evidence["value"].strip.present?
@@ -145,7 +166,16 @@ module Leverage
       lines.join("\n") if lines.any?
     end
 
-    def normalize(inputs) = Array(inputs).map { |input| input.to_h.stringify_keys }
+    # String keys, and a condition trimmed as the contract form trims it, so
+    # that a condition sent back unchanged with spaces around it is the
+    # same condition and a blank one is none.
+    def normalize(inputs)
+      Array(inputs).map do |input|
+        input = input.to_h.stringify_keys
+        input["condition"] = input["condition"].strip.presence if input["condition"].is_a?(String)
+        input
+      end
+    end
 
     def invalid!(reason) = raise(Transitions::Invalid, reason)
 

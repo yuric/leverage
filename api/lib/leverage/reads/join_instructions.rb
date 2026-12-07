@@ -65,7 +65,10 @@ module Leverage
           add_actions: (seat.may_add_actions if AgentActions.enabled?))
         source = Rails.root.join("config", template).read
         text = ERB.new(source, trim_mode: "-").result(page.get_binding)
-        { role: role, connection: connection, permissions: permissions, models: models, text: "#{text.strip}\n" }
+        read = { role: role, connection: connection, permissions: permissions, models: models, text: "#{text.strip}\n" }
+        # FR-210: the bundled MCP server lists the switch's tool fields only
+        # when this says the switch is on; while off the read is as before.
+        AgentActions.enabled? ? read.merge(agent_actions_enabled: true) : read
       end
 
       def allowed_operations(seat)

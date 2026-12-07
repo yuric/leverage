@@ -85,7 +85,33 @@ actor ToolCaller {
                 hasDeclared = true
             }
         }
-        return await perform(request, suppliedKey: arguments["idempotency_key"] != nil)
+        let result = await perform(request, suppliedKey: arguments["idempotency_key"] != nil)
+        if request.operation == .getJoin { observeJoin(result) }
+        return result
+    }
+
+    /// Whether the API's agent actions switch is on (FR-210), as the seat's
+    /// latest join instructions said. Off until they say it is on, so that
+    /// the tools stay as they were before the switch existed. The session
+    /// makes no call of its own to learn it: the agent reads its join
+    /// instructions first.
+    private(set) var agentActionsEnabled = false
+    private var agentActionsChanged = false
+
+    /// True once after the switch read from the join instructions changes,
+    /// when the tool list should be listed again.
+    func takeAgentActionsChange() -> Bool {
+        defer { agentActionsChanged = false }
+        return agentActionsChanged
+    }
+
+    private func observeJoin(_ result: ToolResult) {
+        guard !result.isError, let body = result.response?.body else { return }
+        let enabled = body["agent_actions_enabled"] == .bool(true)
+        if enabled != agentActionsEnabled {
+            agentActionsEnabled = enabled
+            agentActionsChanged = true
+        }
     }
 
     func heartbeat() async {

@@ -1408,7 +1408,18 @@ that has none.
   list and `SeatPermissions` are unchanged. `SeatsList` gains
   `agent_actions_enabled`, present only while the switch is on.
   `start_action` takes `StartActionRequest`, whose `evidence` an action
-  with a condition requires.
+  with a condition requires while the switch is on; while it is off the
+  call takes no body, as before. `JoinInstructions` gains
+  `agent_actions_enabled`, present only while the switch is on.
+- The fields an agent's tools gain are marked `x-leverage-switch` in
+  `openapi.json` (`CreateTaskRequest.actions`, `ActionInput.id`,
+  `ActionInput.condition` and `start_action`'s request body), and
+  `x-leverage-switch-description` holds a description for the switch on.
+  `scripts/generate_swift_contract.py` writes each agent tool's schema
+  without them, as it was before the switch, and the schema with them as
+  `agentActionsInputSchema` where it differs. The bundled MCP server lists
+  the second only after the seat's join instructions say the switch is on,
+  and then sends `notifications/tools/list_changed`.
 - No payload changed: `action.started` stays at version 1, and the
   builder's evidence stays on the action row, since a payload holds no
   free text. Who added an action is the actor of the
