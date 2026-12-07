@@ -88,9 +88,11 @@ struct SubprocessTests {
             .trimmingCharacters(in: .whitespacesAndNewlines) == "\(bytes.count)")
     }
 
-    @Test("a write to a child that never reads its input fails and stops the child")
+    @Test("a write to a child that never reads its input fails with how the child ended")
     func inputRefusedStopsChild() async throws {
-        await #expect(throws: (any Error).self) {
+        // More than any socket buffer holds, so the write still waits when
+        // the child exits: the order is the same on every run.
+        await #expect(throws: SubprocessInputError.endedBeforeReadingInput(.exited(0))) {
             _ = try await Subprocess.start(
                 .init(executable: "/bin/sh", arguments: ["-c", "exec 0<&-; exit 0"], environment: [:],
                       timeLimit: Patience.scaled(.seconds(30))),
@@ -154,6 +156,48 @@ struct SubprocessTests {
             timeLimit: Patience.scaled(.seconds(30))), firstLine: Data(repeating: 0x61, count: 4096))
         child.closeInput()
         #expect(await child.wait().standardOutput.count == 4097)
+    }
+
+    /// Waits, without reaping it, until the child has exited.
+    private static func waitUntilExited(_ child: RunningSubprocess) {
+        var info = siginfo_t()
+        while waitid(P_PID, id_t(child.processID), &info, WEXITED | WNOWAIT) != 0 && errno == EINTR {}
+    }
+
+    @Test("a child that ends before its first line is written is reported by how it ended, not by the write")
+    func sessionFirstLineAfterChildEnded() async throws {
+        // The child never reads its input; the write comes only once it has
+        // exited, so it always meets a closed peer.
+        let request = SubprocessRequest(
+            executable: "/bin/sh", arguments: ["-c", "exit 7"], environment: [:],
+            timeLimit: Patience.scaled(.seconds(30)))
+        #expect(throws: SubprocessInputError.endedBeforeReadingInput(.exited(7))) {
+            _ = try Subprocess.startSession(request, firstLine: Data("first".utf8), beforeWriting: Self.waitUntilExited)
+        }
+        #expect(SubprocessInputError.endedBeforeReadingInput(.exited(7)).description
+            == "the child ended (exit 7) before it read the standard input it was started with")
+    }
+
+    @Test("a child that reads its first line and then ends was given the line, and its own end is its result")
+    func sessionFirstLineThenChildEnds() async throws {
+        let child = try Subprocess.startSession(.init(
+            executable: "/bin/sh", arguments: ["-c", "IFS= read -r line; [ \"$line\" = first ] || exit 9; exit 0"],
+            environment: [:], timeLimit: Patience.scaled(.seconds(30))), firstLine: Data("first".utf8))
+        defer { child.stop() }
+        let result = await child.wait()
+        #expect(result.termination == .exited(0))
+        #expect(result.endedBy == nil)
+    }
+
+    @Test("a child that reads the input it was started with and then ends has its own end as its result")
+    func inputThenChildEnds() async throws {
+        let child = try await Subprocess.start(.init(
+            executable: "/bin/sh", arguments: ["-c", "IFS= read -r line; [ \"$line\" = seat ] || exit 9; exit 0"],
+            environment: [:], timeLimit: Patience.scaled(.seconds(30))), input: Data("seat\n".utf8))
+        defer { child.stop() }
+        let result = await child.wait()
+        #expect(result.termination == .exited(0))
+        #expect(result.endedBy == nil)
     }
 
     @Test("a secret is framed as one line only when it is text with no control character")

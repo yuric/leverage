@@ -444,6 +444,36 @@ struct HelperSupervisorTests {
         await fake.expectNothingLeft()
     }
 
+    @Test("a helper that exits before it reads its token is reported by its exit, and the app stops trying")
+    func helperEndsBeforeReadingToken() async throws {
+        // Unlike the fake, this helper never reads its input, so each
+        // launch's token write may come before or after its exit (on a Mac
+        // almost always before; `SubprocessTests` orders both). Either way
+        // the attempt is logged with the helper's own exit, and the app
+        // gives up, which the health line shows as Agents stopped, without
+        // a hang or a crash.
+        let folder = try TemporaryFolder(prefix: "leverage-helper-ends-at-once")
+        let program = try folder.folder("bin").appendingPathComponent("LeverageHelper")
+        try Data("#!/bin/sh\nexit 70\n".utf8).write(to: program)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
+        var configuration = HelperSupervisor.Configuration(
+            helperProgram: program, supportFolder: try folder.folder("support"), environment: parentEnvironment)
+        configuration.restartDelay = .zero
+        let entries = Locked<[String]>([])
+        let helper = HelperSupervisor(configuration: configuration, log: Log(component: "test", write: { entry in
+            entries.update { $0.append(entry) }
+        }))
+
+        _ = await helper.start(apiBaseURL: apiURL, issuer: issuer([]))
+        #expect(await eventually { await helper.state() == .stoppedTrying })
+        let attempts = entries.value.filter {
+            $0.contains("the helper could not be started: the child ended (exit 70) before it read")
+                || $0.contains("the helper exited by itself (exit 70)")
+        }
+        #expect(attempts.count == 4, "\(entries.value)")
+        #expect(!entries.value.contains { $0.contains("errno") })
+    }
+
     @Test("Try again after it stopped trying starts counting again")
     func tryAgain() async throws {
         let fake = try FakeHelperProgram(exitCodes: [3, 3, 3, 3])
