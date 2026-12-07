@@ -21,6 +21,8 @@ struct ReviewerFlow: Sendable {
             try await api.claimNextReview(key: $0)
         }) else { return nil }
         context.log.info("claimed review \(claim.review.id.contractString)")
+        // The review start's result says whether the subagents switch is on (FR-219).
+        context.subagentSwitch.record(claim.subagentsEnabled, for: claim.review.id)
         let start = BriefingResponse(briefing: claim.briefing, workReference: claim.workReference)
         return try await work(claim.review.id, start: start, leaseDue: claim.lease.leaseDueAt)
     }
@@ -44,7 +46,10 @@ struct ReviewerFlow: Sendable {
         } else {
             end = try await release(reviewID)
         }
-        if end != .paused { context.state.hold(.nothing) }
+        if end != .paused {
+            context.state.hold(.nothing)
+            context.subagentSwitch.forget(reviewID)
+        }
         if case .accountStopped(let report) = end { context.state.accountStopped(report) }
         context.state.flowEnded(end, of: .review(reviewID))
         context.log.info("review \(reviewID.contractString): \(end.name)")
@@ -114,14 +119,23 @@ struct ReviewerFlow: Sendable {
         }), reviewID) { return step }
 
         let numbered = Prompts.builderCriteria(of: response.briefing.contract.criteria)
-        let prompt = Prompts.reviewer(briefing: response.briefing)
+        // While the review start said the subagents switch is on, the
+        // prompt says the tool may start subagents (FR-219).
+        let switchOn = context.subagentSwitch.isOn(reviewID)
+        let reviewPrompt = Prompts.reviewer(briefing: response.briefing)
+        let prompt = switchOn ? Prompts.withSubagentsAllowed(reviewPrompt) : reviewPrompt
+        let request = ToolRunRequest(
+            prompt: prompt, folder: folder, purpose: .review, subagents: switchOn ? .allowed : .asBefore)
+        if case .turnedOff(let way, let current) = context.driver.subagentDecision(for: request) {
+            context.log.info("review \(reviewID.contractString): \(SubagentPolicy.note(way, current: current))")
+        }
         let answer: ToolAnswer
         let driver = context.driver
         // What the failed attempts of a token run paid for (FR-077); a
         // login's pay nothing.
         let paid = SpentTally()
         switch try await context.interruption.run(for: .review(reviewID), {
-            let run = try await driver.execute(prompt: prompt, in: folder, purpose: .review)
+            let run = try await driver.execute(request)
             if case .failed = run { paid.add(driver.spent(by: run)) }
             return run
         }) {

@@ -111,6 +111,39 @@ class JoinTest < ActionDispatch::IntegrationTest
   end
 
   %w[http mcp].each do |connection|
+    test "#{connection} join says nothing of subagents while the switch is off" do
+      %w[builder reviewer general planner orchestrator].each do |role|
+        join(@scenario.seat(role: role), connection: connection)
+
+        assert_response :ok
+        assert_no_match(/subagent/i, response.parsed_body.fetch("text"), role)
+      end
+    end
+
+    test "#{connection} join gives the subagent section to a seat that builds or reviews while the switch is on" do
+      ENV["LEVERAGE_SUBAGENTS_ENABLED"] = "true"
+      %w[builder reviewer general].each do |role|
+        join(@scenario.seat(role: role), connection: connection)
+
+        assert_response :ok
+        text = response.parsed_body.fetch("text")
+        assert_includes text, "## Subagents", role
+        assert_includes text, "You may run subagents in a build of the task you hold and in a review you hold, and in no other work.", role
+        assert_includes text, "Include every subagent's tokens and spend in the cost you report", role
+        assert_includes text, "Leverage cannot check this.", role
+      end
+      %w[planner orchestrator].each do |role|
+        join(@scenario.seat(role: role), connection: connection)
+
+        assert_response :ok
+        assert_no_match(/subagent/i, response.parsed_body.fetch("text"), role)
+      end
+    ensure
+      ENV.delete("LEVERAGE_SUBAGENTS_ENABLED")
+    end
+  end
+
+  %w[http mcp].each do |connection|
     test "#{connection} join keeps mention guidance separate from work and applies task creation permissions" do
       seat = @scenario.seat(role: "reviewer", provider: "claude", may_work: false, may_create: false)
       join(seat, connection: connection)

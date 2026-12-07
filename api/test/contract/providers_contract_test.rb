@@ -145,6 +145,39 @@ class ProvidersContractTest < Minitest::Test
       harnesses.transform_values { |descriptor| descriptor.fetch(field) })
   end
 
+  # FR-221, ADR 0046 item 3: each harness states whether its usage reading
+  # includes subagents and the way to turn them off, each with its source
+  # and the tool version it was checked on. No reading is shown to include
+  # them. opencode's deny rule is read from its documentation at 2.4.3 and
+  # never run, so its evidence is not probe and the runner applies it to
+  # no run until the maintainer's probe passes (IMPLEMENTATION.md
+  # question 63); no other harness names a way.
+  def test_subagent_facts_are_explicit_sourced_and_unverified
+    %w[subagent_usage_read subagent_off].each do |field|
+      harnesses.each do |name, descriptor|
+        refute_empty meta_errors("harnesses", descriptor.except(field)), "#{name} #{field}"
+        assert descriptor.fetch("sources").key?(field), "#{name} #{field}"
+        refute_includes %w[probe probe\ (full\ environment)], descriptor.dig("sources", field, "evidence"), "#{name} #{field}"
+      end
+    end
+    assert_equal({ "agy" => "unknown", "claude_code" => "unknown", "codex" => "unknown", "grok" => "false",
+                   "opencode" => "unknown" }, harnesses.transform_values { |descriptor| descriptor.dig("subagent_usage_read", "value") })
+    assert_equal({ "agy" => "none", "claude_code" => "none", "codex" => "none", "grok" => "none",
+                   "opencode" => "build_agent_deny_rule" }, harnesses.transform_values { |descriptor| descriptor.dig("subagent_off", "way") })
+    opencode = harnesses.fetch("opencode")
+    assert_equal "2.4.3", opencode.dig("subagent_off", "tool_version")
+    assert_equal "documented", opencode.dig("sources", "subagent_off", "evidence")
+    assert_match(/never run/, opencode.dig("sources", "subagent_off", "note"))
+  end
+
+  def test_a_subagent_way_or_a_full_reading_names_its_tool_version_format
+    descriptor = harnesses.fetch("codex")
+    bad = descriptor.merge("subagent_off" => { "way" => "build_agent_deny_rule", "tool_version" => "2.4" })
+    refute_empty meta_errors("harnesses", bad)
+    bad = descriptor.merge("subagent_usage_read" => { "value" => "yes", "tool_version" => nil })
+    refute_empty meta_errors("harnesses", bad)
+  end
+
   def test_a_file_is_named_after_what_it_describes
     providers.each { |name, descriptor| assert_equal name, descriptor["provider"] }
     harnesses.each { |name, descriptor| assert_equal name, descriptor["harness"] }
