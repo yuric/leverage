@@ -316,7 +316,9 @@ final class SetupAssistantModel {
         let rows = onRows
         guard !rows.isEmpty else { return .turnOnOne }
         var providers: [Provider] = []
-        for row in rows where !providers.contains(row.credential.provider) { providers.append(row.credential.provider) }
+        for row in rows where !providers.contains(where: { $0.facts.group == row.credential.provider.facts.group }) {
+            providers.append(row.credential.provider)
+        }
         if providers.count < SetupModel.Facts.providersNeeded { return .oneProvider }
         let others = rows.filter { !$0.cannotReview }
         if rows.contains(where: \.cannotReview), others.count == 1, let other = others.first {

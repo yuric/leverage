@@ -88,7 +88,6 @@ final class SetupModel {
         /// The review rule ships on, so setup asks for two providers.
         static let providersNeeded = 2
 
-        var credentialProviders: [Provider] { Self.distinct(credentials.map(\.provider)) }
         /// The logins among them: the assistant's login screens show and
         /// count these, and never a token (OB-11, OB-13).
         var logins: [WorkCredential] { credentials.filter { $0.tokenModel == nil } }
@@ -97,7 +96,7 @@ final class SetupModel {
 
         func isDone(_ step: Step) -> Bool {
             switch step {
-            case .logins: credentialProviders.count >= Self.providersNeeded
+            case .logins: loginProviders.count >= Self.providersNeeded
             case .agents: agentProviders.count >= Self.providersNeeded
             case .firstTask: hasSentTask
             case .done: doneTask != nil
@@ -109,8 +108,7 @@ final class SetupModel {
         /// The first step that is not done; nil when all four are.
         var current: Step? { Step.allCases.first { !isDone($0) } }
         /// Nothing has been set up: no login, no agent and no task. A token
-        /// does not count (OB-3, OB-6), whether or not it counts toward the
-        /// first step (question 44 in docs/IMPLEMENTATION.md).
+        /// is not a login, so it does not count (OB-1, OB-3, OB-6).
         var isEmpty: Bool { logins.isEmpty && agents.isEmpty && !hasAnyTask }
         /// Everything the assistant asks for is there.
         var assistantHasNothingLeft: Bool { isDone(.logins) && isDone(.agents) && isDone(.firstTask) }
@@ -131,9 +129,13 @@ final class SetupModel {
             credentials.first { login in !agents.contains { $0.credentialID == login.id } }
         }
 
+        /// One provider per vendor: a login and an API token of one vendor are
+        /// one provider, and OpenRouter counts as its own (PRD Terms).
         private static func distinct(_ providers: [Provider]) -> [Provider] {
             var seen: [Provider] = []
-            for provider in providers where !seen.contains(provider) { seen.append(provider) }
+            for provider in providers where !seen.contains(where: { $0.facts.group == provider.facts.group }) {
+                seen.append(provider)
+            }
             return seen
         }
 

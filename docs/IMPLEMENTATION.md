@@ -3228,22 +3228,15 @@ skeleton's pull request description, as rule AR-004 asks.
     build keeps Update App visible after a failed check. The owner can
     correct the wording.
 44. **Does a working API token count toward "Add two logins"?**
+    Resolved 2026-12-07 by the PRD as written, with no change to it (V95, V98, V100):
     [OB-1](onboarding/PRD.md#what-decides-which-part-shows) says "An API
-    token is not a login", but since #93 (FR-071) the first setup step
-    counts every credential that carries out work, so one login and a
-    working token of another provider complete it. Nothing was changed:
-    the app still counts the token. Two options:
-    - **Follow OB-1 as written** (recommended): only logins count toward
-      the step; a working token is still offered on the Agents screen
-      (OB-15). The onboarding PRD names the step "Two logins are added,
-      from two providers" and offers no token on either login screen
-      (OB-11, OB-13).
-    - **Change OB-1** so a working token counts. Then it must count by the
-      provider rule's sense of provider, where "A login and an API token
-      of one vendor count as the same provider" ([Shipped
-      rules](PRD.md#shipped-rules)): today a Claude login and a working
-      Claude API token complete the step, although no agent on either may
-      review the other's work.
+    token is not a login", so only logins count toward the step, and the
+    checklist's count, names, note and Add credential hint read logins
+    only. A working token is still offered on the Agents screen (OB-15).
+    The Agents step counts providers by vendor, as the provider rule does
+    ([Shipped rules](PRD.md#shipped-rules)): a Claude login's agent and a
+    Claude API token's agent are one provider, and OpenRouter counts as its
+    own.
 45. **A failed mention reply ends its attempt at once? (FR-128).** Asked
     "build the fix so a failed reply ends at once?" Answered 2026-12-04:
     yes, as built. [Pull request #203](https://github.com/yuric/leverage/pull/203)
@@ -3674,6 +3667,57 @@ skeleton's pull request description, as rule AR-004 asks.
        as today.
 
 <!-- markdownlint-disable-next-line MD029 -->
+63. **Subagents on a task (FR-219 to FR-221, ADR 0046).** Tracker item N8
+    of [#59](https://github.com/yuric/leverage/issues/59) asks whether a
+    seat may run subagents on its task and how their cost and time are
+    reported. Proposed in
+    [#422](https://github.com/yuric/leverage/pull/422) by the orchestrator
+    under the owner's delegation: a seat may run them in a build or review
+    run, under its own lease and credential; their tokens and spend go
+    through the run's existing `cost.reported` and their time through the
+    holder's step. That permission sits behind the server-side switch
+    `LEVERAGE_SUBAGENTS_ENABLED`, off by default and never set from the
+    app, as the owner required on 2026-12-07. No child tasks. Not chosen:
+    child tasks with a parent field, or letting the holder add a Blocked
+    tag on its own task naming a task it added. Not built until the owner
+    accepts it.
+
+    **The question for the owner.** Subagents already run today without
+    being counted: Claude Code builds, and opencode's `leverage-build`
+    agent on a token's key, so a token run may already spend past its
+    per-run ceiling (FR-077). FR-221 closes that gap whatever the switch
+    says, and it takes something away. opencode is the only harness that
+    runs API tokens, so once FR-221 is built:
+    1. Token runs lose subagents. opencode's usage reading is not shown to
+       include them, so every token run applies the `subagent` deny rule.
+       A fact that is unknown, or was checked on another opencode version,
+       still applies the named way and runs; a version mismatch alone
+       refuses nothing.
+    2. Token work could be refused. A token run is refused at start only
+       when its harness names no way to turn subagents off and does not
+       read their usage as it arrives. opencode names one, so no token run
+       is refused today; a future harness that runs tokens with neither
+       would be.
+
+    opencode's deny rule is read from its documentation only: the spike
+    did not check it in opencode's source, and no one has run it. FR-221 is
+    not built for opencode until the maintainer's probe (below, under
+    Waiting for the owner) shows the rule stops a subagent on opencode
+    2.4.3, the version the descriptor's facts were read at; the runner
+    today accepts any opencode of major version 2 or later
+    (`OpenCodeTranslation.swift:167-177`). If the probe shows the rule does
+    not stop subagents, opencode's `subagent_off` is recorded as none and
+    token runs keep going as today. The spend meter counts subagents'
+    usage only if it is read as it arrives; otherwise a reduced ceiling or
+    a refusal waits for the owner to accept one. **No token run is refused
+    before the owner accepts.** With the switch on, a login run on a
+    harness with no way to turn subagents off goes ahead, its subagents
+    possibly uncounted, and is not refused. *Recommended and chosen meanwhile:* the fix applies
+    regardless of the switch, with the defaults above. Not chosen: putting
+    the fix behind the switch too, which keeps token runs' subagents but
+    leaves the ceiling open; or refusing a token run whenever a fact is
+    unknown, which would refuse every token run until each fact is checked
+    on the installed opencode version.
 67. **A read-only board for a seat the owner allows (issue #59, item N6).**
     An orchestrating seat reads only the task its job names, so it cannot
     see the tasks it is asked to drive to Done. Proposed in
@@ -3731,7 +3775,9 @@ run is also listed here until the owner has read it.
 | [ADR 0040](adr/0040-deletion-reads-every-subscription-from-stripe.md), Proposed | Claude proposed it in [#405](https://github.com/yuric/leverage/pull/405), in a delegated run, at the Master Orchestration Thread's request. Account deletion now lists the Customer's subscriptions in Stripe and refuses while any would still bill, settles each completed Checkout attempt on its own, and has a bounded way out for a session or Customer Stripe no longer finds. Accept it, and ADR 0023's sentence "That is the only Stripe call deletion makes" is marked as superseded in that step; reject it, and the deletion check goes back to the one subscription row, which can miss a second subscription that bills. |
 | [ADR 0041](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md), Proposed | Claude proposed it in [#411](https://github.com/yuric/leverage/pull/411), in a delegated run, at the Master Orchestration Thread's request (tracker item P65). A design for the eight findings the first review of #312 left. Findings 1 to 3 are recorded as practically unreachable while there is one hosted account per workspace and per running process, an invariant guarded where a granted lease is saved by a check that ships with it and logs a mismatch, stopping only debug builds. Its known exception, a declined beta import, leaves a residual of finding 3, which is stated. A late deletion confirmation no longer resets the Sign in form, and a failed payment keeps the invoice id it was given. Its two halves, hosted access and invoice identity, can be accepted separately. Accept one or both, and each is implemented in its own pull request; reject it, and the findings stay as they are on `main`. |
 | [ADR 0044](adr/0044-a-project-scoped-board-read-for-seats.md), Proposed | Claude proposed it in [#420](https://github.com/yuric/leverage/pull/420), as the orchestrator under the owner's delegation of 2026-12-07, for issue #59 item N6, with FR-213 to FR-215 ([question 67](#questions-for-the-owner)). Behind the server setting `LEVERAGE_BOARD_READ_ENABLED`, off by default and with no app control, Read the board is a seat permission scoped to the projects the owner names, answered by a paged, rate-limited allowlist read. Accept it and phase 2 builds it; reject it and no seat reads the board. |
+| [ADR 0046](adr/0046-subagents-run-inside-the-seats-run.md), Proposed | Proposed in [#422](https://github.com/yuric/leverage/pull/422) by the orchestrator under the owner's delegation, with FR-219 to FR-221 ([question 63](#questions-for-the-owner)). Read the ADR and accept, change or decline the requirements. |
 | [ADR 0047](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md), Proposed | Claude proposed it in [#421](https://github.com/yuric/leverage/pull/421), in a delegated run, under the owner's delegation, for item 7 of [#59](https://github.com/yuric/leverage/issues/59), with FR-222 to FR-224. A Wait tag keeps a task from being offered until the task it names is Done, and a cancelled named task opens a Needs you item. Accept it, and phase 2 builds it; reject it, and tasks are released by hand as today. |
+| A real probe of opencode's `subagent` deny rule | A precondition of FR-221 for opencode ([question 63](#questions-for-the-owner)), run by the maintainer once the owner accepts it: on the pinned opencode version, run a token build with the rule in `leverage-build`'s inline configuration and a prompt that asks for a subagent, and record whether a subagent started. It runs on opencode 2.4.3, the descriptor's version; the runner today accepts any opencode 2 or later (`OpenCodeTranslation.swift:167-177`). If a subagent started, `subagent_off` is recorded as none and token runs keep going as today until the owner accepts a reduced ceiling or a refusal. The rule is read from opencode's documentation only, not its source; until the probe passes, the runner does not rely on it. |
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |
