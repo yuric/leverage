@@ -3,6 +3,11 @@ import Testing
 
 @testable import LeverageKit
 
+// Synthetic fixtures. The PEM headers are assembled at runtime so the push
+// scanner's private-key rule stays active for this repository.
+fileprivate let pemPrivate = "-----BEGIN " + "PRIVATE KEY-----"
+fileprivate let pemRSA = "-----BEGIN " + "RSA PRIVATE KEY-----"
+
 /// What is removed before the Mac side writes a line (plan CL-29, IN-18).
 /// Every value here is made up.
 @Suite("Redaction")
@@ -43,12 +48,15 @@ struct RedactionTests {
 
     @Test("provider key prefixes redact key-shaped values and preserve short words")
     func providerKeys() {
-        for prefix in ["sk-", "xai-", "AIza"] {
+        // sk- and xai- keys are at least 20 characters with a digit; an
+        // AIza key at least 16.
+        for (prefix, minimum) in [("sk-", String(repeating: "Z", count: 19) + "1"),
+                                  ("xai-", String(repeating: "Z", count: 19) + "1"),
+                                  ("AIza", String(repeating: "Z", count: 16))] {
             let key = prefix + "LVRG-TOKEN-000000000001"
             let wasRemoved = Redaction.redact("value=\"\(key)\"") == "value=\"[removed]\""
-            let minimumLength = prefix + String(repeating: "Z", count: 16)
-            let minimumWasRemoved = Redaction.redact(minimumLength) == "[removed]"
-            let tooShort = String(minimumLength.dropLast())
+            let minimumWasRemoved = Redaction.redact(prefix + minimum) == "[removed]"
+            let tooShort = prefix + String(minimum.dropFirst())
             let shortWasKept = Redaction.redact(tooShort) == tooShort
             #expect(wasRemoved, "\(prefix)")
             #expect(minimumWasRemoved, "\(prefix)")
@@ -90,5 +98,141 @@ struct LogTests {
         let log = Log(component: "runner", write: { lines.append($0) }, now: { Date(timeIntervalSince1970: 0) })
         log.warning("first\nsecond\r\nthird")
         #expect(lines.all == ["1970-01-01T00:00:00Z runner warning: first second third\n"])
+    }
+
+    @Test("redactingTokens replaces tokens whole, keeps emails and ordinary text")
+    func redactingTokens() {
+        let line = "a lvh_bWFkZS11cA_-xyz0123456789 b sk-LVRG-TOKEN-000000000001 c Bearer abc.defghijklmnopqrstu "
+            + "mail me@example.invalid; sk-learn lvs_ 2 + 2"
+        #expect(Redaction.redactingTokens(in: line, with: "[x]")
+            == "a [x] b [x] c Bearer [x] mail me@example.invalid; sk-learn lvs_ 2 + 2")
+    }
+
+    @Test("a workspace grant and a hosting token are removed; look-alikes are not")
+    func grantAndHostingToken() {
+        let grant = "lwg_" + String(repeating: "aB3-_", count: 9).prefix(43)
+        #expect(Redaction.redact("grant \(grant) used") == "grant lwg_[removed] used")
+        #expect(Redaction.redactingTokens(in: "grant \(grant) used", with: "[x]") == "grant [x] used")
+        let hosting = "lht2.eyJhIjoxfQ.c2lnLW1hZGUtdXA_-"
+        #expect(Redaction.redact("token=\(hosting);") == "token=lht2.[removed];")
+        #expect(Redaction.redactingTokens(in: "token=\(hosting);", with: "[x]") == "token=[x];")
+        for same in ["lwg_ alone", "lwg_short", "lht2 is a version", "lht2.onlyonepart", "lht2..b", "lht3.a.b"] {
+            #expect(Redaction.redact(same) == same, "\(same)")
+        }
+    }
+
+    // The prefixes api/lib/leverage/tokens.rb PREFIXES defines (seat, helper,
+    // owner) and the workspace grant of api/lib/leverage/hosted_account.rb
+    // (lwg_ + 43). Hard-coded: Swift tests cannot read the Ruby source, so
+    // add a new prefix there to this list and to Redaction.
+    @Test("every token prefix the API defines is removed", arguments: ["lvs_", "lvh_", "lvo_", "lwg_"])
+    func everyApiPrefix(prefix: String) {
+        let token = prefix + String(repeating: "Zz9_-", count: 9).prefix(43)
+        #expect(Redaction.redact("x \(token) y") == "x \(prefix)[removed] y")
+        #expect(Redaction.redactingTokens(in: "x \(token) y", with: "[x]") == "x [x] y")
+    }
+
+    @Test("a JWT and a Google access token are removed; look-alikes are not")
+    func loginCredentials() {
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFO"
+        #expect(Redaction.redact("access \(jwt) ok") == "access [removed] ok")
+        #expect(Redaction.redactingTokens(in: "access \(jwt) ok", with: "[x]") == "access [x] ok")
+        let google = "ya29.a0AfH6SMBx-made_up_value0123456789"
+        #expect(Redaction.redact("t=\(google);") == "t=[removed];")
+        #expect(Redaction.redactingTokens(in: "t=\(google);", with: "[x]") == "t=[x];")
+        for same in ["eyJ is a prefix", "eyJhbGci.short.parts", "ya29 is a year", "ya29.short", "ya29:aaaaaaaaaaaaaaaaaaaaaaaa"] {
+            #expect(Redaction.redact(same) == same, "\(same)")
+        }
+    }
+
+    @Test("the word bearer in prose is left; a bearer credential is removed")
+    func bearerProse() {
+        for prose in ["send it as a bearer token", "Bearer authentication is used", "the bearer of this note"] {
+            #expect(Redaction.redact(prose) == prose, "\(prose)")
+            #expect(Redaction.redactingTokens(in: prose, with: "[x]") == prose, "\(prose)")
+        }
+        #expect(Redaction.redact("curl -H 'x: Bearer abcdefghij0123456789'")
+            == "curl -H 'x: Bearer [removed]'")
+        #expect(Redaction.redactingTokens(in: "Bearer abcdefghij0123456789;", with: "[x]") == "Bearer [x];")
+    }
+
+    private func both(_ line: String, _ logged: String, _ transcript: String,
+                      sourceLocation: SourceLocation = #_sourceLocation) {
+        #expect(Redaction.redact(line) == logged, sourceLocation: sourceLocation)
+        #expect(Redaction.redactingTokens(in: line, with: "[x]") == transcript, sourceLocation: sourceLocation)
+    }
+
+    private func untouched(_ lines: [String], sourceLocation: SourceLocation = #_sourceLocation) {
+        for line in lines {
+            #expect(Redaction.redact(line) == line, "\(line)", sourceLocation: sourceLocation)
+            #expect(Redaction.redactingTokens(in: line, with: "[x]") == line, "\(line)", sourceLocation: sourceLocation)
+        }
+    }
+
+    @Test("an Authorization header's value is removed in JSON and dictionary forms, whatever its length")
+    func headerForms() {
+        both(#"{"authorization": "Bearer x"}"#, #"{"authorization": "Bearer [removed]"}"#,
+             #"{"authorization": "Bearer [x]"}"#)
+        both(#"["Authorization": "Bearer x"]"#, #"["Authorization": "Bearer [removed]"]"#,
+             #"["Authorization": "Bearer [x]"]"#)
+        both(#"Authorization: Bearer x"#, #"Authorization: Bearer [removed]"#, #"Authorization: Bearer [x]"#)
+    }
+
+    @Test("a refresh token, client secret and the like in a credentials file keep their key and lose the value")
+    func credentialFileValues() {
+        let codex = #"{"tokens": {"id_token": "made-up-id-token-0001", "access_token": "made-up-access-0001", "refresh_token": "rt_made-up-refresh-0001", "account_id": "acct-1"}}"#
+        both(codex,
+             #"{"tokens": {"id_token": "[removed]", "access_token": "[removed]", "refresh_token": "[removed]", "account_id": "acct-1"}}"#,
+             #"{"tokens": {"id_token": "[x]", "access_token": "[x]", "refresh_token": "[x]", "account_id": "acct-1"}}"#)
+        let gcloud = #"{"client_id": "made-up.apps.example.invalid", "client_secret": "d-madeUpSecret0001", "refresh_token": "1//0made-up-refresh-token", "type": "authorized_user"}"#
+        both(gcloud,
+             #"{"client_id": "made-up.apps.example.invalid", "client_secret": "[removed]", "refresh_token": "[removed]", "type": "authorized_user"}"#,
+             #"{"client_id": "made-up.apps.example.invalid", "client_secret": "[x]", "refresh_token": "[x]", "type": "authorized_user"}"#)
+        both(#"{"password": "hunter2"}"#, #"{"password": "[removed]"}"#, #"{"password": "[x]"}"#)
+        untouched([#"{"password": ""}"#, #"{"refresh_token": null}"#, "the refresh_token is stored elsewhere"])
+    }
+
+    @Test("GitHub, npm and AWS key id tokens are removed; look-alikes are not")
+    func vendorTokens() {
+        let ghp = "ghp_" + String(repeating: "aB3", count: 12)
+        both("t \(ghp) u", "t [removed] u", "t [x] u")
+        let pat = "github_pat_" + String(repeating: "aB_3", count: 8)
+        both("t \(pat) u", "t [removed] u", "t [x] u")
+        let npm = "npm_" + String(repeating: "aB3", count: 12)
+        both("t \(npm) u", "t [removed] u", "t [x] u")
+        both("id AKIAABCDEFGHIJKLMNOP and ASIA0123456789ABCDEF.", "id [removed] and [removed].", "id [x] and [x].")
+        untouched(["ghp_short", "ghx_" + String(repeating: "a", count: 36), "github_pat_short",
+                   "npm_install ran", "npm_config_cache=/tmp", "npm_" + String(repeating: "a", count: 20),
+                   "AKIAIOSFODNN7EXAMPL", "akiaabcdefghijklmnop", "ASIA is a region"])
+    }
+
+    @Test("a password in a URL is removed; the scheme, user and host stay")
+    func urlPassword() {
+        both("postgres://app:s3cretpass@db.example.invalid:5432/x",
+             "postgres://app:[removed]@db.example.invalid:5432/x", "postgres://app:[x]@db.example.invalid:5432/x")
+        untouched(["http://example.invalid:8080/path", "https://host.example.invalid/a:b",
+                   "see http://host:80/a@b"])
+    }
+
+    @Test("a PEM private key block is removed whole")
+    func pemBlock() {
+        let pem = "\(pemPrivate)\nTUFERS1VUC1LRVk=\nbWFkZS11cA==\n-----END PRIVATE KEY-----"
+        both("key:\n\(pem)\nafter", "key:\n[removed]\nafter", "key:\n[x]\nafter")
+        both("\(pemRSA)\nQUJD\n-----END RSA PRIVATE KEY-----", "[removed]", "[x]")
+        untouched(["-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----", "\(pemPrivate) alone"])
+    }
+
+    @Test("a hosting token with segments up to 512 characters is removed whole")
+    func longHostingToken() {
+        let token = "lht2." + String(repeating: "a", count: 500) + "." + String(repeating: "b", count: 100)
+        both("x \(token) y", "x lht2.[removed] y", "x [x] y")
+    }
+
+    @Test("a Leverage token directly after other word characters, such as an ANSI colour code, is removed")
+    func tokenAfterWordCharacters() {
+        let token = "lvs_" + String(repeating: "aB3-_", count: 9).prefix(43)
+        both("\u{1B}[31m\(token)\u{1B}[0m", "\u{1B}[31mlvs_[removed]\u{1B}[0m", "\u{1B}[31m[x]\u{1B}[0m")
+        both("\n\(token)\n", "\nlvs_[removed]\n", "\n[x]\n")
+        untouched(["lvs_ alone", "lvs_short", "lvx_" + String(repeating: "a", count: 43)])
     }
 }

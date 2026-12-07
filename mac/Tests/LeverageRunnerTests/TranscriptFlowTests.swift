@@ -8,6 +8,10 @@ import Testing
 
 @testable import LeverageRunner
 
+// Synthetic fixtures. The PEM headers are assembled at runtime so the push
+// scanner's private-key rule stays active for this repository.
+fileprivate let pemPrivate = "-----BEGIN " + "PRIVATE KEY-----"
+
 /// A builder's run transcript (FR-200) and its earlier runs (FR-201),
 /// against FakeAgentAPI and a scripted tool: each prompt is sent before the
 /// tool runs, what the tool showed after it, an interruption's note before
@@ -230,6 +234,127 @@ struct TranscriptFlowTests {
         #expect(texts.contains { $0.contains("I used [redacted] and [redacted].") })
         #expect(texts.allSatisfy { !$0.contains(seatToken) && !$0.contains(apiKey) })
         #expect(!"\(TranscriptRedaction(seatToken: seatToken))".contains(seatToken))
+    }
+
+    @Test("other Leverage tokens and key-shaped values are redacted too; ordinary text is not")
+    func shapedTokens() async throws {
+        let harness = try Harness()
+        let helper = "lvh_" + String(repeating: "A1b2-_C3d", count: 5).prefix(43)
+        let otherSeat = "lvs_made-up-other-seat-token-0001"
+        let key = "sk-madeUpKeyForTranscripts0001"
+        let driver = ScriptedDriver { _, _ in
+            .answer(
+                "saw \(helper), \(otherSeat) and \(key); sk-learn and lvs_ stay, so does 2 + 2.\n"
+                    + "LEVERAGE-EVIDENCE: proof.txt", tokens: 1)
+        }
+        let loop = builder(harness, driver: driver, redaction: TranscriptRedaction(seatToken: "lvs_mine-0000000000"))
+
+        #expect(await runToEnd(loop) == 0)
+        let texts = try harness.transcriptEntries().map(\.text)
+        #expect(texts.contains {
+            $0.contains("saw [redacted], [redacted] and [redacted]; sk-learn and lvs_ stay, so does 2 + 2.")
+        })
+        #expect(texts.allSatisfy { !$0.contains(helper) && !$0.contains(otherSeat) && !$0.contains(key) })
+    }
+
+    /// The entries `api` was sent with `record_transcript`.
+    func sentEntries(_ api: FakeAgentAPI) throws -> [TranscriptEntry] {
+        try api.calls.compactMap(\.body).flatMap { body in
+            try LeverageJSON.decoder().decode(RecordTranscriptRequest.self, from: JSONEncoder().encode(body)).entries
+        }
+    }
+
+    @Test("an opencode tool call's object input and output reach the transcript without their secrets")
+    func opencodeObjectInput() async throws {
+        let ghp = "ghp_" + String(repeating: "aB3", count: 12)
+        let event: [String: Any] = ["type": "tool_use", "sessionID": "ses_1", "part": [
+            "type": "tool", "tool": "bash", "state": [
+                "status": "completed",
+                "input": [
+                    "command": "psql postgres://app:s3cretpass@db.example.invalid/x",
+                    "env": "first\n\(ghp)",
+                    "config": ["refresh_token": "1//0made-up-refresh", "note": "kept"],
+                    "headers": ["Authorization": "Bearer AAAA/BBBB0123"],
+                ],
+                "output": ["password": "hunter2", "lines": ["one", "two"]],
+            ],
+        ]]
+        let line = try JSONSerialization.data(withJSONObject: event, options: [.sortedKeys])
+        let transcript = OpenCodeTranslation(provider: .openaiApi).transcript(standardOutput: line, outputFile: nil)
+        let api = FakeAgentAPI()
+        let recorder = TranscriptRecorder(taskID: taskID, api: api, redaction: TranscriptRedaction(seatToken: "lvs_mine-0000000000"))
+        await recorder.record(
+            run: .answered(ToolAnswer(text: "", usage: RunUsage(), transcript: transcript)), showing: transcript)
+        await recorder.flush(state: .complete)
+
+        let texts = try sentEntries(api).map(\.text)
+        #expect(texts == [
+            #"Tool bash: {"command":"psql postgres://app:[redacted]@db.example.invalid/x","config":{"note":"kept","refresh_token":"[redacted]"},"env":"first\n[redacted]","headers":{"Authorization":"Bearer [redacted]"}}"#,
+            #"{"lines":["one","two"],"password":"[redacted]"}"#,
+        ])
+        for secret in ["s3cretpass", ghp, "made-up-refresh", "BBBB0123", "hunter2"] {
+            #expect(texts.allSatisfy { !$0.contains(secret) }, "\(secret)")
+        }
+    }
+
+    @Test("a long text is cut before it is redacted, quickly, and a token at the cut is never kept in part")
+    func longTextRedactedInWindow() async throws {
+        let api = FakeAgentAPI()
+        let recorder = TranscriptRecorder(taskID: taskID, api: api, redaction: TranscriptRedaction(seatToken: "lvs_mine-0000000000"))
+        let clock = ContinuousClock()
+        let adversarial = String(repeating: "eyJ-", count: 250_000)
+        let took = await clock.measure { await recorder.record(.toolResult, adversarial) }
+        #expect(took < .seconds(2 * Patience.factor), "took \(took)")
+
+        // Private keys that shrink to the mark pull later text forward: a
+        // token cut at the end of the window must not come with them.
+        let key = "\(pemPrivate)\n" + String(repeating: "QUJD", count: 1_000) + "\n-----END PRIVATE KEY-----\n"
+        let ghp = "ghp_" + String(repeating: "aB3", count: 12)
+        let keys = String(repeating: key, count: 3)
+        for inside in stride(from: 4, through: ghp.count - 4, by: 4) {
+            // The token's first `inside` characters are inside the window.
+            let filler = String(repeating: "x", count: TranscriptRedaction.window - keys.count - inside - 1)
+            await recorder.record(.toolResult, keys + filler + " " + ghp + String(repeating: " y", count: 2_000))
+        }
+        await recorder.flush(state: .complete)
+        let entries = try sentEntries(api)
+        #expect(entries.allSatisfy { $0.text.unicodeScalars.count <= TranscriptEntry.maximumTextLength })
+        #expect(entries.allSatisfy { $0.truncated })
+        for entry in entries {
+            #expect(!entry.text.contains("ghp_"), "a token was kept in part")
+            #expect(!entry.text.contains("QUJD"))
+        }
+    }
+
+    @Test("a JWT of 10,000 characters cut at the window's edge leaves no part of itself, however much shrank before it")
+    func longJWTAtWindowEdge() async throws {
+        let api = FakeAgentAPI()
+        let recorder = TranscriptRecorder(taskID: taskID, api: api, redaction: TranscriptRedaction(seatToken: "lvs_mine-0000000000"))
+        let jwt = "eyJ" + String(repeating: "hdr0", count: 1_000) + "." + String(repeating: "pay1", count: 1_000) + "."
+            + String(repeating: "sig2", count: 500)
+        #expect(jwt.count > 10_000)
+        // Private keys before it shrink to the mark and pull it forward.
+        let key = "\(pemPrivate)\n" + String(repeating: "QUJD", count: 1_000) + "\n-----END PRIVATE KEY-----\n"
+        var cuts = 0
+        for inside in stride(from: 500, to: jwt.count, by: 500) {
+            // The JWT's first `inside` characters are inside the window.
+            let before = TranscriptRedaction.window - inside - 1
+            let keys = String(repeating: key, count: before / key.count)
+            let text = keys + String(repeating: "x", count: before - keys.count) + " " + jwt + " after"
+            #expect(String(text.unicodeScalars.prefix(TranscriptRedaction.window)).hasSuffix(String(jwt.prefix(inside))))
+            await recorder.record(.toolResult, text)
+            cuts += 1
+        }
+        await recorder.flush(state: .complete)
+        let entries = try sentEntries(api)
+        #expect(entries.count == cuts)
+        for entry in entries {
+            #expect(entry.truncated)
+            #expect(entry.text.unicodeScalars.count <= TranscriptEntry.maximumTextLength)
+            for part in ["eyJhdr0", "hdr0hdr0", "pay1pay1", "sig2sig2"] {
+                #expect(!entry.text.contains(part), "a JWT was kept in part: \(part)")
+            }
+        }
     }
 
     @Test("text over 8,000 characters is cut and marked, and the transcript says truncated")
