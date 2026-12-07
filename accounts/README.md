@@ -40,7 +40,7 @@ the deployment's secret store.
 | `STRIPE_SECRET_KEY` | Web and settlement worker. Stripe API key of one environment: a sandbox key (`sk_test_`, `rk_test_`) or, after go-live, a live key. A live key switches the service to live mode. |
 | `STRIPE_WEBHOOK_SECRET` | Web process only. Signing secret of that environment's webhook endpoint (`whsec_`). |
 | `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PLUS`, `STRIPE_PRICE_PRO` | Read only when the three plans are created, as the Price id of each: by the migration that creates the `plans` table on a database that existed before it, or, on a database with no plan, by `bin/rails accounts:seed_plans` (the release job `infra/accounts/run-job.sh migrate` runs it after `db:migrate`) or `db/seeds.rb` (which `bin/rails db:prepare` runs). Neither changes a database that has plans. Set all three, each to a different Price: the seed warns about one that is missing and refuses a Price given twice. After that, an admin sets each plan's Price on the admin page's Plans. Not secret. |
-| `STRIPE_PORTAL_CONFIGURATION` | Optional customer portal configuration id. Stripe's default configuration is used without it. |
+| `STRIPE_PORTAL_CONFIGURATION` | Optional customer portal configuration id. Stripe's default configuration is used without it. The portal opens only while that configuration does not let customers change their email. |
 | `STRIPE_ACCOUNT_ID` | Web process only. The id (`acct_…`) of the Stripe account `STRIPE_SECRET_KEY` belongs to. When set, account deletion relies on a list of the Customer's subscriptions, and on Stripe's answer that it holds no Customer, only while `GET /v1/account` names this account (a match is kept ten minutes per process); another account or a failed read refuses the deletion, to be tried again. The key must be able to read its account: a secret key, or a restricted key with the Accounts Read permission. Otherwise every deletion of an account with a Stripe Customer refuses while this is set. Unset, a list is trusted and a missing Customer refuses. Not secret. |
 | `BILLING_PURCHASE_ACCOUNTS` | Who may start a purchase (Checkout or a plan change from the app). Unset or empty: every account. `none`: no account. A comma-separated list of account UUIDs: only those. Any other value lets no account, with one log line at start. See [Purchase gate](#purchase-gate). |
 | `HOSTING_ADMIN_URL` | Web and worker. The hosting admin API's function URL, `https://<id>.lambda-url.us-east-1.on.aws`. Without it, hosted apps are off. |
@@ -369,7 +369,7 @@ require a native session bearer of a verified, enabled account.
 | `GET /subscription/checkout` | `attempt`: the public `id` the Checkout answer gave; or `plan` and `expires_at` as that answer gave them | 200 with `checkout` (`id`, `plan`, `expires_at`, which may be `null`, and `status`: `open`, `complete` or `expired`), or `null` when the account has no such Checkout, the plan and expiry match more than one, or the remote session no longer carries the attempt’s public id; the read changes nothing |
 | `DELETE /subscription/checkout` | Native session bearer | 204; the open Checkout Session is expired |
 | `DELETE /subscription/checkout/:attempt` | The public `id` the Checkout answer gave | 200 with `checkout` as the read answers it, `status` `expired` or, when a payment won the race, `complete`; Stripe may report completion before the subscription snapshot is verified; that attempt's session is expired only while it is open and the session Stripe holds carries the same id, and nothing else is ended. 404 when the account has no such attempt, or its session does not carry the id |
-| `POST /subscription/portal` | Optional `flow`: `payment_method_update`, `subscription_update` or `subscription_cancel` | 201 with `portal` (`url`), or 409 `portal_unavailable_during_grant` when the active classic grant requires safer portal settings |
+| `POST /subscription/portal` | Optional `flow`: `payment_method_update`, `subscription_update` or `subscription_cancel` | 201 with `portal` (`url`), or 409 `portal_unavailable_during_grant` when the active classic grant requires safer portal settings, or 503 `portal_unavailable` when the portal configuration lets customers change their email |
 | `GET /subscription/receipts` | Native session bearer | 200 with `receipts` |
 | `POST /subscription/review` | Native bearer, operation and optional offered plan | 200 with the quoted price, effective date, proration and review token |
 | `POST /subscription/confirm` | Native bearer and review token | 200 with the refreshed subscription, or 409 if the reviewed terms changed |
@@ -491,7 +491,11 @@ Stripe. What it writes, and under which lock, is in
 [Checkout and subscription state](#checkout-and-subscription-state).
 It handles `checkout.session.completed` and `.expired`,
 `customer.subscription.created`, `.updated` and `.deleted`, `invoice.paid`,
-`invoice.payment_failed` and `customer.updated`. The mail worker prunes
+`invoice.payment_failed` and `customer.updated`. The account's email is
+the Customer's: a `customer.updated` event of a bound Customer whose email
+differs from the account's sets the account's back on the Customer, keyed
+by the event and the address. The account's email never changes from
+Stripe. The mail worker prunes
 event ids, and reviews, after 30 days. A Stripe failure answers 502 to the app and 503 to
 Stripe, which delivers the event again.
 
