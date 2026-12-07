@@ -361,9 +361,14 @@ transition.
     Delegate to an agent, the four tag commands (add, change, resolve and
     remove) and Set labels, and "the menu entry and the button take the owner
     to the same place" for the ten screens, Projects, Add task, a saved view
-    and a project. Not covered: the Cancel, Task settings and Open in Needs you
-    items of the task page's Task actions menu, Open task and a task search
-    result, Needs you item entries, and Subscription.)
+    and a project; and `mac/Tests/LeverageAppTests/CommandMenuParityGapTests.swift`
+    for every action FR-147 names being offered on a focused task, Cancel
+    against the page's Cancel button, Open task and a task search result,
+    Open in Needs you against the item the page opens, and Subscription
+    against the account menu. Not covered: a click on the Task settings, Open
+    in Needs you and Cancel items of the Task actions pull-down itself, which
+    cannot be driven without a real click, and numbered options of Needs you
+    kinds other than the six above.)
 - **Views and labels.**
   - Removing a label removes it from every task, and replay agrees.
     (Proven: `api/test/interfaces/label_view_calls_test.rb` "labels sort by
@@ -476,10 +481,13 @@ step 3.
 
 ## Open questions
 
+Answered "no" for version 1 by the overnight ruling on V47 (proposed by the
+orchestrator under the owner's delegation, 2026-12-07); the owner confirms.
+
 1. Should a mention reply be allowed to add a comment or a tag on the task it
-   names, or stay text only?
+   names, or stay text only? No: text only.
 2. Should Other on an approval be able to mean "approve with this change"?
    That would need a contract edit in Finishing, which the main PRD forbids
-   today.
+   today. No.
 3. Should the floor show each agent's remaining provider limit, from the
-   Credentials readings?
+   Credentials readings? No.
