@@ -6,7 +6,7 @@ Proposed on 7 December 2026 by the orchestrator under the owner's
 delegation, for item 5 of
 [#59](https://github.com/yuric/leverage/issues/59) (tracker item N7), in
 pull request [#424](https://github.com/yuric/leverage/pull/424), and
-revised there after its first adversarial review. It waits for the owner.
+revised there after its first and second adversarial reviews. It waits for the owner.
 It changes what a build's tool may do on the owner's Mac, so it needs the
 owner's acceptance and a security review before any code follows it. Its
 requirements are FR-216 to FR-218 in the
@@ -116,16 +116,82 @@ version answers both.
    build's run that ends with evidence. It records the repository's
    folders (`git rev-parse --absolute-git-dir` and `--git-common-dir`),
    the branch and its commit before the tool runs, and commits nothing if
-   any changed. It runs git with `--git-dir` and `--work-tree` given
-   explicitly, `-c core.hooksPath=/dev/null`, `-c core.fsmonitor=false`,
-   `--no-verify`, and an environment holding only `PATH`, `HOME` set to an
-   empty folder of its own, and its fixed author and committer. It writes
-   the tree with plumbing commands that apply no filter
-   (`hash-object --no-filters`, `update-index`, `write-tree`,
-   `commit-tree`) and moves only the recorded branch with `update-ref`
-   and its old value, so no clean, smudge, `textconv` or diff program
-   runs. It never pushes, fetches or merges. Phase 2 names the exact
-   commands in the runner and tests each planted route.
+   any changed. Its second review showed that plumbing run in the
+   repository still runs what the repository configures: `update-index
+   --add <path>` and `diff-files` ran a planted clean filter, and `git
+   commit` ran a `gpg.program` reached through an included configuration
+   with `commit.gpgsign`, with a stripped environment and
+   `core.hooksPath=/dev/null`. Git cannot turn off includes in a
+   repository's own configuration, which a build can write. So the runner
+   keeps the repository's configuration out of every step that could run
+   a program:
+   - **Its own git folder.** For each commit it makes a temporary git
+     folder: `HEAD`, empty `refs` and `objects`, a `config` that sets only
+     `core.bare` and its author and committer, and a copy of the
+     repository's `info/exclude` read without following a link. Every
+     step but the last runs with `GIT_DIR` on that folder,
+     `GIT_INDEX_FILE` on an index in it, `GIT_OBJECT_DIRECTORY` on the
+     repository's object folder, and that folder as the working directory.
+   - **Its own walk.** It walks the work folder itself, never descending
+     into `.git`, a folder that holds a `.git`, or a link. It reads each
+     path with `lstat`: a regular file is opened with `O_NOFOLLOW` and
+     committed as `100644` or `100755`, a symbolic link is committed as a
+     link (`120000`) whose blob is its target path, and anything else is
+     left out. It never asks git which files changed.
+   - **Only these git commands**, in this order:
+     1. `ls-tree -r -z --full-tree <recorded commit>`, which reads the
+        recorded tree so that a deleted file drops out and a submodule
+        entry is kept;
+     2. `--work-tree <work folder> check-ignore -z --stdin`, given the new
+        paths, which reads `.gitignore` files and the copied exclude file
+        to leave ignored new files out;
+     3. `hash-object -w --no-filters --stdin`, given each file's bytes by
+        the runner, so git opens no path;
+     4. `update-index -z --index-info`, which builds the runner's index
+        from those entries;
+     5. `write-tree`;
+     6. `commit-tree --no-gpg-sign <tree> -p <recorded commit>`;
+     7. `--git-dir <the repository's common git folder> -c
+        core.hooksPath=/dev/null update-ref -m <message> refs/heads/<the
+        recorded branch> <new> <recorded commit>`, run from the runner's
+        own folder, so the branch moves only if it still points at the
+        recorded commit. This is the only step that reads the repository's
+        configuration; `update-ref` runs no filter, monitor or signing
+        program, and the option turns off the `reference-transaction`
+        hook.
+   - **Forbidden:** `git commit`, `add`, `status`, `diff`, `diff-files`,
+     `update-index` given a path, `hash-object` given a path, and any
+     command run with the repository as `GIT_DIR` other than step 7.
+   - **The environment, exactly:** git is run as `/usr/bin/git`, by its
+     absolute path, in an emptied environment that holds only
+     `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`,
+     `GIT_PAGER=cat` and `GIT_TERMINAL_PROMPT=0`, plus `GIT_DIR`,
+     `GIT_INDEX_FILE` and `GIT_OBJECT_DIRECTORY` for steps 1 to 6. No
+     `HOME`, `PATH`, SSH, credential or other git variable is passed.
+     Each item has its own test (FR-218's acceptance criteria).
+
+   It never pushes, fetches or merges. Its commit stays on the Mac until
+   an outward action the owner approves pushes or merges it. Because the
+   owner's global excludes file is not read, a new file ignored only there
+   is committed unless a `.gitignore` or `info/exclude` names it.
+
+   This was tried on 2026-12-07 with Apple git 2.50.1 (`/usr/bin/git`), in
+   a scratch repository whose configuration included a file that planted
+   clean, smudge and `process` filters, `textconv`, `diff.external`,
+   `core.fsmonitor`, `core.hooksPath`, `commit.gpgsign` with a
+   `gpg.program` and, in a second run, with `gpg.format ssh` and a
+   `gpg.ssh.program`, with `* filter=x diff=x` in both `.gitattributes`
+   and `.git/info/attributes`, `reference-transaction`,
+   `post-index-change` and the commit hooks in both hook folders, and a
+   symbolic link to a file outside the repository. The steps above ran no
+   planted program, wrote an unsigned commit with the edit, the deletion
+   and the new file, left out the ignored file, committed the link as
+   `120000` with its target path as its blob, and moved `main`. In the
+   same environment, `update-index --add`, `diff-files` and `git commit`
+   ran the planted monitor and `process` filter, `git commit` with those
+   two turned off ran the planted `gpg.program` or `gpg.ssh.program`, and
+   `hash-object --no-filters link` hashed the outside file's content. The
+   script was not kept; phase 2's tests repeat each case.
 6. **`can_run_commands` gets real evidence.** A harness's fact names, as
    its evidence, a run of `scripts/real_harness_facts.sh` in which its
    build ran a project's build command under the runner's flags. Until
@@ -141,7 +207,9 @@ version answers both.
   work folder.
 - A git command, or write access to any folder outside its work folder.
 - Code it wrote that the runner's commit runs: a hook, a monitor, a
-  filter, a diff program or included configuration.
+  filter, a diff program, a signing program or included configuration.
+- A file outside its work folder read into a commit through a symbolic
+  link.
 - The seat's own token or a provider secret in the tool's environment,
   which stays as it is today.
 - A way to turn the switch on. It lives only in the server's
@@ -182,6 +250,11 @@ only the listed commands.
 - **Let the build run `git commit`** (this ADR's first version). Rejected
   after review: git runs hooks, monitors, filters and diff programs the
   build can write, and the git folder grant allowed rewriting branches.
+- **Plumbing run in the repository, with its configuration scrubbed**
+  (this ADR's second version). Rejected after review: the repository's
+  own configuration sits in the work folder, git cannot turn off its
+  includes, and `update-index --add`, `diff-files` and `git commit` ran a
+  planted filter or signing program.
 - **Refuse characters by a denylist.** Rejected after review: quotes,
   parentheses, commas, `*`, `\` and line breaks slipped through and could
   widen a tool's rule.
