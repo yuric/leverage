@@ -4065,10 +4065,9 @@ skeleton's pull request description, as rule AR-004 asks.
     API, the hosting service and the Mac app share the word lists and
     test cases in `api/contract/app_names.json`. A word split by a hyphen,
     such as `sign-in` or `pay-pal`, now passes, as the whole-part rule
-    intends. So does a brand behind a leading `0`, `1`, `3`, `5`, `i` or
-    `l`, which are read as letters (`0paypal`, `1apple`), while a digit
-    that is dropped does not hide one (`2paypal` is refused). Renaming
-    stays off. Open: the owner confirms or reverses it
+    intends. A part's leading digits are read as question 80 says, so a
+    brand at the start of a part is found behind them. Renaming stays
+    off. Open: the owner confirms or reverses it
     ([HA-28](hosted-apps/PRD.md#requirements)).
 
 <!-- markdownlint-disable-next-line MD029 -->
@@ -4080,10 +4079,12 @@ skeleton's pull request description, as rule AR-004 asks.
     resembles (`0`, `1`, `3`, `4`, `5`, `7` and `8` as `o`, `l`, `e`,
     `a`, `s`, `t` and `b`) or dropped, each one either way whatever the
     others are read as, and a name refused under any such reading is
-    refused; the other digits are dropped. A brand behind a leading
-    digit, which question 79 let pass, is now refused. The API, the
-    hosting service and the Mac app read names the same way. Open: the
-    owner confirms the rule or narrows it.
+    refused; the other digits are dropped. `2`, `6` and `9` are only
+    dropped, so the letters they are commonly read as are not read. The
+    API, the hosting service and the Mac app read names the same way.
+    Open: the owner confirms the rule or narrows it, and confirms that
+    `2`, `6` and `9` are only dropped or asks to add their letter
+    readings.
 
 <!-- markdownlint-disable-next-line MD029 -->
 76. **The two halves of ADR 0041.**
