@@ -136,6 +136,19 @@ class ControlApiTest < Minitest::Test
     assert_equal 201, @w.grant(task: task.call(limit), action: task.call(limit), manifest: site).first
   end
 
+  # A web app's grant also counts toward the day, after its web app place
+  # in the same write; over the limit it takes no place either.
+  def test_new_web_app_names_per_day_are_limited
+    @w.accounts.limits[World::ACCOUNT] = 1000
+    task = ->(n) { format("00000000-0000-4000-8000-%012d", 2000 + n) }
+    limit = Hosting::Store::NEW_NAMES_PER_DAY
+    limit.times { |n| assert_equal 201, @w.grant(task: task.call(n), action: task.call(n)).first, n }
+    places = @w.kv.get(:records, Hosting::Store::WEB_APP_PLACES)["places"]
+    assert_equal ["name_limit_reached", 403], refusal(@w.grant(task: task.call(limit), action: task.call(limit)))
+    assert_equal places, @w.kv.get(:records, Hosting::Store::WEB_APP_PLACES)["places"], "no web app place is taken"
+    assert_equal limit, @w.store.account(World::ACCOUNT)["places"]
+  end
+
   # A name found taken is drawn again with one more character, up to
   # ControlApi::NAME_ATTEMPTS draws; then the grant is refused 503
   # unavailable and writes nothing.

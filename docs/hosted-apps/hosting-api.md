@@ -234,12 +234,14 @@ Request:
   `^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$`; when the grant makes a new
   app it also follows a rename prefix's rule (see "The name check"), or
   the grant is refused `400 invalid_request`. The app's name is it, a
-  hyphen and four random characters of `[a-z0-9]` (HA-26), or `app` and
-  the four characters when `catalog_entry` is null or `short_name` is not
+  hyphen and four random characters of `[a-z0-9]` (HA-26), or more as
+  below, or `app` and those characters when `catalog_entry` is null or
+  `short_name` is not
   on the hosting service's list of catalog short names
   (`hosting/lib/hosting/catalog_names.rb`, HA-30). A drawn name that is
   already taken is drawn again with one more character, at most 8 times
-  and never past 63 characters. It is never one of
+  and never past 63 characters, so the suffix is 4 to 11 characters. It
+  is never one of
   HA-26's reserved names. `id` is at most 128
   characters and `version` a positive integer; the admin page shows both.
 - `manifest.stack` is `web_app` or `static_site`. For `web_app`, `port` is
@@ -830,8 +832,9 @@ these allow. A name is refused when:
   or `stripe`, so `apple-pie-recipes` is refused and `pineapple-shop` is
   not, unless an admin's rename allows a brand (`allow_brand`).
 
-A rename's prefix is refused `400 invalid_name`. The four characters
-drawn after the prefix, for a new app and for a rename, never make the
+A rename's prefix is refused `400 invalid_name`. The characters drawn
+after the prefix (four, or up to eleven for a new app, HA-30), for a new
+app and for a rename, never make the
 whole name refused (with a brand the admin allowed): such a draw is
 drawn again. The API, the Mac app and this service hold the same rule,
 and [`api/contract/app_names.json`](../../api/contract/app_names.json)

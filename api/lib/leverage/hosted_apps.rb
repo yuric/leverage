@@ -420,8 +420,9 @@ module Leverage
     end
 
     # The prefix of a name the hosting service made: the name without its
-    # hyphen and four drawn characters (Hosting::Ids.prefix_of).
-    def prefix_of(name) = name.sub(/-[a-z0-9]{4}\z/, "")
+    # hyphen and its 4 to 11 drawn characters, four for a rename and up to
+    # eleven for a new app (HA-30, Hosting::Ids.prefix_of).
+    def prefix_of(name) = name.sub(/-[a-z0-9]{4,11}\z/, "")
 
     # An app's address as the helper reports it from the hosting service: a
     # web address with a host only, as the app.renamed payload takes it.

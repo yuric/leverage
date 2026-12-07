@@ -146,8 +146,31 @@ class IdsTest < Minitest::Test
     assert_equal "notes-aaaaaa", Hosting::Ids.app_name("notes", Draws.new([0] * 6), length: 6)
     long = "a" * 42
     name = Hosting::Ids.app_name(long, Draws.new([0] * 63), length: 40)
-    assert_equal 63, name.length
-    assert_equal "#{long}-#{"a" * 20}", name
+    assert_equal "#{long}-#{"a" * Hosting::Ids::MAX_SUFFIX_LENGTH}", name
+    assert_operator name.length, :<=, Hosting::Ids::NAME_LENGTH
     assert_raises(ArgumentError) { Hosting::Ids.app_name("notes", Draws.new([0] * 4), length: 3) }
+    assert_equal Hosting::Ids::MAX_SUFFIX_LENGTH, Hosting::Ids::SUFFIX_LENGTH + Hosting::ControlApi::NAME_ATTEMPTS - 1
+  end
+
+  # A longer suffix that spells a blocked part is drawn again, as a
+  # four-character one is.
+  def test_a_longer_checked_suffix_that_forms_a_blocked_part_is_drawn_again
+    index = ->(text) { text.chars.map { |c| Hosting::Ids::NAME_SUFFIX.index(c) } }
+    { "wallet" => 6, "secure" => 6, "paypal7" => 7, "account42" => 9 }.each do |word, length|
+      draws = Draws.new(index.call(word) + [0] * length)
+      assert_equal "notes-#{"a" * length}", Hosting::Ids.app_name("notes", draws, check_words: true, length: length), word
+      assert_equal "notes-#{word}", Hosting::Ids.app_name("notes", Draws.new(index.call(word)), length: length), word
+    end
+  end
+
+  # The prefix of a name with 4 to 11 drawn characters; a longer last part
+  # is part of the prefix.
+  def test_the_prefix_of_a_name_with_a_longer_suffix
+    assert_equal "pocket-to-do", Hosting::Ids.prefix_of("pocket-to-do-ab12")
+    assert_equal "pocket-to-do", Hosting::Ids.prefix_of("pocket-to-do-ab12cde")
+    assert_equal "pocket-to-do", Hosting::Ids.prefix_of("pocket-to-do-ab12cdefghi")
+    assert_equal "link-in-bio-page", Hosting::Ids.prefix_of("link-in-bio-page-x1y2")
+    assert_equal "pocket-to-do-ab12cdefghij", Hosting::Ids.prefix_of("pocket-to-do-ab12cdefghij")
+    assert_equal "pocket-to-do-abc", Hosting::Ids.prefix_of("pocket-to-do-abc")
   end
 end
