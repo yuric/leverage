@@ -3802,6 +3802,35 @@ skeleton's pull request description, as rule AR-004 asks.
     and Delete may be added; whether a rule, not the builder, should check
     a condition. Nothing is built until the owner accepts.
 
+<!-- markdownlint-disable-next-line MD029 -->
+67. **A read-only board for a seat the owner allows (issue #59, item N6).**
+    An orchestrating seat reads only the task its job names, so it cannot
+    see the tasks it is asked to drive to Done. Proposed in
+    [#420](https://github.com/yuric/leverage/pull/420), by the
+    orchestrator under the owner's delegation of 2026-12-07, as
+    [FR-213 to FR-215](PRD.md#reading-the-board-functional-requirements)
+    and [ADR 0044](adr/0044-a-project-scoped-board-read-for-seats.md): a
+    server setting, `LEVERAGE_BOARD_READ_ENABLED`, off by default and set
+    only in the server's environment, under which a fourth permission, Read
+    the board, can be set in Connect and Change with a list of named
+    projects. It gates one read-only, paged and rate-limited call,
+    `GET /v1/board`, that lists each task's state, holder and whether it is
+    held, with one count per project of open Needs you items of three
+    listed task kinds, and never why a task is held, a token, a
+    credential, an account's state, a budget, the workspace's log
+    position or another project's data. Nothing visible
+    changes while the setting is off; no public build can turn it on.
+    *Chosen meanwhile:* the narrowest reading; nothing is built until the
+    owner accepts. Open: whether only Orchestrator and General seats may
+    be given it, whether tasks without a project and the tasks' tags
+    should be readable, and whether the seat should name the projects
+    itself from those it already works in instead of the owner naming them,
+    and whether Question passed on and Approval should be counted, which
+    would show when an orchestrator missed a job twice. Open, too: a seat polling over time can see a held task lose its hold
+    and holder together, which happens only when the lease of a limit,
+    sign-out or seat-pause hold ends. It cannot tell which. Whether that
+    is acceptable is the owner's call.
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged
@@ -3835,6 +3864,7 @@ run is also listed here until the owner has read it.
 | [ADR 0041](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md), Proposed | Claude proposed it in [#411](https://github.com/yuric/leverage/pull/411), in a delegated run, at the Master Orchestration Thread's request (tracker item P65). A design for the eight findings the first review of #312 left. Findings 1 to 3 are recorded as practically unreachable while there is one hosted account per workspace and per running process, an invariant guarded where a granted lease is saved by a check that ships with it and logs a mismatch, stopping only debug builds. Its known exception, a declined beta import, leaves a residual of finding 3, which is stated. A late deletion confirmation no longer resets the Sign in form, and a failed payment keeps the invoice id it was given. Its two halves, hosted access and invoice identity, can be accepted separately. Accept one or both, and each is implemented in its own pull request; reject it, and the findings stay as they are on `main`. |
 | [ADR 0042](adr/0042-agents-manage-agents-inside-the-owners-grant.md), Proposed | The orchestrator proposed it under the owner's delegation on 2026-12-07 in [#419](https://github.com/yuric/leverage/pull/419), with FR-207 to FR-209 (#59, tracker item N3): a seat with Manage agents connects, changes, pauses and removes only the agents it added, within the owner's limits, and those agents only build. Accept, change or reject it; [question 65](#questions-for-the-owner) lists the open choices. |
 | [ADR 0043](adr/0043-outward-actions-an-agent-adds.md), Proposed | Claude proposed it in [#423](https://github.com/yuric/leverage/pull/423), under the owner's delegation, for item 2 of issue #59, with FR-210 to FR-212 ([question 66](#questions-for-the-owner)). Accept it, and phase 2 builds the Add outward actions permission, advisory conditions the builder reports on and owner-only approval of every action an agent adds, all behind a server switch that stays off until the owner turns it on; reject it, and an agent's Add task keeps taking no outward actions. |
+| [ADR 0044](adr/0044-a-project-scoped-board-read-for-seats.md), Proposed | Claude proposed it in [#420](https://github.com/yuric/leverage/pull/420), as the orchestrator under the owner's delegation of 2026-12-07, for issue #59 item N6, with FR-213 to FR-215 ([question 67](#questions-for-the-owner)). Behind the server setting `LEVERAGE_BOARD_READ_ENABLED`, off by default and with no app control, Read the board is a seat permission scoped to the projects the owner names, answered by a paged, rate-limited allowlist read. Accept it and phase 2 builds it; reject it and no seat reads the board. |
 | [ADR 0045](adr/0045-what-a-build-may-run.md), Proposed | Claude proposed it in [#424](https://github.com/yuric/leverage/pull/424), as the orchestrator under the owner's delegation, for item 5 of [#59](https://github.com/yuric/leverage/issues/59). It lets the owner name each project's build commands, which the runner passes only to builds, and has the runner, not the build, commit after a build through a git folder of its own, so no repository hook, filter or signing program runs. It ships behind a server switch, off by default, that the app cannot set. A listed command runs code the project defines, so it is not a sandbox, and it can push with the owner's credentials wherever the tool's sandbox does not stop the network. Accept it, and FR-216 to FR-218 are built in their own pull requests; reject it, and builds keep today's flags ([#376](https://github.com/yuric/leverage/issues/376) stays open). |
 | [ADR 0046](adr/0046-subagents-run-inside-the-seats-run.md), Proposed | Proposed in [#422](https://github.com/yuric/leverage/pull/422) by the orchestrator under the owner's delegation, with FR-219 to FR-221 ([question 63](#questions-for-the-owner)). Read the ADR and accept, change or decline the requirements. |
 | [ADR 0047](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md), Proposed | Claude proposed it in [#421](https://github.com/yuric/leverage/pull/421), in a delegated run, under the owner's delegation, for item 7 of [#59](https://github.com/yuric/leverage/issues/59), with FR-222 to FR-224. A Wait tag keeps a task from being offered until the task it names is Done, and a cancelled named task opens a Needs you item. Accept it, and phase 2 builds it; reject it, and tasks are released by hand as today. |

@@ -516,6 +516,26 @@ the receipts and start the next deployment from a corrected commit. If
 CAIO rejects a candidate before promotion, withdraw its registered UUID
 and archive that file before starting the corrected release.
 
+Do this by hand when a draft was withdrawn or aborted without a run to
+do it, for example when you withdraw a draft that a later run has not
+yet seen, and a newer `main` commit must be selected. First confirm that
+`in-flight.json` in the private release directory records that draft's
+`commit` and `tag`; if it records another release, leave it. Then rename
+it, within the private release directory, to the name
+`archive_checkpoint` in `scripts/deploy_mac_beta.py` gives it:
+
+```sh
+cd "<private release directory>"
+mv -n in-flight.json "in-flight-withdrawn-$tag.json"
+test ! -e in-flight.json || echo "name taken: use the next free -2, -3 suffix"
+```
+
+If that name is taken, the script writes `in-flight-withdrawn-$tag-2.json`,
+then `-3`, and so on; do the same. `mv -n` never overwrites an archive, and
+the `test` shows when it refused. With
+no `in-flight.json` the next run selects current `main`. v0.1.0-beta.10
+was set aside this way before v0.1.0-beta.11 was released.
+
 Omit `--replacement` when withdrawing the current build with no safe
 alternative. The permanent link then serves availability information.
 Preserve build IDs, withdrawals, sequences and release history. Verify

@@ -61,7 +61,7 @@
 </div>
 
 <h2>Final audit (Dec 6)</h2>
-<p>Checked against main, the published v0.1.0-beta.9 and the v0.1.0-beta.10 draft. The checklist on the <a href="index.html">beta-setup page</a> matches this.</p>
+<p>Checked against main, the published v0.1.0-beta.9 and the v0.1.0-beta.10 draft (withdrawn before release; v0.1.0-beta.11 replaced it, see the Dec 7 entry). The checklist on the <a href="index.html">beta-setup page</a> matches this.</p>
 <ul class="small">
   <li><b>Done:</b> ADR 0032 (#336), the native workspace (#334), live-app builds with the bundled builder (#335, #345, #346), the public build without Docker (#339, #349), moving a Docker beta into the native workspace (#337), the push refusals in automated tests (#342), and beta.9 published with a Docker-free CAIO receipt.</li>
   <li><b>Waived by the owner:</b> the physical 8 GB M1 check.</li>
@@ -69,9 +69,9 @@
   <li><b>Still open:</b>
     <ul>
       <li>Docker-free release acceptance on the public build. On a Mac without Docker, sign in, complete a stand-in task, then quit and relaunch. On the same Mac, build a live app and check the refusals and the registry digest on a disposable target. The beta.9 CAIO run stopped at the sign-in screen. This needs the owner’s sign-in on CAIO, plus a disposable hosting target.</li>
-      <li>On the native build: a failed migration, release permits, offline unlock, the sweep and the backup. #415 (Dec 6) fixed the native restore and upgrade, which called a <code>dropdb</code> the workspace does not ship; it is not yet in a release.</li>
+      <li>On the native build: a failed migration, release permits, offline unlock, the sweep and the backup. #415 (Dec 6) fixed the native restore and upgrade, which called a <code>dropdb</code> the workspace does not ship; it is not yet in a release (now in beta.11).</li>
       <li>Idle and peak on a dedicated idle Mac, and a clean macOS 14 run. On the shared development Mac (Dec 6), beta.9’s native workspace met the beta’s idle figures. A new workspace took 0.4 s longer and the app is 428 MiB larger than the beta app alone, both waiting for the owner. The reopen time and the peaks are the baseline, as the beta never timed them; see the <a href="runtime-evaluation.md#native-workspace-resources-against-the-beta-december-6-2026">runtime evaluation</a>. #417 (backlog) tracks the three resident Rails processes that hold about 80% of the idle memory.</li>
-      <li>The v0.1.0-beta.10 draft (d687df6a) stopped in its CAIO check: CAIO did not show hosted sign-in.</li>
+      <li>The v0.1.0-beta.10 draft (d687df6a) stopped in its CAIO check: CAIO did not show hosted sign-in. It was withdrawn before release.</li>
     </ul></li>
 </ul>
 
@@ -142,6 +142,7 @@
 <li><b>Dec 6, 7:30 AM</b> Final audit for the orchestrator. #337 merged on Dec 5 and v0.1.0-beta.9 shipped with it. Item 1’s release acceptance is still open; see Final audit above. This page and the checklist were updated in a docs pull request.</li>
 <li><b>Dec 6, 11:01 PM</b> <b>#415 is merged (4b722ad5).</b> A rehearsal of signed beta.9 found that the native workspace ships no <code>dropdb</code>: <code>bin/restore</code> failed at its last step, and every upgrade left its staging copy beside the database. Databases are now dropped through <code>psql</code>. An earlier build’s leftover copy is dropped only when the live database holds the same events, within 20 s per check and 60 s in all, and kept otherwise. A test fails if the workspace names a PostgreSQL program the signed image does not ship. The full API suite passed (6747 runs, 0 failures). It is not yet in a release.</li>
 <li><b>Dec 6, 11:04 PM</b> <b>#416 is merged (858bc1e3):</b> beta.9’s native workspace measured against the beta on the shared development Mac. Idle 483 MiB and 0.3% CPU against 516 MiB and 4.6% (pass). A new workspace took 10.1 s against 9.7 s, 0.4 s over. The app is 637 MiB against the beta app’s 209 MiB plus Docker Desktop’s 2.1 GiB (pass, but 428 MiB over the app alone). The reopen, 5.5 s, and the peaks, 678 MiB under load and 797 MiB during a backup, are the baseline. Both overruns wait for your decision. #417 (backlog) records that the sweep, the API and the backup, three resident Rails processes, hold about 80% of the idle memory.</li>
+<li><b>Dec 7</b> <b>v0.1.0-beta.11 is published as a prerelease</b> from main commit 858bc1e3 (source revision 388, build efa09875-d021-4cfb-8fd1-7c99115a0a6c). The CAIO stage receipt verified at 08:46:42 UTC with hosted sign-in, Gatekeeper accepted, notarization stapled and Docker absent. It carries #415. v0.1.0-beta.10 was withdrawn before release, and its in-flight checkpoint was set aside so the run could select the newer commit.</li>
 </ul>
 </body>
 </html>
