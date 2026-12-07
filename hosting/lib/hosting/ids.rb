@@ -47,7 +47,8 @@ module Hosting
     NAME_LENGTH = 63
 
     # The catalog entry's short name and four random letters and digits
-    # (more for a new app after a taken name, below), within the 63 characters of a DNS label, and never a reserved name.
+    # (more for a new app after a taken name, below), within the 63
+    # characters of a DNS label, and never a reserved name.
     # length: more random characters, which a new app's name takes after
     # names were found taken (ControlApi#new_app!, HA-30): at most
     # MAX_SUFFIX_LENGTH, and never so many that the name passes 63
