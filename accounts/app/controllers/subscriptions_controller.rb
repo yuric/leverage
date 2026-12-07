@@ -194,6 +194,9 @@ class SubscriptionsController < ActionController::API
         code: "portal_unavailable_during_grant" }, status: :conflict
     when :no_customer then problem("There is no subscription to manage.", :conflict)
     when :no_subscription then problem("There is no subscription to change or cancel.", :conflict)
+    when :flow_unavailable
+      render json: { error: "That billing portal page is not available. Open the billing portal without it.",
+        code: "portal_flow_unavailable" }, status: :unprocessable_entity
     else render json: { portal: { url: result } }, status: :created
     end
   end
