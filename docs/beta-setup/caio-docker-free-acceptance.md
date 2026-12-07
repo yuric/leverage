@@ -69,10 +69,7 @@ alone:
 
 - Typing the hosted account email and password at sign-in (step 1.2).
 - Signing in to a provider in the provider's own window (step 3.1).
-- Entering any API token (step 2.3).
-- Creating a disposable hosted account, if the owner chooses one (the
-  decision under Part 3).
-- Minting a hosting token from an account password (step 3.7).
+- Entering any API token (step 2.3, optional).
 
 ## Part 1: sign in, add a task, quit and relaunch
 
@@ -86,7 +83,7 @@ none, and nothing in the build scripts packages `mac/Tests/StandIns`
 `scripts/runtime-prototype/native/package.py`; the finished disk image was not
 opened). So the app offers the owner no stand-in task path. A task reaches Done
 only through a builder and a reviewer, which are a provider's tool that is
-signed in. Step 1.4 is therefore marked owner-decides.
+signed in; step 1.4 says which.
 
 1. **Open the app.** Open Leverage from Applications. The first launch of a
    downloaded app can show macOS's ordinary "downloaded from the internet"
@@ -123,25 +120,20 @@ signed in. Step 1.4 is therefore marked owner-decides.
      The local API wants the owner's session, so the orchestrator has no
      read-only way to read the task itself.
 
-4. **Take the task to Done. Owner-decides.** Reaching Done needs a builder and
-   a reviewer, which need a provider login that is signed in on CAIO. The owner
-   decides which of these to do, and the receipt records the choice:
-   - Do it with a provider login the owner signs in (Credentials, Add
-     credential, the provider's own sign-in window), then Connect it and let
-     the task run to Done. This is the real path and the one this page
-     assumes. It cannot be verified end to end over SSH either: the
-     orchestrator reads the Done column from the owner.
-   - Skip it and record the half of the acceptance that this page can show
-     (steps 1.1 to 1.3, 1.5 and 1.6), leaving "complete a stand-in task" open
-     on the progress page.
-   - Have the orchestrator launch the app over SSH with
-     `LEVERAGE_TOOL_DIR` on stand-in tools copied to CAIO. I did not verify
-     that the sign-in and Connect screens then work from the GUI. It also hides
-     the real tools Part 2 installs, so it would run before Part 2 and never
-     inside it.
-   - Expected: if done, the task is in Done and its page shows a passed review.
-   - Verified by: the owner's reading, plus a `logs/seat-<id>.log` for the
-     run (`ls "$SUPPORT/logs"`).
+4. **Take the task to Done with a real provider.** Reaching Done needs a
+   builder and a reviewer. The public build ships no stand-in tools (the
+   helper reads `LEVERAGE_TOOL_DIR` only from the environment the app was
+   started with, and nothing in the build scripts packages
+   `mac/Tests/StandIns`; the finished disk image was not opened), so this step
+   uses a real provider. The owner does it in the morning with Claude Code,
+   which is already on CAIO, signing in with the owner's own account in
+   Claude's own window (Credentials, Add credential, Claude), then Connect, and
+   lets the task from step 1.3 run to Done. Codex stays aside until Part 2
+   installs it through the app.
+   - Expected: the task is in Done and its page shows a passed review.
+   - Verified by: the owner's reading of the Done column, plus a
+     `logs/seat-<id>.log` for the run (`ls "$SUPPORT/logs"`). The orchestrator
+     cannot read the task over SSH.
 
 5. **Quit.** Choose Quit Leverage from the Leverage menu and wait for the
    window to close.
@@ -200,8 +192,7 @@ the folders above. It records the path, the version text and the exit status.
    - Expected: Install shows progress, then the sheet moves on to the Codex
      sign-in step. The installer comes from `chatgpt.com/codex/install.sh`
      through `/bin/sh`, with `releases.openai.com` also allowed.
-     Cancel at the sign-in step; the owner signs in only if step 1.4 is done
-     with Codex.
+     Cancel at the sign-in step, unless the owner runs the optional step 2.5.
    - Verified by: the five `helper info` lines above for `codex`; `codex
      --version` at the found path exits 0 and prints a version; the earlier
      rehearsal installed 0.173.0 (`progress.json`, item 3), so a different
@@ -214,38 +205,51 @@ the folders above. It records the path, the version text and the exit status.
    - Verified by: the five lines for `gemini`; `agy --version` exits 0. The
      earlier rehearsal installed 1.5.23.
 
-3. **OpenCode. Owner-decides.** OpenCode runs API tokens, so its sheet is
-   reached through Add credential with an API token provider (for example
-   OpenRouter), after the owner pastes a token, names it and picks its model and
-   spend ceiling; the install check follows the Add request
-   (`AddCredentialModel`). The owner must type a token. A made-up string is
-   enough to reach the sheet and will fail verification afterwards, but I did
-   not verify that the sheet appears before the token is checked. The owner
-   decides whether to enter a made-up token, a real one, or to skip. The
-   plan's count of API tokens can also refuse the Add. If the owner enters
-   a token:
+3. **OpenCode. Optional.** OpenCode runs API tokens, so its sheet is reached
+   through Add credential with an API token provider (for example OpenRouter),
+   after the owner pastes a token, names it and picks its model and spend
+   ceiling (`AddCredentialModel`). Only the owner enters a token. If the owner
+   has no sandbox token, skip the step and record "Install sheet gated behind
+   Add credential; not run". If the owner has one:
    - Expected: the sheet says OpenCode is not installed and offers Install
      from `opencode.ai/v2/install` (`/bin/bash`; `registry.npmjs.org` allowed).
-     After install, the check continues and the token is refused or accepted.
-     Remove the credential afterwards from Credentials.
+     After install the check continues. Remove the credential afterwards from
+     Credentials.
    - Verified by: the five lines with the token provider's id; `opencode
      --version` at the found path (`~/.opencode/bin` or `~/.local/bin`) exits
      0. The earlier rehearsal installed 2.4.4.
 
-4. **Grok. No installer is offered.** The catalog has no installer for Grok
-   Build (`api/contract/harnesses/grok.json`, `installer: null`). The sheet
-   instead says "Leverage can't install {tool} yet. Install it, and Leverage
-   continues on its own." with the manual guidance. This step therefore cannot
-   be an Install step, and it is not the one the request describes. The owner
-   decides whether to run the vendor's manual command in Terminal at CAIO
-   (owner-decides, since it installs outside Leverage).
-   - Expected: the sheet shows the manual guidance, with no Install button.
-     If the owner runs the manual command, Leverage finds the tool by itself.
-   - Verified by: `helper.log` has no `Downloading installer for grok` line;
-     `ls ~/.grok/bin/grok` and `~/.grok/bin/grok --version` only if the owner
-     installed it manually.
+4. **Grok. Manual guidance shown.** The catalog has no installer for Grok
+   Build (`api/contract/harnesses/grok.json`, `installer: null`), so no Install
+   is offered. The pass is that the sheet shows the guidance; the owner does
+   not run any command and Grok stays uninstalled.
+   - Before the run, an agent checks the app's guidance against Grok Build's
+     current official install documentation and reports any difference. The
+     app's text lives in `CredentialsCopy.installCant`
+     (`mac/Sources/LeverageApp/Credentials/CredentialsCopy.swift`, "Leverage
+     can't install {tool} yet. Install it, and Leverage continues on its own."),
+     chosen in `AddCredentialModel` (`mac/Sources/LeverageApp/Credentials/
+     AddCredentialModel.swift`, the `else` branch that builds `InstallAsk` with
+     `manual: nil`), with `{tool}` from `ProviderNames.tool`, which is the
+     harness name "Grok Build". `ToolInstaller.swift` is not involved: with no
+     installer it never runs. I found no Grok install command in the app, so
+     there is no command text to compare, only that sentence. The tool is
+     looked for in `~/.grok/bin` (`extra_search_folders`).
+   - Expected: the sheet reads "Leverage can't install Grok Build yet. Install
+     it, and Leverage continues on its own." with no Install button and no
+     command to copy.
+   - Verified by: `helper.log` has no `Downloading installer for grok` line,
+     and `ls ~/.grok/bin/grok` finds nothing.
 
-After the four, run Check 0 again. The orchestrator records each tool's
+5. **Optional: a second task with the new Codex.** To prove the install end to
+   end, the owner signs in to Codex in Codex's own window, connects it, and
+   runs one more task to Done on it, as in step 1.4. The owner's choice;
+   record "not run" otherwise.
+   - Expected: the task reaches Done with Codex as the builder.
+   - Verified by: the owner's reading; a new `logs/seat-<id>.log`; `codex
+     --version` at the found path exits 0.
+
+After the steps, run Check 0 again. The orchestrator records each tool's
 path, version and the outcome in the receipt.
 
 ## Part 3: a live app with no Docker on a disposable target
@@ -268,15 +272,11 @@ hosting service (`409 digest_mismatch`,
   with Remove app. The automated tests never touched a real registry, so what
   ECR and IAM enforce is shown only by the registry reads in steps 3.3 and 3.5
   ([results so far](runtime-evaluation.md#live-app-push-refusals-in-automated-tests-december-5-2026)).
-- **The account.** The hosted account signed in on CAIO, with a live apps limit
-  of at least one on its plan. Owner-decides: use the account from Part 1, or
-  make a disposable account for the whole acceptance (an address that reaches
-  no inbox, verified, with the limit, as step 12 of
-  [Provisioning order](../../infra/hosted-apps/README.md#provisioning-order)
-  did). Creating it is owner-only, and it must be signed in from step 1.2. A
-  workspace has one hosted account.
-- **A builder and a reviewer.** The app is built by an agent. The owner signs
-  providers in (step 3.1). If the review rule that keeps a reviewer off the
+- **The account.** The hosted account from Part 1, still signed in on CAIO,
+  with a live apps limit of at least one on its plan. No account is created.
+- **A builder and a reviewer.** The app is built by an agent. The owner
+  signs providers in (step 3.1), Claude Code from Part 1 and, if installed in
+  Part 2, Codex. If the review rule that keeps a reviewer off the
   builder's provider is on, two providers are needed. I did not verify the
   rule's effect on this path.
 - **Operator side.** A read-only read of the apps account's image registry
@@ -345,42 +345,35 @@ hosting service (`409 digest_mismatch`,
    - Verified by: the owner's reading. The orchestrator does not fetch it,
      since the app is private.
 
-7. **A different digest is refused. Owner-decides.** The Mac gives no way to
-   submit another digest, and the grant's ID is not shown on any screen. The
-   only live check is a direct call to the hosting control API, not a step of
-   the app: the owner mints a hosting token from the account's password
-   (owner-only), asks for a push grant for `<digest-a>`, then asks to deploy
-   `<digest-b>` for that grant and expects `409 digest_mismatch`. The calls are
-   those in [Before any of them](../../infra/hosted-apps/README.md#before-any-of-them),
-   steps 2 and 3, with made-up workspace, task and action IDs, a made-up task
-   (not the one above) and a password kept in a mode 600 file, never on a
-   command line. It creates a second app under the account that must be removed
-   afterwards. The owner decides whether to run raw calls against the production
-   hosting service. If the owner declines, the receipt records "not run", and
-   the refusal rests on #342's automated tests alone
-   ([Live-app push refusals in automated tests](runtime-evaluation.md#live-app-push-refusals-in-automated-tests-december-5-2026)).
-   - Expected: the deploy call answers 409 with `digest_mismatch`, and
-     `describe-images` for that app shows no deployed digest-b.
-   - Verified by: the owner reads the status line and error code; the
-     operator's registry read. Nothing on CAIO is read.
+7. **A different digest is refused. Not run.** The Mac gives no way to submit
+   another digest and no screen shows the grant's ID, so there is no UI surface
+   and no account or hosting call is made. Record "not run (no UI surface;
+   covered by #342 tests)". The tests, as merged in #342:
+   - `HostedAppsTests` (`mac/Tests/LeverageHelperTests/HostedAppsTests.swift`):
+     "a grant that binds another digest than the approved one stops the action
+     before Start action and uploads nothing"; "a deploy the hosting service
+     refuses as digest_mismatch is a failed push, and no receipt is recorded".
+   - `hosting/test/push_grant_scope_test.rb`:
+     `test_a_deploy_takes_only_the_grants_digest_from_the_grants_own_repository`.
+   - `api/test/engine/hosted_apps_test.rb`: "before the owner's approval no
+     deploy is asked of the helper and its Start action is refused" (the early
+     push, step 3.3).
+   - Expected: none. Verified by: none.
 
 8. **Take the app down.** On the task's Live app card, choose Remove app and
-   confirm it. If step 3.7 ran, also remove its test app.
+   confirm it. 
    - Expected: the card reads "No app left. The app, its database and its
      images were taken down."
    - Verified by: `logs/helper.log` shows no `the app of task <id> was not
      removed`; the operator's read finds no `apps/<app id>` repository for the
      removed app. Check 0.
 
-## Decisions waiting on the owner
+## Rulings
 
-| Step | Decision |
-| --- | --- |
-| 1.4 | How to take the task to Done: a signed-in provider, skip, or an operator stand-in launch. |
-| 2.3 | Whether to enter any API token to reach OpenCode's Install, and which. |
-| 2.4 | Grok has no Install; whether to run its manual command. |
-| Part 3 account | Use the Part 1 account, or make a disposable one. |
-| 3.7 | Whether to run raw calls on production hosting for the different-digest check. |
+The orchestrator ruled on 2026-12-07, under the owner's delegation: step 1.4
+uses Claude Code and the owner's own sign-in; step 2.3 is optional; Grok passes
+on the manual guidance and is not installed; Part 3 reuses the Part 1 account
+and creates none; step 3.7 is not run.
 
 ## Receipt
 
@@ -393,7 +386,7 @@ The progress page keeps them as delivery results in `progress.json`, under
 `results."1"` and a new `results."3"`, and in the log of
 [item1-progress.html](item1-progress.html). The record carries no home
 path, email address or account id: write the account as "the owner's account"
-or "a disposable account" and keep any identifier out.
+and keep any identifier out.
 
 ```text
 Receipt: Docker-free acceptance of v0.1.0-beta.11 on CAIO
@@ -410,18 +403,17 @@ Item 1, Docker-free release acceptance
  Hosted sign-in screen reached (1.1):                  result:
  Signed in, Task board opened (1.2):                   result:
  Task added from the form, title and column (1.3):     result:
- Task to Done (1.4), method chosen:                    result:
+ Task to Done with Claude Code (1.4):                  result:
  Quit, app and workspace stopped (1.5):               result:
  Relaunch, native-build unchanged, task intact (1.6):  result:
  Live app, early push: nothing sent before approval (3.3):   result:
  Approved image digest (first 12 hex):
  Registry digest equals the approved digest (3.5):     result:
  Task Done and app online (3.4, 3.6):                  result:
- Different digest refused, 409 digest_mismatch (3.7):  result (or not run):
+ Different digest refused (3.7):  not run (no UI surface; covered by #342 tests)
  Docker never present or started during Part 3:        result:
  App taken down (3.8):                                 result:
- Target and account used (disposable or the owner's):
- Owner-decides items and the choice made:
+ Target (throwaway app) and account (the Part 1 account):
  Unverified or not run, and why:
 
 Item 3, subtask 3, installers on a clean Apple Silicon Mac
@@ -429,7 +421,9 @@ Item 3, subtask 3, installers on a clean Apple Silicon Mac
  Codex   |
  Gemini (agy) |
  OpenCode (via token provider) |
- Grok (manual guidance, no installer) |
+ Grok (manual guidance shown, not installed) |
+ Codex second task (optional, 2.5):  result:
+ Guidance text checked against Grok's official docs (agent):  result:
  Failed stage and sanitized helper warning, if any:
 
 Result for item 1:  accepted / not accepted / partly (state which half)
