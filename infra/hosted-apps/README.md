@@ -714,8 +714,9 @@ accepted for launch, and the wait is unchanged.
   (1,000 by default). It costs $5 a month, $1 for the rule and $0.60 per
   million requests.
 - The control API has no CloudFront in front of it, so it has no WAF rate
-  rule: its reserved concurrency (`ControlConcurrency`) and a per-address
-  limit of 60 calls a minute in each execution environment bound it. It
+  rule: its reserved concurrency (`ControlConcurrency`) and a per-client
+  limit of 60 calls a minute in each execution environment bound it, a
+  client being an IPv4 address or an IPv6 address's /64. It
   checks a hosting token's signature, audience and expiry with the account
   service's public keys (`HostingTokenKeys`, one, or two while the key is
   rotated) before it calls the account service, so a forged or random
@@ -835,6 +836,7 @@ metric filters into the `Leverage/Hosting` namespace and alarms on them:
 | `leverage-hosting-web-places-reconcile-failures` | `"event": "web_places_reconcile_failed"`: the initialization or the hourly mend of the web app places' count failed, or a mark could not be mended; the figures invocation fails too | `/aws/lambda/leverage-hosting-figures` |
 | `leverage-hosting-web-places-count-mismatch` | `"event": "web_places_count_mismatch"`: the hourly recount found the count apart from the marks it counts, and set it to the recount; a write moved one without the other | `/aws/lambda/leverage-hosting-figures` |
 | `leverage-hosting-deploy-wrong-image` | `"event": "deploy_wrong_image"`, with the deploy, the app and an `outcome` of `restored`, `withdrawn`, `changed` or `pending`: a switched deploy was found serving a version that runs another image or that Lambda no longer has, or a version that was to go back runs another image, and again on every try of a repair still pending ([hosting-api.md](../../docs/hosted-apps/hosting-api.md#the-deploy-object)) | `/aws/lambda/leverage-hosting-deploy`, `/aws/lambda/leverage-hosting-teardown` |
+| `leverage-hosting-deploy-async-events-dropped`, `leverage-hosting-teardown-async-events-dropped` | Lambda's `AsyncEventsDropped` metric, 1 in 5 minutes: the worker's asynchronous event was dropped without succeeding: after three failed attempts, which the `-errors` alarms also count, or, with no other signal, because it expired or was throttled before it ran | none: a Lambda metric of `leverage-hosting-deploy` and `leverage-hosting-teardown` |
 
 The other lines the hosting service logs raise no alarm, each for a
 reason. `test_templates.py` fails when a new event name is logged that
