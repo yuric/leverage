@@ -1,4 +1,5 @@
 require "test_helper"
+require "tmpdir"
 require_relative "../support/http_calls"
 
 # The agent calls of a seat with Manage agents (PRD FR-208, FR-209,
@@ -45,6 +46,46 @@ class AgentManagementCallsTest < ActionDispatch::IntegrationTest
     assert_equal 0, Seat.where(added_by_seat_id: @manager.id).count
     assert_not Event.where(actor_kind: "seat", actor_id: @manager.id).exists?
   end
+
+  test "while the switch is off a denied release permit answers on every agent call as on an unknown path" do
+    ENV[SWITCH] = nil
+    sent = headers
+    Dir.mktmpdir do |folder|
+      stub_const(Leverage::ReleasePermit, :BUILD, SecureRandom.uuid) do
+        stub_const(Leverage::ReleasePermit, :RECORD, File.join(folder, "status.json")) do
+          post "/v1/no-such-path", headers: sent, as: :json
+          expected = [ response.status, response.parsed_body.dig("error", "code") ]
+          assert_equal 503, expected.first
+          get "/v1/agents", headers: sent
+          assert_equal expected, [ response.status, response.parsed_body.dig("error", "code") ]
+          post "/v1/agents", params: body, headers: sent, as: :json
+          assert_equal expected, [ response.status, response.parsed_body.dig("error", "code") ]
+        end
+      end
+    end
+  end
+
+  test "while the switch is off the owner's manage_agents and plan count get the schema's message for an unknown field" do
+    ENV[SWITCH] = nil
+    owner = { "Authorization" => "Bearer #{@scenario.owner_token}" }
+    connect = { "name" => "Made-up", "role" => "builder", "provider" => "codex", "model" => nil, "effort" => nil,
+                "strength_rank" => nil, "credential_id" => nil }
+    post "/v1/owner/seats", params: connect.merge("made_up_field" => nil), headers: owner.merge(key), as: :json
+    assert_response :unprocessable_entity
+    unknown = response.parsed_body.dig("error", "message")
+    assert_match(/\AThe body does not match the contract: \/made_up_field /, unknown)
+    post "/v1/owner/seats", params: connect.merge("manage_agents" => nil), headers: owner.merge(key), as: :json
+    assert_response :unprocessable_entity
+    assert_equal unknown.gsub("made_up_field", "manage_agents"), response.parsed_body.dig("error", "message")
+    post "/v1/owner/seats/#{@manager.id}/change", params: { "manage_agents" => nil }, headers: owner.merge(key), as: :json
+    assert_response :unprocessable_entity
+    assert_equal unknown.gsub("made_up_field", "manage_agents"), response.parsed_body.dig("error", "message")
+    post "/v1/owner/settings", params: { "plan_agents_count" => 3 }, headers: owner.merge(key), as: :json
+    assert_response :unprocessable_entity
+    assert_equal unknown.gsub("made_up_field", "plan_agents_count"), response.parsed_body.dig("error", "message")
+  end
+
+  def key = { "Idempotency-Key" => "key-#{SecureRandom.hex(8)}" }
 
   test "a seat's change of its agent's name to another agent's token is 422 invalid" do
     ENV[SWITCH] = "true"

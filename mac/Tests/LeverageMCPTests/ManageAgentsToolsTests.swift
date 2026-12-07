@@ -59,33 +59,45 @@ struct ManageAgentsToolsTests {
         #expect(Self.reviewAndJob.allSatisfy { catalog.tool(named: $0) == nil })
     }
 
-    @Test("the session lists tools by the join read, and keeps the plain list when the read fails")
-    func sessionList() async throws {
-        let withLimits = try await listed(role: .general, read: { self.join(manage: Self.limits) })
-        #expect(Self.management.allSatisfy { withLimits.contains($0) })
-        let failed = try await listed(role: .general, read: { nil })
-        #expect(Self.management.allSatisfy { !failed.contains($0) })
-        #expect(failed == names(ToolCatalog(role: .general)))
-        let unread = try await listed(role: .general, read: nil)
-        #expect(unread == failed)
-        let added = try await listed(role: .general, read: { self.join(addedBy: UUID()) })
-        #expect(Self.reviewAndJob.allSatisfy { !added.contains($0) })
+
+    /// A stand-in API: counts every call, answers the capability
+    /// declaration, answers `get_join` with `join` and anything else with
+    /// `other`.
+    private static func transport(
+        calls: Counter, join: JSONValue, other: JSONValue = .object([:])
+    ) -> @Sendable (ToolRequest) async throws -> ToolResponse {
+        { request in
+            _ = calls.next()
+            switch request.operation {
+            case .declareCapabilities: return ToolResponse(status: 200, body: .object(["outcome": .string("completed")]))
+            case .getJoin: return ToolResponse(status: 200, body: join)
+            default: return ToolResponse(status: 200, body: other)
+            }
+        }
     }
 
-    @Test("with the server switch off the join read has neither field, and the session lists none of the seven")
-    func switchOff() async throws {
-        let off = try LeverageJSON.decoder().decode(
-            JoinInstructions.self,
-            from: Data(#"{"text":"t","role":"general","connection":"mcp","permissions":{"work":true,"deliver":true,"create":true},"models":[]}"#.utf8))
-        #expect(off.manageAgents == nil && off.addedBySeatID == nil)
-        let listed = try await listed(role: .general, read: { off })
-        #expect(Self.management.allSatisfy { !listed.contains($0) })
-        #expect(listed == names(ToolCatalog(role: .general)))
+    private static let switchOffJoin: JSONValue = .object([
+        "text": .string("t"), "role": .string("general"), "connection": .string("mcp")])
+
+    private static var managingJoin: JSONValue {
+        .object([
+            "text": .string("t"), "role": .string("general"), "connection": .string("mcp"),
+            "manage_agents": .object([
+                "roles": .array([.string("builder")]), "credential_ids": .array([]), "providers": .array([]),
+                "most_at_once": .number(2)])])
     }
 
-    @Test("the session reads the join once, and again only after a read that failed")
-    func readsOnce() async throws {
-        let reads = Counter()
+    private static var addedJoin: JSONValue {
+        .object([
+            "text": .string("t"), "role": .string("general"), "connection": .string("mcp"),
+            "added_by_seat_id": .string(UUID().uuidString.lowercased())])
+    }
+
+    /// A session against `transport`, driven by `drive`.
+    private func session(
+        transport: @escaping @Sendable (ToolRequest) async throws -> ToolResponse, log: Log = Log(component: "mcp", write: { _ in }),
+        drive: (ScriptedMCPClient) throws -> Void
+    ) async throws {
         let input = Pipe()
         let output = Pipe()
         let client = ScriptedMCPClient(input: input.fileHandleForWriting, output: output.fileHandleForReading)
@@ -93,20 +105,72 @@ struct ManageAgentsToolsTests {
             defer { try? output.fileHandleForWriting.close() }
             let server = MCPServer(
                 input: input.fileHandleForReading, output: output.fileHandleForWriting,
-                caller: ToolCaller(transport: { _ in ToolResponse(status: 500, body: .null) }),
-                catalog: ToolCatalog(role: .general), log: Log(component: "mcp", write: { _ in }),
-                token: "fixture-seat-value", role: .general,
-                joinRead: { reads.next() == 1 ? nil : JoinInstructions(text: "t", role: .general, connection: .mcp) })
+                caller: ToolCaller(transport: transport), catalog: ToolCatalog(role: .general), log: log,
+                token: "fixture-seat-value", role: .general)
             try await server.run()
         }
         _ = try client.initialize(protocolVersion: "2025-06-18")
-        for id in 7...9 {
-            try client.send(["jsonrpc": "2.0", "method": "tools/list", "id": id, "params": [String: Any]()])
-            _ = try client.receive()
-        }
+        try drive(client)
         try client.closeInput()
         try await task.value
-        #expect(reads.count == 2)
+    }
+
+    private func list(_ client: ScriptedMCPClient, id: Int) throws -> [String] {
+        try client.send(["jsonrpc": "2.0", "method": "tools/list", "id": id, "params": [String: Any]()])
+        let response = try #require(try client.receive() as? [String: Any])
+        let tools = try #require((response["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+        return tools.compactMap { $0["name"] as? String }
+    }
+
+    @Test("tools/list makes no call of its own: before any join read, and with the switch off, it is the plain list")
+    func listMakesNoCall() async throws {
+        let calls = Counter()
+        let plain = names(ToolCatalog(role: .general))
+        try await session(transport: Self.transport(calls: calls, join: Self.switchOffJoin)) { client in
+            #expect(try list(client, id: 7) == plain)
+            #expect(calls.count == 0)
+            let reply = try client.call(name: "get_join")
+            #expect(reply["isError"] as? Bool == false)
+            // With the switch off the join read has neither field: no
+            // list_changed, and the list stays the plain one.
+            #expect(try list(client, id: 8) == plain)
+            #expect(Self.management.allSatisfy { !plain.contains($0) })
+        }
+        #expect(calls.count == 2)  // the declaration and get_join, never tools/list
+    }
+
+    @Test("a join read with manage_agents sends list_changed once, and the seven tools are then listed and callable")
+    func joinAddsTheTools() async throws {
+        let calls = Counter()
+        try await session(transport: Self.transport(calls: calls, join: Self.managingJoin)) { client in
+            let before = try list(client, id: 7)
+            #expect(Self.management.allSatisfy { !before.contains($0) })
+            try client.send(["jsonrpc": "2.0", "id": 20, "method": "tools/call", "params": ["name": "get_join", "arguments": [String: Any]()]])
+            _ = try client.receive()
+            let note = try #require(try client.receive() as? [String: Any])
+            #expect(note["method"] as? String == "notifications/tools/list_changed")
+            #expect(note["id"] == nil)
+            let listed = try list(client, id: 8)
+            #expect(Self.management.allSatisfy { listed.contains($0) })
+            // Reading the same join again changes nothing: no second notice.
+            let again = try client.call(name: "get_join")
+            #expect(again["isError"] as? Bool == false)
+            let reply = try client.call(name: "list_agents")
+            #expect(reply["isError"] as? Bool == false)
+        }
+    }
+
+    @Test("a join read naming the adding seat removes every review and job tool")
+    func addedLosesJudgingTools() async throws {
+        try await session(transport: Self.transport(calls: Counter(), join: Self.addedJoin)) { client in
+            try client.send(["jsonrpc": "2.0", "id": 20, "method": "tools/call", "params": ["name": "get_join", "arguments": [String: Any]()]])
+            _ = try client.receive()
+            let note = try #require(try client.receive() as? [String: Any])
+            #expect(note["method"] as? String == "notifications/tools/list_changed")
+            let listed = try list(client, id: 8)
+            #expect(Self.reviewAndJob.allSatisfy { !listed.contains($0) })
+            #expect(listed.contains("claim_next_task"))
+        }
     }
 
     @Test("a connect_agent answer reaches the agent, and its seat token and landing prompt are in no log line")
@@ -116,54 +180,18 @@ struct ManageAgentsToolsTests {
         let body: JSONValue = .object([
             "seat_token": .string(token), "text": .string("Join with \(token) at the address.")])
         let lines = LockedLines()
-        let input = Pipe()
-        let output = Pipe()
-        let client = ScriptedMCPClient(input: input.fileHandleForWriting, output: output.fileHandleForReading)
-        let task = Task.detached {
-            defer { try? output.fileHandleForWriting.close() }
-            let server = MCPServer(
-                input: input.fileHandleForReading, output: output.fileHandleForWriting,
-                caller: ToolCaller(transport: { _ in ToolResponse(status: 200, body: body) }),
-                catalog: ToolCatalog(role: .general), log: Log(component: "mcp", write: { lines.add($0) }),
-                token: "fixture-seat-value", role: .general,
-                joinRead: { JoinInstructions(text: "t", role: .general, connection: .mcp, manageAgents: Self.limits) })
-            try await server.run()
+        let transport = Self.transport(calls: Counter(), join: Self.managingJoin, other: body)
+        try await session(transport: transport, log: Log(component: "mcp", write: { lines.add($0) })) { client in
+            try client.send(["jsonrpc": "2.0", "id": 20, "method": "tools/call", "params": ["name": "get_join", "arguments": [String: Any]()]])
+            _ = try client.receive()
+            _ = try client.receive()
+            let reply = try client.call(name: "connect_agent", arguments: ["name": "helper", "role": "builder"])
+            let content = try #require(reply["content"] as? [[String: Any]])
+            #expect((content.first?["text"] as? String)?.contains(token) == true)
         }
-        _ = try client.initialize(protocolVersion: "2025-06-18")
-        try client.send(["jsonrpc": "2.0", "method": "tools/list", "id": 7, "params": [String: Any]()])
-        _ = try client.receive()
-        let reply = try client.call(name: "connect_agent", arguments: ["name": "helper", "role": "builder"])
-        let content = try #require(reply["content"] as? [[String: Any]])
-        #expect((content.first?["text"] as? String)?.contains(token) == true)
-        try client.closeInput()
-        try await task.value
         #expect(lines.all.allSatisfy { !$0.contains(token) && !$0.contains(String(token.dropFirst(4))) })
         let line = "answer {\"seat_token\":\"\(token)\"}"
         #expect(!Redaction.redact(line).contains(token))
-    }
-
-    private func listed(
-        role: SeatRole, read: (@Sendable () async -> JoinInstructions?)?
-    ) async throws -> [String] {
-        let input = Pipe()
-        let output = Pipe()
-        let client = ScriptedMCPClient(input: input.fileHandleForWriting, output: output.fileHandleForReading)
-        let task = Task.detached {
-            defer { try? output.fileHandleForWriting.close() }
-            let server = MCPServer(
-                input: input.fileHandleForReading, output: output.fileHandleForWriting,
-                caller: ToolCaller(transport: { _ in ToolResponse(status: 500, body: .null) }),
-                catalog: ToolCatalog(role: role), log: Log(component: "mcp", write: { _ in }),
-                token: "fixture-seat-value", role: role, joinRead: read)
-            try await server.run()
-        }
-        _ = try client.initialize(protocolVersion: "2025-06-18")
-        try client.send(["jsonrpc": "2.0", "method": "tools/list", "id": 7, "params": [String: Any]()])
-        let response = try #require(try client.receive() as? [String: Any])
-        let tools = try #require((response["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        try client.closeInput()
-        try await task.value
-        return tools.compactMap { $0["name"] as? String }
     }
 }
 

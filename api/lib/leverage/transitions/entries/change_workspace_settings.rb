@@ -14,7 +14,7 @@ module Leverage
           # is on.
           return unless ctx.request.params.key?(PLAN_COUNT) && !AgentManagement.enabled?
 
-          raise Invalid, "The settings must match the contract."
+          raise Invalid, AgentManagement.unknown_field(PLAN_COUNT)
         end
 
         def refusals(_ctx) = [ state_refusal(nil) ].compact

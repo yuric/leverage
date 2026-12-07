@@ -1,3 +1,5 @@
+require "json_schemer"
+
 module Leverage
   # Agents that manage agents (PRD FR-207 to FR-209, proposed; ADR 0042,
   # Proposed). A seat the owner gives Manage agents, with its limits, may
@@ -9,8 +11,11 @@ module Leverage
   # Everything here sits behind the server switch
   # LEVERAGE_AGENT_MANAGEMENT_ENABLED, on only when it is "true". The
   # operator sets it; no app, owner or agent call does. While it is off the
-  # agent calls are refused forbidden, granting Manage agents is 422
-  # invalid, and no read carries a new field. The two judging rules still
+  # agent calls answer 404 as paths that do not exist, the owner's Manage
+  # agents field is 422 invalid, even as null, with the message the body's
+  # schema gave an unknown field before it existed, and no read carries a
+  # new field. (A seat's command that reached the transition function some
+  # other way would be refused forbidden; no route gives it one.) The two judging rules still
   # apply to seats a seat added while it was on (grants stored then stay,
   # unused): with no such seat in a workspace they change nothing.
   module AgentManagement
@@ -47,6 +52,14 @@ module Leverage
 
     def enabled? = ENV.fetch(SWITCH, nil) == "true"
 
+    # What Http::RequestSchema answered for a body with this field before
+    # the field existed, made by the same validator: while the switch is off
+    # the owner's Manage agents field and the plan count get exactly that.
+    def unknown_field(name)
+      error = JSONSchemer.schema({ "type" => "object", "additionalProperties" => false }).validate({ name => nil }).first
+      "The body does not match the contract: #{error.fetch("data_pointer")} #{error.fetch("error")}"
+    end
+
     # --- the grant -------------------------------------------------------------
 
     # Whether a seat added this one: such an agent only builds.
@@ -77,8 +90,9 @@ module Leverage
       Seat.find_by(id: ctx.request.caller_id, workspace_id: ctx.workspace.id) || raise(Transitions::NotFound, "No such seat")
     end
 
-    # forbidden while the switch is off, and for a seat that is disabled,
-    # paused or removed, or has no Manage agents (FR-207); else nil.
+    # forbidden for a seat that is disabled, paused or removed, or has no
+    # Manage agents (FR-207), and, as a second guard behind the routes'
+    # 404, while the switch is off; else nil.
     def call_refusal(seat)
       usable = enabled? && seat.enabled && !seat.paused && seat.removed_at.nil? && seat.manage_agents.present?
       "forbidden" unless usable
@@ -106,10 +120,10 @@ module Leverage
     # for off, else the limits, stored with their keys in a fixed order.
     # 422 invalid while the switch is off, or for a credential outside
     # Credentials. The body's schema has checked the shape. While the
-    # switch is off the field is refused even as null, as the body's schema
-    # refused an unknown field before Manage agents existed.
+    # switch is off the field is refused even as null, with the message the
+    # body's schema gave an unknown field before Manage agents existed.
     def owner_value(ctx, value)
-      raise Transitions::Invalid, "Manage agents is off on this server." unless enabled?
+      raise Transitions::Invalid, unknown_field("manage_agents") unless enabled?
       return nil if value.nil?
 
       ids = value.fetch("credential_ids")

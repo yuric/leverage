@@ -38,10 +38,7 @@ class CallerInterfacesTest < ActionDispatch::IntegrationTest
     @scenario = Scenario.new
     @seat = @scenario.seat(role: "builder")
     @tokens = { seat: @scenario.token_for(@seat), owner: @scenario.owner_token, helper: @scenario.helper_token }
-    # The agent management calls answer 404 before sign-in while their
-    # switch is off (FR-207, proposed); with it on, sign-in is checked.
     @switch = ENV.fetch(Leverage::AgentManagement::SWITCH, nil)
-    ENV[Leverage::AgentManagement::SWITCH] = "true"
   end
 
   teardown { ENV[Leverage::AgentManagement::SWITCH] = @switch }
@@ -63,6 +60,10 @@ class CallerInterfacesTest < ActionDispatch::IntegrationTest
     next if interface == :public
 
     test "#{operation_id}: only the #{interface}'s token gets past sign-in" do
+      # The agent management calls answer 404 before sign-in while their
+      # switch is off (FR-207, proposed); for them alone it is turned on, so
+      # that sign-in is checked. Every other call runs with it off.
+      ENV[Leverage::AgentManagement::SWITCH] = "true" if HttpCalls.operation(operation_id).fetch("caller") == "agent_manager"
       before = counts
       (%i[seat owner helper] - [ interface ]).each do |other|
         send_with(operation_id, @tokens.fetch(other))

@@ -34,8 +34,13 @@ struct ToolCatalog: Sendable {
     /// agent management fields (the server switch is off), the list is what
     /// it was before Manage agents.
     init(role: SeatRole? = nil, join: JoinInstructions? = nil) {
-        let managing = join?.manageAgents != nil
-        let added = join?.addedBySeatID != nil
+        self.init(role: role, managing: join?.manageAgents != nil, added: join?.addedBySeatID != nil)
+    }
+
+    /// `managing`: the seat's join instructions carry Manage agents;
+    /// `added`: they name the seat that added it. Both false is the list as
+    /// it was before Manage agents.
+    init(role: SeatRole?, managing: Bool, added: Bool) {
         tools = Self.all
             .filter { role == nil || $0.roles.contains(role!) }
             .filter { managing || !Self.agentManagementTools.contains($0.definition.operation) }

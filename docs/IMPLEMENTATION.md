@@ -3818,8 +3818,9 @@ skeleton's pull request description, as rule AR-004 asks.
     `LEVERAGE_AGENT_MANAGEMENT_ENABLED`, off unless the operator sets it,
     as the owner's condition of 2026-12-07 requires, so nothing the owner
     sees changes until it is on; Manage agents is off for every seat until
-    the owner turns it on with its limits, which name each role, Builder or
-    General only, and the providers an agent that connects on its own may
+    the owner turns it on with its limits, which name each role, Builder only
+    (ADR 0042 item 2 says Builder or General; the overnight ruling
+    narrowed it, and the ADR carries a dated amendment), and the providers an agent that connects on its own may
     name; an agent it adds never has Manage agents, a permission the seat
     lacks or a higher strength rank, and only builds: it never reviews,
     checks, answers, approves, suggests solutions or drafts a contract, so
@@ -3853,7 +3854,17 @@ skeleton's pull request description, as rule AR-004 asks.
     Decided under the delegation, from ADR 0042 item 4 (the owner keeps
     every power): a seat may not resume an agent it did not pause itself,
     or enable again an agent that is disabled; both are refused
-    `forbidden`. A consequence of ADR 0042 item 7 with the switch on: a
+    `forbidden`. Those are the only owner changes a seat cannot undo:
+    within its limits it can still change an agent's Work on tasks or
+    Deliver tasks, model or credential, or remove it and connect a
+    replacement, so the owner's real lever is the seat's own grant (FR-208).
+    Decided under the delegation, 2026-12-07: with the switch off, every
+    agent management call answers as an unknown path, 404, before sign-in
+    and after the release permit, rather than `forbidden`, so that a server
+    with the switch off shows no trace of the calls; and the owner's
+    `manage_agents` field, even as null, and the plan's agents count are
+    refused `invalid` with the contract's message for an unknown field
+    (FR-207). A consequence of ADR 0042 item 7 with the switch on: a
     General seat with Manage agents never reviews the work of the builders
     it added, so in a workspace whose only reviewing seat is that General
     seat, their tasks wait for another reviewer, as with no eligible

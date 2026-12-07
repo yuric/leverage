@@ -4,10 +4,15 @@ module V1
     # ADR 0042): each runs the owner's seat command of the same name with
     # the seat as caller, and the entry adds the seat's limits as refusals
     # (Leverage::AgentManagement). While LEVERAGE_AGENT_MANAGEMENT_ENABLED
-    # is off every call answers 404 before the token is read, as a path
-    # that does not exist, so nothing differs from a server without them.
+    # is off every call answers as a path that does not exist: after the
+    # release permit, as every path is checked (503 when it is denied), and
+    # before the token is read, so nothing differs from a server without
+    # them.
     class AgentsController < BaseController
-      prepend_before_action { route_not_found unless Leverage::AgentManagement.enabled? }
+      prepend_before_action do
+        Leverage::ReleasePermit.check!
+        route_not_found unless Leverage::AgentManagement.enabled?
+      end
 
       def index
         seat = current_seat

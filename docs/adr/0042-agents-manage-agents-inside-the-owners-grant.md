@@ -24,6 +24,12 @@ tasks, Deliver tasks and Create tasks, made the owner's Remove of a seat
 offer to remove the agents it added, recorded that item 10 goes beyond
 ADR 0006, and settled the choices left open in What remains.
 
+Amended on 7 December 2026, as built behind the switch in
+[#476](https://github.com/yuric/leverage/pull/476): item 2's roles are
+Builder only, not Builder or General, as the overnight ruling decided. A
+seat may resume only an agent it paused itself and never enables a
+disabled one again (FR-208). The rest of this decision stands.
+
 ## Context
 
 Only the owner can connect, change, pause or remove a seat today. The agent

@@ -85,7 +85,40 @@ actor ToolCaller {
                 hasDeclared = true
             }
         }
-        return await perform(request, suppliedKey: arguments["idempotency_key"] != nil)
+        let result = await perform(request, suppliedKey: arguments["idempotency_key"] != nil)
+        if request.operation == .getJoin { observeJoin(result) }
+        return result
+    }
+
+    /// What the seat's latest join instructions said of Manage agents
+    /// (FR-208, proposed): whether they carry its limits, and whether they
+    /// name the seat that added it. Neither until the agent reads them, so
+    /// the tools stay as they were before Manage agents. The session makes no
+    /// call of its own to learn them: the agent reads its join instructions.
+    struct JoinFields: Equatable, Sendable {
+        var managing = false
+        var added = false
+    }
+
+    private(set) var joinFields = JoinFields()
+    private var joinFieldsChanged = false
+
+    /// True once after the join fields change, when the tool list should be
+    /// listed again.
+    func takeJoinFieldsChange() -> Bool {
+        defer { joinFieldsChanged = false }
+        return joinFieldsChanged
+    }
+
+    private func observeJoin(_ result: ToolResult) {
+        guard !result.isError, let body = result.response?.body else { return }
+        let fields = JoinFields(
+            managing: (body["manage_agents"]?.objectValue).map { !$0.isEmpty } ?? false,
+            added: body["added_by_seat_id"]?.stringValue != nil)
+        if fields != joinFields {
+            joinFields = fields
+            joinFieldsChanged = true
+        }
     }
 
     func heartbeat() async {

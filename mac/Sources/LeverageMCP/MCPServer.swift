@@ -9,29 +9,33 @@ struct MCPServer: Sendable {
 
     private let stdio: StdioTransport
     private let caller: ToolCaller
-    private let catalogBox: CatalogBox
+    private let catalog: ToolCatalog
     private let role: SeatRole?
-    private let joinRead: (@Sendable () async -> JoinInstructions?)?
     private let log: Log
     private let token: String
-    private var catalog: ToolCatalog { catalogBox.current }
 
-    /// `joinRead` reads the seat's own join instructions the first time the
-    /// client lists the tools, so that the list can follow Manage agents and
-    /// Added by (FR-208): once a session, and again only after a read that
-    /// failed, which leaves the list as it was. Nil reads nothing.
+    /// `role` filters the tools a join read adds or removes (FR-208); the
+    /// session never reads the join itself: the agent's own `get_join`
+    /// result says what to list, and changes the list with
+    /// notifications/tools/list_changed.
     init(
         input: FileHandle, output: FileHandle, caller: ToolCaller, catalog: ToolCatalog,
-        log: Log, token: String, role: SeatRole? = nil,
-        joinRead: (@Sendable () async -> JoinInstructions?)? = nil
+        log: Log, token: String, role: SeatRole? = nil
     ) {
         stdio = StdioTransport(input: input, output: output)
         self.caller = caller
-        self.catalogBox = CatalogBox(catalog)
+        self.catalog = catalog
         self.role = role
-        self.joinRead = joinRead
         self.log = log
         self.token = token
+    }
+
+    /// The tools as the agent's latest join instructions show them: the
+    /// catalog as given until they carry Manage agents or Added by.
+    private func currentCatalog() async -> ToolCatalog {
+        let fields = await caller.joinFields
+        guard fields != ToolCaller.JoinFields() else { return catalog }
+        return ToolCatalog(role: role, managing: fields.managing, added: fields.added)
     }
 
     func run() async throws {
@@ -59,6 +63,11 @@ struct MCPServer: Sendable {
             } else if let reply = await dispatch(value) {
                 try stdio.write(reply)
             }
+            // FR-208 (proposed): the join instructions said Manage agents or
+            // Added by changed, so the tools change.
+            if await caller.takeJoinFieldsChange() {
+                try stdio.write(["jsonrpc": "2.0", "method": "notifications/tools/list_changed"] as JSONRPC.Object)
+            }
         }
     }
 
@@ -79,11 +88,9 @@ struct MCPServer: Sendable {
         case "ping":
             return JSONRPC.result([:], id: id)
         case "tools/list":
-            if let joinRead, !catalogBox.joined, let join = await joinRead() {
-                catalogBox.join(ToolCatalog(role: role, join: join))
-            }
-            return JSONRPC.result(["tools": catalog.tools.map(\.wireValue)], id: id)
+            return JSONRPC.result(["tools": await currentCatalog().tools.map(\.wireValue)], id: id)
         case "tools/call":
+            let catalog = await currentCatalog()
             guard let name = params?["name"] as? String, let tool = catalog.tool(named: name),
                   let arguments = Self.arguments(params?["arguments"]) else {
                 await caller.recordActivity()
@@ -127,24 +134,3 @@ struct MCPServer: Sendable {
     }
 }
 
-/// The tool list one session answers with; replaced when the join read says
-/// more or fewer tools belong to the seat.
-private final class CatalogBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: ToolCatalog
-    private var read = false
-
-    init(_ catalog: ToolCatalog) { value = catalog }
-
-    var current: ToolCatalog { lock.withLock { value } }
-
-    /// Whether the join read has answered once this session.
-    var joined: Bool { lock.withLock { read } }
-
-    func join(_ catalog: ToolCatalog) {
-        lock.withLock {
-            value = catalog
-            read = true
-        }
-    }
-}
