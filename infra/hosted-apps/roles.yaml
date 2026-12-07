@@ -207,7 +207,7 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: leverage-hosting-jobs
-      Description: The scheduled jobs. Not the admin API, which has a role of its own.
+      Description: The scheduled jobs. The admin API has a role of its own.
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -217,7 +217,9 @@ Resources:
             Condition:
               StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
       Policies:
-        - PolicyName: run-the-jobs
+        # The name is historical (the admin API once ran here too); renaming it
+        # would delete and put the policy, a window with no rights at all.
+        - PolicyName: run-the-admin-api-and-jobs
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
@@ -269,6 +271,11 @@ Resources:
               - Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource:
+                  # The admin function's log group stays here until no release
+                  # from before AdminRole is a rollback target (README, Roles
+                  # of the admin API and the teardown worker); a follow-up
+                  # removes it.
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/leverage-hosting-admin:log-stream:*'
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/leverage-hosting-warm:log-stream:*'
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/leverage-hosting-figures:log-stream:*'
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/leverage-hosting-database-guard:log-stream:*'
@@ -343,6 +350,15 @@ Resources:
                   - ecr:DescribeImages
                   - ecr:BatchDeleteImage
                   - ecr:DeleteRepository
+                  # Nothing in hosting/ calls these two, but Lambda uses the
+                  # caller's rights when CreateFunction or UpdateFunctionCode
+                  # reads an image from a repository whose policy lacks the
+                  # Lambda grant, and adds the grant only if the caller may
+                  # get and set the policy. Repositories are made with no
+                  # policy (Registry#ensure_repository), so the first deploy
+                  # of every app needs them. No other role holds either.
+                  - ecr:GetRepositoryPolicy
+                  - ecr:SetRepositoryPolicy
                 Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/apps/*'
               - Effect: Allow
                 Action: ecr:GetAuthorizationToken
@@ -386,6 +402,10 @@ Resources:
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/leverage-hosting-deploy:log-stream:*'
+                  # The teardown worker's log group stays here until no
+                  # release from before TeardownRole is a rollback target
+                  # (README); a follow-up removes it.
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/leverage-hosting-teardown:log-stream:*'
   # The teardown worker (TeardownWorker, hosting/lib/hosting/remover.rb):
   # removals of apps and deploys, an account's teardown, and the repair of
   # a deploy the hourly sweep hands over. It takes things away and signs
@@ -440,7 +460,6 @@ Resources:
                 Action:
                   - dynamodb:GetItem
                   - dynamodb:Query
-                  - dynamodb:PutItem
                   - dynamodb:UpdateItem
                   - dynamodb:DeleteItem
                   - dynamodb:ConditionCheckItem

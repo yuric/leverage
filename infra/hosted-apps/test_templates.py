@@ -2572,22 +2572,23 @@ class DynamoPermissionsTest(unittest.TestCase):
         self.assertIn("dynamodb:ConditionCheckItem", used)
         self.assertEqual(set(), used - self.role_actions("HostingRole"))
 
-    def test_the_deploy_and_teardown_functions_may_do_what_their_calls_do(self):
+    def test_the_deploy_function_may_do_what_its_calls_do(self):
         files = ["deployer.rb", "remover.rb", "images.rb", "edge_sites.rb", "site_unpacker.rb"]
         used = self.used([(self.LIB / file).read_text() for file in files])
         self.assertEqual(set(), used - self.role_actions("DeployRole"))
 
-    def test_the_jobs_and_admin_functions_may_do_what_their_calls_do(self):
+    def test_the_jobs_function_may_do_what_its_calls_do(self):
         used = self.used([path.read_text() for path in self.LIB.glob("*.rb") if path.name != "store.rb"])
         self.assertEqual(set(), used - self.role_actions("JobsRole"))
 
     def test_the_admin_function_may_do_what_its_calls_do(self):
         """What AdminApi calls: its own routes, Renaming (an admin's
         rename), Remover#start (take down) and Teardown#mark (an account's
-        teardown). Nothing else of the library runs in it."""
+        teardown, with the progress it answers). Nothing else of the
+        library runs in it."""
         remover = self.methods((self.LIB / "remover.rb").read_text())
         texts = [(self.LIB / "admin_api.rb").read_text(), (self.LIB / "renaming.rb").read_text(),
-                 remover["start"], remover["restart_due?"], remover["mark"]]
+                 remover["start"], remover["restart_due?"], remover["mark"], remover["progress"], remover["apps_left"]]
         used = self.used(texts)
         self.assertIn("dynamodb:ConditionCheckItem", used)
         actions = self.role_actions("AdminRole")
@@ -2595,12 +2596,39 @@ class DynamoPermissionsTest(unittest.TestCase):
         # The adapter never batches (aws/dynamo.rb): nothing asks for these.
         self.assertEqual(set(), actions & {"dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"})
 
+    # What the teardown function runs (handlers.rb, teardown_worker): every
+    # Remover method but the ones that start a removal for a caller (the
+    # control API's, the admin API's and the sweep's), Teardown but its
+    # mark, and what Deployer#repair reaches, with the lease and database
+    # code a removal drops a database through.
+    NOT_THE_TEARDOWN_WORKERS = ["start", "restart_due?", "remove_deploy", "decide_waive", "keeps_answering?",
+                                "fail_unfinished!", "start_deploy_removal", "mark"]
+
+    def teardown_texts(self):
+        remover_text = (self.LIB / "remover.rb").read_text()
+        remover = self.methods(remover_text)
+        for name in self.NOT_THE_TEARDOWN_WORKERS:
+            remover_text = remover_text.replace(remover[name], "")
+        deployer = self.methods((self.LIB / "deployer.rb").read_text())
+        reached, todo = set(), ["repair"]
+        while todo:
+            name = todo.pop()
+            if name in reached:
+                continue
+            reached.add(name)
+            body = deployer[name].split("\n", 1)[1]
+            todo.extend(other for other in deployer if other != name and other not in reached and
+                        re.search(rf"(?<![\w.\"]){re.escape(other)}(?![\w\"])", body))
+        return [remover_text] + [deployer[name] for name in sorted(reached)] + [
+            (self.LIB / file).read_text() for file in ("images.rb", "edge_sites.rb", "database_lease.rb", "app_database.rb")]
+
     def test_the_teardown_function_may_do_what_its_calls_do(self):
-        files = ["deployer.rb", "remover.rb", "images.rb", "edge_sites.rb"]
-        used = self.used([(self.LIB / file).read_text() for file in files])
+        used = self.used(self.teardown_texts())
+        self.assertIn("dynamodb:DeleteItem", used)
         actions = self.role_actions("TeardownRole")
         self.assertEqual(set(), used - actions)
-        self.assertEqual(set(), actions & {"dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"})
+        # No call of the teardown worker puts an item or batches.
+        self.assertEqual(set(), actions & {"dynamodb:PutItem", "dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"})
 
     def test_the_router_may_do_what_its_calls_do(self):
         used = self.used([(self.LIB / "router.rb").read_text()])
@@ -2689,20 +2717,34 @@ class OwnRolesTest(unittest.TestCase):
         self.assertIn("log-group:/aws/lambda/leverage-hosting-admin:log-stream:*", admin)
         self.assertEqual(1, admin.count("log-group:"))
 
-    def test_the_jobs_role_no_longer_serves_the_admin_log_group(self):
-        self.assertNotIn("log-group:/aws/lambda/leverage-hosting-admin:", self.role("JobsRole"))
+    def test_the_jobs_role_keeps_the_admin_log_group_for_a_rollback(self):
+        """Two phases: the roles stack goes first and a service rollback to a
+        release from before AdminRole runs the admin function as the jobs
+        role again, which must still log. A follow-up removes it (README)."""
+        self.assertIn("log-group:/aws/lambda/leverage-hosting-admin:log-stream:*", self.role("JobsRole"))
+        self.assertIn("PolicyName: run-the-admin-api-and-jobs\n", "\n".join(resource_block(self.roles, "JobsRole")))
 
     def test_the_teardown_function_has_its_own_role(self):
         self.assertEqual("leverage-hosting-teardown", self.function_role("Teardown"))
         self.assertIn("RoleName: leverage-hosting-teardown\n", "\n".join(resource_block(self.roles, "TeardownRole")))
         self.assertNotEqual(self.function_role("Teardown"), self.function_role("Deploy"))
         self.assertEqual("leverage-hosting-deploy", self.function_role("Deploy"))
-        self.assertNotIn("log-group:/aws/lambda/leverage-hosting-teardown:", self.role("DeployRole"))
+        # Kept for a rollback, as the jobs role keeps the admin log group.
+        self.assertIn("log-group:/aws/lambda/leverage-hosting-teardown:log-stream:*", self.role("DeployRole"))
 
-    def test_no_role_may_set_or_read_a_repository_policy(self):
+    def test_only_the_deploy_role_may_set_or_read_a_repository_policy(self):
+        """Lambda adds its pull grant to an app's repository during
+        CreateFunction and UpdateFunctionCode, only if the caller may get
+        and set the repository policy, and repositories are made with none.
+        No code calls either action, so no other role holds them."""
         for template in TEMPLATES:
-            with self.subTest(template=template.name):
-                self.assertNotRegex(template.read_text(), r"ecr:(Set|Get|Delete)RepositoryPolicy")
+            text = template.read_text()
+            for action in ("ecr:GetRepositoryPolicy", "ecr:SetRepositoryPolicy"):
+                with self.subTest(template=template.name, action=action):
+                    self.assertEqual(1 if template.name == "roles.yaml" else 0, text.count(action))
+        self.assertIn("ecr:SetRepositoryPolicy\n", self.role("DeployRole"))
+        self.assertIn("ecr:GetRepositoryPolicy\n", self.role("DeployRole"))
+        self.assertNotRegex(self.roles, r"ecr:\*|ecr:[A-Za-z]*RepositoryPolic[a-z]*\*")
 
     def test_the_teardown_role_holds_what_a_removal_needs_and_no_signing_key(self):
         teardown = self.role("TeardownRole")

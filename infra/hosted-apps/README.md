@@ -655,7 +655,8 @@ accepted for launch, and the wait is unchanged.
   `BypassPolicyLockoutSafetyCheck`: without it KMS refuses to make the
   key, as the first deployment showed.
 - Only the deploy role may pass the app execution role, and the control,
-  jobs, deploy and site unpacker roles may pass no other role;
+  admin, jobs, deploy, teardown and site unpacker roles may pass no other
+  role;
   CloudFormation's infrastructure role passing the hosting roles to their
   functions is unaffected.
 - The control API, the only hosting function with a public URL besides the
@@ -2051,15 +2052,25 @@ has a role of its own, with what its code calls and no more:
 | `leverage-hosting-admin` | `leverage-hosting-admin` | `GetItem`, `Query`, `PutItem`, `UpdateItem` and `ConditionCheckItem` on the names and records tables and their indexes, `Query` on the figures table, invoke of `leverage-hosting-teardown`, the edge key value store writes (`leverage-hosting-edge-writes`), its own log streams | The Data API, `secretsmanager:GetSecretValue`, invoke of `app-*`, `DeleteItem`, `Scan`, ECR, S3, CloudWatch reads, any `kms:` action |
 | `leverage-hosting-teardown` | `leverage-hosting-teardown` | `DeleteFunction`, `GetFunction` and `ListVersionsByFunction` on `app-*`, `ecr:BatchDeleteImage` and `ecr:DeleteRepository` on `apps/*`, the Data API and the database administrator secret (to drop an app's database), `s3:ListBucket` and `s3:DeleteObject` on the sites bucket, DynamoDB on names and records (and `Scan` of records), `Query` and `DeleteItem` on figures, the edge writes, its own log streams | Any `kms:` action, so it cannot sign a receipt and is in no receipt key's policy; `iam:PassRole`; creating, updating or publishing a function; any invoke, itself included |
 
-The deploy role no longer holds `ecr:GetRepositoryPolicy` or
-`ecr:SetRepositoryPolicy`: nothing in `hosting/`, `infra/` or `scripts/`
-calls either, and a role that could set a repository policy could give
-another principal a pull or push on an app's repository. It keeps the
-rights the deploy worker's own cleanup needs (`Remover#run`,
-`Images.delete_unused`), so it can still delete functions, images and
-repositories, and still signs receipts through `DeploySignsReceipts`.
-The jobs role no longer writes the admin function's log group, and the
-deploy role no longer writes the teardown worker's.
+The deploy role keeps `ecr:GetRepositoryPolicy` and
+`ecr:SetRepositoryPolicy`, and no other role holds either. Nothing in
+`hosting/`, `infra/` or `scripts/` calls them, but Lambda needs them: during
+`CreateFunction` and `UpdateFunctionCode` from an image it uses the caller's
+rights, and when the repository's policy lacks the Lambda grant it adds the
+grant only if the caller may get and set that policy. The hosting service
+makes repositories with no policy, and the app role has no ECR rights, so
+without them the first deploy of every new app fails. The deploy role also
+keeps the rights its worker's own cleanup needs (`Remover#run`,
+`Images.delete_unused`), and still signs receipts through
+`DeploySignsReceipts`.
+
+The log rights move in two phases. This change leaves the admin function's
+log group on the jobs role and the teardown worker's on the deploy role,
+so a service rollback to a release from before this change, which runs
+those functions as the old roles again, still logs. A follow-up change
+removes both once no such release is a rollback target. The jobs role's
+inline policy keeps its name, `run-the-admin-api-and-jobs`: renaming it
+would delete and put the policy, a window with no rights.
 
 The service control policy `HostingRolesPassOnlyTheAppRole` lists both new
 roles, so neither can pass any role. The receipt key stacks are unchanged:
@@ -2080,8 +2091,13 @@ administrator updates the roles stack, and the operator the rest.
    `DeployRole` and `EdgeWrites`, and no replacement of any existing role.
    It goes first: the service stack names the new roles, which must exist
    when it updates the two functions. Until the service stack follows, the
-   admin and teardown functions still run as the jobs and deploy roles and
-   cannot write their log streams, so keep that gap short.
+   admin and teardown functions keep running as the jobs and deploy roles,
+   which still hold all they held, so nothing is lost in between.
+   Before step 3, check that the CloudFormation service role (the
+   infrastructure role, `InfraRoleName`) may pass the two new roles,
+   `leverage-hosting-admin` and `leverage-hosting-teardown`, to Lambda, as
+   it does the others: if its `iam:PassRole` names roles one by one, add
+   them, or the update of the two functions fails.
 2. The organization stack, in the management account, with every
    parameter at its current value, the four network parameters included
    (`attach-placement-guard.sh` keeps them). It only adds the two role
@@ -2103,9 +2119,10 @@ administrator updates the roles stack, and the operator the rest.
 The receipt key stacks, the network, data, database and alarms stacks do
 not change. To go back, roll the service stack back to the earlier
 release: its functions then run as the jobs and deploy roles again, which
-hold every right they had, except the two log groups and the repository
-policy actions named above, so their logs are missing until the roles
-stack is rolled back too. Roll the roles stack back last.
+still hold every right they had, the log groups included. Roll the roles
+stack back last. Once the follow-up has removed those two log groups
+from the jobs and deploy roles, a rollback to a release from before this
+change leaves those two functions without logs.
 
 ## Rollback and teardown
 
