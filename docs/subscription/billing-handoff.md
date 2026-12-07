@@ -150,6 +150,21 @@ and turning it on is in [Billing](../../infra/accounts/README.md#billing).
   on Cancel; the customer portal, with optional flows for the payment
   method, a plan change and cancellation; the state read the Mac decodes.
 - [x] Idempotency keys on every write to Stripe.
+- [x] Recovery with the new card (FR-019). The portal's payment method
+  flow sets only the Customer's default, and Stripe retries a failed
+  invoice on the subscription's own payment method first, which Checkout
+  set; the sandbox rehearsal of 2026-12-07 saw the retry stay on the
+  failing card. So when a `customer.updated` event shows that the
+  Customer's default card changed, and the new card is not the
+  subscription's, the service sets it as the `default_payment_method` of
+  an active, trialing or past due subscription. While a payment is due it
+  then pays the open invoice with that card. Both requests carry the
+  event id in their idempotency keys. A decline is left to
+  `invoice.payment_failed`. An unpaid subscription is skipped, because
+  Smart Retries run for two weeks and then cancel the subscription
+  ([the operator's setup](../../infra/accounts/README.md)), so the service
+  never sees one.
+  [Payment method ordering](https://docs.stripe.com/billing/revenue-recovery/smart-retries#payment-method-ordering).
 - [x] The webhook: signature over the raw body, environment match,
   deduplication by event id, and reconciliation from Stripe's current
   objects for Checkout, subscription, invoice and Customer events.
