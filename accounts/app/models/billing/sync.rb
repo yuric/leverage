@@ -50,12 +50,13 @@ module Billing
       # after READS such reads.
       #
       # Locks while Stripe answers: a webhook delivery runs in one
-      # transaction, which keeps every account row lock taken in it. Most
-      # events hold none on their first read; customer.updated takes the
-      # lock in customer_email! first, so its first read holds it, and a
-      # read again holds the lock its write took. Checkout's open and cancel hold
-      # the account's row lock on every read. Account deletion's Checkout
-      # close holds none.
+      # transaction, which keeps every account row lock taken in it. Its
+      # first read holds none, except that customer.updated holds the
+      # account's row lock when customer_email! took it to set the
+      # Customer's email back; with the emails equal it takes none. A read
+      # again holds the lock its write took. Checkout's open and cancel
+      # hold the account's row lock on every read. Account deletion's
+      # Checkout close holds none.
       def subscription!(subscription_id, customer: nil, binding: nil, event: nil, signup: nil, client: Billing.client)
         if !binding && !customer
           known = Subscription.current_environment.find_by(stripe_subscription_id: subscription_id)
