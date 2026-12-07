@@ -1037,7 +1037,7 @@
     {
       "id": "change_tag",
       "source": "prd",
-      "prd_cells": ["Change tag", "Ideas, Backlog, Ready, Working, In review, Finishing", "Unchanged", "Owner", "None", "`task.tag_changed`, `job.withdrawn` for a resolved or revised item with a live solution job"],
+      "prd_cells": ["Change tag", "Ideas, Backlog, Ready, Working, In review, Finishing", "Unchanged", "Owner", "None", "`task.tag_changed`, `inbox.revised` for the open item \"Waits for a cancelled task\" when the tag was one of its Wait tags, `job.withdrawn` for a resolved or revised item with a live solution job"],
       "rows": [
         {"command": "change_tag", "from": "ideas", "guard": [], "to": "ideas", "refusal": null, "who": ["owner"], "hook": null, "builder_lease": null, "events": ["task.tag_changed"], "conditional_events": [{"event": "inbox.revised", "when": "open_inbox_item_changed"}, {"event": "job.withdrawn", "when": "live_solution_job_for_item"}], "side_events": [], "holds_opened": [], "holds_closed": []},
         {"command": "change_tag", "from": "backlog", "guard": [], "to": "backlog", "refusal": null, "who": ["owner"], "hook": null, "builder_lease": null, "events": ["task.tag_changed"], "conditional_events": [{"event": "inbox.revised", "when": "open_inbox_item_changed"}, {"event": "job.withdrawn", "when": "live_solution_job_for_item"}], "side_events": [], "holds_opened": [], "holds_closed": []},
@@ -1050,7 +1050,7 @@
     {
       "id": "remove_tag",
       "source": "prd",
-      "prd_cells": ["Remove tag", "Ideas, Backlog, Ready, Working, In review, Finishing", "Unchanged", "Owner", "None", "`task.tag_removed`"],
+      "prd_cells": ["Remove tag", "Ideas, Backlog, Ready, Working, In review, Finishing", "Unchanged", "Owner", "None", "`task.tag_removed`, `inbox.revised` for the open item \"Waits for a cancelled task\" when the tag was one of its Wait tags, `job.withdrawn` for a revised item with a live solution job"],
       "rows": [
         {"command": "remove_tag", "from": "ideas", "guard": [], "to": "ideas", "refusal": null, "who": ["owner"], "hook": null, "builder_lease": null, "events": ["task.tag_removed"], "conditional_events": [{"event": "inbox.revised", "when": "open_inbox_item_changed"}, {"event": "job.withdrawn", "when": "live_solution_job_for_item"}], "side_events": [], "holds_opened": [], "holds_closed": []},
         {"command": "remove_tag", "from": "backlog", "guard": [], "to": "backlog", "refusal": null, "who": ["owner"], "hook": null, "builder_lease": null, "events": ["task.tag_removed"], "conditional_events": [{"event": "inbox.revised", "when": "open_inbox_item_changed"}, {"event": "job.withdrawn", "when": "live_solution_job_for_item"}], "side_events": [], "holds_opened": [], "holds_closed": []},
@@ -1063,7 +1063,7 @@
     {
       "id": "resolve_tag",
       "source": "prd",
-      "prd_cells": ["Resolve tag", "Ideas, Backlog, Ready, Working, In review, Finishing", "Unchanged", "Owner or Holder", "None", "`task.tag_resolved`"],
+      "prd_cells": ["Resolve tag", "Ideas, Backlog, Ready, Working, In review, Finishing", "Unchanged", "Owner or Holder", "None", "`task.tag_resolved`, `inbox.revised` for the open item \"Waits for a cancelled task\" when the tag was one of its Wait tags, `job.withdrawn` for a revised item with a live solution job"],
       "rows": [
         {"command": "resolve_tag", "from": "ideas", "guard": [], "to": "ideas", "refusal": null, "who": ["owner"], "hook": null, "builder_lease": null, "events": ["task.tag_resolved"], "conditional_events": [{"event": "inbox.revised", "when": "open_inbox_item_changed"}, {"event": "job.withdrawn", "when": "live_solution_job_for_item"}], "side_events": [], "holds_opened": [], "holds_closed": [], "note": "Holder calls require the live lease and current revision. Only a Blocked tag stops progress."},
         {"command": "resolve_tag", "from": "backlog", "guard": [], "to": "backlog", "refusal": null, "who": ["owner"], "hook": null, "builder_lease": null, "events": ["task.tag_resolved"], "conditional_events": [{"event": "inbox.revised", "when": "open_inbox_item_changed"}, {"event": "job.withdrawn", "when": "live_solution_job_for_item"}], "side_events": [], "holds_opened": [], "holds_closed": [], "note": "Holder calls require the live lease and current revision. Only a Blocked tag stops progress."},

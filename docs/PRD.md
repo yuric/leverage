@@ -149,9 +149,9 @@ Each forward move names the hook where rules run. A failed review loops back to 
 | Set delegate | Ideas, Backlog, Ready | Unchanged | Owner | None | `task.delegated` |
 | Clear delegate | Ideas, Backlog, Ready, Working, In review, Finishing | Unchanged | Owner | None | `task.delegation_cleared` |
 | Add tag | Ideas, Backlog, Ready, Working, In review, Finishing | Unchanged | Owner | None | `task.tag_added`, `job.withdrawn` for a resolved or revised item with a live solution job |
-| Change tag | Ideas, Backlog, Ready, Working, In review, Finishing | Unchanged | Owner | None | `task.tag_changed`, `job.withdrawn` for a resolved or revised item with a live solution job |
-| Remove tag | Ideas, Backlog, Ready, Working, In review, Finishing | Unchanged | Owner | None | `task.tag_removed` |
-| Resolve tag | Ideas, Backlog, Ready, Working, In review, Finishing | Unchanged | Owner or Holder | None | `task.tag_resolved` |
+| Change tag | Ideas, Backlog, Ready, Working, In review, Finishing | Unchanged | Owner | None | `task.tag_changed`, `inbox.revised` for the open item "Waits for a cancelled task" when the tag was one of its Wait tags, `job.withdrawn` for a resolved or revised item with a live solution job |
+| Remove tag | Ideas, Backlog, Ready, Working, In review, Finishing | Unchanged | Owner | None | `task.tag_removed`, `inbox.revised` for the open item "Waits for a cancelled task" when the tag was one of its Wait tags, `job.withdrawn` for a revised item with a live solution job |
+| Resolve tag | Ideas, Backlog, Ready, Working, In review, Finishing | Unchanged | Owner or Holder | None | `task.tag_resolved`, `inbox.revised` for the open item "Waits for a cancelled task" when the tag was one of its Wait tags, `job.withdrawn` for a revised item with a live solution job |
 | Downgrade tag | Working | Unchanged | Holder | None | `task.tag_changed` |
 | Set labels | Ideas, Backlog, Ready, Working, In review, Finishing, Done, Cancelled | Unchanged | Owner | None | `task.labels_changed` |
 
