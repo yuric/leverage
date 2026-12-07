@@ -1030,7 +1030,7 @@ class FailureAlarmsTest(unittest.TestCase):
                                      "(ADR 0035, database_lease.rb)",
         "database_timeouts_failed": "the minute guard's reset of the app logins' timeouts did not finish; "
                                     "the guard's passes still end idle sessions and long statements, and "
-                                    "the next minute's run resets the timeouts again (jobs.rb, database_guard)",
+                                    "the next run the guard acts in resets the timeouts again (jobs.rb, database_guard)",
         "deploy_route_withdrawn": "not a failure: a Waive withdrew the route of a deploy with no earlier version it "
                                   "may put back (HA-11, remover.rb, restore_previous!)",
     }
