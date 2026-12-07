@@ -155,6 +155,7 @@ final class AppModel {
         leaseDeadline?.cancel()
         connectivity?.cancel()
         checkingAccount = false
+        screens?.board.stop()
         screens?.feed.stop()
         screens = nil
         signIn = nil
@@ -528,6 +529,7 @@ final class AppModel {
             let replaced = hostedLease?.localToken != access.lease.localToken
             apply(access)
             if replaced {
+                screens?.board.stop()
                 screens?.feed.stop()
                 stopHelper()
                 checkingAccount = false
@@ -718,6 +720,7 @@ final class AppModel {
         checkingAccount = false
         hostedLease = nil
         offlineDeadline = nil
+        screens?.board.stop()
         screens?.feed.stop()
         screens = nil
         closeSession()
@@ -781,6 +784,7 @@ final class AppModel {
         hostedRecovery?.cancel()
         leaseDeadline?.cancel()
         connectivity?.cancel()
+        screens?.board.stop()
         screens?.feed.stop()
         await stopHelper().value
         // The workspace's PostgreSQL and services stop with the app.

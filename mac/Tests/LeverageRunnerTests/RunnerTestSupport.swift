@@ -40,24 +40,25 @@ enum Fixture {
 
     static func claim(
         _ taskID: UUID, criteria: [Criterion], workReference: String?, hash: String = "hash-0",
-        tags: [BriefingTag] = [], previousRuns: [TaskRun] = []
+        tags: [BriefingTag] = [], previousRuns: [TaskRun] = [], subagentsEnabled: Bool? = nil
     ) -> TaskClaim {
         TaskClaim(
             task: task(taskID, workReference: workReference),
             lease: Lease(seatID: seatID, leaseDueAt: Date().addingTimeInterval(3600)),
             briefing: briefing(hash: hash, criteria: criteria, tags: tags, previousRuns: previousRuns),
             workReference: workReference,
-            credentialID: UUID(), model: nil)
+            credentialID: UUID(), model: nil, subagentsEnabled: subagentsEnabled)
     }
 
     static func reviewClaim(
-        _ reviewID: UUID, taskID: UUID, criteria: [Criterion], workReference: String?, hash: String = "review-0"
+        _ reviewID: UUID, taskID: UUID, criteria: [Criterion], workReference: String?, hash: String = "review-0",
+        subagentsEnabled: Bool? = nil
     ) -> ReviewClaim {
         ReviewClaim(
             review: Review(id: reviewID, taskID: taskID, round: 0, reviewerSeatID: seatID),
             lease: Lease(seatID: seatID, leaseDueAt: Date().addingTimeInterval(3600)),
             briefing: briefing(hash: hash, criteria: criteria, roleFile: "You review the work."),
-            workReference: workReference, credentialID: UUID(), model: nil)
+            workReference: workReference, credentialID: UUID(), model: nil, subagentsEnabled: subagentsEnabled)
     }
 
     static func done(_ command: CommandName) -> PlainOutcome {
@@ -122,6 +123,8 @@ final class ScriptedDriver: ToolDriver, @unchecked Sendable {
         let seatModel: Bool
         /// The folders outside its own the run may read (FR-201).
         var readableFolders: [URL] = []
+        /// What the subagents switch said about the run (FR-219).
+        var subagents: SubagentPermission = .asBefore
     }
 
     private let lock = NSLock()
@@ -180,7 +183,7 @@ final class ScriptedDriver: ToolDriver, @unchecked Sendable {
             recorded.append(Run(
                 prompt: request.prompt, folder: request.folder, purpose: request.purpose,
                 timeLimitSeconds: request.timeLimitSeconds, seatModel: request.seatModel,
-                readableFolders: request.readableFolders))
+                readableFolders: request.readableFolders, subagents: request.subagents))
         }
         // A scripted tool's output is its answer: one agent entry.
         func shown(_ text: String) -> HarnessTranscript { HarnessTranscript(entries: [.init(.agent, text)]) }

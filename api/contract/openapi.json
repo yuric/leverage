@@ -15856,6 +15856,11 @@
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/+-]*$"
+          },
+          "subagents_enabled": {
+            "type": "boolean",
+            "const": true,
+            "description": "Present, and true, only while the server's LEVERAGE_SUBAGENTS_ENABLED switch is on (FR-219): the seat may run subagents in this build or review run. Absent while it is off."
           }
         },
         "required": [
@@ -16085,6 +16090,11 @@
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/+-]*$"
+          },
+          "subagents_enabled": {
+            "type": "boolean",
+            "const": true,
+            "description": "Present, and true, only while the server's LEVERAGE_SUBAGENTS_ENABLED switch is on (FR-219): the seat may run subagents in this build or review run. Absent while it is off."
           }
         },
         "required": [

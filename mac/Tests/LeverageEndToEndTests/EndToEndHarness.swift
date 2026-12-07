@@ -140,7 +140,8 @@ final class TestFolder: Sendable {
 // MARK: - The real helper
 
 /// The real `LeverageHelper`, started the way the app starts it: with the
-/// helper's token in its environment only, a support folder of the test's
+/// helper's token as the first line of its standard input and in no
+/// environment, a support folder of the test's
 /// own and the runner beside it. With stand-ins, `LEVERAGE_TOOL_DIR` points
 /// at them and the helper gets a home of the test's own; with `tools` nil
 /// (the developer check with the real Antigravity, override 8) it keeps the
@@ -176,10 +177,10 @@ final class RunningHelper: Sendable {
         }
         do {
             let request = try Self.request(
-                token: token, folder: folder, tools: tools, providerAPIBase: base,
+                folder: folder, tools: tools, providerAPIBase: base,
                 executable: try executable ?? EndToEnd.program("LeverageHelper").path)
             logFile = folder.logs.appendingPathComponent("helper.log")
-            process = try Self.launch(request)
+            process = try Self.launch(request, token: token)
         } catch {
             sink?.close()
             throw error
@@ -196,7 +197,7 @@ final class RunningHelper: Sendable {
     /// provider's catalog URL; with the check nothing starts, the check
     /// leaves `launch-check/refused`, and the test fails before any send.
     static func request(
-        token: String, folder: TestFolder, tools: StandInTools?, providerAPIBase: URL, executable: String
+        folder: TestFolder, tools: StandInTools?, providerAPIBase: URL, executable: String
     ) throws -> SubprocessRequest {
         try FileManager.default.createDirectory(at: folder.logs, withIntermediateDirectories: true)
         let check = try launchCheck(folder: folder, tools: tools, providerAPIBase: providerAPIBase)
@@ -205,7 +206,6 @@ final class RunningHelper: Sendable {
             EnvironmentKeys.lang: "en_US.UTF-8",
             EnvironmentKeys.user: inherited[EnvironmentKeys.user] ?? "leverage-e2e",
             EnvironmentKeys.apiURL: EndToEnd.apiURL.absoluteString,
-            EnvironmentKeys.helperToken: token,
             EnvironmentKeys.supportDir: folder.support.path,
             EnvironmentKeys.runnerPath: check.path,
         ]
@@ -246,8 +246,10 @@ final class RunningHelper: Sendable {
             atPath: folder.url.appendingPathComponent("launch-check/refused").path)
     }
 
-    static func launch(_ request: SubprocessRequest) throws -> RunningSubprocess {
-        try Subprocess.startSession(request)
+    /// Starts the helper with its token as the first line of its standard
+    /// input, as the app's `HelperSupervisor` does.
+    static func launch(_ request: SubprocessRequest, token: String) throws -> RunningSubprocess {
+        try Subprocess.startSession(request, firstLine: LocalHelperMessage.helperToken(token: token).encodeLine())
     }
 
     func send(_ message: LocalHelperMessage) async throws {

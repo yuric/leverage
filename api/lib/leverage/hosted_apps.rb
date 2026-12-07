@@ -352,19 +352,35 @@ module Leverage
 
     # HA-28: a prefix of 1 to 42 lowercase letters, digits and single
     # hyphens, starting and ending with a letter or digit, holding no
-    # blocked word as a person reads it: in lower case, with 0, 1, 3 and 5
-    # read as o, l, e and s, then the hyphens and other digits dropped. The
-    # hosting service checks the same (hosting/lib/hosting/ids.rb).
+    # blocked word as a person reads it: in lower case, with 1, i and l
+    # read as one letter (in the blocked words too), the hyphens dropped,
+    # and the digits read two ways, 0, 3, 4, 5, 7 and 8 as o, e, a, s, t
+    # and b, or only 0, 3 and 5 as letters, the other digits dropped. rn
+    # reads as m and vv as w: each blocked word is searched for in every
+    # spelling these allow, in the prefix as it is written. The hosting
+    # service checks the same (hosting/lib/hosting/ids.rb).
     PREFIX = /\A[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?\z/
     BLOCKED_WORDS = %w[leverage ageoflever login signin verify account secure wallet bank paypal apple google microsoft
                        amazon stripe].freeze
+    ONE_LIKE = %w[1i ll].freeze
+    DIGIT_READINGS = [ %w[034578 oeastb], %w[035 oes] ].freeze
+    LETTER_PAIRS = { "m" => %w[m rn], "w" => %w[w vv] }.freeze
+
+    def spellings(word)
+      word.tr(*ONE_LIKE).chars.reduce([ "" ]) do |heads, char|
+        heads.product(LETTER_PAIRS.fetch(char, [ char ])).map(&:join)
+      end
+    end
+
+    BLOCKED_SPELLINGS = BLOCKED_WORDS.to_h { |word| [ word, spellings(word) ] }.freeze
 
     def prefix_problem(prefix)
       unless prefix.is_a?(String) && PREFIX.match?(prefix) && !prefix.include?("--")
         return "The name must be 1 to 42 lowercase letters, digits and single hyphens, starting and ending with a letter or digit."
       end
-      read = prefix.tr("0135", "oles").delete("-0-9")
-      word = BLOCKED_WORDS.find { |blocked| read.include?(blocked) }
+      text = prefix.delete("-").tr(*ONE_LIKE)
+      reads = DIGIT_READINGS.map { |from, to| text.tr(from, to).delete("0-9") }
+      word = BLOCKED_WORDS.find { |blocked| BLOCKED_SPELLINGS[blocked].any? { |spelling| reads.any? { |read| read.include?(spelling) } } }
       "The name can't contain \"#{word}\"." if word
     end
 
@@ -451,8 +467,11 @@ module Leverage
       id = task.imaginarium_entry_id
       return unless id
 
+      # The hosting service refuses a new app whose short name a rename's
+      # prefix would be refused for (prefix_problem), so such an id is named
+      # "app" instead of failing every deploy.
       short = id.downcase.gsub(/[^a-z0-9-]+/, "-")[0, 42].gsub(/\A-+|-+\z/, "")
-      { "id" => id, "version" => task.imaginarium_catalog_version, "short_name" => (short if short.match?(SHORT_NAME)) || "app" }
+      { "id" => id, "version" => task.imaginarium_catalog_version, "short_name" => (short if short.match?(SHORT_NAME) && prefix_problem(short).nil?) || "app" }
     end
 
     # --- the snapshot -------------------------------------------------------
@@ -466,12 +485,6 @@ module Leverage
     def image_snapshot_hash(action)
       Event.where(workspace_id: action.workspace_id, type: "action.image_recorded", subject_id: action.id)
         .order(:seq).last&.payload&.fetch("snapshot_hash", nil)
-    end
-
-    # Whether a review is still waiting for its snapshot: the task has an
-    # open deploy and the round has none recorded (FR-173).
-    def awaiting_snapshot?(task)
-      open_deploy(task).present? && snapshot_hash(task).nil?
     end
 
     # --- starts, grants and the app ----------------------------------------

@@ -1259,9 +1259,11 @@ class RunnerInstallerAndScripts(StandInTestCase):
 
     def test_stand_in_runner_records_and_stops_with_its_child(self):
         runner = subprocess.Popen([os.path.join(self.root, "stand_in_runner.sh"), "--flag"],
-                                  env=self.env(LEVERAGE_SEAT_TOKEN="lvs_madeupmadeupmadeup"),
-                                  cwd=self.work, stdin=subprocess.DEVNULL, start_new_session=True)
+                                  env=self.env(LEVERAGE_SEAT_ROLE="builder"),
+                                  cwd=self.work, stdin=subprocess.PIPE, start_new_session=True)
         try:
+            runner.stdin.write(b"lvs_madeupmadeupmadeup\n")
+            runner.stdin.close()
             path = self.state("runner", f"{runner.pid}.json")
             deadline = time.monotonic() + 10
             while not os.path.exists(path) and time.monotonic() < deadline:
@@ -1269,7 +1271,8 @@ class RunnerInstallerAndScripts(StandInTestCase):
             with open(path) as handle:
                 record = json.load(handle)
             self.assertEqual(record["argv"], ["--flag"])
-            self.assertEqual(record["env"]["LEVERAGE_SEAT_TOKEN"], "lvs_madeupmadeupmadeup")
+            self.assertEqual(record["stdin_first_line"], "lvs_madeupmadeupmadeup")
+            self.assertEqual(record["env"]["LEVERAGE_SEAT_ROLE"], "builder")
             runner.send_signal(signal.SIGTERM)
             self.assertEqual(runner.wait(timeout=10), 0)
             self.assertFalse(process_alive(record["child_pid"]))

@@ -10,7 +10,6 @@ module Hosting
   # [values]} (attr missing or none of them).
   class Store
     KEYS = { names: %w[name], records: %w[pk sk], figures: %w[app_id day] }.freeze
-    PLACE_HOLDING = %w[reserved live].freeze
     STOP = { "pk" => "STOP", "sk" => "STOP" }.freeze
     # The count of web app places promised (create_app).
     WEB_APP_PLACES = { "pk" => "WEB_APP_PLACES", "sk" => "WEB_APP_PLACES" }.freeze
