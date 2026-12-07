@@ -3747,7 +3747,7 @@ skeleton's pull request description, as rule AR-004 asks.
     approval; whether removing a seat removes the agents it added; whether
     the cap of 10 is right; and whether each new agent should need the
     owner's approval instead. *Built behind the switch* in
-    [PR_LINK](PR_URL), to the rulings on ADR 0042: agents add builders
+    [#476](https://github.com/yuric/leverage/pull/476), to the rulings on ADR 0042: agents add builders
     only; no cascade on Remove, which lists the agents a seat added and
     offers to remove them too; handing the token to the adding seat stays
     behind the switch until the owner confirms it.
