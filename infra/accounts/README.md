@@ -283,8 +283,8 @@ and never put a live key in a test.
    Also allow Accounts Read: while `STRIPE_ACCOUNT_ID` is set, account
    deletion reads the key's account (`GET /v1/account`), and a key without
    that permission is answered 403, so every deletion of an account with a
-   Stripe Customer is refused. Verify these permissions with a test-mode change and revocation. Before
-   enabling live billing, confirm the credit note on the paid test invoice
+   Stripe Customer is refused. Verify these permissions with a test-mode
+   change and revocation. Before enabling live billing, confirm the credit note on the paid test invoice
    and the successful refund to its original payment method.
 3. Add a webhook endpoint at `https://accounts.ageoflever.com/stripe/webhook`
    for `checkout.session.completed`, `checkout.session.expired`,

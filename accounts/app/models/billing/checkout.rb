@@ -496,18 +496,22 @@ module Billing
 
       # Closes the open attempt for account deletion. A session Stripe twice
       # answers as resource_missing can be neither expired nor read, and
-      # would refuse every deletion: it is set aside as a completed one is
-      # (settle_completion), refused while Stripe would still bill any of
-      # the Customer's subscriptions and otherwise marked missing.
+      # would refuse every deletion: it is set aside much as a completed one
+      # is (settle_completion), refused while Stripe would still bill any of
+      # the Customer's subscriptions and otherwise marked expired, so the
+      # app is never told it was paid. The attempt in hand takes the status
+      # it was given, without a reload: a parallel deletion may have removed
+      # the account and its rows since, and the next deletion step finds
+      # that.
       def close_open(attempt)
         session = read_session(attempt)
         return close_attempt(attempt, session) if session
 
         record_running(attempt)
-        attempt.user.with_lock do
-          CheckoutAttempt.where(id: attempt.id, status: "open").update_all(status: "missing", updated_at: Time.current)
+        marked = attempt.user.with_lock do
+          CheckoutAttempt.where(id: attempt.id, status: "open").update_all(status: "expired", updated_at: Time.current)
         end
-        attempt.reload
+        attempt.status = "expired" if marked == 1
       end
 
       def read_session(attempt)

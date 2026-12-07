@@ -71,12 +71,9 @@ final class AccountDeletionModel {
         }
     }
 
-    /// The account service's own text for a billing refusal, if it gave one.
+    /// The account service's own text for a running subscription, if it
+    /// gave one: it says how to reach Stripe's billing portal (FR-086).
     static func message(for error: any Error) -> String? {
-        switch error {
-        case HostedSessionError.subscriptionRunning(let message), HostedSessionError.billingUnavailable(let message):
-            message
-        default: nil
-        }
+        if case HostedSessionError.subscriptionRunning(let message) = error { message } else { nil }
     }
 }

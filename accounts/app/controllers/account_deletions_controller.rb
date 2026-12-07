@@ -45,8 +45,8 @@ class AccountDeletionsController < ApplicationController
       response.set_header("Retry-After", "3600")
       return refuse(User::LIVE_CHECKOUT_OPEN, "billing_unavailable", :service_unavailable)
     end
-    # The Mac shows its own message for billing_unavailable, as the PRD
-    # asks of a checkout Stripe could not close.
+    # The Mac never shows a billing_unavailable text: it keeps its own line
+    # for every one (FR-086), so this text speaks only to the web page.
     if outcome == :checkout_elsewhere
       until_closed = Billing::Checkout.sandbox_open_until(user_session.user)
       response.set_header("Retry-After", [until_closed.to_i - Time.current.to_i, 60].max.to_s)

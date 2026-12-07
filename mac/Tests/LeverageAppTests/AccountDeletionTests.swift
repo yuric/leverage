@@ -204,7 +204,7 @@ final class AccountDeletionTests {
         (HostedSessionError.rejected, AccountSettingsCopy.signedOut),
         (HostedSessionError.rateLimited, AccountSettingsCopy.rateLimited),
         (HostedSessionError.subscriptionRunning(message: nil), AccountSettingsCopy.subscriptionRunning),
-        (HostedSessionError.billingUnavailable(message: nil), AccountSettingsCopy.billingUnavailable),
+        (HostedSessionError.billingUnavailable, AccountSettingsCopy.billingUnavailable),
         (HostedSessionError.unavailable, AccountSettingsCopy.unconfirmed),
         (HostedSessionError.invalidResponse, AccountSettingsCopy.unconfirmed),
     ])
@@ -223,18 +223,14 @@ final class AccountDeletionTests {
 
     // FR-086: the service's refusal names the billing portal route, which
     // the app's own line does not, so the sheet shows the service's words.
-    @Test("a refusal with the service's message shows that message, keeping the refusal's line", arguments: [
-        (HostedSessionError.subscriptionRunning(message: "Made-up: open Stripe's billing portal from the web."),
-         AccountSettingsCopy.subscriptionRunning, "Made-up: open Stripe's billing portal from the web."),
-        (HostedSessionError.billingUnavailable(message: "Made-up: try again in a few minutes."),
-         AccountSettingsCopy.billingUnavailable, "Made-up: try again in a few minutes."),
-    ])
-    func serviceMessage(error: HostedSessionError, line: AccountSettingsCopy, shown: String) async {
-        let model = AccountDeletionModel(delete: { _ in throw error })
+    @Test("a running-subscription refusal with the service's message shows that message, keeping its line")
+    func serviceMessage() async {
+        let shown = "Made-up: open Stripe's billing portal from the web."
+        let model = AccountDeletionModel(delete: { _ in throw HostedSessionError.subscriptionRunning(message: shown) })
         model.password = "made-up"
         model.understood = true
         await model.submit()
-        #expect(model.failure == line)
+        #expect(model.failure == .subscriptionRunning)
         #expect(model.failureText == shown)
     }
 

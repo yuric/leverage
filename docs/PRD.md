@@ -1537,8 +1537,11 @@ refuse with 503 and `billing_unavailable` and change nothing.
 Mac tests send the password with the bearer only to the account service,
 clear the Keychain session and the offline access record, end the device
 session and show Sign in. A wrong password, a running subscription or an
-outage changes nothing on the Mac; a running subscription and a checkout
-Stripe could not close each show their own message.
+outage changes nothing on the Mac. A running subscription shows the
+account service's message, which says how to reach Stripe's billing
+portal, or the app's own when the reply has none; a 503
+`billing_unavailable` always shows the app's own message (proposed by the
+orchestrator under the owner's delegation, 2026-12-07).
 
 Lease accounting spends the greatest of zero, the wall-time advance and the
 elapsed-time advance on the same boot. Time while the system is stopped and

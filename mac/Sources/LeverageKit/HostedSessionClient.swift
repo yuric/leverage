@@ -17,8 +17,9 @@ public enum HostedSessionError: Error, Equatable, Sendable {
     case subscriptionRunning(message: String?)
     /// Account deletion refused because Stripe could not be read or an open
     /// checkout could not be expired; nothing changed and the owner can try
-    /// again. `message` is the account service's own refusal, or nil.
-    case billingUnavailable(message: String?)
+    /// again. The app shows its own line: the service's text may speak of
+    /// its billing setup, which product copy never names.
+    case billingUnavailable
     /// Account deletion refused because the account is the last verified,
     /// unlocked admin (FR-100): another account must be made admin first.
     case lastAdmin
@@ -243,7 +244,7 @@ public struct HostedSessionClient: Sendable {
             throw HostedSessionError.subscriptionRunning(message: Self.refusal(problem))
         case 503 where url == deletionEndpoint
             && Self.accountProblem(in: http, data: data)?.code == "billing_unavailable":
-            throw HostedSessionError.billingUnavailable(message: Self.refusal(Self.accountProblem(in: http, data: data)))
+            throw HostedSessionError.billingUnavailable
         case 400, 422:
             guard url == registrationEndpoint, Self.problem(in: http, data: data) != nil else {
                 throw HostedSessionError.invalidResponse
