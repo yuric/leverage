@@ -8,7 +8,7 @@ module Leverage
     # out and only counted.
     module WorkspaceExport
       FORMAT = "leverage-workspace-export".freeze
-      FORMAT_VERSION = 2
+      FORMAT_VERSION = 3
       OWNER = "Owner".freeze
       APP = "Leverage".freeze
 
@@ -97,8 +97,12 @@ module Leverage
           evidence: evidence.map { |item| { kind: item.kind, value: item.value.to_s, created_at: Shapes.time(item.created_at) } } }
       end
 
+      # Version 3 (D117): a deploy's live app address and the identifier of
+      # its latest push grant, null on any other action. Neither is a
+      # secret; the grant's registry credentials are never stored.
       def action(row)
-        { position: row.position, kind: row.kind, description: row.description.to_s, state: row.state }
+        { position: row.position, kind: row.kind, description: row.description.to_s, state: row.state,
+          app_address: row.app_address, grant_id: row.grant_id }
       end
 
       def question(row, names)
