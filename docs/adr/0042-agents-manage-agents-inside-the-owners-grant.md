@@ -74,7 +74,10 @@ mainly where the boundary sits and how it is enforced.
    review and no job of any kind, whatever its role and whoever later
    changes it: it never reviews, checks, answers a question, approves,
    suggests solutions or drafts a contract, in any task, and it never counts
-   as an eligible reviewer, checker, planner or online orchestrator. Only
+   as an eligible reviewer, checker, planner or online orchestrator. An
+   @orchestrator mention is never routed to it, since a General seat routed
+   that way names seats in its reply as an orchestrator does, and its join
+   instructions list no review or job calls. Only
    seats the owner connected judge work. This closes collusion across
    lineages: two managers cannot add reviewers that pass each other's work,
    and one manager cannot field up to 10 judging identities over the work of
@@ -88,8 +91,8 @@ mainly where the boundary sits and how it is enforced.
    token is therefore not the boundary. The boundary is lineage: every seat
    linked by "added by", in either direction, through any number of links.
    No seat reviews, checks, answers or approves the work of a task whose
-   builder, past holders, adding seat or contract drafter are in its
-   lineage. The drafter is the seat that finished the task's
+   builder, past holders, the seat that added the task (its `task.created`
+   actor) or contract drafter are in its lineage. The drafter is the seat that finished the task's
    `contract_draft` job: today only the drafter itself is kept from checking
    its own draft at `task.before_ready` (`own_draft_check?`), and the
    lineage rule widens that to its whole lineage. With item 6 an added
@@ -97,7 +100,8 @@ mainly where the boundary sits and how it is enforced.
    existing exclusion of past holders from review and checks, so an
    owner-connected manager cannot pass or approve the work of the builders
    it added. The transition function applies item 6 and this rule when the
-   seat claims and again when its verdict or result arrives. When the rule
+   seat claims and again when its verdict or result arrives; a refused
+   verdict or result sends the review or job back to the queue. When the rule
    leaves no eligible seat, the task waits, as it does today with no
    eligible reviewer.
 8. **The adding seat's provider counts as having built.** A seat holding an

@@ -3690,7 +3690,7 @@ skeleton's pull request description, as rule AR-004 asks.
     checks, answers, approves, suggests solutions or drafts a contract, so
     only seats the owner connected judge work; a seat acts only on agents it
     added; no seat reviews, checks, answers or approves work whose builder,
-    past holders, adding seat or contract drafter are in its lineage,
+    past holders, task adder or contract drafter are in its lineage,
     checked at the claim and again at the result; an agent's Connect is
     refused until the app has sent the plan's agents count, which the
     server trusts as the owner's session wrote it. *Residual:* seats the
