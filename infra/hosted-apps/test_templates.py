@@ -2572,17 +2572,6 @@ class DynamoPermissionsTest(unittest.TestCase):
         self.assertIn("dynamodb:ConditionCheckItem", used)
         self.assertEqual(set(), used - self.role_actions("HostingRole"))
 
-    def test_the_control_function_may_bound_an_apps_image_store(self):
-        # A new app's repository gets a lifecycle policy when it is made,
-        # on the app repositories only.
-        block = "\n".join(resource_block((HERE / "roles.yaml").read_text(), "HostingRole"))
-        [statement] = [s for s in block.split("- Effect: Allow") if "ecr:CreateRepository" in s]
-        self.assertIn("ecr:PutLifecyclePolicy", statement)
-        self.assertIn("repository/apps/*'", statement)
-        self.assertEqual(1, statement.count("repository/"))
-        self.assertRegex(statement, r"Resource: !Sub '[^'\n]*:repository/apps/\*'\n")
-        self.assertEqual(1, (HERE / "roles.yaml").read_text().count("ecr:PutLifecyclePolicy"))
-
     def test_the_deploy_function_may_do_what_its_calls_do(self):
         files = ["deployer.rb", "remover.rb", "images.rb", "edge_sites.rb", "site_unpacker.rb"]
         used = self.used([(self.LIB / file).read_text() for file in files])

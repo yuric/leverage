@@ -142,7 +142,7 @@ Resources:
                 Action: sts:AssumeRole
                 Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-push'
               - Effect: Allow
-                Action: [ecr:CreateRepository, ecr:DescribeImages, ecr:PutLifecyclePolicy]
+                Action: [ecr:CreateRepository, ecr:DescribeImages]
                 Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/apps/*'
               - Effect: Allow
                 Action: lambda:InvokeFunction
