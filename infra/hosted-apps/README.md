@@ -773,19 +773,20 @@ accepted for launch, and the wait is unchanged.
   A minute with no CloudWatch datapoint counts as no request and no
   connection. Otherwise the guard sends nothing. Each awake run logs
   `{"event":"database_guard","path":…}`: `app_requests`, `draining`,
-  `backing_off`, `connections_held` or `quiet`. When it runs, it makes four passes
-  14 seconds apart in one invocation, ending statements past 30 seconds
-  (the 25-second timeout, which the login can turn off for its session,
-  and a margin) and sessions idle past 70 seconds (the 60-second idle
-  timeout and a margin). Once a run it also sets both timeouts again on
-  every app login, and removes either one set for a login in one
-  database only. Each login waits at most a second for a lock and one it
-  cannot change is left for the next run. The statement is given at most
-  3 seconds; a failure logs `database_timeouts_failed` and the passes go
-  on. Its first pass also closes any app database over 1 GB, as
-  the hourly figures do: connection limit 0, then the login's sessions
-  ended, then read-only and the revoke, best effort. One app's failure is
-  logged and the others are still closed.
+  `backing_off`, `connections_held` or `quiet`. When it runs, it makes
+  four passes 14 seconds apart in one invocation, ending statements past
+  30 seconds (the 25-second timeout, which the login can turn off for its
+  session, and a margin) and sessions idle past 70 seconds (the 60-second
+  idle timeout and a margin). Once a run it also sets both timeouts again
+  on every app login that does not hold both values already, and removes
+  either one set for a login in one database only. Each login waits at
+  most a second for a lock, and one it cannot change is left for the next
+  run. The statement is given at most 3 seconds; a failure logs
+  `database_timeouts_failed` and the passes go on. Its first pass also
+  closes any app database over 1 GB, as the hourly figures do: connection
+  limit 0, then the login's sessions ended, then read-only and the revoke,
+  best effort. One app's failure is logged and the others are still
+  closed.
   The same pass drops what a stopped making or drop of an app database
   left on the cluster (`making_app_…`, `dropping_app_…`), for up to five
   apps the service may work on, each under its database lease

@@ -128,18 +128,35 @@ class AppDatabaseTest < Minitest::Test
     database.reassert_timeouts!
     assert_equal ["DO $timeouts$ DECLARE app_login name; app_database name; BEGIN " \
                   "SET LOCAL lock_timeout = '1s'; " \
-                  "FOR app_login IN SELECT rolname FROM pg_roles WHERE rolname LIKE 'app\\_%' LOOP BEGIN " \
+                  "FOR app_login IN SELECT r.rolname FROM pg_roles r WHERE r.rolname LIKE 'app\\_%' " \
+                  "AND NOT EXISTS (SELECT 1 FROM pg_db_role_setting s WHERE s.setrole = r.oid AND s.setdatabase = 0 " \
+                  "AND s.setconfig @> ARRAY['idle_session_timeout=60s', 'statement_timeout=25s']) LOOP BEGIN " \
                   "EXECUTE format('ALTER ROLE %I SET idle_session_timeout = %L', app_login, '60s'); " \
                   "EXECUTE format('ALTER ROLE %I SET statement_timeout = %L', app_login, '25s'); " \
                   "EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'timeouts of % not set: %', app_login, SQLSTATE; END; END LOOP; " \
                   "FOR app_login, app_database IN SELECT r.rolname, d.datname FROM pg_db_role_setting s " \
                   "JOIN pg_roles r ON r.oid = s.setrole JOIN pg_database d ON d.oid = s.setdatabase " \
-                  "WHERE r.rolname LIKE 'app\\_%' LOOP BEGIN " \
+                  "WHERE r.rolname LIKE 'app\\_%' AND EXISTS (SELECT 1 FROM unnest(s.setconfig) c " \
+                  "WHERE split_part(c, '=', 1) IN ('idle_session_timeout', 'statement_timeout')) LOOP BEGIN " \
                   "EXECUTE format('ALTER ROLE %I IN DATABASE %I RESET idle_session_timeout', app_login, app_database); " \
                   "EXECUTE format('ALTER ROLE %I IN DATABASE %I RESET statement_timeout', app_login, app_database); " \
                   "EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'timeouts of % in % not reset: %', app_login, app_database, SQLSTATE; " \
                   "END; END LOOP; END $timeouts$"],
                  @sql.statements
+  end
+
+  # A login whose own settings already hold both values is not changed,
+  # so an awake minute rewrites no catalog row that needs no change; nor
+  # is a per-database row that holds neither timeout. The values are the
+  # ones ensure! sets, written as PostgreSQL keeps them in setconfig.
+  def test_the_guard_changes_only_logins_whose_timeouts_differ
+    sql = Hosting::AppDatabase::TIMEOUTS_AGAIN
+    held = Hosting::AppDatabase::TIMEOUTS.map { |name| "'#{name}=#{Hosting::AppDatabase::SETTINGS.fetch(name)}'" }.join(", ")
+    assert_equal "'idle_session_timeout=60s', 'statement_timeout=25s'", held
+    assert_includes sql, "AND NOT EXISTS (SELECT 1 FROM pg_db_role_setting s WHERE s.setrole = r.oid AND s.setdatabase = 0 " \
+                         "AND s.setconfig @> ARRAY[#{held}]) LOOP BEGIN "
+    assert_includes sql, "AND EXISTS (SELECT 1 FROM unnest(s.setconfig) c " \
+                         "WHERE split_part(c, '=', 1) IN ('idle_session_timeout', 'statement_timeout')) LOOP BEGIN "
   end
 
   # On Aurora PostgreSQL 16 and later the administrator, a member of

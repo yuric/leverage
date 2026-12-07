@@ -59,21 +59,27 @@ module Hosting
     # The two timeouts the guard sets again on every app login, once a
     # run, in one statement (reassert_timeouts!): on the login itself, and
     # removed where either was set for the login in one database only,
-    # which would take precedence over the login's own. Each login is a
-    # subtransaction of its own that waits at most a second for a lock, so
-    # a login it cannot change now (dropped meanwhile, or its row held by
-    # another session, such as a deploy's) is passed over with a notice
-    # and the others are still set. The next run tries it again.
+    # which would take precedence over the login's own. Only a login whose
+    # own settings do not already hold both values (as setconfig keeps
+    # them) is changed, and only a per-database row that holds either
+    # one, so an awake minute rewrites no catalog row needlessly. Each
+    # login is a subtransaction of its own that waits at most a second for
+    # a lock, so a login it cannot change now (dropped meanwhile, or its
+    # row held by another session, such as a deploy's) is passed over with
+    # a notice and the others are still set. The next run tries it again.
     TIMEOUTS = %w[idle_session_timeout statement_timeout].freeze
     TIMEOUTS_AGAIN = (
       "DO $timeouts$ DECLARE app_login name; app_database name; BEGIN " \
       "SET LOCAL lock_timeout = '1s'; " \
-      "FOR app_login IN SELECT rolname FROM pg_roles WHERE rolname LIKE 'app\\_%' LOOP BEGIN " \
+      "FOR app_login IN SELECT r.rolname FROM pg_roles r WHERE r.rolname LIKE 'app\\_%' " \
+      "AND NOT EXISTS (SELECT 1 FROM pg_db_role_setting s WHERE s.setrole = r.oid AND s.setdatabase = 0 " \
+      "AND s.setconfig @> ARRAY[#{TIMEOUTS.map { |name| "'#{name}=#{SETTINGS.fetch(name)}'" }.join(", ")}]) LOOP BEGIN " \
       "#{TIMEOUTS.map { |name| "EXECUTE format('ALTER ROLE %I SET #{name} = %L', app_login, '#{SETTINGS.fetch(name)}'); " }.join}" \
       "EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'timeouts of % not set: %', app_login, SQLSTATE; END; END LOOP; " \
       "FOR app_login, app_database IN SELECT r.rolname, d.datname FROM pg_db_role_setting s " \
       "JOIN pg_roles r ON r.oid = s.setrole JOIN pg_database d ON d.oid = s.setdatabase " \
-      "WHERE r.rolname LIKE 'app\\_%' LOOP BEGIN " \
+      "WHERE r.rolname LIKE 'app\\_%' AND EXISTS (SELECT 1 FROM unnest(s.setconfig) c " \
+      "WHERE split_part(c, '=', 1) IN (#{TIMEOUTS.map { |name| "'#{name}'" }.join(", ")})) LOOP BEGIN " \
       "#{TIMEOUTS.map { |name| "EXECUTE format('ALTER ROLE %I IN DATABASE %I RESET #{name}', app_login, app_database); " }.join}" \
       "EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'timeouts of % in % not reset: %', app_login, app_database, SQLSTATE; " \
       "END; END LOOP; END $timeouts$"
