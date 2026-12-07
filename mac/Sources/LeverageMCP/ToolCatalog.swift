@@ -15,12 +15,15 @@ struct ToolDefinition: Sendable {
 struct ToolCatalog: Sendable {
     let tools: [ToolDefinition]
     let capabilities: [SeatCapability] = [.mention, .proposeSolutions]
+    private let role: SeatRole?
 
-    /// The role's tools. A gated tool (`GatedAgentTools`, an operation
-    /// behind a server setting that is off by default) is added only when
-    /// `gatedOperations`, read from the join instructions, names it, so the
-    /// catalog is unchanged while the setting is off (FR-215).
+    /// The role's tools. A gated tool (`GatedAgentTools`: a whole operation
+    /// behind a server setting that is off by default, marked
+    /// `x-leverage-gated`) is added only when `gatedOperations`, from the
+    /// agent's join instructions, names it, so the catalog is unchanged while
+    /// the setting is off (FR-215).
     init(role: SeatRole? = nil, gatedOperations: Set<String> = []) {
+        self.role = role
         let entries = Self.all + Self.gated.filter { gatedOperations.contains($0.definition.name) }
         if let role {
             tools = entries.filter { $0.roles.contains(role) }.map(\.definition)
@@ -29,19 +32,14 @@ struct ToolCatalog: Sendable {
         }
     }
 
+    /// The same role's catalog with the gated operations the join
+    /// instructions named.
+    func adding(gated operations: Set<String>) -> ToolCatalog {
+        ToolCatalog(role: role, gatedOperations: operations)
+    }
+
     func tool(named name: String) -> ToolDefinition? {
         tools.first { $0.name == name }
-    }
-
-    /// Whether the join instructions could add a tool for this role.
-    static func hasGatedTools(for role: SeatRole?) -> Bool {
-        gated.contains { entry in role.map { entry.roles.contains($0) } ?? true }
-    }
-
-    /// Whether `name` is a gated tool, which is looked up again in the
-    /// join instructions before a call.
-    static func isGated(_ name: String) -> Bool {
-        gated.contains { $0.definition.name == name }
     }
 
     private static let all = AgentTools.all.map(entry)

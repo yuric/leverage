@@ -1409,9 +1409,12 @@ API's `LEVERAGE_BOARD_READ_ENABLED`, off unless `true`.
 - `openapi.json` marks the operation `x-leverage-gated` with its setting.
   The generator writes a gated operation to `GatedAgentTools.swift`, not
   `AgentTools.swift`, and `JoinInstructions` carries `gated_operations`
-  only while the setting is on; the MCP server lists the tool only when
-  that field names it, so its catalog is unchanged while the setting is
-  off.
+  only while the setting is on. The MCP server reads that field from the
+  agent's own `get_join` result, makes no call of its own for it, and
+  sends `notifications/tools/list_changed` when it changes, so its
+  catalog is unchanged while the setting is off. `x-leverage-gated` marks
+  a whole agent operation; it does not mark single fields of an
+  operation that a setting adds.
 - `openapi.json`: `BoardRead`, `BoardReadProject`, `BoardReadTask`,
   `BoardReadSeat` and `BoardReadPermission`; an optional `board_read` on
   `Seat`, `ConnectSeatRequest` and `ChangeSeatRequest`, and an optional

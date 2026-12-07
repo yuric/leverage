@@ -34,8 +34,9 @@ What is written:
     roles.json, and the OpenAPI summaries and input schemas, and each seat
     role's acts_as, role_file and job_rules from roles.json, as
     SeatRole.actsAs, SeatRole.hasRoleFile and SeatRole.jobRules; an agent
-    operation the interface schema marks `x-leverage-gated` (a call behind
-    a server setting that is off by default) is left out of AgentTools and
+    operation the interface schema marks `x-leverage-gated` (a whole call
+    behind a server setting that is off by default; the mark is on the
+    operation, never on single fields) is left out of AgentTools and
     written to GatedAgentTools.swift, which the MCP server lists only when
     the join instructions name it in `gated_operations`;
   * the model catalog, api/contract/models.json, as ModelCatalog in

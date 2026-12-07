@@ -71,7 +71,6 @@ struct ToolCatalogTests {
         #expect(board.operation.method == .get)
         #expect(board.inputSchema["properties"]?["project_id"] != nil)
         #expect(board.inputSchema["properties"]?["cursor"] != nil)
-        #expect(ToolCatalog.hasGatedTools(for: role))
-        #expect(ToolCatalog.isGated("get_project_board") && !ToolCatalog.isGated("get_chat"))
+        #expect(off.adding(gated: ["get_project_board"]).tools.map(\.name) == on.tools.map(\.name))
     }
 }

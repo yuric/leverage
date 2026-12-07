@@ -3916,8 +3916,12 @@ skeleton's pull request description, as rule AR-004 asks.
     server lists `get_project_board` for every role, as FR-215 says, only
     while `GET /v1/join` names it in `gated_operations`, which it does only
     while the switch is on, so the MCP tool catalog is unchanged while it
-    is off; to learn this, the MCP server reads the join instructions once
-    for each tool list. The MCP join instructions tell an agent at the rate
+    is off. The MCP server reads `gated_operations` from the agent's own
+    `get_join` result, makes no call of its own, and then sends
+    `notifications/tools/list_changed`. It does not advertise
+    `tools.listChanged` at `initialize`, which comes before the join
+    instructions and so cannot depend on the switch: advertising it would
+    change that answer in every build while the switch is off. The MCP join instructions tell an agent at the rate
     limit to wait 60 seconds, since the MCP tool result does not carry
     `Retry-After`. The count's rows are pruned by the seat's next read, at
     most 30 per seat, not by the sweep.

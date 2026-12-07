@@ -403,13 +403,18 @@ class ProjectBoardTest < CommittingTestCase
     setting("true")
     kept = scenario.task(project: @project)
     deleted = scenario.task(state: "done", project: @project)
-    open_item(deleted, "past_round_limit")
     call("delete_task_content", token: scenario.owner_token, ids: { "id" => deleted.id }, key: new_key)
     assert_response :ok, response.body
     assert deleted.reload.content_deleted_at
+    # Deletion cancels the task's items, so this one is opened afterwards:
+    # only the read's own filter keeps it out of the count.
+    item = open_item(deleted, "past_round_limit")
+    assert_equal "open", item.reload.state
     body = assert_page
     assert_equal [ kept.id ], body.fetch("tasks").map { |row| row.fetch("task_id") }
     assert_equal 0, count_of(body)
+    deleted.update_columns(content_deleted_at: nil)
+    assert_equal 1, count_of(assert_page), "the item counts once the task's content is not deleted"
   end
 
   test "a project whose content was deleted reads as absent even while it is still on a seat's list" do
