@@ -107,6 +107,7 @@ final class AccountDeletionTests {
         model.understood = true
         await model.submit()
         #expect(model.failure == .subscriptionRunning)
+        #expect(model.failureText == "Your Leverage subscription is still running.")
         #expect(AccountSettingsCopy.subscriptionRunning.text.contains("Cancel subscription"))
         #expect(app.phase == .ready)
         #expect(app.canDeleteHostedAccount)
@@ -202,7 +203,7 @@ final class AccountDeletionTests {
         (HostedSessionError.passwordRejected, AccountSettingsCopy.wrongPassword),
         (HostedSessionError.rejected, AccountSettingsCopy.signedOut),
         (HostedSessionError.rateLimited, AccountSettingsCopy.rateLimited),
-        (HostedSessionError.subscriptionRunning, AccountSettingsCopy.subscriptionRunning),
+        (HostedSessionError.subscriptionRunning(message: nil), AccountSettingsCopy.subscriptionRunning),
         (HostedSessionError.billingUnavailable, AccountSettingsCopy.billingUnavailable),
         (HostedSessionError.unavailable, AccountSettingsCopy.unconfirmed),
         (HostedSessionError.invalidResponse, AccountSettingsCopy.unconfirmed),
@@ -213,10 +214,24 @@ final class AccountDeletionTests {
         model.understood = true
         await model.submit()
         #expect(model.failure == line)
+        #expect(model.failureText == line.text)
         #expect(model.password.isEmpty)
         #expect(!model.canDelete)
         model.password = "again"
         #expect(model.canDelete)
+    }
+
+    // FR-086: the service's refusal names the billing portal route, which
+    // the app's own line does not, so the sheet shows the service's words.
+    @Test("a running-subscription refusal with the service's message shows that message, keeping its line")
+    func serviceMessage() async {
+        let shown = "Made-up: open Stripe's billing portal from the web."
+        let model = AccountDeletionModel(delete: { _ in throw HostedSessionError.subscriptionRunning(message: shown) })
+        model.password = "made-up"
+        model.understood = true
+        await model.submit()
+        #expect(model.failure == .subscriptionRunning)
+        #expect(model.failureText == shown)
     }
 
     @Test("the account section and the sheet draw", arguments: [false, true])

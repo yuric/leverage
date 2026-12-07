@@ -63,4 +63,58 @@ struct LocalChannelTests {
         let scrubbed = !log.text.contains(token) && !log.text.contains("broken with")
         #expect(scrubbed)
     }
+
+    // MARK: The helper's token, the first line
+
+    @Test("the helper's token is read from the first line only; the channel then reads the messages after it")
+    func helperTokenFirstLine() async throws {
+        let rig = try HelperRig()
+        let log = CapturedLog()
+        let runtime = HelperRuntime(api: rig.api, settings: rig.settings, timings: fastTimings, log: log.log)
+        let pipe = Pipe()
+        var bytes = try LocalHelperMessage.helperToken(token: MadeUp.helperToken).encodeLine()
+        bytes.append(0x0A)
+        bytes.append(try LocalHelperMessage.hostedSession(token: "lvo_madeUpHostedSessionForTests").encodeLine())
+        bytes.append(0x0A)
+        // A second helper token later is ignored.
+        bytes.append(try LocalHelperMessage.helperToken(token: "lvh_madeUpSecondTokenForTests").encodeLine())
+        bytes.append(0x0A)
+        try pipe.fileHandleForWriting.write(contentsOf: bytes)
+        try pipe.fileHandleForWriting.close()
+
+        let token = try LocalChannel.readHelperToken(from: pipe.fileHandleForReading.fileDescriptor)
+        #expect(token == MadeUp.helperToken)
+        await LocalChannel(cleanup: runtime.cleanup, hostedSession: runtime.hostedSession, log: log.log)
+            .run(input: pipe.fileHandleForReading)
+
+        #expect(log.text.contains("received the hosted session"))
+        #expect(log.text.contains("ignored a helper token after the start"))
+        #expect(!log.text.contains("invalid local message"))
+        #expect(!log.text.contains("lvh_madeUp"))
+    }
+
+    @Test("a first line that is not the helper token message, or none in time, is refused without its bytes")
+    func helperTokenRefused() throws {
+        func refusal(_ text: String, keepOpen: Bool = false) throws -> LocalChannel.HelperTokenFailure? {
+            let pipe = Pipe()
+            try pipe.fileHandleForWriting.write(contentsOf: Data(text.utf8))
+            if !keepOpen { try pipe.fileHandleForWriting.close() }
+            defer { if keepOpen { try? pipe.fileHandleForWriting.close() } }
+            do {
+                _ = try LocalChannel.readHelperToken(
+                    from: pipe.fileHandleForReading.fileDescriptor, timeout: .milliseconds(300))
+                return nil
+            } catch let failure as LocalChannel.HelperTokenFailure {
+                return failure
+            }
+        }
+        let forget = String(decoding: try LocalHelperMessage.forget(credentialID: UUID()).encodeLine(), as: UTF8.self)
+        #expect(try refusal(forget + "\n") == .notHelperToken)
+        #expect(try refusal(MadeUp.helperToken + "\n") == .notHelperToken)
+        #expect(try refusal("") == .notRead(.empty))
+        #expect(try refusal("", keepOpen: true) == .notRead(.timedOut))
+        for failure in [LocalChannel.HelperTokenFailure.notHelperToken, .notRead(.tooLong)] {
+            #expect(!failure.description.contains(MadeUp.helperToken))
+        }
+    }
 }

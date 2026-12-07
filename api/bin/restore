@@ -12,8 +12,10 @@
 #   docker compose run --rm --no-deps backup bin/restore /backups/<file> [--replace]
 #   docker compose up -d
 #
-# Over a database whose events table holds a row it changes nothing unless
-# --replace is given. For a runtime move, --stage-runtime requires a new
+# Over a database whose events table holds a row it replaces nothing unless
+# --replace is given; it first clears up the copies an interrupted restore
+# left beside the database, and says what it changed. The clean-up never
+# drops the database under the name. For a runtime move, --stage-runtime requires a new
 # database name and a dump whose migrations are this version's or the
 # earliest of them; it runs the rest before the replay test, and never
 # takes one back.

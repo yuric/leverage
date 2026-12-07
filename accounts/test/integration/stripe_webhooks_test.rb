@@ -474,7 +474,7 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
 
     # Count only Stripe's next delivery, not the gem's own retries above.
     WebMock::RequestRegistry.instance.reset!
-    restore =stub_stripe(:post, "/customers/cus_test_1", customer_object.merge(email: @user.email_address))
+    restore = stub_stripe(:post, "/customers/cus_test_1", customer_object.merge(email: @user.email_address))
     deliver event_payload("customer.updated", customer_object.merge(email: "elsewhere@example.test"), id: "evt_test_retry")
     assert_response :ok
     assert_requested restore, times: 1

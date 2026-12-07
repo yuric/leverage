@@ -74,6 +74,28 @@ class ClaimReviewTest < ActiveSupport::TestCase
     assert_equal [ "review.assign" ], gating.hooks
   end
 
+  test "the result has no subagents_enabled key while the switch is off" do
+    result = with_subagents(nil) { apply(@reviewer).result }
+
+    assert_not result.key?("subagents_enabled")
+    assert_matches_component("ClaimReviewResult", result)
+  end
+
+  test "the result says subagents_enabled true while the switch is on" do
+    result = with_subagents("true") { apply(@reviewer).result }
+
+    assert_equal true, result["subagents_enabled"]
+    assert_matches_component("ClaimReviewResult", result)
+  end
+
+  def with_subagents(value)
+    before = ENV.fetch("LEVERAGE_SUBAGENTS_ENABLED", nil)
+    value ? ENV["LEVERAGE_SUBAGENTS_ENABLED"] = value : ENV.delete("LEVERAGE_SUBAGENTS_ENABLED")
+    yield
+  ensure
+    before ? ENV["LEVERAGE_SUBAGENTS_ENABLED"] = before : ENV.delete("LEVERAGE_SUBAGENTS_ENABLED")
+  end
+
   test "the result is the contract's ClaimReviewResult, with the reviewer's briefing" do
     result = apply(@reviewer).result
 

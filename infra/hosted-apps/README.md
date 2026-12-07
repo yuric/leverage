@@ -19,7 +19,7 @@ Python 3.
 | Stack | Template | Account | Responsibility |
 | --- | --- | --- | --- |
 | `leverage-hosting-organization` | [Organization](organization.yaml) | Management (the shared account) | The apps member account and the service control policies at the root and on it (HA-25). |
-| `leverage-hosting-roles` | [Roles](roles.yaml) | Apps | An IAM administrator creates the app execution role, the router, control (`leverage-hosting`), jobs, deploy, site unpacker and push roles, and one role per schedule. |
+| `leverage-hosting-roles` | [Roles](roles.yaml) | Apps | An IAM administrator creates the app execution role, the router, control (`leverage-hosting`), admin, jobs, deploy, teardown, site unpacker and push roles, and one role per schedule. |
 | `leverage-hosting-network` | [Network](network.yaml) | Apps | The VPC, two private subnets with only the local route, the `apps` and `db` security groups and the DNS Firewall. |
 | `leverage-hosting-data` | [Data](data.yaml) | Apps | The names, records and figures tables, the static sites bucket, the router's log group and the router's key. |
 | `leverage-hosting-database` | [Database](database.yaml) | Apps | The shared Aurora PostgreSQL Serverless v2 cluster, at most 2 ACU, its parameter group and its administrator secret. |
@@ -658,16 +658,20 @@ accepted for launch, and the wait is unchanged.
   `BypassPolicyLockoutSafetyCheck`: without it KMS refuses to make the
   key, as the first deployment showed.
 - Only the deploy role may pass the app execution role, and the control,
-  jobs, deploy and site unpacker roles may pass no other role;
+  admin, jobs, deploy, teardown and site unpacker roles may pass no other
+  role;
   CloudFormation's infrastructure role passing the hosting roles to their
   functions is unaffected.
 - The control API, the only hosting function with a public URL besides the
   router, runs as `leverage-hosting` alone: records, push grants, starting
   deploys and teardowns, and the receipt keys' public halves. The name is
   kept because the account service checks its calls against it, and the
-  push role and the receipt keys' policies trust it. The admin API and the
-  scheduled jobs run as `leverage-hosting-jobs`, which holds the Data API,
-  the database administrator secret and invoke on app functions.
+  push role and the receipt keys' policies trust it. The admin API runs as
+  `leverage-hosting-admin` and the scheduled jobs as
+  `leverage-hosting-jobs`. The admin role holds no invoke on app
+  functions, no Data API and no database administrator secret
+  ([Roles of the admin API and the teardown
+  worker](#roles-of-the-admin-api-and-the-teardown-worker)).
 - A static site's layers are read by the site unpacker,
   `leverage-hosting-site-unpack`, whose role can only read the apps'
   repositories and write under `sites/`; the deploy worker invokes it and
@@ -684,8 +688,8 @@ accepted for launch, and the wait is unchanged.
   sends no answer CloudFront may keep: `no-store`, or `private` for a
   shared app's own caching. The cache key holds no cookie, which is why a
   router answer must never be kept. Every function that writes a name
-  entry updates the store (the control, jobs and deploy roles hold
-  `leverage-hosting-edge-writes`), and the hourly figures reconcile
+  entry updates the store (the control, admin, jobs, deploy and teardown
+  roles hold `leverage-hosting-edge-writes`), and the hourly figures reconcile
   it. Every write names the store's ETag and is checked against the name
   entry after reading it; a withdrawal (before it deletes the name), and
   the deletion of a site's previous files, write the key `_fence` to
@@ -2105,6 +2109,90 @@ guarantees. Before such a rollback:
    update does not put back what was changed by hand.
 
 The router goes on serving live apps throughout.
+
+## Roles of the admin API and the teardown worker
+
+The admin API and the teardown worker once ran as the jobs role and the
+deploy role, and held what those roles hold for other functions. Each now
+has a role of its own, with what its code calls and no more:
+
+| Role | Function | Holds | Does not hold |
+| --- | --- | --- | --- |
+| `leverage-hosting-admin` | `leverage-hosting-admin` | `GetItem`, `Query`, `PutItem`, `UpdateItem` and `ConditionCheckItem` on the names and records tables and their indexes, `Query` on the figures table, invoke of `leverage-hosting-teardown`, the edge key value store writes (`leverage-hosting-edge-writes`), its own log streams | The Data API, `secretsmanager:GetSecretValue`, invoke of `app-*`, `DeleteItem`, `Scan`, ECR, S3, CloudWatch reads, any `kms:` action |
+| `leverage-hosting-teardown` | `leverage-hosting-teardown` | `DeleteFunction`, `GetFunction` and `ListVersionsByFunction` on `app-*`, `ecr:BatchDeleteImage` and `ecr:DeleteRepository` on `apps/*`, the Data API and the database administrator secret (to drop an app's database), `s3:ListBucket` and `s3:DeleteObject` on the sites bucket, DynamoDB on names and records (and `Scan` of records), `Query` and `DeleteItem` on figures, the edge writes, its own log streams | Any `kms:` action, so it cannot sign a receipt and is in no receipt key's policy; `iam:PassRole`; creating, updating or publishing a function; any invoke, itself included |
+
+The deploy role keeps `ecr:GetRepositoryPolicy` and
+`ecr:SetRepositoryPolicy`, and no other role holds either. Nothing in
+`hosting/`, `infra/` or `scripts/` calls them, but Lambda needs them: during
+`CreateFunction` and `UpdateFunctionCode` from an image it uses the caller's
+rights, and when the repository's policy lacks the Lambda grant it adds the
+grant only if the caller may get and set that policy. The hosting service
+makes repositories with no policy, and the app role has no ECR rights, so
+without them the first deploy of every new app fails. The deploy role also
+keeps the rights its worker's own cleanup needs (`Remover#run`,
+`Images.delete_unused`), and still signs receipts through
+`DeploySignsReceipts`.
+
+The log rights move in two phases. This change leaves the admin function's
+log group on the jobs role and the teardown worker's on the deploy role,
+so a service rollback to a release from before this change, which runs
+those functions as the old roles again, still logs. A follow-up change
+removes both once no such release is a rollback target. The jobs role's
+inline policy keeps its name, `run-the-admin-api-and-jobs`: renaming it
+may delete the old policy and put the new one, a window with no rights (not
+checked against CloudFormation).
+
+The service control policy `HostingRolesPassOnlyTheAppRole` lists both new
+roles, so neither can pass any role. The receipt key stacks are unchanged:
+their policy already denies `kms:Sign` to every principal but the deploy
+role, so the teardown worker, which used to sign through the deploy role,
+is now refused by the key as well as by its own policy.
+
+### Updating a deployed account
+
+Update the stacks in this order, each through a change set. The IAM
+administrator updates the roles stack, and the operator the rest.
+
+1. The roles stack, with every parameter unchanged. Pass the current
+   `ReceiptKeyArns` as it is (`UsePreviousValue=true`): an empty value
+   removes `DeploySignsReceipts` and `HostingReadsReceiptKeys`, and the
+   deploy worker could no longer sign. The change set should show two new
+   roles (`AdminRole`, `TeardownRole`) and changes to `JobsRole`,
+   `DeployRole` and `EdgeWrites`, and no replacement of any existing role.
+   It goes first: the service stack names the new roles, which must exist
+   when it updates the two functions. Until the service stack follows, the
+   admin and teardown functions keep running as the jobs and deploy roles,
+   which still hold all they held, so nothing is lost in between.
+   Before step 3, check that the CloudFormation service role (the
+   infrastructure role, `InfraRoleName`) may pass the two new roles,
+   `leverage-hosting-admin` and `leverage-hosting-teardown`, to Lambda, as
+   it does the others: if its `iam:PassRole` names roles one by one, add
+   them, or the update of the two functions fails.
+2. The organization stack, in the management account, with every
+   parameter at its current value, the four network parameters included
+   (`attach-placement-guard.sh` keeps them). It only adds the two role
+   names to `HostingRolesPassOnlyTheAppRole`; it may be updated before
+   step 3 or after it, but before step 3 covers the new roles from their
+   first use.
+3. The service stack, through `release_service.py` as in
+   [Publishing a service release](#publishing-a-service-release). The
+   change set should show the `Admin` and `Teardown` functions modified in
+   place (their `Role`), and no replacement. Any release made from this
+   template moves them.
+4. Afterwards, run `check-guardrails.sh`, call the admin API once through
+   the account service (list one account's apps), and take down a
+   disposable app. Read the `leverage-hosting-admin` and
+   `leverage-hosting-teardown` log groups for `AccessDenied`, and see that
+   the `leverage-hosting-admin-failures`, `leverage-hosting-teardown-errors`
+   and `leverage-hosting-deploy-errors` alarms stay quiet.
+
+The receipt key stacks, the network, data, database and alarms stacks do
+not change. To go back, roll the service stack back to the earlier
+release: its functions then run as the jobs and deploy roles again, which
+still hold every right they had, the log groups included. Roll the roles
+stack back last. Once the follow-up has removed those two log groups
+from the jobs and deploy roles, a rollback to a release from before this
+change leaves those two functions without logs.
 
 ## Rollback and teardown
 
