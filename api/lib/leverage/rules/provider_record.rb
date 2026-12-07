@@ -58,9 +58,20 @@ module Leverage
 
       # The credentials that did each task's build work, and the seats given
       # a builder lease on it with no credential named, in log order: a
-      # Hash of task id to [credential ids, seat ids].
+      # Hash of task id to [credential ids, seat ids]. A seat that did build
+      # work on a credential is not among the seat ids, whatever lease it
+      # holds later: Remove clears a removed seat's credential_id, so the
+      # seat row cannot say it had one, and its provider may since have
+      # changed (V116). This relies on a seat's kind never changing: a seat
+      # that connects on its own never gets a login and an app-run seat never
+      # loses one (api/lib/leverage/transitions/entries/change_seat.rb,
+      # load_login: 422 invalid for either). Were that allowed, a seat that
+      # built with no credential could be dropped here, or one that built on
+      # a credential be counted by its row, so a change must fail a test
+      # (provider_record_removed_credential_test.rb) rather than under-count.
       def builders(tasks)
         built = tasks.to_h { |task| [ task.id, [ [], [] ] ] }
+        credentialed = Hash.new { |hash, task_id| hash[task_id] = [] }
         tasks.group_by(&:workspace_id).each do |workspace_id, of_workspace|
           Event.where(workspace_id: workspace_id, task_id: of_workspace.map(&:id),
             type: [ Leases::BUILDER_GRANT, "credential.switched", *LEASE_GRANTS ]).order(:seq).each do |event|
@@ -68,15 +79,25 @@ module Leverage
             payload = event.payload
             case event.type
             when Leases::BUILDER_GRANT
-              payload["credential_id"] ? credential_ids << payload["credential_id"] : seat_ids << payload["seat_id"]
+              if payload["credential_id"]
+                credential_ids << payload["credential_id"]
+                credentialed[event.task_id] << payload["seat_id"]
+              else
+                seat_ids << payload["seat_id"]
+              end
             when "credential.switched"
-              credential_ids << event.subject_id if payload["review_id"].nil? && payload["job_id"].nil?
+              if payload["review_id"].nil? && payload["job_id"].nil?
+                credential_ids << event.subject_id
+                credentialed[event.task_id] << payload["seat_id"]
+              end
             else
               seat_ids << payload["lease_seat_id"] if payload["lease_seat_id"]
             end
           end
         end
-        built.transform_values { |credential_ids, seat_ids| [ credential_ids.uniq, seat_ids.uniq ] }
+        built.to_h do |task_id, (credential_ids, seat_ids)|
+          [ task_id, [ credential_ids.uniq, seat_ids.uniq - credentialed[task_id] ] ]
+        end
       end
 
       # A run_add_checks result whose every check passed, at least one: the
