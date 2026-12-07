@@ -94,10 +94,12 @@ public enum SubprocessInputError: Error, Equatable, Sendable {
     case closed
     case invalidLine
     case writeFailed(errno: Int32)
-    /// The child closed its standard input, by exiting or otherwise, before
-    /// it read what it was started with; it was then stopped, and this is
-    /// how it ended.
+    /// The child ended by itself before it read the standard input it was
+    /// started with; this is how it ended.
     case endedBeforeReadingInput(SubprocessTermination)
+    /// The child closed the standard input it was started with unread and
+    /// went on running, so Leverage stopped it.
+    case closedInputBeforeReading
 }
 
 extension SubprocessInputError: CustomStringConvertible {
@@ -110,6 +112,8 @@ extension SubprocessInputError: CustomStringConvertible {
             "the child ended (exit \(code)) before it read the standard input it was started with"
         case .endedBeforeReadingInput(.signaled(let signal)):
             "the child ended (signal \(signal)) before it read the standard input it was started with"
+        case .closedInputBeforeReading:
+            "the child closed the standard input it was started with unread, and was stopped"
         }
     }
 }
@@ -150,17 +154,18 @@ public enum Subprocess {
     /// it: how a parent hands a secret to a child without putting it in the
     /// child's environment or arguments. A line holding CR or LF, or longer
     /// than `firstLineLimit`, is refused before anything starts; a failed
-    /// write stops the child. A child that closed its input first, as by
-    /// exiting, is reported by how it ended (`endedBeforeReadingInput`).
-    public static func startSession(_ request: SubprocessRequest, firstLine: Data) throws -> RunningSubprocess {
-        try startSession(request, firstLine: firstLine, beforeWriting: { _ in })
+    /// write stops the child. A child that closed its input first is
+    /// reported by how it ended (`endedBeforeReadingInput`), or, when it
+    /// went on running and was stopped, as `closedInputBeforeReading`.
+    public static func startSession(_ request: SubprocessRequest, firstLine: Data) async throws -> RunningSubprocess {
+        try await startSession(request, firstLine: firstLine, beforeWriting: { _ in })
     }
 
     /// `beforeWriting` runs between the start and the write: a test orders
     /// the child's end before the write with it.
     static func startSession(
         _ request: SubprocessRequest, firstLine: Data, beforeWriting: (RunningSubprocess) -> Void
-    ) throws -> RunningSubprocess {
+    ) async throws -> RunningSubprocess {
         guard firstLine.count <= firstLineLimit, !firstLine.contains(0x0A), !firstLine.contains(0x0D) else {
             throw SubprocessInputError.invalidLine
         }
@@ -168,14 +173,10 @@ public enum Subprocess {
         beforeWriting(child)
         var framed = firstLine
         framed.append(0x0A)
-        defer { framed.resetBytes(in: 0..<framed.count) }
-        do {
-            try child.writeInputNow(framed)
-        } catch {
-            let closedByChild = child.closedItsInput(error)
-            child.stop()
-            guard closedByChild else { throw error }
-            throw SubprocessInputError.endedBeforeReadingInput(child.waitBlocking().termination)
+        let written = Result { try child.writeInputNow(framed) }
+        framed.resetBytes(in: 0..<framed.count)
+        if case .failure(let error) = written {
+            throw await child.failedStart(error)
         }
         return child
     }
@@ -183,17 +184,14 @@ public enum Subprocess {
     /// Starts the child with `input` as the whole of its standard input:
     /// the bytes are written once and the input is closed at once, so the
     /// child reads them and then end of file. The bytes are never logged
-    /// and not kept once written. A failed write stops the child; one that
-    /// closed its input first is reported as `startSession` reports it.
+    /// and not kept once written. A failed write is reported as
+    /// `startSession(_:firstLine:)` reports it.
     public static func start(_ request: SubprocessRequest, input: Data) async throws -> RunningSubprocess {
         let child = try RunningSubprocess(request, keepsInputOpen: true)
         do {
             try await child.writeInput(input)
         } catch {
-            let closedByChild = child.closedItsInput(error)
-            child.stop()
-            guard closedByChild else { throw error }
-            throw SubprocessInputError.endedBeforeReadingInput(await child.wait().termination)
+            throw await child.failedStart(error)
         }
         child.closeInput()
         return child
@@ -221,8 +219,8 @@ public final class RunningSubprocess: @unchecked Sendable {
     private var endedBy: SubprocessEnd?
     private var result: SubprocessResult?
     private var waiters: [CheckedContinuation<SubprocessResult, Never>] = []
-    // Left once `result` is set, for a wait that cannot suspend.
-    private let reapedGroup = DispatchGroup()
+    // Set once the child has exited, before its outputs are drained.
+    private var exited = false
 
     private let output: PipeReader
     private let error: PipeReader
@@ -273,7 +271,6 @@ public final class RunningSubprocess: @unchecked Sendable {
                 self?.end(because: .timeLimit)
             }
         }
-        reapedGroup.enter()
         let monitor = Thread { [self] in monitorUntilReaped() }
         monitor.name = "Subprocess \(spawned)"
         monitor.start()
@@ -285,25 +282,40 @@ public final class RunningSubprocess: @unchecked Sendable {
         end(because: .stop)
     }
 
-    /// True when a start-up write failed because the child closed its
-    /// standard input, almost always by exiting, and no stop or time limit
-    /// of ours did: the peer was closed (EPIPE, ECONNRESET), or the child
-    /// had exited and its monitor had closed ours (`closed`). A start that
-    /// meets it reports how the child ended, which a stop bounds by the
-    /// grace period. SIGPIPE is never raised: the socket suppresses it.
-    fileprivate func closedItsInput(_ error: Error) -> Bool {
+    /// How long a child whose start-up input met a closed peer is given to
+    /// be seen exiting: a peer closed by the child's exit is seen at once.
+    static let closedInputExitWindow: Duration = .seconds(2)
+
+    /// The error a start whose input could not be written throws. The
+    /// child closed its input, and no stop or time limit of ours did, when
+    /// the write met a closed peer (EPIPE, ECONNRESET) or found ours closed
+    /// once the child had exited (`closed`). A child seen exiting within
+    /// `closedInputExitWindow` is reported by its own end; one still running
+    /// is stopped and reported as such, never by our signal. Any other
+    /// failure stops the child and is thrown as it was. SIGPIPE is never
+    /// raised: the socket suppresses it.
+    fileprivate func failedStart(_ error: Error) async -> Error {
+        let closedByChild: Bool
         switch error as? SubprocessInputError {
         case .closed?, .writeFailed(EPIPE)?, .writeFailed(ECONNRESET)?:
-            return lock.withLock { endedBy == nil }
+            closedByChild = lock.withLock { endedBy == nil }
         default:
-            return false
+            closedByChild = false
         }
-    }
-
-    /// `wait()` for a caller that cannot suspend.
-    fileprivate func waitBlocking() -> SubprocessResult {
-        reapedGroup.wait()
-        return lock.withLock { result! }
+        guard closedByChild else {
+            stop()
+            return error
+        }
+        let deadline = ContinuousClock.now + Self.closedInputExitWindow
+        while !lock.withLock({ exited }), ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        guard lock.withLock({ exited }) else {
+            stop()
+            return SubprocessInputError.closedInputBeforeReading
+        }
+        // Its monitor ends what it left in its group, as for any exit.
+        return SubprocessInputError.endedBeforeReadingInput(await wait().termination)
     }
 
     /// Sends one line to a session, appending the terminating LF. The
@@ -392,6 +404,7 @@ public final class RunningSubprocess: @unchecked Sendable {
         // Wait for the child to exit without reaping it.
         var info = siginfo_t()
         while waitid(P_PID, id_t(processID), &info, WEXITED | WNOWAIT) != 0 && errno == EINTR {}
+        lock.withLock { exited = true }
         closeInput()
 
         // End what it left running in its group: let the outputs drain a
@@ -427,7 +440,6 @@ public final class RunningSubprocess: @unchecked Sendable {
         let ready = waiters
         waiters = []
         lock.unlock()
-        reapedGroup.leave()
         for waiter in ready { waiter.resume(returning: finished) }
     }
 }

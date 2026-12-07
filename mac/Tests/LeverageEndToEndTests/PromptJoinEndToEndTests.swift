@@ -21,7 +21,7 @@ extension LeverageEndToEnd {
                 StandIns.statusEmail, StandIns.statusOrganisation,
             ].filter { !$0.isEmpty })
             let follower = try await EventFollower.fromNow(owner: owner)
-            let helper = try RunningHelper(token: helperToken, folder: folder, tools: tools)
+            let helper = try await RunningHelper(token: helperToken, folder: folder, tools: tools)
 
             try await withCleanup {
                 let claude = try await owner.addLogin(.claude, name: "Claude (prompt reviewer)", deadline: Patience.seconds(120))

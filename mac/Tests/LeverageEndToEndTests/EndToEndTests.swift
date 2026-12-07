@@ -41,7 +41,7 @@ extension LeverageEndToEnd {
             }
             try folder.record(secrets: [helperToken])
             let follower = try await EventFollower.fromNow(owner: owner)
-            let helper = try RunningHelper(token: helperToken, folder: folder, tools: tools)
+            let helper = try await RunningHelper(token: helperToken, folder: folder, tools: tools)
 
             try await withCleanup {
                 // Add credential: each stand-in starts signed out; the helper
@@ -142,7 +142,7 @@ extension LeverageEndToEnd {
             }
             try folder.record(secrets: [helperToken])
             let follower = try await EventFollower.fromNow(owner: owner)
-            let helper = try RunningHelper(token: helperToken, folder: folder, tools: tools)
+            let helper = try await RunningHelper(token: helperToken, folder: folder, tools: tools)
 
             try await withCleanup {
                 let claude = try await owner.addLogin(.claude, name: "Claude (stopped reviewer)")

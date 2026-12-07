@@ -40,7 +40,7 @@ struct CredentialsHarness {
         let follower = try await EventFollower.fromNow(owner: owner)
         let providerAPI = try await RunningProviderAPI.start(tools: tools, tokens: tokens)
         do {
-            let helper = try RunningHelper(token: helperToken, folder: folder, tools: tools,
+            let helper = try await RunningHelper(token: helperToken, folder: folder, tools: tools,
                                            providerAPIBase: providerAPI.endpoint)
             return CredentialsHarness(folder: folder, tools: tools, work: work, owner: owner,
                                       follower: follower, helper: helper, providerAPI: providerAPI,

@@ -43,7 +43,7 @@ extension LeverageEndToEnd {
                 throw EndToEndFailure("issue_helper_token answered no token")
             }
             try folder.record(secrets: [helperToken])
-            let helper = try RunningHelper(token: helperToken, folder: folder, tools: tools)
+            let helper = try await RunningHelper(token: helperToken, folder: folder, tools: tools)
 
             try await withCleanup {
                 let login = try await owner.addLogin(test.provider, name: "\(test.tool) (app-run mention)")

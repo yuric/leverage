@@ -266,6 +266,26 @@ struct LauncherTests {
         }
     }
 
+    @Test("a run that cannot be started fails its start, and the helper's log says why")
+    func startFailureIsLogged() async throws {
+        let rig = try HelperRig()
+        let log = CapturedLog()
+        // A file where the logs folder goes, so the start fails before the
+        // runner does; any start error takes this path.
+        try FileManager.default.createDirectory(
+            at: rig.settings.logsFolder.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: rig.settings.logsFolder)
+        let launcher = Launcher(api: rig.api, settings: rig.settings, timings: fastTimings, log: log.log)
+        let seat = Seat()
+
+        let result = await launcher.start(try startRequest(rig, seat))
+
+        #expect(result.outcome == .failed)
+        #expect(try rig.tools.runnerStarts().isEmpty)
+        let expected = "could not start the run of seat \(seat.seat.contractString): "
+        #expect(log.text.contains(expected), "\(log.text)")
+    }
+
     @Test("a refused seat-token pickup starts no run")
     func refusedPickupStartsNoRun() async throws {
         let rig = try HelperRig()

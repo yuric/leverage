@@ -91,12 +91,54 @@ struct SubprocessTests {
     @Test("a write to a child that never reads its input fails with how the child ended")
     func inputRefusedStopsChild() async throws {
         // More than any socket buffer holds, so the write still waits when
-        // the child exits: the order is the same on every run.
+        // the child closes its input. Its exit comes a moment later, and is
+        // waited for rather than raced with a stop of ours.
         await #expect(throws: SubprocessInputError.endedBeforeReadingInput(.exited(0))) {
             _ = try await Subprocess.start(
                 .init(executable: "/bin/sh", arguments: ["-c", "exec 0<&-; exit 0"], environment: [:],
                       timeLimit: Patience.scaled(.seconds(30))),
                 input: Data(repeating: 0x41, count: 4 << 20))
+        }
+    }
+
+    @Test("a child that closes its input unread and runs on is stopped, and our signal is not called its end")
+    func inputClosedChildRunsOn() async throws {
+        // It ignores the stop's request, so only the forced end ends it.
+        let script = "trap '' TERM; exec 0<&-; while :; do /bin/sleep 1; done"
+        let started = ContinuousClock.now
+        await #expect(throws: SubprocessInputError.closedInputBeforeReading) {
+            _ = try await Subprocess.start(
+                .init(executable: "/bin/sh", arguments: ["-c", script], environment: [:],
+                      timeLimit: Patience.scaled(.seconds(30)), gracePeriod: .milliseconds(200)),
+                input: Data(repeating: 0x41, count: 4 << 20))
+        }
+        // The exit window, not the time limit.
+        #expect(ContinuousClock.now - started < Patience.scaled(.seconds(15)))
+        #expect(SubprocessInputError.closedInputBeforeReading.description
+            == "the child closed the standard input it was started with unread, and was stopped")
+    }
+
+    /// How a blocked start of a child that never reads is ended by us.
+    enum OurEnd: CaseIterable, Sendable { case cancel, timeLimit }
+
+    @Test("a start that our cancel or time limit cuts short throws the write's own error", arguments: OurEnd.allCases)
+    func startEndedByUs(_ end: OurEnd) async throws {
+        let request = SubprocessRequest(
+            executable: "/bin/sh", arguments: ["-c", "exec /bin/sleep \"$1\"", "sh",
+                                               String(Int(Patience.seconds(30).rounded(.up)))],
+            environment: [:], timeLimit: end == .timeLimit ? .seconds(1) : Patience.scaled(.seconds(30)))
+        let start = Task { try await Subprocess.start(request, input: Data(repeating: 0x41, count: 4 << 20)) }
+        if end == .cancel {
+            try await Task.sleep(for: .milliseconds(300))
+            start.cancel()
+        }
+        do {
+            let child = try await start.value
+            child.stop()
+            Issue.record("the start succeeded")
+        } catch let error as SubprocessInputError {
+            // Never the child's own end: the stop was ours.
+            #expect(error == .writeFailed(errno: EPIPE) || error == .closed, "\(error)")
         }
     }
 
@@ -126,7 +168,7 @@ struct SubprocessTests {
 
     @Test("a session's first line is in its input before it is returned, ahead of every later line")
     func sessionFirstLine() async throws {
-        let child = try Subprocess.startSession(.init(
+        let child = try await Subprocess.startSession(.init(
             executable: "/bin/cat", arguments: [], environment: [:],
             timeLimit: Patience.scaled(.seconds(30))), firstLine: Data("first".utf8))
         defer { child.stop() }
@@ -136,8 +178,8 @@ struct SubprocessTests {
         let result = await child.wait()
         #expect(result.standardOutput == Data("first\nsecond\n".utf8))
 
-        #expect(throws: SubprocessInputError.invalidLine) {
-            try Subprocess.startSession(.init(
+        await #expect(throws: SubprocessInputError.invalidLine) {
+            try await Subprocess.startSession(.init(
                 executable: "/bin/cat", arguments: [], environment: [:],
                 timeLimit: Patience.scaled(.seconds(30))), firstLine: Data("two\nlines".utf8))
         }
@@ -146,12 +188,12 @@ struct SubprocessTests {
     @Test("a first line over 4096 bytes is refused before anything starts; 4096 bytes is taken")
     func sessionFirstLineLimit() async throws {
         #expect(Subprocess.firstLineLimit == 4096)
-        #expect(throws: SubprocessInputError.invalidLine) {
-            try Subprocess.startSession(.init(
+        await #expect(throws: SubprocessInputError.invalidLine) {
+            try await Subprocess.startSession(.init(
                 executable: "/bin/cat", arguments: [], environment: [:],
                 timeLimit: Patience.scaled(.seconds(30))), firstLine: Data(repeating: 0x61, count: 4097))
         }
-        let child = try Subprocess.startSession(.init(
+        let child = try await Subprocess.startSession(.init(
             executable: "/bin/cat", arguments: [], environment: [:],
             timeLimit: Patience.scaled(.seconds(30))), firstLine: Data(repeating: 0x61, count: 4096))
         child.closeInput()
@@ -171,8 +213,8 @@ struct SubprocessTests {
         let request = SubprocessRequest(
             executable: "/bin/sh", arguments: ["-c", "exit 7"], environment: [:],
             timeLimit: Patience.scaled(.seconds(30)))
-        #expect(throws: SubprocessInputError.endedBeforeReadingInput(.exited(7))) {
-            _ = try Subprocess.startSession(request, firstLine: Data("first".utf8), beforeWriting: Self.waitUntilExited)
+        await #expect(throws: SubprocessInputError.endedBeforeReadingInput(.exited(7))) {
+            _ = try await Subprocess.startSession(request, firstLine: Data("first".utf8), beforeWriting: Self.waitUntilExited)
         }
         #expect(SubprocessInputError.endedBeforeReadingInput(.exited(7)).description
             == "the child ended (exit 7) before it read the standard input it was started with")
@@ -180,7 +222,7 @@ struct SubprocessTests {
 
     @Test("a child that reads its first line and then ends was given the line, and its own end is its result")
     func sessionFirstLineThenChildEnds() async throws {
-        let child = try Subprocess.startSession(.init(
+        let child = try await Subprocess.startSession(.init(
             executable: "/bin/sh", arguments: ["-c", "IFS= read -r line; [ \"$line\" = first ] || exit 9; exit 0"],
             environment: [:], timeLimit: Patience.scaled(.seconds(30))), firstLine: Data("first".utf8))
         defer { child.stop() }

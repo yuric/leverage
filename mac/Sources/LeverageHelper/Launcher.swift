@@ -192,7 +192,9 @@ final class Launcher: Sendable {
             defer { input.resetBytes(in: 0..<input.count) }
             process = try await Subprocess.start(runner, input: input)
         } catch {
-            log.error("could not start the run of seat \(seat.contractString)")
+            // Why, for the owner's log: the error names a path or how the
+            // runner ended, never the tokens.
+            log.error("could not start the run of seat \(seat.contractString): \(error)")
             return failed(version: tool.version)
         }
         let run = SeatRun(seatID: seat, credentialID: credential, toolVersion: tool.version, process: process)

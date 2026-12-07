@@ -223,7 +223,7 @@ func withRuleChecksWorld(
     }
     try folder.record(secrets: [helperToken])
     let follower = try await EventFollower.fromNow(owner: owner)
-    let helper = try RunningHelper(token: helperToken, folder: folder, tools: tools)
+    let helper = try await RunningHelper(token: helperToken, folder: folder, tools: tools)
     let world = RuleChecksWorld(
         folder: folder, tools: tools, work: work, owner: owner, follower: follower, helper: helper,
         markers: markers)

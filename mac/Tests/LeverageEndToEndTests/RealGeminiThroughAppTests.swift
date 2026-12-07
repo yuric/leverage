@@ -45,7 +45,7 @@ struct RealGeminiThroughAppTests {
         }
         try folder.record(secrets: [helperToken])
         let follower = try await EventFollower.fromNow(owner: owner)
-        let helper = try RunningHelper(token: helperToken, folder: folder, tools: nil)
+        let helper = try await RunningHelper(token: helperToken, folder: folder, tools: nil)
         var reviewerRun: RunningSubprocess?
 
         try await withCleanup {

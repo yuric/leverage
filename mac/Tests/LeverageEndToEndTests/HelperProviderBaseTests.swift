@@ -41,7 +41,7 @@ struct HelperProviderBaseTests {
         try Data("#!/bin/sh\nIFS= read -r line || exit 9\nprintf '%s\\n' \"$line\" >&2\nexec /usr/bin/env\n".utf8)
             .write(to: child)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: child.path)
-        let helper = try RunningHelper(
+        let helper = try await RunningHelper(
             token: Self.launcherToken, folder: folder, tools: nil, executable: child.path)
         let sink = try #require(helper.providerSink)
         let result = await helper.process.wait()
