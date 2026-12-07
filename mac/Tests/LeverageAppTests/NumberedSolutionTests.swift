@@ -399,7 +399,7 @@ extension NumberedSolutionTests {
                                      styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.orderBack(nil)
+        window.orderInWithoutAnimation()
         defer { window.close() }
         host.layoutSubtreeIfNeeded()
         let monitor = try #require(keyMonitor(in: host))
@@ -508,7 +508,7 @@ extension NumberedSolutionTests {
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.orderBack(nil)
+        window.orderInWithoutAnimation()
         defer { window.close() }
         host.layoutSubtreeIfNeeded()
         let point = host.convert(NSPoint(x: host.bounds.midX, y: host.bounds.midY), to: nil)
