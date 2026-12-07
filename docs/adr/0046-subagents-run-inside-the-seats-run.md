@@ -54,9 +54,20 @@ bound for subagents. What the code does today, on `main` at `43d86528`:
    A token run on a harness with neither is refused at start, so the
    per-run spend ceiling still holds (FR-221).
 4. Leverage adds no child tasks and no parent field.
+5. All of it sits behind a server-side switch, as the owner required for
+   every #59 proposal on 2026-12-07: `LEVERAGE_SUBAGENTS_ENABLED`, on only
+   when it is exactly `true` in the API's environment, off by default, and
+   read or changed by no owner command, screen or agent call. It follows
+   the account service's `HOSTING_RENAMES_ENABLED`
+   (`accounts/app/models/hosting.rb:27`). The claim and review-start
+   results say whether it is on, and the runner applies items 1 to 3 only
+   for a run that started while it was. While it is off, runs, briefings,
+   join instructions and the app are exactly as before (FR-219).
 
 ## Consequences
 
+- Until the owner sets the switch, nothing a user sees changes. The
+  descriptor facts can ship and be probed while it is off.
 - The issue's second criterion (a parent field, the board link, and a
   parent kept from Done while a child is open) does not apply.
 - Reported tokens of a login run on a harness with neither fact can leave

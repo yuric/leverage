@@ -3659,7 +3659,10 @@ skeleton's pull request description, as rule AR-004 asks.
     run's existing `cost.reported` and their time through the holder's
     step; a harness whose usage reading is not shown to include them turns
     them off, and a token run with neither is refused at start. No child
-    tasks. Not chosen: child tasks with a parent field, or letting the
+    tasks. All of it sits behind the server-side switch
+    `LEVERAGE_SUBAGENTS_ENABLED`, off by default and never set from the
+    app, as the owner required on 2026-12-07. Not chosen: child tasks
+    with a parent field, or letting the
     holder add a Blocked tag on its own task naming a task it added. Not
     built until the owner accepts it.
 
