@@ -99,6 +99,7 @@ class HostingGateTest < ActionDispatch::IntegrationTest
       log = io.string
       assert_includes log, "/hosting/gate"
       assert_not_includes log, "SECRET123"
+      assert_not_includes log, HOST
     ensure
       Rails.logger.stop_broadcasting_to(logger)
     end
