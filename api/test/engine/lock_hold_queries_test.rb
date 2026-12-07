@@ -188,6 +188,49 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
     assert_equal few.size, many.size, "change_seat sent #{few.size} statements with 2 ineligible reviewers and #{many.size} with 8"
   end
 
+  # The sweep's reviewer_eligibility timer and change_seat re-evaluate every
+  # waiting review under the lock. Each review still reads what the
+  # reviewers' answers need of it (its builders, the provider rule's answer:
+  # Eligibility::ReviewFacts); the shipped give-back rule must add nothing
+  # to that per review: not its task, nor the seats it released. A reviewer
+  # of another provider may take each review, so no item opens or resolves
+  # and the statements measure the reads alone. give_back: false turns the
+  # rule off, for what the reads cost without it.
+  def reevaluating_statements(command, reviews:, give_back: true)
+    scenario, seats = workspace(reviews: reviews, reviewers: 2)
+    Rule.where(workspace_id: scenario.workspace_id, key: "give_back_exclusion").update_all(enabled: false) unless give_back
+    statements do
+      outcome = if command == "change_seat"
+        T.apply(T::Request.new(command: "change_seat", workspace_id: scenario.workspace_id, caller_kind: "owner",
+          caller_id: scenario.owner.id, key: SecureRandom.uuid, request_hash: SecureRandom.hex,
+          params: { "id" => seats.first.id, "name" => "Renamed made-up reviewer" }))
+      else
+        Leverage::Sweep.timer(scenario.workspace_id, command)
+      end
+      assert_equal :completed, outcome.outcome, "#{command}: #{outcome.inspect}"
+    end
+  end
+
+  def give_back_cost_per_added_reviews(command, from:, to:)
+    growth = ->(give_back) do
+      reevaluating_statements(command, reviews: to, give_back: give_back).size -
+        reevaluating_statements(command, reviews: from, give_back: give_back).size
+    end
+    [ growth.(true), growth.(false) ]
+  end
+
+  test "the sweep's reviewer_eligibility timer reads no more per waiting review for the give-back rule" do
+    with, without = give_back_cost_per_added_reviews("reviewer_eligibility", from: 2, to: 8)
+
+    assert_equal without, with, "reviewer_eligibility sent #{with} more statements for 6 more waiting reviews with the give-back rule on, #{without} with it off"
+  end
+
+  test "change_seat reads no more per waiting review for the give-back rule" do
+    with, without = give_back_cost_per_added_reviews("change_seat", from: 2, to: 8)
+
+    assert_equal without, with, "change_seat sent #{with} more statements for 6 more waiting reviews with the give-back rule on, #{without} with it off"
+  end
+
   test "submit asks no more of the database with more app-run reviewers when none is eligible" do
     few = no_eligible_submit_statements(reviewers: 2, app_run: true)
     many = no_eligible_submit_statements(reviewers: 8, app_run: true)

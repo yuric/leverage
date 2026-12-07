@@ -427,6 +427,33 @@ class ReviewerAnswersTest < ActiveSupport::TestCase
     assert_rule_without_reviewer nil, "another reviewer was not released"
   end
 
+  # The give-back rule's releases are read once for every waiting review
+  # (give_back_releases_by_review), each review's own: the codex reviewer
+  # was released from the first and third reviews only, and the provider
+  # rule bars the claude reviewer from all, so only the review it did not
+  # give back has a reviewer. A later release (the second review's) is
+  # seen by the next evaluation.
+  test "re-evaluating several waiting reviews takes each review's own releases" do
+    codex = @scenario.seat(role: "reviewer", provider: "codex")
+    @scenario.seat(role: "reviewer", provider: "claude")
+    reviews = [ @review ] + Array.new(2) { Review.find_by!(task_id: @scenario.task(state: "in_review", builder: @builder).id) }
+    release(codex, reviews[0])
+    release(codex, reviews[2])
+    give_back = GiveBack.blocking(@scenario.workspace_id)
+    opened = -> { InboxItem.where(workspace_id: @scenario.workspace_id, kind: RE::ITEM, state: "open").to_h { |item| [ item.facts["review_id"], item.facts["rule_id"] ] } }
+
+    assert_equal :completed, Leverage::Sweep.timer(@scenario.workspace_id, "reviewer_eligibility").outcome
+    assert_equal({ reviews[0].id => give_back.rule.id, reviews[2].id => give_back.rule.id }, opened.call)
+    reviews.each do |review|
+      assert_equal [ before_rule_without_reviewer(review, reviewers, @scenario.database_now, provider_rule_on, give_back)&.id ],
+        [ opened.call[review.id] ], "the item of review #{review.id}"
+    end
+
+    release(codex, reviews[1])
+    assert_equal :completed, Leverage::Sweep.timer(@scenario.workspace_id, "reviewer_eligibility").outcome
+    assert_equal reviews.map(&:id).sort, opened.call.keys.sort
+  end
+
   test "with the provider rule off any reviewer not released may take the review" do
     provider_rule_off
     @scenario.seat(role: "reviewer", provider: "claude")
