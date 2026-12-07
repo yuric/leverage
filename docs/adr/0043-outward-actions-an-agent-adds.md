@@ -34,9 +34,16 @@ reference or an evidence link, and it has no hook at the start of an action.
    `LEVERAGE_AGENT_ACTIONS_ENABLED` from its own environment, on only at
    exactly `true`, as the account service reads `HOSTING_RENAMES_ENABLED`.
    No command, workspace setting or file the Mac app writes sets it. While
-   it is off, agent-added actions, conditions and turning the permission on
-   are refused, and the owner's reads report it off so the app hides their
-   controls. Nothing the owner sees changes until it is turned on.
+   it is off, new agent-added actions, new or changed conditions and
+   turning the permission on are refused, the origin is not recorded and
+   the adder's review exclusion does not apply, and the owner's reads
+   report it off so the app hides the controls that add them. Nothing the
+   owner sees changes until it is turned on. Turning it off after use
+   strands nothing: an existing agent-added action keeps its mark and
+   waits for the owner, and an existing condition is still shown, sent
+   back unchanged by the contract form and enforced at Start action, so
+   neither a refused edit nor a silently dropped condition can move the
+   action's authorship to the owner.
 2. **A separate permission, off by default.** Add outward actions is a
    fourth seat permission, the only one that starts off, so that no seat
    connected before it existed gains the power. It is read with Create
@@ -46,25 +53,35 @@ reference or an evidence link, and it has no hook at the start of an action.
    rules, it always holds the task with `owner_approval`, as Deploy a live
    app does (FR-176). The approval policy does not run and no approval job
    is queued, so no orchestrator approves it, however it came to be added,
-   and a seat's approval or override of it is refused. This closes
+   and a seat's approval or override of it is refused. As with a deploy
+   approval (FR-139), no recommendation job is queued for its item and it
+   shows no recommendation, so neither the adder nor a seat it steers can
+   mark a choice Recommended. This closes
    self-approval and every laundering path at once, and needs no change to
    the approval instruction or its eval suite.
 4. **Authorship travels with the action.** Each action records whether a
    seat or the owner wrote it, and which seat. The owner's Edit contract
    makes it the owner's only when it changes that action's kind,
    description or condition; actions are matched by identity, not
-   position, so an unrelated edit keeps the mark.
-5. **The adder does not review.** Beyond past holders, the seat that added
-   the task, and the seat that added or held the task it was added from,
-   are excluded at `review.assign`. The task records where it was added
-   from: the adding seat's held work, else its latest task or review
-   claim, as the Add task limits read it.
+   position, so an unrelated edit keeps the mark. An action sent with no
+   id is matched to an unmatched existing action with the same kind,
+   description and condition, so a client that omits ids keeps the mark
+   too, and the planner's draft sends each action back with its id and
+   condition.
+5. **The adder does not review, while the switch is on.** Beyond past
+   holders, the seat that added the task, and the seat that added or held
+   the task it was added from, are excluded at `review.assign`. The task
+   records where it was added from: the adding seat's held work, else its
+   latest task or review claim, as the Add task limits read it. With the
+   switch off, neither the origin nor the exclusion applies.
 6. **Conditions are advisory.** A condition is text the server stores and
    shows but never evaluates. The builder checks it just before Start
    action and sends evidence, which Start action requires and
    `action.started` records; the owner sees it, marked as the builder's
    own report. A merge that must wait for CI relies on the code host's
-   branch protection, and the approval item says so. A condition that does
+   branch protection. The approval item says, in fixed words, that
+   Leverage does not check the condition and that the builder's evidence
+   arrives only after the owner approves. A condition that does
    not hold becomes a blocking question through the existing question
    rule.
 7. **Nothing else in Finishing changes.** Actions are still requested only
@@ -94,7 +111,9 @@ reference or an evidence link, and it has no hook at the start of an action.
 - The registry's `seat_permissions` list, `SeatPermissions`, `ActionInput`
   (a `condition`), `CreateTaskRequest` (an `actions` field), the
   `start_action` request (evidence) and the `action.started` payload
-  change, with the generated Swift copy.
+  change, with the generated Swift copy. The planner's draft result
+  sends each action's id and condition, and the recommendation job skips
+  agent-added approvals as it skips deploy approvals.
 - The owner approves each agent-added action, one click per action; the
   orchestrator cannot land a merge on its own.
 - A builder's evidence that a condition held is the builder's word, as
