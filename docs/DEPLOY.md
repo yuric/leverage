@@ -233,10 +233,12 @@ sets it in the API's own environment by hand. While it is off an agent's
 Add task that names actions, a new or changed action condition, an
 action id or condition on a task that has neither, and turning Add
 outward actions on are refused `invalid`; `start_action` takes no body;
-the roster read and the join instructions carry no
-`agent_actions_enabled`, so the Mac shows none of its controls and the
-bundled MCP server lists the agents' tools as they were before the
-switch. Turning it off later keeps what was added in force: an agent's
+the roster, rules and task page reads and the join instructions carry
+no `agent_actions_enabled`, so the Mac shows none of its controls and
+the bundled MCP server lists the agents' tools as they were before the
+switch. A database not yet migrated for these fields reads as the switch
+off, also when it is set, and refuses a condition or an agent's actions
+`invalid`. Turning it off later keeps what was added in force: an agent's
 action still waits for the owner's own approval, and a condition is still
 shown, but a start no longer needs the builder's evidence.
 

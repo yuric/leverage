@@ -198,15 +198,12 @@ final class AddTaskModel {
         guard let list = try? await api.listRules() else { return }
         acceptanceCriteriaRuleOn = list.rules.contains { $0.rule.key == Self.acceptanceCriteriaKey && $0.rule.enabled }
         providerRuleOn = list.rules.contains { $0.rule.key == Self.providerRuleKey && $0.rule.enabled }
+        agentActionsEnabled = list.agentActionsEnabled == true
     }
 
-    /// Whether the server's agent actions switch is on, from the roster read;
+    /// Whether the server's agent actions switch is on, from the rules read;
     /// only then may the form add or change an action's condition (FR-210).
     private(set) var agentActionsEnabled = false
-
-    func loadAgentActionsSwitch() async {
-        agentActionsEnabled = (try? await api.seats())?.agentActionsEnabled == true
-    }
 
     /// The line under the criteria: while the acceptance-criteria rule is on it
     /// says an empty task waits in Backlog (RD-27).

@@ -16,11 +16,7 @@ struct AddTaskSheet: View {
         }
         AddTaskForm(model: model, projects: context.paneProjects, labels: context.workspaceLabels,
                     cancel: { navigator.isAddTaskPresented = false })
-            .task {
-                async let rules: Void = model.loadRules()
-                async let roster: Void = model.loadAgentActionsSwitch()
-                _ = await (rules, roster)
-            }
+            .task { await model.loadRules() }
     }
 }
 

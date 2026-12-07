@@ -17,6 +17,8 @@ struct ScriptedSessionTests {
             #expect(result["protocolVersion"] as? String == (revision == "2099-01-01" ? "2025-06-18" : revision))
             let capabilities = try #require(result["capabilities"] as? [String: Any])
             #expect(Set(capabilities.keys) == ["tools"])
+            let tools = try #require(capabilities["tools"] as? [String: Any])
+            #expect(tools["listChanged"] as? Bool == true)
             let server = try #require(result["serverInfo"] as? [String: Any])
             #expect(server["name"] as? String == "leverage")
         }

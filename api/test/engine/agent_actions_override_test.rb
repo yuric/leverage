@@ -26,6 +26,11 @@ class AgentActionsOverrideTest < ActiveSupport::TestCase
     @from = Event.where(workspace_id: scenario.workspace_id).maximum(:seq)
   end
 
+  def recommended_contract(actions)
+    { "recommended_choice" => "edit_contract", "reason" => REASON,
+      "suggested_value" => { "contract" => contract_body.merge("actions" => actions) } }
+  end
+
   def owner_approval = Hold.find_by(task_id: @task.id, reason: "owner_approval", closed_at: nil)
 
   test "overriding the gate that stopped an agent's action opens the owner's Approval item instead of approving it" do
@@ -72,5 +77,32 @@ class AgentActionsOverrideTest < ActiveSupport::TestCase
     @item.update_columns(recommended_choice: "override_once")
     options = Leverage::InboxSolutions.options(@item)
     assert options.none? { |option| option.fetch(:recommended) }, "a recorded override recommendation is not shown"
+  end
+
+  test "a recommended contract may change an agent's action's condition, never remove, re-create or re-describe it" do
+    saved = ENV.fetch(Leverage::AgentActions::SWITCH, nil)
+    ENV[Leverage::AgentActions::SWITCH] = "true"
+    task = scenario.task(state: "working", builder: own_seat, actions: [
+      { kind: "publish", description: "Publish the made-up page", added_by_seat_id: @agent.id, condition: "CI is green" },
+      { kind: "send", description: "Send the made-up note" }
+    ])
+    marked = Leverage::Actions.for_task(task).first
+    item = InboxItem.find_by!(hold_id: scenario.hold(task, reason: "rounds_exceeded", facts: { round: 3 }).id)
+    seat = own_seat(role: "general")
+    assert_completed seat_command(seat, "declare_capabilities", { "capabilities" => [ "propose_solutions" ] })
+    job = scenario.job(kind: "propose_solutions", task: task, target: item, state: "claimed", seat: seat,
+      input: { "revision" => item.reload.revision })
+    note = { "kind" => "send", "description" => "Send the made-up note" }
+    page = { "kind" => "publish", "description" => "Publish the made-up page" }
+    [ [ note ], [ page.merge("description" => "Publish another page"), note ],
+      [ page.merge("id" => marked.id, "description" => "Publish another page"), note ],
+      [ page.merge("id" => marked.id, "kind" => "send"), note ], [ note, page.merge("kind" => "send") ] ].each do |actions|
+      assert_refused("invalid_state", submit_result(seat, job, recommended_contract(actions)))
+    end
+    assert_nil item.reload.recommended_choice
+    assert_completed submit_result(seat, job, recommended_contract([ page.merge("condition" => "CI and the review are green"), note ]))
+    assert_equal "edit_contract", item.reload.recommended_choice
+  ensure
+    ENV[Leverage::AgentActions::SWITCH] = saved
   end
 end

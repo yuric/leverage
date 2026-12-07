@@ -73,17 +73,37 @@ module Leverage
         matched[index] = found
         taken << found
       end
+      # An agent's action keeps its mark when only its condition changed
+      # (FR-211, ADR 0043 decision 4), also when the contract sends it with
+      # no id: then an input left unmatched takes the first marked action
+      # not otherwise matched with the same kind and description.
+      inputs.each_with_index do |input, index|
+        next if input["id"] || matched.key?(index)
+
+        found = pool.find do |action|
+          !taken.include?(action) && action.has_attribute?(:added_by_seat_id) && action.added_by_seat_id &&
+            same?(action, input)
+        end
+        next unless found
+
+        matched[index] = found
+        taken << found
+      end
       matched
     end
 
     # Matching by identity once a mark or a condition may exist; until then
     # the positional matching stays exactly as it was (FR-210: nothing
-    # changes while the switch is off).
+    # changes while the switch is off). A seat's contract that writes the
+    # first actions of a task with none, as an agent's Add task does, also
+    # after the switch was turned off, takes it so that they carry the
+    # seat's mark; a planner's draft of a task that has actions sends them
+    # back as they are and takes the positional path while the switch is off.
     def identity?(existing, inputs, added_by)
       return false unless AgentActions.columns?
 
       AgentActions.enabled? || existing.any? { |action| action.added_by_seat_id || action.condition } ||
-        (added_by.present? && inputs.any? { |input| input["id"].nil? })
+        (added_by.present? && existing.empty? && inputs.any?)
     end
 
     # FR-211: a matched action keeps its row, state and mark, at its new

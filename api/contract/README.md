@@ -1411,8 +1411,9 @@ that has none.
   `condition`, `added_by_seat_id` and `start_evidence`. `Seat`,
   `ConnectSeatRequest` and `ChangeSeatRequest` gain `may_add_actions`, a
   seat column beside `permissions`, so the registry's `seat_permissions`
-  list and `SeatPermissions` are unchanged. `SeatsList` gains
-  `agent_actions_enabled`, present only while the switch is on.
+  list and `SeatPermissions` are unchanged. `SeatsList`, `RulesList` and
+  `TaskPage` gain `agent_actions_enabled`, present only while the switch
+  is on.
   `start_action` takes `StartActionRequest`, whose `evidence` an action
   with a condition requires while the switch is on; while it is off the
   call takes no body, as before. `JoinInstructions` gains
@@ -1425,7 +1426,16 @@ that has none.
   without them, as it was before the switch, and the schema with them as
   `agentActionsInputSchema` where it differs. The bundled MCP server lists
   the second only after the seat's join instructions say the switch is on,
-  and then sends `notifications/tools/list_changed`.
+  and then sends `notifications/tools/list_changed`; its `initialize`
+  declares `tools.listChanged` whether the switch is on or off, since it
+  answers before any join instructions are read. While the switch is off
+  the API checks request bodies against the document without the marked
+  properties, so a body that names one is refused with the words it was
+  refused with before the switch. `ActionInput.id` and
+  `ActionInput.condition` also carry `x-leverage-switch-requests: kept`:
+  the API keeps them in its request check, so that the owner's contract
+  form can send back an action that kept a mark or a condition from while
+  the switch was on, and the agents' tools still leave them out.
 - No payload changed: `action.started` stays at version 1, and the
   builder's evidence stays on the action row, since a payload holds no
   free text. Who added an action is the actor of the

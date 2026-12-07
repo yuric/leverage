@@ -273,6 +273,9 @@ public struct TaskPage: Codable, Equatable, Sendable {
     /// The task's runs, oldest first (FR-204). An older server omits them.
     public var runs: [TaskRun] { storedRuns ?? [] }
     private let storedRuns: [TaskRun]?
+    /// True only while the server's agent actions switch is on: Edit
+    /// contract then offers an action's condition (FR-210).
+    public var agentActionsEnabled: Bool? = nil
 
     public init(
         task: TaskSummary, criteria: [Criterion] = [], actions: [Action] = [], questions: [Question] = [],
@@ -334,6 +337,7 @@ public struct TaskPage: Codable, Equatable, Sendable {
         case anyActionStarted = "any_action_started"
         case reviewerSeatExists = "reviewer_seat_exists"
         case asOfSeq = "as_of_seq"
+        case agentActionsEnabled = "agent_actions_enabled"
     }
 }
 

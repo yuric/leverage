@@ -94,8 +94,12 @@ module Leverage
           rule_checks: rule_checks(task, holds),
           pending: pending(transition),
           draft: draft(task),
-          live_app: HostedApps.card(task) }
+          live_app: HostedApps.card(task), **agent_actions_switch }
       end
+
+      # FR-210: Edit contract offers an action's condition only while this
+      # says so; a page read while the switch is off is as it was before.
+      def agent_actions_switch = AgentActions.enabled? ? { agent_actions_enabled: true } : {}
 
       def thread_mentions(task, at:)
         comments = Comments.for_task(task)

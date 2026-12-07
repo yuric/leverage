@@ -114,6 +114,8 @@ class AgentActionsTest < ActiveSupport::TestCase
 
     read = Leverage::Reads::Seats.call(@scenario.workspace_id)
     refute read.key?(:agent_actions_enabled)
+    refute Leverage::Reads::Rules.call(@scenario.workspace_id).key?(:agent_actions_enabled)
+    refute Leverage::Reads::TaskPage.call(@scenario.workspace_id, task.id).key?(:agent_actions_enabled)
     read.fetch(:seats).each { |shape| refute shape.key?(:may_add_actions) }
     page_action = Leverage::Reads::TaskPage.call(@scenario.workspace_id, task.id).fetch(:actions).sole
     %i[condition added_by_seat_id start_evidence].each { |key| refute page_action.key?(key), key }
@@ -125,6 +127,8 @@ class AgentActionsTest < ActiveSupport::TestCase
     switch_on
     assert_equal true, Leverage::Reads::JoinInstructions.call(seat: @agent, address: "http://127.0.0.1:3000", connection: "mcp")
       .fetch(:agent_actions_enabled)
+    assert_equal true, Leverage::Reads::Rules.call(@scenario.workspace_id).fetch(:agent_actions_enabled)
+    assert_equal true, Leverage::Reads::TaskPage.call(@scenario.workspace_id, task.id).fetch(:agent_actions_enabled)
   end
 
   test "while it is off actions keep matching by position, as before" do
@@ -201,6 +205,46 @@ class AgentActionsTest < ActiveSupport::TestCase
     assert_nil Leverage::Actions.for_task(task).sole.added_by_seat_id, "a changed description is the owner's"
   end
 
+  [ true, false ].each do |on|
+    test "a contract with no id keeps an agent's action and its mark when only its condition changed, switch #{on ? 'on' : 'off'}" do
+      task = agent_task([ publish(condition: "CI is green"), { "kind" => "send", "description" => "Send the note" } ])
+      marked, other = Leverage::Actions.for_task(task).to_a
+      ENV.delete(SWITCH) unless on
+      sent = [ { "kind" => "send", "description" => "Send the note" } ]
+      if on
+        sent.unshift(publish(condition: "CI and the review are green"))
+        assert owner("edit_contract", contract(task.reload, sent)).completed?
+        assert_equal [ 1, @agent.id, "CI and the review are green" ], marked.reload.values_at(:position, :added_by_seat_id, :condition)
+      else
+        assert_raises(T::Invalid, "a changed condition is still refused") do
+          owner("edit_contract", contract(task.reload, [ publish(condition: "CI and the review are green") ] + sent))
+        end
+      end
+      assert owner("edit_contract", contract(task.reload, [ publish ] + sent)).completed?
+      assert_equal [ 1, @agent.id, nil ], marked.reload.values_at(:position, :added_by_seat_id, :condition),
+        "a removed condition keeps the row and the mark"
+      assert Action.exists?(other.id)
+      assert_empty Leverage::Replay.diff(@scenario.workspace_id)
+    end
+  end
+
+  test "while it is off an agent's Add task body naming actions is refused with the words it was refused with before" do
+    body = { "title" => "A follow-up", "criteria" => REVIEW, "actions" => [ publish ] }.to_json
+    error = assert_raises(Leverage::Http::RequestSchema::Invalid) { Leverage::Http::RequestSchema.body!("create_task", body) }
+    assert_match(%r{\AThe body does not match the contract: /actions }, error.message)
+    assert_match(/additional property/, error.message)
+    switch_on
+    assert_equal [ publish ], Leverage::Http::RequestSchema.body!("create_task", body).fetch("actions")
+  end
+
+  test "while it is off the owner's contract form may send back the id and condition of a marked action" do
+    task = agent_task
+    action = Leverage::Actions.for_task(task).sole
+    ENV.delete(SWITCH)
+    body = contract(task, [ publish(id: action.id, condition: "CI is green on the pull request") ]).except("id").to_json
+    assert_equal action.id, Leverage::Http::RequestSchema.body!("edit_contract", body).fetch("actions").sole.fetch("id")
+  end
+
   test "an unknown id, an id sent twice or another task's id is refused invalid" do
     task = agent_task
     action = Leverage::Actions.for_task(task).sole
@@ -258,6 +302,10 @@ class AgentActionsTest < ActiveSupport::TestCase
   test "while it is off a planner's draft of a plain task sends its actions back as before" do
     task = @scenario.task(state: "ready", actions: [ { kind: "publish", description: "Publish the made-up page" } ])
     task.update_columns(state: "backlog")
+    existing = Leverage::Actions.for_task(task).to_a
+    inputs = existing.map { |action| { "kind" => action.kind, "description" => action.description } }
+    refute Leverage::Actions.send(:identity?, existing, inputs, @scenario.planner.id), "main's positional path"
+    assert Leverage::Actions.send(:identity?, [], inputs, @agent.id), "an agent's first actions carry its mark"
     assert draft(task, @scenario.planner).completed?
     assert_equal [ [ "publish", "Publish the made-up page", nil, nil ] ],
       Leverage::Actions.for_task(task).map { |row| row.values_at(:kind, :description, :added_by_seat_id, :condition) }
@@ -431,6 +479,10 @@ class AgentActionsTest < ActiveSupport::TestCase
     original = Leverage::AgentActions.method(:columns?)
     Leverage::AgentActions.define_singleton_method(:columns?) { false }
     begin
+      refute Leverage::AgentActions.enabled?, "the switch reads as off until the migration"
+      refute Leverage::Reads::JoinInstructions.call(seat: @agent, address: "http://127.0.0.1:3000", connection: "mcp")
+        .key?(:agent_actions_enabled)
+      refute Leverage::Reads::Rules.call(@scenario.workspace_id).key?(:agent_actions_enabled)
       error = assert_raises(T::Invalid) { owner("edit_contract", contract(task, [ publish(condition: "CI is green") ])) }
       assert_match(/not been migrated/, error.message)
       assert_raises(T::Invalid) { add_task([ publish ]) }

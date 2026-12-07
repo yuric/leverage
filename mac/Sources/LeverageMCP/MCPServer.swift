@@ -106,7 +106,10 @@ struct MCPServer: Sendable {
         }
         return [
             "protocolVersion": Self.revisions.contains(revision) ? revision : Self.defaultRevision,
-            "capabilities": ["tools": JSONRPC.Object()],
+            // The tool list changes when get_join reports the API's agent
+            // actions switch (FR-210). initialize comes before any get_join,
+            // so the server declares it whether the switch is on or off.
+            "capabilities": ["tools": ["listChanged": true] as JSONRPC.Object],
             "serverInfo": ["name": "leverage", "version": leverageMacVersion]
         ]
     }

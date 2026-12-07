@@ -17472,7 +17472,8 @@
           "id": {
             "type": "string",
             "format": "uuid",
-            "x-leverage-switch": "agent_actions"
+            "x-leverage-switch": "agent_actions",
+            "x-leverage-switch-requests": "kept"
           },
           "condition": {
             "type": [
@@ -17481,7 +17482,8 @@
             ],
             "minLength": 1,
             "maxLength": 500,
-            "x-leverage-switch": "agent_actions"
+            "x-leverage-switch": "agent_actions",
+            "x-leverage-switch-requests": "kept"
           },
           "kind": {
             "type": "string",
@@ -22458,6 +22460,10 @@
         "additionalProperties": false,
         "description": "Provisional (IF-18, milestone 2 plan MA-20, MA-29, IN-35): the task page read.",
         "properties": {
+          "agent_actions_enabled": {
+            "const": true,
+            "description": "Present, and true, only while the API's agent actions switch is on (FR-210): the app then offers the condition field of Edit contract."
+          },
           "runs": {
             "type": "array",
             "items": {
@@ -24209,6 +24215,10 @@
         "additionalProperties": false,
         "description": "Provisional (IF-18): Settings, Rules.",
         "properties": {
+          "agent_actions_enabled": {
+            "const": true,
+            "description": "Present, and true, only while the API's agent actions switch is on (FR-210): the app then offers the condition field of Add task, which reads this list."
+          },
           "rules": {
             "type": "array",
             "items": {

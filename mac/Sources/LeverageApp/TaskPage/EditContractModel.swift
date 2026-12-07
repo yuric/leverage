@@ -38,9 +38,9 @@ final class EditContractModel {
     }
 
     let binding: SolutionBinding?
-    /// Whether the server's agent actions switch is on, from the roster read;
-    /// only then may the form add or change an action's condition (FR-210).
-    private(set) var agentActionsEnabled = false
+    /// Whether the server's agent actions switch is on, from the task page
+    /// read; only then may the form add or change an action's condition (FR-210).
+    var agentActionsEnabled: Bool { page.agentActionsEnabled == true }
     private(set) var hasSuggestedContract = false
     let taskID: UUID
     var projectID: UUID? { page.task.projectID }
@@ -82,7 +82,7 @@ final class EditContractModel {
            let data = try? LeverageJSON.encoder().encode(value),
            let suggested = try? LeverageJSON.decoder().decode(CompleteContractRequest.self, from: data) {
             hasSuggestedContract = true
-            filled.actions = suggested.actions.map(OutwardActionDraft.init)
+            filled.actions = Self.identified(suggested.actions.map(OutwardActionDraft.init), in: page.actions)
             filled.minimumStrength = suggested.minimumStrengthRank.map(String.init) ?? ""
             filled.spendingLimit = suggested.budgetCap?.formatted(
                 .number.grouping(.never).precision(.fractionLength(0...6)).locale(.current)) ?? ""
@@ -94,8 +94,33 @@ final class EditContractModel {
         draft = filled
     }
 
-    func loadAgentActionsSwitch() async {
-        agentActionsEnabled = (try? await api.seats())?.agentActionsEnabled == true
+    /// A suggested contract names its actions by kind and description, with no
+    /// id. Each one that is an action of the task with a mark or a condition
+    /// gets that action's id, so the server keeps its row and who added it
+    /// also when the suggestion changed its condition (FR-211): first an
+    /// action with the same kind, description and condition, then one an
+    /// agent added with the same kind and description.
+    static func identified(_ drafts: [OutwardActionDraft], in actions: [Action]) -> [OutwardActionDraft] {
+        let pool = actions.filter { $0.condition != nil || $0.addedBySeatID != nil }
+        var taken = Set(drafts.compactMap(\.actionID))
+        var drafts = drafts
+        let same: (Action, OutwardActionDraft) -> Bool = { $0.kind == $1.kind && $0.description == $1.description }
+        let condition: (OutwardActionDraft) -> String? = { draft in
+            let trimmed = draft.condition.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        let passes: [(Action, OutwardActionDraft) -> Bool] = [
+            { same($0, $1) && $0.condition == condition($1) },
+            { same($0, $1) && $0.addedBySeatID != nil },
+        ]
+        for matches in passes {
+            for index in drafts.indices where drafts[index].actionID == nil {
+                guard let found = pool.first(where: { !taken.contains($0.id) && matches($0, drafts[index]) }) else { continue }
+                drafts[index].actionID = found.id
+                taken.insert(found.id)
+            }
+        }
+        return drafts
     }
 
     var allowsBlockedTag: Bool { TagDraft.allowsBlocked(page.task.state) }

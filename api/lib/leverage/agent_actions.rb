@@ -24,7 +24,10 @@ module Leverage
 
     module_function
 
-    def enabled? = ENV.fetch(SWITCH, nil) == "true"
+    # On only at exactly "true", and only on a database that has this
+    # build's columns: before its migration the server behaves as with the
+    # switch off, and refuses cleanly instead of failing on a column.
+    def enabled? = ENV.fetch(SWITCH, nil) == "true" && columns?
 
     # The action was written by a seat's Add task (FR-211).
     def agent_added?(action) = action.has_attribute?(:added_by_seat_id) && action.added_by_seat_id.present?
@@ -34,6 +37,21 @@ module Leverage
     # migrations, as the import of a beta workspace does, where an action
     # has none of them and so none of what they record.
     def columns? = Action.column_names.include?("added_by_seat_id")
+
+    # FR-211, FR-212: whether a contract's actions would remove, re-create
+    # or re-describe an action an agent added. A recommendation may not
+    # suggest that, as it may not suggest letting such an action's failed
+    # check through: either would leave the owner's own approval behind.
+    def touches_marked?(task, inputs)
+      marked = columns? ? Actions.for_task(task).where.not(added_by_seat_id: nil).to_a : []
+      return false if marked.empty?
+      return true unless inputs.is_a?(Array)
+
+      inputs = normalize(inputs)
+      kept = Actions.match(Actions.for_task(task).to_a, inputs)
+        .select { |index, action| action.kind == inputs[index]["kind"] && action.description == inputs[index]["description"] }
+      !(marked - kept.values).empty?
+    end
 
     # Whether an action of the task has an agent's mark or a condition.
     def marked?(task)

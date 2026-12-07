@@ -182,9 +182,18 @@ public struct RuleRow: Codable, Equatable, Sendable {
 /// `RulesList`: `GET /v1/owner/rules`.
 public struct RulesList: Codable, Equatable, Sendable {
     public let rules: [RuleRow]
+    /// True only while the server's agent actions switch is on: Add task
+    /// then offers an action's condition (FR-210).
+    public let agentActionsEnabled: Bool?
 
-    public init(rules: [RuleRow]) {
+    public init(rules: [RuleRow], agentActionsEnabled: Bool? = nil) {
         self.rules = rules
+        self.agentActionsEnabled = agentActionsEnabled
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case rules
+        case agentActionsEnabled = "agent_actions_enabled"
     }
 }
 

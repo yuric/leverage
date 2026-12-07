@@ -205,14 +205,68 @@ struct AgentOutwardActionsAppTests {
 
     // MARK: the contract form
 
-    @Test("the contract form reads the roster flag, and offers conditions only while it is true")
+    @Test("Add task reads the flag from its rules read and Edit contract from the page, with no roster read")
     func formFlag() async {
-        let on = AddTaskModel(api: connectOwner(enabled: true), onSaved: {})
-        #expect(!on.agentActionsEnabled)
-        await on.loadAgentActionsSwitch()
-        #expect(on.agentActionsEnabled)
-        let off = AddTaskModel(api: connectOwner(enabled: nil), onSaved: {})
-        await off.loadAgentActionsSwitch()
-        #expect(!off.agentActionsEnabled)
+        for flag in [true, nil] as [Bool?] {
+            let owner = FakeOwnerAPI()
+            owner.script { $0.listRules = { RulesList(rules: [], agentActionsEnabled: flag) } }
+            let add = AddTaskModel(api: owner, onSaved: {})
+            #expect(!add.agentActionsEnabled)
+            await add.loadRules()
+            #expect(add.agentActionsEnabled == (flag == true))
+            #expect(Fixtures.calls(owner, .listSeats).isEmpty)
+
+            var read = page(Action(id: actionID, taskID: taskID, kind: .send, description: "Send", state: .contracted))
+            read.agentActionsEnabled = flag
+            let edit = EditContractModel(page: read, api: owner, onSaved: {})
+            #expect(edit.agentActionsEnabled == (flag == true))
+            #expect(Fixtures.calls(owner, .listSeats).isEmpty)
+        }
+    }
+
+    @Test("a suggested contract keeps the ids of the task's marked actions, also with a changed condition")
+    func suggestionCarriesIDs() async throws {
+        let marked = Action(
+            id: actionID, taskID: taskID, kind: .publish, description: "Publish", state: .contracted,
+            position: 1, condition: "CI is green", addedBySeatID: seatID)
+        let conditioned = Action(
+            id: UUID(), taskID: taskID, kind: .send, description: "Send", state: .contracted,
+            position: 2, condition: "After the merge")
+        let plain = Action(id: UUID(), taskID: taskID, kind: .send, description: "Note", state: .contracted, position: 3)
+        let read = TaskPage(
+            task: TaskScreenFixtures.summary(.ready, id: taskID, title: "Ship it"), actions: [marked, conditioned, plain],
+            reviewerSeatExists: true, asOfSeq: 20)
+        let suggestion = CompleteContractRequest(
+            title: "Ship it", details: nil, criteria: [CriterionInput(text: "It ships.")],
+            actions: [
+                ActionInput(kind: .publish, description: "Publish", condition: "CI and review are green"),
+                ActionInput(kind: .send, description: "Send", condition: "After the merge"),
+                ActionInput(kind: .send, description: "Note"),
+                ActionInput(kind: .send, description: "Another")
+            ], workReference: nil)
+        let fields = try #require(FakeCall.json(suggestion))
+        let binding = SolutionBinding(itemID: UUID(), revision: 3, choice: .editContract, shownValues: ["contract": fields])
+        let owner = FakeOwnerAPI()
+        owner.script { $0.editContract = { _, _, key in TaskScreenFixtures.plain(.editContract, key: key) } }
+        let editor = EditContractModel(page: read, api: owner, binding: binding, onSaved: {})
+        #expect(editor.draft.actions.map(\.actionID) == [actionID, conditioned.id, nil, nil])
+        await editor.save()
+        let sent = try #require(Fixtures.calls(owner, .editContract).first?.body?["actions"]?.arrayValue)
+        #expect(sent.map { $0["id"]?.stringValue?.lowercased() } == [actionID.uuidString.lowercased(), conditioned.id.uuidString.lowercased(), nil, nil])
+        #expect(sent.first?["condition"]?.stringValue == "CI and review are green")
+    }
+
+    @Test("a suggestion matches a marked action once, and an unmarked action with another condition not at all")
+    func suggestionMatchesOnce() {
+        let marked = Action(
+            id: actionID, taskID: taskID, kind: .publish, description: "Publish", state: .contracted, addedBySeatID: seatID)
+        let conditioned = Action(
+            id: UUID(), taskID: taskID, kind: .send, description: "Send", state: .contracted, condition: "Later")
+        let drafts = [
+            OutwardActionDraft(kind: .publish, description: "Publish", condition: "Now"),
+            OutwardActionDraft(kind: .publish, description: "Publish"),
+            OutwardActionDraft(kind: .send, description: "Send", condition: "Sooner")
+        ]
+        #expect(EditContractModel.identified(drafts, in: [marked, conditioned]).map(\.actionID) == [actionID, nil, nil])
     }
 }

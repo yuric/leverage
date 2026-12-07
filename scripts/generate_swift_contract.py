@@ -1233,14 +1233,17 @@ def resolve_references(node, document, chain=()):
 
 SWITCH = "x-leverage-switch"
 SWITCH_DESCRIPTION = "x-leverage-switch-description"
+SWITCH_REQUESTS = "x-leverage-switch-requests"
 
 
 def switched(node, on):
     """The schema as an agent sees it with the API's agent actions switch
     off or on (FR-210): while off, a property marked x-leverage-switch is
     left out, so the schema is what it was before the switch existed; while
-    on, x-leverage-switch-description replaces the description. Neither
-    marker is kept."""
+    on, x-leverage-switch-description replaces the description. No
+    x-leverage-switch marker is kept; x-leverage-switch-requests, which
+    tells the API's own request check to keep a property while off, does
+    not change what an agent sees."""
     if isinstance(node, list):
         return [switched(item, on) for item in node]
     if not isinstance(node, dict):
@@ -1248,7 +1251,7 @@ def switched(node, on):
     replaced = on and SWITCH_DESCRIPTION in node
     fields = {}
     for key, value in node.items():
-        if key == SWITCH or (key == "description" and replaced):
+        if key == SWITCH or key == SWITCH_REQUESTS or (key == "description" and replaced):
             continue
         if key == SWITCH_DESCRIPTION:
             if on:

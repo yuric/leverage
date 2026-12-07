@@ -3895,7 +3895,21 @@ skeleton's pull request description, as rule AR-004 asks.
     without Create tasks that names actions is refused `invalid`, as
     before; a condition is stored trimmed; overriding the failed check of
     an agent's action requests it again and opens the owner's Approval item, as for
-    Deploy a live app, and no recommendation names that override. Not
+    Deploy a live app, and no recommendation names that override; an
+    action sent with no id that matches no action by kind, description
+    and condition takes an agent's action of the same kind and
+    description, so a changed condition keeps the mark also from a form
+    filled in from a recommendation, which the Mac sends with the ids it
+    finds, and a recommended contract that would remove, re-create or
+    re-describe an agent's action is refused; the switch's state is read
+    in the roster, rules and task page reads, so Add task and Edit
+    contract make no read beyond those they made before; the bundled MCP
+    server declares `tools.listChanged` in `initialize` whether the switch
+    is on or off, since it answers before it can know; a database before
+    this build's migration reads as the switch off. Export Workspace
+    (format version 3) does not carry an action's mark, condition or
+    evidence: its `ExportAction` takes no other field, and adding them
+    needs a new format version, left for when the owner accepts. Not
     built: the reference runner's Finishing flow sends no evidence, so
     with the switch on an app-run builder's start of an action with a
     condition is refused `invalid` and the action does not start.

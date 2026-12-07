@@ -42,7 +42,7 @@ module Leverage
         body = parse(text)
         raise Invalid, "Text cannot contain a NUL character" if nul?(body)
 
-        errors = schemer.ref(pointer).validate(body).map { |error| "#{error.fetch("data_pointer")} #{error.fetch("error")}" }
+        errors = request_schemer.ref(pointer).validate(body).map { |error| "#{error.fetch("data_pointer")} #{error.fetch("error")}" }
         raise Invalid, "The body does not match the contract: #{errors.first(3).join("; ")}" unless errors.empty?
 
         body
@@ -97,6 +97,35 @@ module Leverage
 
       def schemer
         @schemer || @mutex.synchronize { @schemer ||= JSONSchemer.openapi(Contract.openapi) }
+      end
+
+      # The schemer request bodies are checked with. While the API's agent
+      # actions switch is off (FR-210) it reads the document as it was
+      # before the switch existed: a property marked x-leverage-switch is
+      # not there, so a body that names one is refused with the words it
+      # was refused with then. One the owner's contract form sends back for
+      # an action that kept a mark or a condition from while the switch was
+      # on is marked x-leverage-switch-requests "kept" and stays.
+      def request_schemer
+        return schemer if AgentActions.enabled?
+
+        @switched_off || @mutex.synchronize { @switched_off ||= JSONSchemer.openapi(switched_off(Contract.openapi)) }
+      end
+
+      def switched_off(node)
+        case node
+        when Array then node.map { |item| switched_off(item) }
+        when Hash
+          node.each_with_object({}) do |(key, value), fields|
+            value = value.reject { |_name, schema| switched?(schema) } if key == "properties" && value.is_a?(Hash)
+            fields[key] = switched_off(value)
+          end
+        else node
+        end
+      end
+
+      def switched?(schema)
+        schema.is_a?(Hash) && schema["x-leverage-switch"] && schema["x-leverage-switch-requests"] != "kept"
       end
     end
   end

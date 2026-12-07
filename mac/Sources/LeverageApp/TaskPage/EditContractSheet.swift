@@ -61,7 +61,6 @@ struct EditContractSheet: View {
             .padding(.top, 14)
         }
         .padding(Tokens.Spacing.sheet)
-        .task { await model.loadAgentActionsSwitch() }
         .frame(width: 480, height: 640)
         .background(Tokens.Palette.sheet)
     }
