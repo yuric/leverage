@@ -106,6 +106,13 @@ struct ToolRunRequest: Equatable, Sendable {
         self.readableFolders = readableFolders
         self.subagents = subagents
     }
+
+    /// The same run with another prompt.
+    func with(prompt: String) -> ToolRunRequest {
+        ToolRunRequest(
+            prompt: prompt, folder: folder, purpose: purpose, timeLimitSeconds: timeLimitSeconds, seatModel: seatModel,
+            readableFolders: readableFolders, subagents: subagents)
+    }
 }
 
 /// Runs one prompt in a folder. `execute` gives the answer or the failure
@@ -128,6 +135,10 @@ protocol ToolDriver: Sendable {
     /// What the run of `request` does with the tool's subagents (FR-219,
     /// FR-221). The default leaves them as the tool has them.
     func subagentDecision(for request: ToolRunRequest) -> SubagentDecision
+    /// Whether the prompt of `request` may say the tool can start
+    /// subagents (FR-219): the switch allows them in this run and they are
+    /// left as the tool has them. The default is a login's.
+    func invitesSubagents(_ request: ToolRunRequest) -> Bool
 }
 
 /// A verified invocation that exposes no file, shell, MCP or seat API tools to the model.
@@ -151,6 +162,10 @@ extension ToolDriver {
     func spent(by run: ToolRun) -> RunSpent { run.reported }
 
     func subagentDecision(for request: ToolRunRequest) -> SubagentDecision { .asTheToolHasThem }
+
+    func invitesSubagents(_ request: ToolRunRequest) -> Bool {
+        request.subagents == .allowed && subagentDecision(for: request) == .asTheToolHasThem
+    }
 
     func transcript(of run: ToolRun) -> HarnessTranscript? {
         guard case .answered(let answer) = run else { return nil }
@@ -302,6 +317,15 @@ struct ProcessToolDriver: ToolDriver {
             tokenRun: run.pricing != nil, toolVersion: run.toolVersion)
     }
 
+    /// A token run is invited only when its harness's usage reading is
+    /// shown, on this tool version, to include subagents, so that the spend
+    /// meter sees them (FR-219, FR-221, ADR 0046).
+    func invitesSubagents(_ request: ToolRunRequest) -> Bool {
+        guard request.subagents == .allowed, subagentDecision(for: request) == .asTheToolHasThem else { return false }
+        return run.pricing == nil
+            || SubagentPolicy.readsUsage(run.harness.descriptor.subagents, toolVersion: run.toolVersion)
+    }
+
     /// A failed run on an API token paid for every request it finished
     /// before the failure: their tokens and spend, metered from the tool's
     /// output as a finished run's are (FR-077). A login's failed run, and a
@@ -438,6 +462,7 @@ struct IsolatedProcessToolDriver: IsolatedToolDriver {
     func spent(by run: ToolRun) -> RunSpent { process.spent(by: run) }
     func transcript(of run: ToolRun) -> HarnessTranscript? { process.transcript(of: run) }
     func subagentDecision(for request: ToolRunRequest) -> SubagentDecision { process.subagentDecision(for: request) }
+    func invitesSubagents(_ request: ToolRunRequest) -> Bool { process.invitesSubagents(request) }
 }
 
 /// The driver of a run, chosen by its harness's runtime (ADR 0022): the

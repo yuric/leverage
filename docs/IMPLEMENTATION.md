@@ -3730,7 +3730,13 @@ skeleton's pull request description, as rule AR-004 asks.
     the maintainer's probe passes. The refusal of a token run whose harness
     names no way is not built, as no token run may be refused before the
     owner accepts. No harness names any other way, so with the switch on a
-    login run goes ahead as today and only its instructions change.
+    login run goes ahead as today and only its instructions change; a token
+    run is not told it may start subagents, as its usage reading is not
+    shown to include them. The runner reads the switch only from a claim or
+    review start this runner made, and keeps it while the work stays held
+    (a changed briefing, a pause and its resume). Any run without that
+    result, including a rework after a failed review and any run after the
+    runner restarts, runs as with the switch off.
 
 <!-- markdownlint-disable-next-line MD029 -->
 65. **Let agents connect, land and remove other agents (#59, tracker item

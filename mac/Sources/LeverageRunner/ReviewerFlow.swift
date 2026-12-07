@@ -120,12 +120,13 @@ struct ReviewerFlow: Sendable {
 
         let numbered = Prompts.builderCriteria(of: response.briefing.contract.criteria)
         // While the review start said the subagents switch is on, the
-        // prompt says the tool may start subagents (FR-219).
+        // prompt says the tool may start subagents where the driver invites
+        // them (FR-219, `SubagentPolicy.inviting`).
         let switchOn = context.subagentSwitch.isOn(reviewID)
-        let reviewPrompt = Prompts.reviewer(briefing: response.briefing)
-        let prompt = switchOn ? Prompts.withSubagentsAllowed(reviewPrompt) : reviewPrompt
-        let request = ToolRunRequest(
-            prompt: prompt, folder: folder, purpose: .review, subagents: switchOn ? .allowed : .asBefore)
+        let request = SubagentPolicy.inviting(ToolRunRequest(
+            prompt: Prompts.reviewer(briefing: response.briefing), folder: folder, purpose: .review,
+            subagents: switchOn ? .allowed : .asBefore), driver: context.driver)
+        let prompt = request.prompt
         if case .turnedOff(let way, let current) = context.driver.subagentDecision(for: request) {
             context.log.info("review \(reviewID.contractString): \(SubagentPolicy.note(way, current: current))")
         }

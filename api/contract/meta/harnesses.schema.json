@@ -44,7 +44,7 @@
       }
     },
     "subagent_off": {
-      "description": "The way the runner turns subagents off for this tool (FR-221, ADR 0046 item 3): none when no way is known, or build_agent_deny_rule, a deny rule for the subagent action in the build agent's inline configuration (opencode). tool_version is the tool version it was read or checked on, null for none. The reference runner applies a way only once its source's evidence is probe: until the maintainer's probe passes, a way read from documentation changes no run (IMPLEMENTATION.md question 63).",
+      "description": "The way the runner turns subagents off for this tool (FR-221, ADR 0046 item 3): none when no way is known, or build_agent_deny_rule, a deny rule for the subagent action in the build agent's inline configuration (opencode). tool_version is the tool version it was read or checked on, null for none. For now, as a temporary narrowing while IMPLEMENTATION.md question 63 waits for the owner and the maintainer's probe, the reference runner applies a way only once its source's evidence is probe, so a way read from documentation changes no run; FR-221 itself applies a named way even when it was never run.",
       "type": "object",
       "additionalProperties": false,
       "required": ["way", "tool_version"],

@@ -151,9 +151,12 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   runs tokens, reads each subagent request's usage as it arrives; otherwise
   `false` or `unknown`. `subagent_off` names the way the runner turns
   subagents off, or `none`; a new way also needs its case in the runner's
-  translation. The reference runner applies a way only once its evidence
-  is `probe`, from a run that asked for a subagent and saw none start
-  ([question 63](../../../docs/IMPLEMENTATION.md#questions-for-the-owner)).
+  translation. FR-221 applies a named way even when it was never run. For
+  now, as a temporary narrowing while
+  [question 63](../../../docs/IMPLEMENTATION.md#questions-for-the-owner)
+  waits for the maintainer's probe, the reference runner applies a way only
+  once its evidence is `probe`, from a run that asked for a subagent and
+  saw none start.
 - For FR-131, record `can_disable_file_and_shell_tools` in each harness
   descriptor. Cite the vendor source and the CLI version checked in its
   `sources` entry. Require a run-scoped setting that makes all file and
