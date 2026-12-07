@@ -30,6 +30,8 @@ class SubscriptionAmountUnitsTest < ActionDispatch::IntegrationTest
     deliver_event("invoice.payment_failed", { id: "in_test_1", object: "invoice" },
       "/invoices/in_test_1", invoice_object(amount_due: 1500).merge(currency: "jpy"),
       created: Time.utc(2027, 1, 15, 9, 0, 0))
+    # The payment due has the read ask Stripe again; the invoice is still open.
+    stub_subscription_list(subscription_object(status: "past_due"))
 
     assert_equal({ "status" => "payment_due", "payment_due" => { "plan" => "plus", "invoice_id" => "in_test_1", "amount_cents" => 1500,
       "currency" => "jpy", "declined_on" => "2027-01-15T09:00:00Z", "pay_by" => "2027-01-29T09:00:00Z",
@@ -41,6 +43,9 @@ class SubscriptionAmountUnitsTest < ActionDispatch::IntegrationTest
       stripe_created_at: Time.utc(2026, 12, 15), plan: "plus", status: "past_due",
       current_period_end: Time.utc(2027, 1, 15), failed_invoice_id: "in_test_1", failed_amount_cents: 2000,
       first_failed_at: Time.utc(2026, 12, 15, 8, 0, 0), payment_due_by: Time.utc(2026, 12, 29, 8, 0, 0))
+    # The payment due has the read ask Stripe again, which lists nothing new.
+    stub_subscription_list
+    stub_stripe(:get, "/invoices/in_test_1", invoice_object)
 
     assert_equal({ "plan" => "plus", "invoice_id" => "in_test_1", "amount_cents" => 2000, "declined_on" => "2026-12-15T08:00:00Z",
       "pay_by" => "2026-12-29T08:00:00Z", "period_ends_on" => "2027-01-15T00:00:00Z" }, state.fetch("payment_due"))
