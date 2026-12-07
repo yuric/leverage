@@ -473,6 +473,18 @@ units that do not run on the owner's Mac.
   to completed work, helper requests and Needs you items. Replay checks
   the count and item. The roster read uses `RolePresence` to evaluate
   the last poll for a seat that connects on its own (FR-050).
+
+  A task reaches Done in one place, `Finishing.complete`, which
+  `Finishing.settle` ([ADR 0015](adr/0015-one-method-decides-what-a-finishing-task-does-next.md)),
+  Report action done, Record deploy receipt and Review passes with no
+  outward action call. It ends the lease, sets Done with no holder and
+  no resume pending, writes `task.done` and withdraws question jobs.
+  `Actions.all_resolved?` and `Actions.last_open?` decide whether an
+  action is left. `Transitions::Context#emit` raises for a `task.done`
+  written outside `Finishing.complete`; `api/test/engine/one_completion_test.rb`
+  shows the raise and scans the code as a backstop. Review passes still
+  sets the task's state from its state table row, `done` here, before it
+  calls `Finishing.complete`.
 - **Owns:** the PostgreSQL database and the HTTP interface under `/v1`.
 - **Depends on:** PostgreSQL, and the gems in `api/Gemfile`. In a build
   for hosted sign-in (its sealed `leverage-owner-auth` is `hosted`: under
