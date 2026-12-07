@@ -114,6 +114,17 @@ task it holds wait for a task it adds.
 - Until the owner sets the switch, the only change is item 4. It takes
   subagents away from token runs, and shows in the app only if a token
   run is refused for lack of a way to turn subagents off.
+- The probe of opencode's deny rule runs on opencode 2.4.3, the
+  version the descriptor's facts were read at; the runner today accepts
+  any opencode 2 or later (`OpenCodeTranslation.swift:167-177`). If it
+  shows the rule does not stop subagents, `subagent_off` is recorded as
+  none and token runs keep going as today: the spend meter counts
+  subagents' usage only if it is read as it arrives, and a reduced ceiling
+  or a refusal waits for the owner to accept one. No token run is refused
+  before the owner accepts.
+- With the switch on, a login build or review on a harness with no way
+  to turn subagents off goes ahead and is not refused; its subagents'
+  usage may be uncounted, as its descriptor records.
 - Login builds keep today's gap while the switch is off: their reported
   tokens may leave out subagents' usage. The descriptor records it;
   nothing estimates it.
