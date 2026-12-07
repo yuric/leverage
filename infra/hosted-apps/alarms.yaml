@@ -665,7 +665,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: leverage-hosting-deploy-async-events-dropped
-      AlarmDescription: Lambda dropped an asynchronous event for the deploy worker without it succeeding; the work it carried never ran.
+      AlarmDescription: Lambda dropped an asynchronous event for the deploy worker without it succeeding (after its attempts failed, or because it expired or was throttled before it ran).
       Namespace: AWS/Lambda
       MetricName: AsyncEventsDropped
       Dimensions: [{Name: FunctionName, Value: leverage-hosting-deploy}]
@@ -680,7 +680,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: leverage-hosting-teardown-async-events-dropped
-      AlarmDescription: Lambda dropped an asynchronous event for the teardown worker without it succeeding; the work it carried never ran.
+      AlarmDescription: Lambda dropped an asynchronous event for the teardown worker without it succeeding (after its attempts failed, or because it expired or was throttled before it ran).
       Namespace: AWS/Lambda
       MetricName: AsyncEventsDropped
       Dimensions: [{Name: FunctionName, Value: leverage-hosting-teardown}]
