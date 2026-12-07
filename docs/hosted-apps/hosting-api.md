@@ -786,7 +786,8 @@ account_locked` and `403 account_deleted` for the account's state, also
 when it changes while the rename runs.
 
 The hosting service logs `app_renamed` with the app, the old and new
-names and who renamed it.
+names and who renamed it, and with `"allow_brand": true` when an admin
+allowed a brand.
 
 ### The name check
 

@@ -414,9 +414,17 @@ class RenameTest < Minitest::Test
       assert_equal ["invalid_name", 400], refusal(admin_rename(app_id, prefix, allow_brand: true)), prefix
     end
     assert_equal ["invalid_name", 400], refusal(admin_rename(app_id, "apple-pie-recipes", allow_brand: false))
+    old = @w.store.app(app_id)["name"]
     status, body = admin_rename(app_id, "apple-pie-recipes", allow_brand: true)
     assert_equal 200, status
     assert_match(/\Aapple-pie-recipes-[a-z0-9]{4}\z/, body["name"])
+    # The log line says the admin allowed a brand; an ordinary rename's does not.
+    assert_includes @w.lines, { "event" => "app_renamed", "app_id" => app_id, "from" => old, "to" => body["name"], "by" => "admin",
+                                "allow_brand" => true }
+    status, body = admin_rename(app_id, "party")
+    assert_equal 200, status
+    assert_includes @w.lines, { "event" => "app_renamed", "app_id" => app_id, "from" => body["previous_name"],
+                                "to" => body["name"], "by" => "admin" }
     assert_equal ["invalid_request", 400], refusal(admin_rename(app_id, "apple-pie", allow_brand: "yes"))
     assert_equal ["invalid_request", 400],
                  refusal(@w.call("PUT", app_path("/name"),
