@@ -6,7 +6,8 @@ module Admin
     # "Rename an app").
     RENAME_REFUSALS = {
       "invalid_name" => "That prefix can’t be used. Use 1 to 42 lowercase letters, digits and single hyphens, " \
-        "starting and ending with a letter or digit, without a brand or sign-in word.",
+        "starting and ending with a letter or digit, without Leverage’s name, a sign-in word as a part, " \
+        "or, unless you allow it, a part that starts with a brand.",
       "rename_limit_reached" => "This app has been renamed 20 times, the most an app can be.",
       "rename_mismatch" => "This rename was already sent with another prefix. Open Rename again to start a new one.",
       "account_locked" => "The owner’s account is locked. Unlock it before renaming its apps.",

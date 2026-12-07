@@ -64,7 +64,7 @@ whose apps are running and to take one down.
 | AD-16 | The Hosted apps setting on each plan features card in Settings sets the live apps limit for that plan or for No subscription ([FR-190](../PRD.md#plan-features-functional-requirements)). An admin changes it without a code deploy. |
 | AD-17 | Every change an admin makes, and every admin open of an app, is recorded with the acting admin's and the account's IDs, the field and the time. A password or email is never recorded. Records keep no foreign key, so they outlive the deletion of either account; a setting change has no account. |
 | AD-18 | A Plans page lists the subscription plans in the order the app shows them, each with its name, key, monthly price, Offered or Retired, and the number of ongoing subscriptions on it, with Edit and New plan. A plan has a key set once and never changed, a name, a Stripe Price, what it includes (up to eight lines), a support line, a position and Offered. Saving a new Price checks with Stripe that it is an active, licensed, monthly recurring Price and takes the plan's amount and currency from it, so the price shown is what Stripe charges; the Price the plan used before still maps to the plan for existing subscribers. A retired plan is offered to nobody new and keeps its subscribers. The last offered plan cannot be retired, and plans are never deleted. The Mac app reads the plans from the service ([FR-007](../PRD.md#choosing-a-plan-and-paying-functional-requirements)). Every save is recorded (AD-17). Administrators can move rows and preview the offered cards from the list, as specified in the [admin plan catalog](plan-catalog.md). |
-| AD-19 | Rename on an app's page asks for a confirmation with the new name's prefix, prefilled with the current one, and says that the old address stops working within a minute and is never used again; Leverage adds four random letters and digits ([HA-28](../hosted-apps/PRD.md#requirements)). Any live app can be renamed, one an admin made private included. The change is recorded (AD-17) before it is sent, and a repeated submission renames once. Searching Apps by an address an app has left finds that app and says the address was renamed. Rename shows only while renaming is turned on. (proposed by the orchestrator under the owner's delegation, 2026-12-05; the setting proposed by the orchestrator under the owner's delegation, 2026-12-06) |
+| AD-19 | Rename on an app's page asks for a confirmation with the new name's prefix, prefilled with the current one, and says that the old address stops working within a minute and is never used again; Leverage adds four random letters and digits ([HA-28](../hosted-apps/PRD.md#requirements)). The confirmation also offers "Allow a part of the name that starts with a brand", unticked, which lets a part of the prefix start with a brand HA-28 otherwise refuses; Leverage's own names and sign-in words stay refused. Any live app can be renamed, one an admin made private included. The change is recorded (AD-17) before it is sent, and a repeated submission renames once. Searching Apps by an address an app has left finds that app and says the address was renamed. Rename shows only while renaming is turned on. (proposed by the orchestrator under the owner's delegation, 2026-12-05; the setting proposed by the orchestrator under the owner's delegation, 2026-12-06; the brand override proposed by the orchestrator under the owner's delegation, 2026-12-07) |
 
 ## Screen design
 
@@ -172,6 +172,15 @@ which own the app records and offer the account service an admin API
 4. A plan change shows the price first, and Stripe's test mode shows the
    subscription on the new price. Ending at period end and revoking now
    have separate confirmations (AD-11).
+   (Proven in the Stripe sandbox, not in production:
+   [P18](../subscription/sandbox-acceptance.md#p18-admin-page-subscription-plan-change-plan-price-change),
+   a plan change quoted before its confirmation and the subscription then
+   on the new Price in Stripe, and
+   [P29](../subscription/sandbox-acceptance.md#p29-admin-plan-change-and-no-plan),
+   ending at period end through its own review, both of 2026-12-05.
+   Revoking now was not run in the sandbox. The sandbox evidence was
+   accepted by an overnight ruling of 2026-12-07 under the owner's
+   delegation; the owner confirms it.)
 5. A locked account cannot sign in and Unlock restores it; Delete stays
    disabled until the email is typed exactly (AD-12, AD-13).
    (Proven: `accounts/test/integration/admin_accounts_test.rb` "lock requires

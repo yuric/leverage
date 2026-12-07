@@ -17,6 +17,28 @@ only new apps and deploys stop. See [the third amendment][amendment-budget].
 Amended again on 2026-12-03 by the owner's decision: the domain's risks
 are accepted for launch. See [the fourth amendment][amendment-risk].
 
+Correction, 2026-12-07 (overnight ruling by the orchestrator under the
+owner's delegation; owner confirms): under Pushing and images, the
+registry token a grant hands over does not have a 15-minute lifetime. The
+hosting service calls ECR's regional `GetAuthorizationToken`, whose token
+AWS documents as valid for 12 hours. The hosting service has not measured
+it. The grant still binds one digest and is shorter than the token. The hosting service now deletes, hourly,
+any image no deploy may still bring live, a failed deploy's among them;
+a deploy refuses an image over 1 GiB; and an alarm watches the sum of all
+repositories ([HA-29](../hosted-apps/PRD.md#requirements)).
+
+Correction, 2026-12-07 (overnight ruling by the orchestrator under the
+owner's delegation; owner confirms): under [Database](#database), the
+statement that only the administrator can change the settings on the
+login does not hold: PostgreSQL lets a role change its own settings
+with `ALTER ROLE … SET`. So the hosting service no longer relies on the role's
+two timeouts alone. Once a run the database guard sets
+`idle_session_timeout` and `statement_timeout` again on every app login,
+and removes either one where it was set for the login in one database
+only. In each pass it also ends any app session idle for more than 70
+seconds, besides any statement running for more than 30. The decision
+is otherwise unchanged.
+
 ## Context
 
 [Hosted apps](../hosted-apps/PRD.md) put an app an agent built on

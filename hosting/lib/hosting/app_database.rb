@@ -10,9 +10,12 @@ module Hosting
   # against a strict pattern before they are written into a statement.
   #
   # The login owns its database and may change a setting for its own
-  # session (SET), so the timeouts are on the role, which only the
-  # administrator can change, and the database guard ends any statement
-  # that runs past the timeout (Jobs#database_guard). At the size cap the
+  # session (SET). The timeouts are on the role, which a login may also
+  # change for itself, so neither is relied on alone: once a run the database
+  # guard sets both again on every app login (reassert_timeouts!), and
+  # in each pass it ends any statement that runs past the statement
+  # timeout and any session idle past the idle timeout, each with a
+  # margin (end_long_statements!; Jobs#database_guard). At the size cap the
   # database is closed: its connection limit goes to 0 and every session of
   # the login is ended. Those two steps are required. Making the database
   # read-only and revoking the login's write privileges are best effort,
@@ -47,7 +50,43 @@ module Hosting
     # The guard ends a statement this long after it started: the timeout
     # and a margin, so a statement the timeout ends is not counted twice.
     GUARD_SECONDS = STATEMENT_SECONDS + 5
-    SETTINGS = { "idle_session_timeout" => "60s", "statement_timeout" => "#{STATEMENT_SECONDS}s", "temp_file_limit" => "256MB" }.freeze
+    IDLE_SECONDS = 60
+    # The guard ends a session idle this long: the idle timeout and a
+    # margin, so a session the timeout ends is not ended twice.
+    IDLE_GUARD_SECONDS = IDLE_SECONDS + 10
+    SETTINGS = { "idle_session_timeout" => "#{IDLE_SECONDS}s", "statement_timeout" => "#{STATEMENT_SECONDS}s",
+                 "temp_file_limit" => "256MB" }.freeze
+    # The two timeouts the guard sets again on every app login, once a
+    # run, in one statement (reassert_timeouts!): on the login itself, and
+    # removed where either was set for the login in one database only,
+    # which would take precedence over the login's own. Only a login whose
+    # own settings do not already hold both values (as setconfig keeps
+    # them) is changed, and only a per-database row that holds either
+    # one, so an awake minute rewrites no catalog row needlessly. Each
+    # login is a subtransaction of its own that waits at most a second for
+    # a lock, so a login it cannot change now (dropped meanwhile, or its
+    # row held by another session, such as a deploy's) is passed over with
+    # a notice and the others are still set. The next run tries it again.
+    # If the database cancels the statement itself (its own statement
+    # timeout, for one), the whole reset rolls back and the next run
+    # tries again.
+    TIMEOUTS = %w[idle_session_timeout statement_timeout].freeze
+    TIMEOUTS_AGAIN = (
+      "DO $timeouts$ DECLARE app_login name; app_database name; BEGIN " \
+      "SET LOCAL lock_timeout = '1s'; " \
+      "FOR app_login IN SELECT r.rolname FROM pg_roles r WHERE r.rolname LIKE 'app\\_%' " \
+      "AND NOT EXISTS (SELECT 1 FROM pg_db_role_setting s WHERE s.setrole = r.oid AND s.setdatabase = 0 " \
+      "AND s.setconfig @> ARRAY[#{TIMEOUTS.map { |name| "'#{name}=#{SETTINGS.fetch(name)}'" }.join(", ")}]) LOOP BEGIN " \
+      "#{TIMEOUTS.map { |name| "EXECUTE format('ALTER ROLE %I SET #{name} = %L', app_login, '#{SETTINGS.fetch(name)}'); " }.join}" \
+      "EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'timeouts of % not set: %', app_login, SQLSTATE; END; END LOOP; " \
+      "FOR app_login, app_database IN SELECT r.rolname, d.datname FROM pg_db_role_setting s " \
+      "JOIN pg_roles r ON r.oid = s.setrole JOIN pg_database d ON d.oid = s.setdatabase " \
+      "WHERE r.rolname LIKE 'app\\_%' AND EXISTS (SELECT 1 FROM unnest(s.setconfig) c " \
+      "WHERE split_part(c, '=', 1) IN (#{TIMEOUTS.map { |name| "'#{name}'" }.join(", ")})) LOOP BEGIN " \
+      "#{TIMEOUTS.map { |name| "EXECUTE format('ALTER ROLE %I IN DATABASE %I RESET #{name}', app_login, app_database); " }.join}" \
+      "EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'timeouts of % in % not reset: %', app_login, app_database, SQLSTATE; " \
+      "END; END LOOP; END $timeouts$"
+    ).freeze
     ROLE_OPTIONS = "LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS".freeze
     # ALTER ROLE leaves out NOSUPERUSER and NOREPLICATION: the administrator
     # is not a superuser and may not name either (spike item 4). CREATE ROLE
@@ -305,11 +344,22 @@ module Hosting
         .to_h { |(name, bytes)| [name.delete_prefix("app_"), Integer(bytes)] }
     end
 
-    # Ends any app statement running past the timeout, which the login could
-    # have turned off for its session (ADR 0030, Database).
+    # Ends any app statement running past the statement timeout, and any
+    # app session idle past the idle timeout, each with its margin, in one
+    # statement: the login could have turned either timeout off (ADR 0030,
+    # Database). Returns how many sessions were ended.
     def end_long_statements!
       run("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename LIKE 'app\\_%' " \
-          "AND state <> 'idle' AND now() - query_start > interval '#{GUARD_SECONDS} seconds'").length
+          "AND ((state <> 'idle' AND now() - query_start > interval '#{GUARD_SECONDS} seconds') " \
+          "OR (state = 'idle' AND now() - state_change > interval '#{IDLE_GUARD_SECONDS} seconds'))").length
+    end
+
+    # Both timeouts set again on every app login (TIMEOUTS_AGAIN). Not
+    # under a lease: it changes neither a login's existence nor its
+    # connection limit, and sets only what every deploy sets (ensure!).
+    # timeout: the seconds it may take, for a caller with a deadline.
+    def reassert_timeouts!(timeout: nil)
+      run(TIMEOUTS_AGAIN, timeout: timeout)
     end
 
     private

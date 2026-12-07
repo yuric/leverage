@@ -254,15 +254,25 @@ and never put a live key in a test.
 
 1. In the Stripe sandbox, create one recurring monthly Price in US dollars
    per plan: Starter $7, Plus $20 and Pro $100. Turn on Stripe Tax and set
-   the origin address. In Checkout and the customer portal, turn on cards,
-   Link and Apple Pay. In the portal configuration, allow updating the
+   the origin address. The code limits Checkout to card and Link through
+   `allowed_payment_method_types` (Apple Pay and Google Pay come through
+   card); the Dashboard's default payment method configuration must keep
+   card, Link and Apple Pay turned on, and other methods turned on there are
+   never offered. In the customer portal, turn on cards, Link and Apple Pay.
+   In the portal configuration, allow updating the
    payment method and cancelling at the end of the period. Use Leverage's
    reviewed changes for prorated switching. Keep Stripe portal prorations
    off for price/quantity changes and immediate cancellation to support
    complimentary upgrades on classic billing, including sessions already
    issued while a grant is in effect. Disable the Stripe-hosted no-code
    portal login link on any configuration that would let affected customers
-   make prorated changes outside Leverage. Under
+   make prorated changes outside Leverage. Recommended: under the portal's
+   customer information, turn off email updates. The account's email is
+   the Customer's (FR-022) and Stripe tells the service of no change made
+   there. The portal keeps working either way: while the configuration
+   allows email updates, or does not say, each web task logs one warning
+   naming the setting, and a Customer email changed in Stripe is set back
+   to the account's on its next `customer.updated` event. Under
    revenue recovery, set Smart Retries to 2 weeks and "Cancel the
    subscription" when the retries fail.
 2. Create a restricted API key with write access to Customers, Checkout
@@ -270,9 +280,13 @@ and never put a live key in a test.
    calls update the subscription. Enable invoice previews, invoice and
    invoice-item updates, credit notes and refunds. Allow reads of Prices,
    payment methods, invoice payments, payment intents, charges and disputes.
-   Verify these permissions with a test-mode change and revocation. Before
-   enabling live billing, confirm the credit note on the paid test invoice
-   and the successful refund to its original payment method.
+   Also allow Accounts Read: while `STRIPE_ACCOUNT_ID` is set, account
+   deletion reads the key's account (`GET /v1/account`), and a key without
+   that permission is answered 403, so every deletion of an account with a
+   Stripe Customer is refused. Verify these permissions with a test-mode
+   change and revocation. Before enabling live billing, confirm the credit
+   note on the paid test invoice and the successful refund to its original
+   payment method.
 3. Add a webhook endpoint at `https://accounts.ageoflever.com/stripe/webhook`
    for `checkout.session.completed`, `checkout.session.expired`,
    `customer.subscription.created`, `customer.subscription.updated`,
@@ -311,7 +325,11 @@ and never put a live key in a test.
    (AD-18 of the [admin page](../../docs/admin/PRD.md#requirements)), not
    through the stack.
 6. Send a test event from the Stripe dashboard and confirm a 200 delivery.
-   Then run the sandbox checks of the
+   In the sandbox, open a Checkout session from the app and confirm that the
+   `payment_method_types` of the Checkout Session Stripe returns (the
+   computed list, not a request parameter) contains `card`, and that it holds
+   nothing beyond `card` and `link`. If `card` is missing, the Dashboard's
+   payment method configuration has turned it off. Then run the sandbox checks of the
    [billing handoff](../../docs/subscription/billing-handoff.md#owner-decisions-and-sandbox-acceptance).
 
 To turn billing off, update the stack with `EnableBilling=false`. Stored
@@ -344,7 +362,9 @@ default:
 - `StripePortalConfiguration`, given to the web task as
   `STRIPE_PORTAL_CONFIGURATION`, names the customer portal configuration
   (`bpc_…`) the portal opens with. Empty uses Stripe's default
-  configuration.
+  configuration. Each portal session reads that configuration first; one
+  that lets customers change their email still opens, with one warning
+  per task.
 - `StripeAccountId`, given to the web task as `STRIPE_ACCOUNT_ID`, names
   the Stripe account (`acct_…`) the API key belongs to. When it is set,
   every account deletion that lists a Customer's subscriptions relies on

@@ -53,6 +53,7 @@ module StripeStub
       WebMock.disable_net_connect!
       stub_stripe(:get, "/billing_portal/configurations", { object: "list", has_more: false, data: [{
         id: "bpc_test", object: "billing_portal.configuration", active: true, features: {
+          customer_update: { enabled: true, allowed_updates: %w[address tax_id] },
           subscription_update: { enabled: false }, subscription_cancel: { enabled: true, mode: "at_period_end" }
         } }] })
       # The state read asks Stripe for the next invoice. Unless a test says
@@ -197,6 +198,12 @@ module StripeStub
   def stub_stripe(method, path, body = nil, status: 200)
     stub = stub_request(method, %r{\A#{Regexp.escape(API)}#{path}(\?.*)?\z})
     block_given? ? stub.to_return { |request| stripe_json(yield(request), status: status) } : stub.to_return(stripe_json(body, status: status))
+  end
+
+  # The Customer's subscriptions, as the state read lists them when a
+  # webhook may have been missed (Billing::Reread).
+  def stub_subscription_list(*subscriptions)
+    stub_stripe(:get, "/subscriptions", { object: "list", has_more: false, url: "/v1/subscriptions", data: subscriptions })
   end
 
   def stripe_form(request)

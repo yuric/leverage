@@ -31,7 +31,7 @@ class OverturnApprovalTest < ActiveSupport::TestCase
     ActiveRecord::Base.transaction(requires_new: true) do
       ctx = scenario.context
       task.update!(state: "done")
-      ctx.emit("task.done", task: task, payload: {})
+      ctx.completing_task { ctx.emit("task.done", task: task, payload: {}) }
     end
 
     key = new_key

@@ -1,4 +1,5 @@
 require "test_helper"
+require_relative "token_world"
 
 # What a seat's claim and submit ask the database while they hold the
 # workspace lock (issue #369). Every transition holds the lock from its
@@ -19,6 +20,8 @@ require "test_helper"
 # engine reads the workspace's enabled rules once per command
 # (Rules::Catalog.caching), not once per question it asks of them.
 class LockHoldQueriesTest < ActiveSupport::TestCase
+  include TokenWorld
+
   T = Leverage::Transitions
 
   # The statements the block sends, the query cache's answers included: a
@@ -44,12 +47,23 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
   # A workspace with the shipped rules on ("specific details" off, as the
   # speed run has them), builders on one provider, reviewers on another,
   # and a task In review for each builder.
-  def workspace(reviews:, reviewers:)
+  # give_back_scope: - { kind:, values: } to scope the give-back rule to.
+  def workspace(reviews:, reviewers:, actions: [], give_back_scope: nil)
     scenario = Scenario.new
-    scenario.with_shipped_rules(off: [ "specific_details" ])
+    if give_back_scope
+      # with_shipped_rules, the give-back rule's scope given.
+      Leverage::Rules::Shipped.all.each do |record|
+        fields = record.key == "give_back_exclusion" ?
+          { scope_kind: give_back_scope.fetch(:kind), scope_values: give_back_scope.fetch(:values) } : {}
+        scenario.rule(key: record.key, origin: "shipped", enabled: record.enabled && record.key != "specific_details",
+          **record.version_fields.except(:key, :origin).merge(fields))
+      end
+    else
+      scenario.with_shipped_rules(off: [ "specific_details" ])
+    end
     builders = Array.new(reviews) { scenario.seat(role: "builder", provider: "claude") }
     seats = Array.new(reviewers) { scenario.seat(role: "reviewer", provider: "codex") }
-    builders.each { |builder| scenario.task(state: "in_review", builder: builder) }
+    builders.each { |builder| scenario.task(state: "in_review", builder: builder, actions: actions) }
     [ scenario, builders, seats ]
   end
 
@@ -188,6 +202,59 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
     assert_equal few.size, many.size, "change_seat sent #{few.size} statements with 2 ineligible reviewers and #{many.size} with 8"
   end
 
+  # The sweep's reviewer_eligibility timer and change_seat re-evaluate every
+  # waiting review under the lock. Each review still reads what the
+  # reviewers' answers need of it (its builders, the provider rule's answer:
+  # Eligibility::ReviewFacts); the shipped give-back rule must add nothing
+  # to that per review: not its task, nor the seats it released. A reviewer
+  # of another provider may take each review, so no item opens or resolves
+  # and the statements measure the reads alone. give_back: false turns the
+  # rule off, for what the reads cost without it.
+  # scope: - { kind:, values: } the give-back rule is scoped to; each task
+  # then has a "send" action, which an action_kinds scope reads.
+  def reevaluating_statements(command, reviews:, give_back: true, scope: nil)
+    actions = scope ? [ { kind: "send", description: "Send the made-up note." } ] : []
+    scenario, _builders, seats = workspace(reviews: reviews, reviewers: 2, actions: actions, give_back_scope: scope)
+    Rule.where(workspace_id: scenario.workspace_id, key: "give_back_exclusion").update_all(enabled: false) unless give_back
+    statements do
+      outcome = if command == "change_seat"
+        T.apply(T::Request.new(command: "change_seat", workspace_id: scenario.workspace_id, caller_kind: "owner",
+          caller_id: scenario.owner.id, key: SecureRandom.uuid, request_hash: SecureRandom.hex,
+          params: { "id" => seats.first.id, "name" => "Renamed made-up reviewer" }))
+      else
+        Leverage::Sweep.timer(scenario.workspace_id, command)
+      end
+      assert_equal :completed, outcome.outcome, "#{command}: #{outcome.inspect}"
+    end
+  end
+
+  def give_back_cost_per_added_reviews(command, from:, to:, scope: nil)
+    growth = ->(give_back) do
+      reevaluating_statements(command, reviews: to, give_back: give_back, scope: scope).size -
+        reevaluating_statements(command, reviews: from, give_back: give_back, scope: scope).size
+    end
+    [ growth.(true), growth.(false) ]
+  end
+
+  test "the sweep's reviewer_eligibility timer reads no more per waiting review for the give-back rule" do
+    with, without = give_back_cost_per_added_reviews("reviewer_eligibility", from: 2, to: 8)
+
+    assert_equal without, with, "reviewer_eligibility sent #{with} more statements for 6 more waiting reviews with the give-back rule on, #{without} with it off"
+  end
+
+  test "change_seat reads no more per waiting review for the give-back rule" do
+    with, without = give_back_cost_per_added_reviews("change_seat", from: 2, to: 8)
+
+    assert_equal without, with, "change_seat sent #{with} more statements for 6 more waiting reviews with the give-back rule on, #{without} with it off"
+  end
+
+  test "the give-back rule scoped to action kinds reads no more per waiting review" do
+    scope = { kind: "action_kinds", values: [ "send" ] }
+    with, without = give_back_cost_per_added_reviews("reviewer_eligibility", from: 2, to: 8, scope: scope)
+
+    assert_equal without, with, "reviewer_eligibility sent #{with} more statements for 6 more waiting reviews with the give-back rule scoped to actions, #{without} with it off"
+  end
+
   test "submit asks no more of the database with more app-run reviewers when none is eligible" do
     few = no_eligible_submit_statements(reviewers: 2, app_run: true)
     many = no_eligible_submit_statements(reviewers: 8, app_run: true)
@@ -266,5 +333,126 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
 
     assert_equal few.size, many.size, "complete_contract sent #{few.size} statements with 2 gated builders and #{many.size} with 8"
     assert_equal many.size, available.size, "#{available.size} statements with 8 gated builders whose logins are available"
+  end
+
+  # Finishing tasks wait for their builders while both builders hold a
+  # Working task (finding SP-2): after every command but a few
+  # (Transitions.independent_of_finishing?), Finishing.after_command looks
+  # at every waiting task, and while its builder is busy none is granted, so
+  # none of them ends the scan early. Each waiting task is made first: a
+  # builder holds one task (index_tasks_on_holder_seat_id), and finishing_task
+  # takes the builder through a claim of its own.
+  def busy_builders(waiting:)
+    scenario = Scenario.new
+    builders = Array.new(2) { scenario.seat(role: "builder") }
+    reviewer = scenario.seat(role: "reviewer")
+    waiting.times do |index|
+      scenario.finishing_task(builder: builders[index % builders.size], reviewer: reviewer, holder: false,
+        actions: [ { kind: "send", state: "approved" } ])
+    end
+    working = builders.map { |builder| scenario.task(state: "working", builder: builder) }
+    assert_equal waiting, Leverage::Finishing.waiting_scope(Task.where(workspace_id: scenario.workspace_id)).count
+    [ scenario, builders, working ]
+  end
+
+  def assert_none_granted(scenario, waiting)
+    assert_equal waiting, Leverage::Finishing.waiting_scope(Task.where(workspace_id: scenario.workspace_id)).count,
+      "a busy builder was given a waiting task"
+  end
+
+  def busy_heartbeat_statements(waiting:)
+    scenario, builders, working = busy_builders(waiting: waiting)
+    sent = statements { seat_command(scenario, builders.first, "heartbeat", { "id" => working.first.id }) }
+    assert_none_granted(scenario, waiting)
+    sent
+  end
+
+  def busy_add_task_statements(waiting:)
+    scenario, = busy_builders(waiting: waiting)
+    sent = statements do
+      outcome = T.apply(T::Request.new(command: "add_task", workspace_id: scenario.workspace_id, caller_kind: "owner",
+        caller_id: scenario.owner.id, key: SecureRandom.uuid, request_hash: SecureRandom.hex,
+        params: { "title" => "Check the made-up pricing page" }))
+      assert_equal :completed, outcome.outcome, "add_task: #{outcome.inspect}"
+    end
+    assert_none_granted(scenario, waiting)
+    sent
+  end
+
+  def busy_sweep_statements(waiting:)
+    scenario, = busy_builders(waiting: waiting)
+    sent = statements { Leverage::Sweep.sweep_workspace(scenario.workspace_id) }
+    assert_none_granted(scenario, waiting)
+    sent
+  end
+
+  # The waiting tasks counted: the statements must not grow from one size
+  # to the next.
+  WAITING = [ 2, 8, 20 ].freeze
+
+  def assert_flat(command)
+    sent = WAITING.to_h { |waiting| [ waiting, yield(waiting).size ] }
+    assert_equal 1, sent.values.uniq.size,
+      "#{command} sent #{sent.map { |waiting, size| "#{size} statements with #{waiting} waiting tasks" }.join(", ")}"
+  end
+
+  test "heartbeat asks no more of the database with more Finishing tasks waiting for a busy builder" do
+    assert_flat("heartbeat") { |waiting| busy_heartbeat_statements(waiting: waiting) }
+  end
+
+  test "add_task asks no more of the database with more Finishing tasks waiting for a busy builder" do
+    assert_flat("add_task") { |waiting| busy_add_task_statements(waiting: waiting) }
+  end
+
+  test "the sweep asks no more of the database with more Finishing tasks waiting for a busy builder" do
+    assert_flat("the sweep") { |waiting| busy_sweep_statements(waiting: waiting) }
+  end
+
+  # One free builder with several waiting tasks: after_command grants it the
+  # first and, the builder now busy, asks nothing more about the rest
+  # (BuilderFacts#held!), rather than trying each in the grant entry.
+  def free_builder_heartbeat_statements(waiting:)
+    scenario = Scenario.new
+    builder = scenario.seat(role: "builder")
+    reviewer = scenario.seat(role: "reviewer")
+    waiting.times do
+      scenario.finishing_task(builder: builder, reviewer: reviewer, holder: false, actions: [ { kind: "send", state: "approved" } ])
+    end
+    worker = scenario.seat(role: "builder")
+    working = scenario.task(state: "working", builder: worker)
+    sent = statements { seat_command(scenario, worker, "heartbeat", { "id" => working.id }) }
+    assert_equal 1, Task.where(workspace_id: scenario.workspace_id, state: "finishing", holder_seat_id: builder.id).count
+    assert_equal waiting - 1, Leverage::Finishing.waiting_scope(Task.where(workspace_id: scenario.workspace_id)).count
+    sent
+  end
+
+  test "heartbeat asks no more of the database with more Finishing tasks waiting for the builder it grants" do
+    assert_flat("heartbeat") { |waiting| free_builder_heartbeat_statements(waiting: waiting) }
+  end
+
+  # Builders the app runs that hold nothing but have no account for their
+  # waiting tasks: one on a login at its limit, one on a token whose harness
+  # cannot act for the approved outward action (FR-072). after_command
+  # judges each task's candidates from the workspace's credentials and the
+  # tasks' harness needs, each read once (Eligibility::BuilderFacts).
+  def unplaced_builders_heartbeat_statements(waiting:)
+    scenario = Scenario.new
+    login = scenario.limit_credential(scenario.credential(provider: "claude"), reset_at: scenario.database_now + 3600)
+    builders = [ scenario.seat(role: "builder", credential: login), scenario.seat(role: "builder", credential: working_token(scenario)) ]
+    reviewer = scenario.seat(role: "reviewer")
+    waiting.times do |index|
+      scenario.finishing_task(builder: builders[index % builders.size], reviewer: reviewer, holder: false,
+        actions: [ { kind: "send", state: "approved" } ])
+    end
+    worker = scenario.seat(role: "builder")
+    working = scenario.task(state: "working", builder: worker)
+    sent = statements { seat_command(scenario, worker, "heartbeat", { "id" => working.id }) }
+    assert_none_granted(scenario, waiting)
+    sent
+  end
+
+  test "heartbeat asks no more of the database with more Finishing tasks waiting for builders with no account for them" do
+    tokens_run_work(can_act: false)
+    assert_flat("heartbeat") { |waiting| unplaced_builders_heartbeat_statements(waiting: waiting) }
   end
 end

@@ -104,6 +104,61 @@ class AppDatabaseTest < Minitest::Test
     assert_raises(RuntimeError) { database(raise_on: /CONNECTION LIMIT/).open!(APP_ID, lease: lease) }
   end
 
+  # The guard's pass ends an app statement running past the statement
+  # timeout and its margin, and an app session idle past the idle timeout
+  # and its margin, in one statement: either timeout may have been turned
+  # off for the session, or on the login itself.
+  def test_the_guard_ends_long_statements_and_idle_sessions_in_one_statement
+    assert_equal 0, database.end_long_statements!
+    assert_equal ["SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename LIKE 'app\\_%' " \
+                  "AND ((state <> 'idle' AND now() - query_start > interval '30 seconds') " \
+                  "OR (state = 'idle' AND now() - state_change > interval '70 seconds'))"], @sql.statements
+    assert_equal 60, Hosting::AppDatabase::IDLE_SECONDS
+    assert_equal 70, Hosting::AppDatabase::IDLE_GUARD_SECONDS
+    assert_equal "#{Hosting::AppDatabase::IDLE_SECONDS}s", Hosting::AppDatabase::SETTINGS["idle_session_timeout"]
+  end
+
+  # Once a run, the guard sets both timeouts on every app login again, and
+  # removes either one where it was set for the login in one database only,
+  # which would take precedence over the login's own. Each login is its own
+  # subtransaction that waits at most a second for a lock: a login it
+  # cannot change now (dropped meanwhile, or its row held by another
+  # session) is passed over with a notice, and the others are still set.
+  def test_the_guard_sets_every_logins_timeouts_again_in_one_statement
+    database.reassert_timeouts!
+    assert_equal ["DO $timeouts$ DECLARE app_login name; app_database name; BEGIN " \
+                  "SET LOCAL lock_timeout = '1s'; " \
+                  "FOR app_login IN SELECT r.rolname FROM pg_roles r WHERE r.rolname LIKE 'app\\_%' " \
+                  "AND NOT EXISTS (SELECT 1 FROM pg_db_role_setting s WHERE s.setrole = r.oid AND s.setdatabase = 0 " \
+                  "AND s.setconfig @> ARRAY['idle_session_timeout=60s', 'statement_timeout=25s']) LOOP BEGIN " \
+                  "EXECUTE format('ALTER ROLE %I SET idle_session_timeout = %L', app_login, '60s'); " \
+                  "EXECUTE format('ALTER ROLE %I SET statement_timeout = %L', app_login, '25s'); " \
+                  "EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'timeouts of % not set: %', app_login, SQLSTATE; END; END LOOP; " \
+                  "FOR app_login, app_database IN SELECT r.rolname, d.datname FROM pg_db_role_setting s " \
+                  "JOIN pg_roles r ON r.oid = s.setrole JOIN pg_database d ON d.oid = s.setdatabase " \
+                  "WHERE r.rolname LIKE 'app\\_%' AND EXISTS (SELECT 1 FROM unnest(s.setconfig) c " \
+                  "WHERE split_part(c, '=', 1) IN ('idle_session_timeout', 'statement_timeout')) LOOP BEGIN " \
+                  "EXECUTE format('ALTER ROLE %I IN DATABASE %I RESET idle_session_timeout', app_login, app_database); " \
+                  "EXECUTE format('ALTER ROLE %I IN DATABASE %I RESET statement_timeout', app_login, app_database); " \
+                  "EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'timeouts of % in % not reset: %', app_login, app_database, SQLSTATE; " \
+                  "END; END LOOP; END $timeouts$"],
+                 @sql.statements
+  end
+
+  # A login whose own settings already hold both values is not changed,
+  # so an awake minute rewrites no catalog row that needs no change; nor
+  # is a per-database row that holds neither timeout. The values are the
+  # ones ensure! sets, written as PostgreSQL keeps them in setconfig.
+  def test_the_guard_changes_only_logins_whose_timeouts_differ
+    sql = Hosting::AppDatabase::TIMEOUTS_AGAIN
+    held = Hosting::AppDatabase::TIMEOUTS.map { |name| "'#{name}=#{Hosting::AppDatabase::SETTINGS.fetch(name)}'" }.join(", ")
+    assert_equal "'idle_session_timeout=60s', 'statement_timeout=25s'", held
+    assert_includes sql, "AND NOT EXISTS (SELECT 1 FROM pg_db_role_setting s WHERE s.setrole = r.oid AND s.setdatabase = 0 " \
+                         "AND s.setconfig @> ARRAY[#{held}]) LOOP BEGIN "
+    assert_includes sql, "AND EXISTS (SELECT 1 FROM unnest(s.setconfig) c " \
+                         "WHERE split_part(c, '=', 1) IN ('idle_session_timeout', 'statement_timeout')) LOOP BEGIN "
+  end
+
   # On Aurora PostgreSQL 16 and later the administrator, a member of
   # rds_superuser and not a superuser, must be able to SET ROLE to the login
   # to make a database it owns, and must inherit the login's rights to drop

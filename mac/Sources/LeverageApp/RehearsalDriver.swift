@@ -101,9 +101,6 @@ import LeverageKit
             try require(screens.navigator.place == .board)
             phase = "Task board model refresh"
             await screens.board.load()
-            // A production observer can start a later refresh while this one
-            // awaits the supplementary seat/account reads.
-            for _ in 0..<240 where screens.board.state != .loaded { try await Task.sleep(for: .milliseconds(250)) }
             try require(screens.board.state == .loaded)
             phase = "native row count"
             try require(screens.board.cards.contains { $0.id == id && $0.title == title })

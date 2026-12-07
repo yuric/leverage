@@ -54,9 +54,12 @@ module Leverage
     # review_facts: - when work is a Review, its Eligibility::ReviewFacts,
     #                whose task and provider rule answers rule 3 asks
     #                instead of reading them per credential (issue #369).
-    def first_available(seat, work, at, credentials: nil, review_facts: nil)
+    # requirements: - when work is a Task, a BuildPreview::Requirements
+    #                holding it, whose harness needs rule 3 asks instead of
+    #                reading them per credential (finding SP-2).
+    def first_available(seat, work, at, credentials: nil, review_facts: nil, requirements: nil)
       self.for(seat, credentials: credentials)
-        .find { |credential| usable?(seat, credential, work, at, review_facts: review_facts) }
+        .find { |credential| usable?(seat, credential, work, at, review_facts: review_facts, requirements: requirements) }
     end
 
     # Rule 4: after stopped, the first available candidate below it (rule
@@ -273,8 +276,9 @@ module Leverage
     end
 
     # Rule 2 and rule 3 together.
-    def usable?(seat, credential, work, at, review_facts: nil)
-      available?(credential, at) && passes_for_work?(seat, credential, work, review_facts: review_facts)
+    def usable?(seat, credential, work, at, review_facts: nil, requirements: nil)
+      available?(credential, at) &&
+        passes_for_work?(seat, credential, work, review_facts: review_facts, requirements: requirements)
     end
 
     # Rule 3: for one piece of work, a credential of another provider group

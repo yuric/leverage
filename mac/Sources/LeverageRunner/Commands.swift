@@ -126,6 +126,9 @@ struct FlowContext: Sendable {
     /// Where a builder's earlier runs' transcripts get a new folder of their
     /// own, outside the work folder: the system's temporary folder (FR-201).
     var transcriptRoot: URL = FileManager.default.temporaryDirectory
+    /// Whether each claim this runner made said the server's subagents
+    /// switch is on (FR-219).
+    var subagentSwitch = SubagentSwitchBook()
 
     /// What decides where a tool may be run.
     var places: WorkFolder.Places {

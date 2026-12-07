@@ -28,8 +28,12 @@ webhook and SDK versions, and justification.
   [Stripe webhooks](https://docs.stripe.com/webhooks).
 - Create a separate recurring Price in each environment for each plan of
   FR-007, at the price, currency and interval FR-007 gives. Configure the
-  service to map stable plan keys to those Price IDs. Set up Checkout for cards, Link and Apple Pay and
-  enable payment-method updates in the customer portal. Configure receipt
+  service to map stable plan keys to those Price IDs. The code limits
+  Checkout to cards and Link through `allowed_payment_method_types:
+  ["card", "link"]` (Apple Pay and Google Pay come through card). The
+  Dashboard's default payment method configuration must keep card, Link and
+  Apple Pay turned on; other methods turned on there are never offered.
+  Enable payment-method updates in the customer portal. Configure receipt
   delivery and trusted, fixed HTTPS URLs for Checkout success and cancel and
   for the portal return. Verify the environment, account, Price amounts,
   currency and intervals, portal and payment-method settings, and browser
@@ -57,7 +61,15 @@ webhook and SDK versions, and justification.
 | Service base URL and return URLs | Approved HTTPS host, with fixed paths for browser return and signed webhooks |
 
 Cards, Link and Apple Pay use the Stripe environment and its payment-method
-settings. They do not need separate Leverage credentials. Keep the preview
+settings, which must keep them turned on. The code limits Checkout to card and
+Link through `allowed_payment_method_types`, an upper bound that Stripe
+filters by what the configuration enables. To verify, open a session in the
+sandbox and confirm that the `payment_method_types` Stripe returns for it
+contains `card` and nothing beyond `card` and `link`. The sandbox's default
+configuration turns on 18 methods, including asynchronous buy-now-pay-later
+and wallet methods whose refunds, disputes and summaries are untested; they
+are never offered. The service cannot add methods beyond card and Link. They
+do not need separate Leverage credentials. Keep the preview
 available as a separate mode so adding server secrets cannot turn a simulated
 flow into a live payment.
 
@@ -66,7 +78,11 @@ flow into a live payment.
 - Bind the owner to the service-issued owner ID and to the Stripe Customer for
   that environment. The service verifies that binding and authorizes every
   billing operation. FR-022 says what identifies the owner to the service and
-  what Stripe receives. For plan selection, the Mac app supplies a stable plan
+  what Stripe receives. The account's email is the Customer's: the service
+  sets a changed Customer email back on `customer.updated`. Turning off
+  email updates in every portal configuration is recommended, since Stripe
+  reports no change made there; the service warns of a configuration that
+  allows them and still opens the portal. For plan selection, the Mac app supplies a stable plan
   key and authenticated owner context. The service resolves the Price and
   controls session creation. Besides the secret key of FR-021, signing
   secrets and Stripe client secrets also stay off the Mac. Email alone is
@@ -134,9 +150,33 @@ and turning it on is in [Billing](../../infra/accounts/README.md#billing).
   on Cancel; the customer portal, with optional flows for the payment
   method, a plan change and cancellation; the state read the Mac decodes.
 - [x] Idempotency keys on every write to Stripe.
+- [x] Recovery with the new card (FR-019). The portal's payment method
+  flow sets only the Customer's default, and Stripe retries a failed
+  invoice on the subscription's own payment method first, which Checkout
+  set; the sandbox rehearsal of 2026-12-07 saw the retry stay on the
+  failing card. So when a `customer.updated` event shows that the
+  Customer's default card changed, and the new card is not the
+  subscription's, the service sets it as the `default_payment_method` of
+  an active, trialing or past due subscription. While a payment is due it
+  then pays the open invoice with that card. Both requests carry the
+  event id in their idempotency keys. A decline is left to
+  `invoice.payment_failed`. An unpaid subscription is skipped, because
+  Smart Retries run for two weeks and then cancel the subscription
+  ([the operator's setup](../../infra/accounts/README.md)), so the service
+  never sees one.
+  [Payment method ordering](https://docs.stripe.com/billing/revenue-recovery/smart-retries#payment-method-ordering).
 - [x] The webhook: signature over the raw body, environment match,
   deduplication by event id, and reconciliation from Stripe's current
   objects for Checkout, subscription, invoice and Customer events.
+- [x] A bounded read again for a missed event (FR-021): while the owner
+  has an open Checkout attempt or request, a completed attempt that names
+  no subscription, or a payment due, the state read asks Stripe for those
+  Checkout Sessions, the Customer's subscriptions and the failed invoice,
+  and settles them through the webhook's own code. It does so at most
+  once per owner every 30 seconds, kept in the database so that every web
+  process shares the limit, and holds no lock while Stripe answers. A
+  Stripe failure leaves the stored state as it was, and Stripe's delivery
+  of the event again stays the backstop.
 - [x] Tests with Stripe stubbed at the HTTP layer, including a scan of the
   logs and rows for keys, page URLs, bearers and event bodies.
 - [x] The Mac's client of the service, the Subscription page and its

@@ -207,7 +207,7 @@ struct TaskPagePresentationTests {
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: view)
-        window.orderBack(nil)
+        window.orderInWithoutAnimation()
         return window
     }
 }

@@ -80,20 +80,43 @@ struct LiveAppRenameTests {
             (String(repeating: "a", count: 43), .tooLong),
             ("Sam", .badCharacters), ("sam_x", .badCharacters), ("sam.x", .badCharacters), ("sam x", .badCharacters),
             ("paypa1-shop", .blockedWord), ("my-bank", .blockedWord),
-            ("my-l0gin", .blockedWord), ("goo-gle", .blockedWord), ("sign-in", .blockedWord),
-            ("g00gle", .blockedWord), ("app1e", .blockedWord), ("stripe9", .blockedWord),
-            ("ageoflever", .blockedWord), ("my-leverage-app", .blockedWord), ("v3rify", .blockedWord),
-            ("acc0unt", .blockedWord), ("2secure", .blockedWord), ("wall3t", .blockedWord),
-            ("micr0soft", .blockedWord), ("amaz0n", .blockedWord),
+            ("my-l0gin", .blockedWord), ("lever-age", .blockedWord), ("apple-pie-recipes", .blockedWord),
         ]
         for (prefix, problem) in bad {
             #expect(AppNamePrefix.problem(prefix) == problem, "\(prefix)")
         }
-        // Read in lower case, digits that stand for letters read as them, other digits and hyphens dropped.
+        // Read as the hosting service reads a name: lower case, lookalike digits and letters, other digits dropped.
         #expect(AppNamePrefix.isBlocked("PayPal"))
-        #expect(AppNamePrefix.isBlocked("pay-9pal"))
+        #expect(AppNamePrefix.isBlocked("my-pay9pal"))
         #expect(!AppNamePrefix.isBlocked("pay-pa-2"))
-        #expect(AppNamePrefix.blockedWords.count == 15)
+    }
+
+    /// The shared cases of api/contract/app_names.json, which the API's and
+    /// the hosting service's copies of the rule are checked against too.
+    /// The owner can't allow a brand, so a case refused as `brand` is
+    /// refused here.
+    @Test("the prefix check refuses the contract file's cases as it says")
+    func sharedCases() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appending(path: "api/contract/app_names.json"))
+        let names = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(names["leverage_names"] as? [String] == AppNamePrefix.leverageNames)
+        #expect(names["sign_in_words"] as? [String] == AppNamePrefix.signInWords)
+        #expect(names["brands"] as? [String] == AppNamePrefix.brands)
+        let cases = try #require(names["cases"] as? [[String: Any]])
+        #expect(cases.count > 40)
+        for entry in cases {
+            let prefix = try #require(entry["prefix"] as? String)
+            let refused = entry["refused"] as? String
+            let problem = AppNamePrefix.problem(prefix)
+            switch refused {
+            case nil: #expect(problem == nil, "\(prefix)")
+            case "form": #expect(problem != nil && problem != .blockedWord, "\(prefix)")
+            default: #expect(problem == .blockedWord, "\(prefix)")
+            }
+        }
     }
 
     @Test("the address preview is the prefix, a hyphen and four characters Leverage adds, on the current domain")

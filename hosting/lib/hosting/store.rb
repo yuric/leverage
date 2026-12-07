@@ -10,7 +10,6 @@ module Hosting
   # [values]} (attr missing or none of them).
   class Store
     KEYS = { names: %w[name], records: %w[pk sk], figures: %w[app_id day] }.freeze
-    PLACE_HOLDING = %w[reserved live].freeze
     STOP = { "pk" => "STOP", "sk" => "STOP" }.freeze
     # The count of web app places promised (create_app).
     WEB_APP_PLACES = { "pk" => "WEB_APP_PLACES", "sk" => "WEB_APP_PLACES" }.freeze
@@ -294,7 +293,9 @@ module Hosting
     # task's app), :limit (no place left, or the account may not take
     # one), :web_places_full (the count, read after the refusal, has no
     # place left), :uncounted (the count is not initialized yet,
-    # reconcile_web_places does it) or :name_taken. A refusal of the count
+    # reconcile_web_places does it), :name_limit (the account made
+    # NEW_NAMES_PER_DAY new names today, names_day_write) or :name_taken.
+    # A refusal of the count
     # whose read shows room (the count was initialized, or a place given
     # back, meanwhile) is tried again, CLAIM_TRIES times in all, and then
     # raises Busy.
@@ -316,19 +317,23 @@ module Hosting
         { put: :records, item: app.merge(app_key(app["app_id"]), "gsi1pk" => "ACCOUNT##{account_id}",
                                                                  "gsi1sk" => "APP##{app["app_id"]}") }
       ]
+      counter = writes.length if web
       writes << counter_write(1, below: web_places, admit: true, generation: generation) if web
+      day = writes.length
+      writes << names_day_write(account_id)
       CLAIM_TRIES.times do
         @kv.write_all(writes)
         return :created
       rescue ConditionFailed => e
         return :task_bound if e.failed.include?(2)
         return :limit if e.failed.include?(0)
-        if e.failed.include?(4)
+        return :name_limit if e.failed.include?(day)
+        if web && e.failed.include?(counter)
           room = web_places_room(web_places, generation: generation)
           return room unless room == :room
         end
         return :name_taken if e.failed.include?(1)
-        raise unless e.failed.include?(4)
+        raise unless web && e.failed.include?(counter)
       end
       raise Busy, "the web app places' count kept changing"
     end
@@ -336,6 +341,20 @@ module Hosting
     # A claim of the count refused this many times, each time with room
     # read after it, is answered busy.
     CLAIM_TRIES = 3
+
+    # HA-30: the new app names an account may make in a UTC day.
+    NEW_NAMES_PER_DAY = 50
+
+    # The account's count of new names for the day (create_app), raised
+    # only below NEW_NAMES_PER_DAY, and deleted by the table's time to live
+    # a day after the day ends.
+    def names_day_write(account_id)
+      now = @clock.call.utc
+      day = Time.utc(now.year, now.month, now.day)
+      { update: :records, key: { "pk" => "ACCOUNT##{account_id}", "sk" => "NAMES##{day.strftime("%Y-%m-%d")}" },
+        set: { "ttl" => day.to_i + (2 * 86_400) }, add: { "names" => 1 },
+        condition: { below: { "names" => NEW_NAMES_PER_DAY } } }
+    end
 
     # What the count shows after a claim of it was refused: :uncounted
     # while it is not initialized under the current deployment (counted?),
@@ -1069,7 +1088,7 @@ module Hosting
     # the router), and the old one withdrawn, which fails the call if it
     # fails, with the entry marked, so the retry withdraws it
     # (resync_rename).
-    def rename!(app, entry, new_name, by:, owner:, sequence: nil, rename_id: nil)
+    def rename!(app, entry, new_name, by:, owner:, sequence: nil, rename_id: nil, allow_brand: false)
       grant_id = app["latest_grant_id"]
       grant = grant_id && grant(grant_id)
       deploy_id = grant && grant["deploy_id"]
@@ -1106,7 +1125,9 @@ module Hosting
       writes << { check: :records, key: deploy_key(deploy_id), condition: { exists: true, not_in: { "state" => UNFINISHED } } } if deploy_id
       writes << { check: :records, key: account_key(app["account_id"]), condition: unheld(app["account_id"]).last } if owner
       @kv.write_all(writes)
-      @log.call({ "event" => "app_renamed", "app_id" => app["app_id"], "from" => old_name, "to" => new_name, "by" => by })
+      # allow_brand only on an admin's rename that allowed a brand (HA-28).
+      line = { "event" => "app_renamed", "app_id" => app["app_id"], "from" => old_name, "to" => new_name, "by" => by }
+      @log.call(allow_brand ? line.merge("allow_brand" => true) : line)
       if @edge
         sync_edge(new_name, nil, fresh)
         sync_edge(old_name, entry, Store.applied(entry, set: retire, add: {}))
@@ -1469,16 +1490,19 @@ module Hosting
 
     # Marks the app's digest as being deleted by owner, only while no
     # other deletion holds the mark, the app's newest grant is
-    # latest_grant_id, its live deploy is live_deploy_id (whose rollback
-    # the caller read) and the app is not live on the digest, in one
-    # transaction; ConditionFailed otherwise.
-    def begin_image_delete(app_id, digest, latest_grant_id, owner, live_deploy_id: nil)
+    # latest_grant_id, its live deploy is live_deploy_id, the deploy whose
+    # repair withdrew its route is withdrawn_by (nil for none: the caller
+    # read what either could put back, Images.restorable_digests) and the
+    # app is not live on the digest, in one transaction; ConditionFailed
+    # otherwise.
+    def begin_image_delete(app_id, digest, latest_grant_id, owner, live_deploy_id: nil, withdrawn_by: nil)
       now = @clock.call.to_i
       @kv.update_checked(:records, image_key(app_id, digest),
                          set: { "deleting_until" => now + IMAGE_DELETE_SECONDS, "owner" => owner },
                          condition: { below: { "deleting_until" => now } },
                          checks: [[:records, app_key(app_id), { exists: true, equals: { "latest_grant_id" => latest_grant_id,
-                                                                                         "live_deploy_id" => live_deploy_id },
+                                                                                         "live_deploy_id" => live_deploy_id,
+                                                                                         WITHDRAWN_BY => withdrawn_by },
                                                                 not_in: { "live_digest" => [digest] } }]])
     end
 

@@ -20,8 +20,20 @@ services:
       DATABASE_URL: postgres://postgres@db/leverage_accounts_test
       # The hosting service's signer, for the identity cross-check test.
       HOSTING_LIB: /hosting-lib
+      # The API's hosted-app rules, for the name-rules cross-check test.
+      API_HOSTED_APPS: /api-hosted-apps.rb
+      # The name rule's word lists and cases, which every copy is checked against.
+      APP_NAMES: /app-names.json
+      # The API's launch catalog, for the catalog short names cross-check.
+      IMAGINARIUM_CATALOG: /imaginarium-catalog.json
+      # GitHub Actions sets CI=true: the name-rules cross-check then fails,
+      # rather than skips, when a mount above is missing.
+      CI: ${CI:-}
     volumes:
       - ../hosting/lib:/hosting-lib:ro
+      - ../api/lib/leverage/hosted_apps.rb:/api-hosted-apps.rb:ro
+      - ../api/contract/app_names.json:/app-names.json:ro
+      - ../api/db/imaginarium_catalog.json:/imaginarium-catalog.json:ro
     depends_on:
       db:
         condition: service_healthy

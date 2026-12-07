@@ -39,10 +39,8 @@ struct AnalyticsRenderTests {
         #expect(drawsSomething(dark))
         let light = try picture(view.environment(\.colorScheme, .light).background(.white), width: width, height: height)
         #expect(drawsSomething(light))
-        let request = VNRecognizeTextRequest()
-        request.recognitionLanguages = ["en-US"]
-        try VNImageRequestHandler(cgImage: try #require(light.cgImage)).perform([request])
-        return try #require(request.results).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        let image = try #require(light.cgImage)
+        return try #require(try RecognizedText.observations(in: image)).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
     }
 
     private func drawsSomething(_ bitmap: NSBitmapImageRep) -> Bool {

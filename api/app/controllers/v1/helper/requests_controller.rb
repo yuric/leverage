@@ -15,7 +15,7 @@ module V1
       private
 
       def run(operation_id)
-        run_command(operation_id, params: { "id" => uuid_param!(:id) }.merge(checked_body(operation_id)))
+        run_command(operation_id, params: checked_body(operation_id).merge("id" => uuid_param!(:id)))
       end
     end
   end

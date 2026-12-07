@@ -22,6 +22,10 @@ struct TranslationInput: Sendable {
     /// transcripts (FR-201). A harness that needs a flag to read outside
     /// its folder passes one for each; an isolated invocation gets none.
     var readableFolders: [String] = []
+    /// The way the runner turns the tool's subagents off for this run
+    /// (FR-221), nil to leave them as the tool has them. An isolated
+    /// invocation never gets one: its arguments do not change.
+    var subagentsOff: SubagentOffWay? = nil
 }
 
 /// What one line of a tool's standard output says while the tool runs
@@ -213,14 +217,17 @@ enum HarnessTranslations {
     }
 
     /// A JSON value as compact text with sorted keys, for a transcript
-    /// entry: a string as it is, anything else as JSON; nil for nothing.
+    /// entry: a string as it is, anything else as JSON with its slashes
+    /// left as they are, so that the transcript's redaction finds a URL;
+    /// nil for nothing.
     static func text(_ value: Any?) -> String? {
         guard let value, !(value is NSNull) else { return nil }
         if let text = value as? String { return text }
         // Written inside an array so that a bare number or Boolean is valid;
         // the brackets are taken off again.
         guard JSONSerialization.isValidJSONObject([value]),
-              let data = try? JSONSerialization.data(withJSONObject: [value], options: [.sortedKeys]),
+              let data = try? JSONSerialization.data(
+                withJSONObject: [value], options: [.sortedKeys, .withoutEscapingSlashes]),
               let wrapped = String(data: data, encoding: .utf8)
         else { return String(describing: value) }
         return String(wrapped.dropFirst().dropLast())
