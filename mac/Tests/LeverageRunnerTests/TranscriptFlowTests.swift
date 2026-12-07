@@ -232,6 +232,27 @@ struct TranscriptFlowTests {
         #expect(!"\(TranscriptRedaction(seatToken: seatToken))".contains(seatToken))
     }
 
+    @Test("other Leverage tokens and key-shaped values are redacted too; ordinary text is not")
+    func shapedTokens() async throws {
+        let harness = try Harness()
+        let helper = "lvh_" + String(repeating: "A1b2-_C3d", count: 5).prefix(43)
+        let otherSeat = "lvs_made-up-other-seat-token-0001"
+        let key = "sk-madeUpKeyForTranscripts0001"
+        let driver = ScriptedDriver { _, _ in
+            .answer(
+                "saw \(helper), \(otherSeat) and \(key); sk-learn and lvs_ stay, so does 2 + 2.\n"
+                    + "LEVERAGE-EVIDENCE: proof.txt", tokens: 1)
+        }
+        let loop = builder(harness, driver: driver, redaction: TranscriptRedaction(seatToken: "lvs_mine-0000000000"))
+
+        #expect(await runToEnd(loop) == 0)
+        let texts = try harness.transcriptEntries().map(\.text)
+        #expect(texts.contains {
+            $0.contains("saw [redacted], [redacted] and [redacted]; sk-learn and lvs_ stay, so does 2 + 2.")
+        })
+        #expect(texts.allSatisfy { !$0.contains(helper) && !$0.contains(otherSeat) && !$0.contains(key) })
+    }
+
     @Test("text over 8,000 characters is cut and marked, and the transcript says truncated")
     func longText() async throws {
         let harness = try Harness()

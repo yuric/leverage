@@ -2,8 +2,9 @@ import Foundation
 import LeverageKit
 
 /// What a run's transcript must never hold: the seat's own token and, for a
-/// run on an API token, the token (FR-200). Every text the recorder sends
-/// has each replaced by `[redacted]`. It hides its values from any print,
+/// run on an API token, the token (FR-200), and any other Leverage token or
+/// key-shaped value (`Redaction`'s prefix rules). Every text the recorder
+/// sends has each replaced by `[redacted]`. It hides its values from any print,
 /// dump or interpolation.
 struct TranscriptRedaction: Sendable, HidesToken {
     static let mark = "[redacted]"
@@ -24,7 +25,9 @@ struct TranscriptRedaction: Sendable, HidesToken {
         var text = text
         if let seatToken { text = text.replacingOccurrences(of: seatToken, with: Self.mark) }
         if let providerToken { text = providerToken.redacting(text, with: Self.mark) }
-        return text
+        // Then anything shaped like a Leverage token or a provider key, such
+        // as another seat's token a tool printed.
+        return Redaction.redactingTokens(in: text, with: Self.mark)
     }
 }
 

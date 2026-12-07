@@ -91,4 +91,12 @@ struct LogTests {
         log.warning("first\nsecond\r\nthird")
         #expect(lines.all == ["1970-01-01T00:00:00Z runner warning: first second third\n"])
     }
+
+    @Test("redactingTokens replaces tokens whole, keeps emails and ordinary text")
+    func redactingTokens() {
+        let line = "a lvh_bWFkZS11cA_-xyz0123456789 b sk-LVRG-TOKEN-000000000001 c Bearer abc.d "
+            + "mail me@example.invalid; sk-learn lvs_ 2 + 2"
+        #expect(Redaction.redactingTokens(in: line, with: "[x]")
+            == "a [x] b [x] c Bearer [x] mail me@example.invalid; sk-learn lvs_ 2 + 2")
+    }
 }
