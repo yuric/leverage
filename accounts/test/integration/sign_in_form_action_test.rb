@@ -111,6 +111,9 @@ class SignInFormActionTest < ActionDispatch::IntegrationTest
       assert_includes log, "/session/new"
       assert_not_includes log, token
       assert_not_includes log, CGI.escape(token)
+      assert_not_includes log, "SECRET123"
+      assert_not_includes log, CGI.escape("/doc?invite=SECRET123")
+      assert_not_includes log, HOST
     ensure
       Rails.logger.stop_broadcasting_to(logger)
     end

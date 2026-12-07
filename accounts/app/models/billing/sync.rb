@@ -189,6 +189,31 @@ module Billing
         pay_open_invoice!(remote, row: row.reload, binding: binding, method_id: method_id, event: event)
       end
 
+      # The account's email is the Customer's (FR-022). Stripe tells the
+      # service of no change made in Stripe, by the portal or the
+      # Dashboard, so a bound Customer whose email differs from the
+      # account's gets the account's back. The event's own email is enough,
+      # unlike the snapshot: every change sends one carrying its new value,
+      # and this only ever writes the account's, so a late event costs a
+      # repeated write and nothing else. A Stripe failure rolls the event
+      # back for Stripe to deliver again; the key is the event's and the
+      # address's, so that delivery is one update.
+      def customer_email!(event)
+        object = event.data.object
+        return unless object.to_hash.key?(:email)
+
+        binding = binding_for(object.id)
+        return unless binding
+
+        user = binding.user
+        user.with_lock do
+          next if object[:email] == user.email_address
+
+          key = "email-restore-#{event.id}-#{Digest::SHA256.hexdigest(user.email_address)}"
+          Billing.client.v1.customers.update(binding.customer_id, { email: user.email_address }, { idempotency_key: key })
+        end
+      end
+
       private
 
       def default_card_changed?(event)

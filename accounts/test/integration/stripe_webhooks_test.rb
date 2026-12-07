@@ -439,6 +439,44 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
     assert_nothing_written
   end
 
+  # The account's email is the Customer's (FR-022). An email changed in
+  # Stripe, whatever changed it, is put back.
+  test "a Customer email that differs from the account's is set back to the account's" do
+    restore = stub_stripe(:post, "/customers/cus_test_1", customer_object.merge(email: @user.email_address))
+    deliver event_payload("customer.updated", customer_object.merge(email: "elsewhere@example.test"), id: "evt_test_drift")
+    assert_response :ok
+    assert_requested(:post, "#{StripeStub::API}/customers/cus_test_1", times: 1) do |request|
+      stripe_form(request) == { "email" => "subscriber@example.test" } &&
+        request.headers["Idempotency-Key"].to_s.start_with?("email-restore-evt_test_drift-")
+    end
+    assert_equal "subscriber@example.test", @user.reload.email_address
+
+    # The event of that update carries the account's email: nothing more.
+    deliver event_payload("customer.updated", customer_object.merge(email: "subscriber@example.test"))
+    assert_response :ok
+    assert_requested restore, times: 1
+
+    # A Customer the service does not bind is not its to change.
+    deliver event_payload("customer.updated", customer_object("cus_test_other").merge(email: "elsewhere@example.test"))
+    assert_response :ok
+    assert_not_requested :post, %r{/customers/cus_test_other}
+  end
+
+  test "a failed email restore answers 503 and records no event, so Stripe delivers it again" do
+    stub_stripe(:post, "/customers/cus_test_1", { error: { type: "api_error", message: "made-up outage" } }, status: 500)
+    deliver event_payload("customer.updated", customer_object.merge(email: "elsewhere@example.test"), id: "evt_test_retry")
+    assert_response :service_unavailable
+    assert_not StripeEvent.exists?("evt_test_retry")
+
+    # Count only Stripe's next delivery, not the gem's own retries above.
+    WebMock::RequestRegistry.instance.reset!
+    restore =stub_stripe(:post, "/customers/cus_test_1", customer_object.merge(email: @user.email_address))
+    deliver event_payload("customer.updated", customer_object.merge(email: "elsewhere@example.test"), id: "evt_test_retry")
+    assert_response :ok
+    assert_requested restore, times: 1
+    assert StripeEvent.exists?("evt_test_retry")
+  end
+
   test "an event for a customer the service does not know is answered and ignored" do
     stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(customer: "cus_test_unknown"))
     deliver event_payload("customer.subscription.created", { id: "sub_test_1", object: "subscription" })
