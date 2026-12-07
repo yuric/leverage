@@ -46,8 +46,8 @@ module Hosting
     MAX_SUFFIX_LENGTH = 11
     NAME_LENGTH = 63
 
-    # The catalog entry's short name and four random letters and digits,
-    # within the 63 characters of a DNS label, and never a reserved name.
+    # The catalog entry's short name and four random letters and digits
+    # (more for a new app after a taken name, below), within the 63 characters of a DNS label, and never a reserved name.
     # length: more random characters, which a new app's name takes after
     # names were found taken (ControlApi#new_app!, HA-30): at most
     # MAX_SUFFIX_LENGTH, and never so many that the name passes 63
@@ -158,7 +158,8 @@ module Hosting
     # name a new app's grant carries (HA-28): the
     # short name's form, with no two hyphens together (so no label reads as
     # an IDNA "xn--" one) and no blocked word (blocked_name?). Leverage adds
-    # the hyphen and the four random characters (app_name), so a renamed
+    # the hyphen and the random characters (app_name: four for a rename,
+    # up to MAX_SUFFIX_LENGTH for a new app), so a renamed
     # app's name, like a new one's, never equals a reserved name.
     def rename_prefix?(prefix, allow_brand: false)
       refusal(prefix, allow_brand: allow_brand).nil?

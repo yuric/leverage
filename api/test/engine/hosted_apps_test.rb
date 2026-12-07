@@ -3193,7 +3193,7 @@ class HostedAppsTest < ActiveSupport::TestCase
     end
   end
 
-  test "an owner's rename read back with a longer suffix reads as the owner's" do
+  test "a name with a longer suffix, as a new app may have, reads back to its owner's prefix" do
     at(:done)
     with_renames do
       assert rename.completed?
