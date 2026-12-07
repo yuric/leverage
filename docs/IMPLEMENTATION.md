@@ -3954,6 +3954,24 @@ skeleton's pull request description, as rule AR-004 asks.
     should start refusing images whose front lacks the check. Nothing is
     built until the owner confirms.
 
+<!-- markdownlint-disable-next-line MD029 -->
+74. **A new app's catalog short name and HA-28's prefix rule.** HA-28
+    holds the prefix a person types to rename an app to a rule: no two
+    hyphens together and no blocked word, read as a person reads it. A
+    new app's name starts with its catalog entry's short name, which
+    comes from Leverage's own catalog. Is that short name held to the
+    same rule? *Chosen meanwhile, by an overnight ruling of the
+    orchestrator under the owner's delegation (2026-12-07):* it is, so
+    the blocked words, approved on 2026-12-05 for renames only, now apply
+    to new apps too. The hosting service refuses a push grant for a new app whose short name
+    fails the rule, an app that exists keeps deploying, the four drawn
+    characters of a new app's name never complete a blocked word, and the
+    server names the short name `app` when a catalog entry's id would fail
+    the rule. Every entry of the launch catalog passes. The same ruling
+    has HA-28 read more lookalike letters and digits, for a rename and a
+    new app alike. Open: the owner confirms or reverses both
+    ([HA-28](hosted-apps/PRD.md#requirements)).
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged
@@ -4093,6 +4111,11 @@ changes they need are separate pull requests.
   confirms); they are not measured and are kept outside the repository.
 - **The alerts reach the owner.** Invitations stay held until the
   Hosted apps alert emails are confirmed.
+- **A new app's short name and HA-28's prefix rule.** Proposed;
+  overnight ruling by the orchestrator under the owner's delegation;
+  owner confirms. A new app's catalog short name follows a rename
+  prefix's rule, and the rule reads more lookalike letters and digits
+  ([question 74](#questions-for-the-owner)).
 
 1. **The PRD and ADR 0030.** [Hosted apps](hosted-apps/PRD.md#proposed-answers)
    and [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) were accepted on 2026-12-01 under the owner's
