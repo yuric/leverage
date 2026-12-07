@@ -20,7 +20,13 @@ module LeverageAccounts
     config.active_storage.previewers = []
     # gate is the sign-in page's visit: signed, not encrypted, and it names the
     # app and its path. Rails filters it from request and redirect logs alike.
-    config.filter_parameters +=%i[password token grant email_address typed_email authorization confirmation image] + [/\Aq\z/, /\Asession\z/, /\Acode\z/, /\Agate\z/]
+    # host and return are the same visit in the clear (the app's address and
+    # its path with the query), and first_name and last_name are account
+    # holders' names, so none of them is written to the logs either. admin is
+    # the admin page's mark, signed like gate, so it names the host as well.
+    config.filter_parameters +=%i[password token grant email_address typed_email authorization confirmation image] + [/\Aq\z/, /\Asession\z/, /\Acode\z/, /\Agate\z/, /\Areturn\z/, /\Ahost\z/, /\Afirst_name\z/, /\Alast_name\z/, /\Aadmin\z/]
+    # The redirect to a private app's gate names the app's host, which no query filter reaches.
+    config.filter_redirect << "/.leverage/gate"
     config.action_mailer.logger = nil
     config.action_mailer.raise_delivery_errors = true
     config.action_dispatch.default_headers.merge!(
