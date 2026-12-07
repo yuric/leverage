@@ -69,6 +69,7 @@ Non-goals for version 1:
 | Builder | The seat that last claimed a task. It is kept through In review and Finishing and cleared when the task returns to Ready or Backlog or is cancelled. A seat has held a task if it ever had a builder lease on it; reviews and jobs do not count. |
 | General seat | A seat whose role is General: it does the work of the other four roles, builds, reviews, drafts contracts and does the orchestrator's jobs, one piece of work at a time. It gets no role file. |
 | Briefing | What an agent must read before it works: the applicable rules, the project brief, its role file (a General seat has none) and the contract. |
+| Build commands | A project's list of command lines that a build of its tasks may run in its work folder without asking. Only the owner sets it (FR-216, proposed). |
 | Transcript | Leverage's own record of one run of a builder on a task: the prompts the runner sent and what the tool's output showed, kept so a later run can read it (FR-200). |
 | Credential | How a seat reaches its provider: a login or an API token, used through a harness. A login's harness is the provider's own tool. |
 | Provider | The vendor a credential belongs to. A login and an API token of one vendor are one provider; OpenRouter counts as its own. The provider rule and Handoff compare providers. |
@@ -1125,6 +1126,57 @@ The owner chose how a token carries out a task: through a command-line harness t
 | FR-082 | A handoff within one provider keeps the seat's model and effort only when the model catalog lists them for the target credential's provider descriptor. Otherwise the run uses the credential's own model and effort. Every token carries a model. |
 | FR-083 | The Credentials tables of this PRD, under Two kinds and What each account shows, agree with the provider and harness files, and a check in continuous integration fails when they differ. |
 | FR-084 | While this architecture is built, the repository holds a guide to adding a provider at `api/contract/providers/README.md`, where every addition starts. Short READMEs in `api/contract/harnesses/` and `mac/Sources/LeverageRunner/Harnesses/` point to it, and AGENTS.md links to it. The guide explains a provider descriptor and a harness, the two ways a run is carried out (a command-line tool, or Leverage's own loop over a provider's API), the outcomes every run ends in, and where each kind of fact and code lives. For each kind of addition it names every file to add or change and the checks to run: a token provider on an existing wire family, a new wire family, a new command-line harness, a login provider, and a token through a command-line harness. It is updated in the same pull request as any change to those steps. |
+
+### What a build may run: functional requirements
+
+A build's tool is started in its work folder in a mode that lets it edit
+files. Whether it can also run the project's own checks, or commit, is not
+settled. In one maintainer run on 2026-12-05 (Claude Code 2.1.325, the
+runner's build flags) a Claude Code build ran no command and asked for
+access ([#376](https://github.com/yuric/leverage/issues/376)). Codex builds
+in a sandbox that lets it write only inside the work folder. When the work
+folder is a git worktree, the repository's own folders lie outside it, and
+no real Codex build has been run to show whether it can run tests or
+commit. These requirements say what a build may run and how the runner
+passes it to each tool. The design is
+[ADR 0045](adr/0045-what-a-build-may-run.md) (Proposed). (Proposed by the
+orchestrator under the owner's delegation, 2026-12-07, for item 5 of
+[#59](https://github.com/yuric/leverage/issues/59).)
+
+| ID | Requirement |
+| --- | --- |
+| FR-216 | Each project has build commands: an ordered list of command lines that a build of the project's tasks may run in its work folder, such as `swift test` or `npm run lint`. The list is empty until the owner sets it. Each entry is a program's bare name, not a path, followed by fixed leading arguments, and a build may add arguments after them. An entry is refused when it holds a shell operator, a redirection, a substitution or a variable (`;`, `&`, `\|`, `<`, `>`, a backquote or `$`), when it is longer than 200 characters, or when it is `git push` or starts with it. A list of more than 20 entries is refused. Only the owner sets the list, with an owner command on the project that writes an event. No seat, task text, comment, project brief or file in the work folder adds an entry. The briefing lists the project's build commands, and they are part of the briefing hash, like the project brief. A task with no project has no build commands. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
+| FR-217 | The runner passes a build's project build commands to its tool, in the way its harness descriptor records with evidence. A build's run on a criterion or a blocker can then run each entry, with added arguments, in its work folder without asking. The runner passes them to no other run: not a review, a rule check, a job, a mention reply, a recommendation, or a run that carries out an outward action. It checks each entry again as FR-216 says before it passes it, and passes none of the list when one fails. It never passes a mode or flag that skips permissions. The tool gains no folder to write outside its work folder except as FR-218 says. Each harness descriptor records, with evidence, whether its tool then runs only the listed commands. Where it does not, the list says what a build must be able to run and is not a limit, and [DEPLOY.md](DEPLOY.md#folders-a-tool-may-change) names that harness. A harness's `can_run_commands` fact names, as its evidence, a run in which a build on that harness ran a project's build command under the runner's flags. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
+| FR-218 | When a project's build commands include `git commit`, a build may commit its work to the git repository of its work folder. The runner then lets the tool write that repository's own folders, the ones `git rev-parse --git-dir` and `git rev-parse --git-common-dir` name for the work folder, which lie outside it when the work folder is a git worktree. It adds no other folder outside the work folder, and never one that [Folders a tool may change](DEPLOY.md#folders-a-tool-may-change) refuses. Sending work outside the Mac stays an outward action. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
+
+### What a build may run adds to the contract
+
+Proposed by the orchestrator under the owner's delegation, 2026-12-07.
+
+- The owner command that sets a project's build commands, in the owner
+  interface schema, and the event it writes, in the Event types table and
+  the registry, with the project and the whole list.
+- A refusal code for an entry or a list that FR-216 refuses, in the
+  registry and the Specific refusals paragraph.
+- The project's build commands in the briefing and its hash.
+- In each harness descriptor and its schema: how the build commands reach
+  the tool, whether the tool then runs only them, and how the repository's
+  folders of FR-218 reach it, each with a source and its evidence.
+
+### Acceptance criteria for what a build may run
+
+- [ ] Tests with stand-in tools show the list passed to a build's run on a
+  criterion and to no review, rule check, job, mention reply,
+  recommendation or outward action's run. They also show each entry FR-216
+  refuses refused by the server and by the runner, and a seat's attempt to
+  set the list refused.
+- [ ] A real-tool check (`scripts/real_harness_facts.sh`) shows a Claude
+  Code builder and a Codex builder each running a project's test command
+  and committing, in a work folder that is a git worktree. Each harness
+  descriptor's `can_run_commands` evidence names that run.
+- [ ] [Folders a tool may change](DEPLOY.md#folders-a-tool-may-change)
+  says what a build may run, and names each harness whose tool is not
+  limited to the list.
 
 ### Acceptance criteria for Providers and harnesses
 
