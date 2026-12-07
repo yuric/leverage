@@ -62,7 +62,13 @@ module Leverage
       # work on a credential is not among the seat ids, whatever lease it
       # holds later: Remove clears a removed seat's credential_id, so the
       # seat row cannot say it had one, and its provider may since have
-      # changed (V116).
+      # changed (V116). This relies on a seat's kind never changing: a seat
+      # that connects on its own never gets a login and an app-run seat never
+      # loses one (api/lib/leverage/transitions/entries/change_seat.rb,
+      # load_login: 422 invalid for either). Were that allowed, a seat that
+      # built with no credential could be dropped here, or one that built on
+      # a credential be counted by its row, so a change must fail a test
+      # (provider_record_removed_credential_test.rb) rather than under-count.
       def builders(tasks)
         built = tasks.to_h { |task| [ task.id, [ [], [] ] ] }
         credentialed = Hash.new { |hash, task_id| hash[task_id] = [] }

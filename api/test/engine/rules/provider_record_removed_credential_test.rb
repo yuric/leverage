@@ -140,6 +140,24 @@ class ProviderRecordRemovedCredentialTest < ActiveSupport::TestCase
     refute Leverage::Rules::ProviderRule.allowed?(task.id, "claude")
   end
 
+  # The other side of the same rule: a seat that connects on its own has no
+  # login and never gets one (change_seat), so a lease it holds after a
+  # build on a credential still counts its own provider.
+  test "a self-connected seat leased after a build on a credential counts its own provider" do
+    scenario.with_shipped_rules
+    claude = add_login("claude", "Made-up Claude")
+    builder = scenario.seat(credential: claude)
+    task = built(builder, [ claude ])
+    prompt = scenario.seat(provider: "gemini", credential: nil)
+    scenario.append("review.failed", task: task, subject: Review.where(task_id: task.id).order(:round).last,
+      actor_kind: "seat", actor_id: scenario.seat(role: "reviewer").id,
+      payload: { failed_criterion_ids: [], failed_rule_check_id: nil, lease_seat_id: prompt.id, wait_cause: nil })
+
+    assert_nil prompt.reload.credential_id
+    assert_equal %w[anthropic google], groups(task)
+    refute Leverage::Rules::ProviderRule.allowed?(task.id, "gemini")
+  end
+
   test "removing the first builder's credential keeps its provider refused" do
     task = handed_off_task
     @builder.update!(credential_id: @codex.id, run_credential_id: @codex.id)
