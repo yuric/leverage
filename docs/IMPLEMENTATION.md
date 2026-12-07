@@ -3228,22 +3228,15 @@ skeleton's pull request description, as rule AR-004 asks.
     build keeps Update App visible after a failed check. The owner can
     correct the wording.
 44. **Does a working API token count toward "Add two logins"?**
+    Resolved 2026-12-07 by the PRD as written, with no change to it (V95, V98, V100):
     [OB-1](onboarding/PRD.md#what-decides-which-part-shows) says "An API
-    token is not a login", but since #93 (FR-071) the first setup step
-    counts every credential that carries out work, so one login and a
-    working token of another provider complete it. Nothing was changed:
-    the app still counts the token. Two options:
-    - **Follow OB-1 as written** (recommended): only logins count toward
-      the step; a working token is still offered on the Agents screen
-      (OB-15). The onboarding PRD names the step "Two logins are added,
-      from two providers" and offers no token on either login screen
-      (OB-11, OB-13).
-    - **Change OB-1** so a working token counts. Then it must count by the
-      provider rule's sense of provider, where "A login and an API token
-      of one vendor count as the same provider" ([Shipped
-      rules](PRD.md#shipped-rules)): today a Claude login and a working
-      Claude API token complete the step, although no agent on either may
-      review the other's work.
+    token is not a login", so only logins count toward the step, and the
+    checklist's count, names, note and Add credential hint read logins
+    only. A working token is still offered on the Agents screen (OB-15).
+    The Agents step counts providers by vendor, as the provider rule does
+    ([Shipped rules](PRD.md#shipped-rules)): a Claude login's agent and a
+    Claude API token's agent are one provider, and OpenRouter counts as its
+    own.
 45. **A failed mention reply ends its attempt at once? (FR-128).** Asked
     "build the fix so a failed reply ends at once?" Answered 2026-12-04:
     yes, as built. [Pull request #203](https://github.com/yuric/leverage/pull/203)

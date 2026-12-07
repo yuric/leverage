@@ -65,6 +65,18 @@ struct SetupChecklistTests {
         #expect(content(Points.twoLoginsOneProvider).steps[0].body.hasSuffix("1 of 2 added."))
     }
 
+    @Test("one login and a working token: the logins step still counts 1 of 2 and names no token (OB-1, V100)")
+    func oneLoginAndToken() async {
+        let facts = SetupPoints.facts([SetupPoints.claude, SetupPoints.openrouterToken])
+        let steps = content(facts).steps
+        #expect(steps.map(\.state) == [.current, .later, .later, .later])
+        #expect(steps[0].body.hasSuffix("1 of 2 added."))
+        #expect(content(facts).doneCount == 0)
+        let setup = await SetupPoints.checklist([SetupPoints.claude, SetupPoints.openrouterToken])
+        #expect(SetupChecklistHelp.addCredentialHint(setup)
+            == "Pick a different provider from Claude, so one agent can review the other’s work.")
+    }
+
     @Test("two logins: logins is done and names them, agents is current")
     func twoLogins() {
         let steps = content(Points.twoLogins).steps
