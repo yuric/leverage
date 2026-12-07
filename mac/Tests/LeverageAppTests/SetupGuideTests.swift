@@ -16,6 +16,12 @@ enum SetupPoints {
         Fixtures.builderID, name: "Claude, Personal", role: .general, credential: Fixtures.loginID)
     static let codexAgent = Fixtures.seat(
         Fixtures.reviewerID, name: "Codex, Team", role: .general, provider: .codex, credential: Fixtures.secondLoginID)
+    /// A working API token: it carries out work, and is not a login (OB-1).
+    static let openrouterToken = CredentialWithReading(credential: Credential(
+        id: UUID(), kind: .apiToken, provider: .openrouter, name: "Spare", position: 3,
+        model: "made-up/model", runSpendCeiling: "5"))
+    static let claudeTokenAgent = Fixtures.seat(
+        Fixtures.reviewerID, name: "Claude API", role: .general, provider: .claudeApi)
     static let taskID = UUID(uuidString: "12121212-3434-4565-8787-909090909090")!
 
     static func task(_ state: TaskState, title: String = "Pocket to-do") -> BoardTask {
