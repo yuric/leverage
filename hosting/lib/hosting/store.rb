@@ -293,7 +293,9 @@ module Hosting
     # task's app), :limit (no place left, or the account may not take
     # one), :web_places_full (the count, read after the refusal, has no
     # place left), :uncounted (the count is not initialized yet,
-    # reconcile_web_places does it) or :name_taken. A refusal of the count
+    # reconcile_web_places does it), :name_limit (the account made
+    # NEW_NAMES_PER_DAY new names today, names_day_write) or :name_taken.
+    # A refusal of the count
     # whose read shows room (the count was initialized, or a place given
     # back, meanwhile) is tried again, CLAIM_TRIES times in all, and then
     # raises Busy.
@@ -315,19 +317,23 @@ module Hosting
         { put: :records, item: app.merge(app_key(app["app_id"]), "gsi1pk" => "ACCOUNT##{account_id}",
                                                                  "gsi1sk" => "APP##{app["app_id"]}") }
       ]
+      counter = writes.length if web
       writes << counter_write(1, below: web_places, admit: true, generation: generation) if web
+      day = writes.length
+      writes << names_day_write(account_id)
       CLAIM_TRIES.times do
         @kv.write_all(writes)
         return :created
       rescue ConditionFailed => e
         return :task_bound if e.failed.include?(2)
         return :limit if e.failed.include?(0)
-        if e.failed.include?(4)
+        return :name_limit if e.failed.include?(day)
+        if web && e.failed.include?(counter)
           room = web_places_room(web_places, generation: generation)
           return room unless room == :room
         end
         return :name_taken if e.failed.include?(1)
-        raise unless e.failed.include?(4)
+        raise unless web && e.failed.include?(counter)
       end
       raise Busy, "the web app places' count kept changing"
     end
@@ -335,6 +341,20 @@ module Hosting
     # A claim of the count refused this many times, each time with room
     # read after it, is answered busy.
     CLAIM_TRIES = 3
+
+    # HA-30: the new app names an account may make in a UTC day.
+    NEW_NAMES_PER_DAY = 50
+
+    # The account's count of new names for the day (create_app), raised
+    # only below NEW_NAMES_PER_DAY, and deleted by the table's time to live
+    # a day after the day ends.
+    def names_day_write(account_id)
+      now = @clock.call.utc
+      day = Time.utc(now.year, now.month, now.day)
+      { update: :records, key: { "pk" => "ACCOUNT##{account_id}", "sk" => "NAMES##{day.strftime("%Y-%m-%d")}" },
+        set: { "ttl" => day.to_i + (2 * 86_400) }, add: { "names" => 1 },
+        condition: { below: { "names" => NEW_NAMES_PER_DAY } } }
+    end
 
     # What the count shows after a claim of it was refused: :uncounted
     # while it is not initialized under the current deployment (counted?),

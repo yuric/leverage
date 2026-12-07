@@ -94,7 +94,7 @@ class HostingRename < ApplicationRecord
     # Renamed since it was asked for: by this rename, whose answer was
     # lost, or by another, over which this one must not land.
     if app["name"] != from_name
-      return finish("done", app["name"]) if app["name"].to_s.sub(/-[a-z0-9]{4}\z/, "") == prefix
+      return finish("done", app["name"]) if app["name"].to_s.sub(/-[a-z0-9]{4,11}\z/, "") == prefix
 
       return finish("superseded", app["name"])
     end
