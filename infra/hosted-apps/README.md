@@ -1295,10 +1295,9 @@ on the deployed service is under
   under 30 seconds. Passed on 5 December 2026, 19.2 to 26.5 seconds
   ([results](#results-of-5-december-2026)).
 - [ ] 2. One wake after more than 24 hours paused. Pass: under 30 seconds.
-  Accepted unpassed (overnight ruling of 2026-12-07 under the owner's
-  delegation; owner confirms): no app-level wake after more than 24
-  hours paused has met the bar
-  ([results](#results-of-5-december-2026)).
+  Accepted unpassed (2026-12-07); its 30-second bar is not met
+  (overnight ruling under the owner's delegation; owner confirms;
+  [results](#results-of-5-december-2026)).
 - [ ] 3. The cluster pauses within 15 minutes of the last request while
   the functions are still warm, with the scheduled database guard
   enabled: the guard runs each minute and, while the cluster is awake,
@@ -1327,7 +1326,7 @@ on the deployed service is under
   than 3 minutes old the guard returns without any statement. Its log
   line names the path each awake run took (`database_guard`, above);
   record them over the interval.
-- [x] 4. The grant script as the hosting service runs it
+- [ ] 4. The grant script as the hosting service runs it
   (`Hosting::AppDatabase`), each statement through the Data API
   (`aws rds-data execute-statement`, database `postgres`) as the
   administrator, `leverage_admin`, in this order: a first deploy, a second
@@ -1365,9 +1364,9 @@ on the deployed service is under
   send one fenced statement again with a `<token>` one lower than the
   last: Pass: it fails with `leverage_fenced` and changes nothing. Record
   which settings the login can override in its own session.
-  Ticked by the overnight ruling of 2026-12-07 under the owner's
-  delegation (owner confirms), on the run recorded under
-  [Results of 5 December 2026](#results-of-5-december-2026).
+  Accepted on the verification deploys; its own checks not recorded
+  (overnight ruling of 2026-12-07 under the owner's delegation; owner
+  confirms; [results](#results-of-5-december-2026)).
 
   ```sql
   -- first deploy
@@ -1517,8 +1516,8 @@ repository.
   seconds is less than three 5-second waits, so this is not the full
   account. It bears
   on [question 41](../../docs/IMPLEMENTATION.md#questions-for-the-owner).
-- Item 2, accepted unpassed by the overnight ruling of 2026-12-07 under
-  the owner's delegation (owner confirms). No app-level wake after more
+- Item 2, accepted unpassed (2026-12-07); its 30-second bar is not met
+  (overnight ruling under the owner's delegation; owner confirms). No app-level wake after more
   than 24 hours paused has passed. On 3 December, after 24.1 hours paused, the first request was
   answered 500 after 18.1 seconds (the app's database connection timed
   out), and the cluster took about 75 seconds to resume. On 5 December,
@@ -1543,7 +1542,8 @@ repository.
   its last work. The guard's `Invocations` and `Errors` over the interval are not
   recorded
   ([question 41](../../docs/IMPLEMENTATION.md#questions-for-the-owner)).
-- Item 4, passed as far as it was recorded. The deployed service ran its
+- Item 4, accepted on the verification deploys; its own checks not
+  recorded. The deployed service ran its
   fenced grant script ([ADR 0035](../../docs/adr/0035-one-fenced-lease-per-app-database.md))
   through the Data API on Aurora PostgreSQL 17 for the first deploy of
   each test web app and a second deploy of one of them, and those deploys
@@ -1553,9 +1553,11 @@ repository.
   owner before and after publishing, a connection refused before
   `ALLOW_CONNECTIONS true`, the two reads the size cap makes, a fenced
   statement refused with a lower token, and the settings the login can
-  override, were not recorded one by one. The box was ticked on that
-  record by the overnight ruling of 2026-12-07 under the owner's
-  delegation; the owner confirms it.
+  override, were not recorded one by one, so the box stays open. The
+  overnight ruling of 2026-12-07 under the owner's delegation accepted
+  the item on this record; the owner confirms it. ADR 0035's fence, its
+  sealed databases and the change of owner stay unproven on Aurora until
+  the item's own checks run.
 - Item 5, passed. From a test app on the verification deployment, HTTPS
   out, a public DNS lookup, an AWS API call, a connection to the other
   test app's function and to its database, and `CREATE EXTENSION dblink`
@@ -1563,7 +1565,9 @@ repository.
 - Item 6, passed. The credential check held on the verification
   deployment (#340); its per-call results are not recorded here.
 - Item 7, passed. Every placement guard refused its case through an
-  explicit deny of the organization policies. Real calls were refused for
+  explicit deny of the organization policies. The real calls ran as an
+  administrator role of the apps account, not as the stand-in hosting
+  role. Real calls were refused for
   a function with no VPC, with another security group, a function URL on
   an app, an invoke grant to another principal and passing another role,
   and a change that removed an app's VPC was refused too. "Another
@@ -1576,7 +1580,7 @@ repository.
   configuration was allowed, as intended, which also shows that Lambda
   supplies the VPC condition keys on an update that does not name the
   VPC.
-- Items 4 to 7 were ticked by the overnight ruling of 2026-12-07 under
+- Items 5 to 7 were ticked by the overnight ruling of 2026-12-07 under
   the owner's delegation, on these results; the owner confirms it. The
   operator's record of the checks holds account and resource identifiers
   and is not in the repository.
@@ -1953,14 +1957,20 @@ deploy, the verification deployment included.
 - Whether an Inactive app function comes back when other functions share
   its network interface (ADR 0030, Waking and warm invokes). Deferred to
   the first deploy.
-- Whether Lambda sets the VPC condition keys on an
-  `UpdateFunctionConfiguration` without `VpcConfig`, and whether
-  `lambda:SubnetIds` and `lambda:SecurityGroupIds` arrive as lists, which
-  the placement guard's `ForAnyValue` tests assume (spike measurement 7,
-  checklist item 7). A placement check: a prerequisite of the first
-  customer app.
+- Resolved by the spike, item 7: Lambda sets the VPC condition keys on
+  an `UpdateFunctionConfiguration` without `VpcConfig`, since a
+  description-only update was allowed where the guard denies a missing
+  VPC ([results](#results-of-5-december-2026)).
+- Whether `lambda:SubnetIds` and `lambda:SecurityGroupIds` arrive as
+  lists, which the placement guard's `ForAnyValue` tests assume (spike
+  measurement 7, checklist item 7). The policy simulator was fed lists;
+  what Lambda sends was not shown. A placement check: a prerequisite of
+  the first customer app.
 - That trusting the CNAME chain lets apps resolve the cluster endpoint and
-  nothing else (spike measurement 5, checklist item 5). An isolation
+  nothing else (spike measurement 5, checklist item 5). Partly shown by
+  item 5 on 5 December 2026: the test apps reached their own databases,
+  and the one public DNS lookup tried failed. It stays open because no
+  other name was tried, so "nothing else" is not shown. An isolation
   check: a prerequisite of the first customer app.
 - Whether a member account's root user can still close the account; the
   root guard denies only the API actions. Deferred to the first deploy.
@@ -2050,7 +2060,8 @@ lease and no fence, and the code keeps no rule for records it wrote. The
 service stack, the alarms stack and the DNS exist, and the first
 deployment was made from the ADR 0035 release, so no such record exists:
 every app record was written by that release or a later one. Of spike items 1 to
-7, items 1 and 4 to 7 have a recorded pass, item 2 was accepted unpassed
+7, items 1 and 5 to 7 have a recorded pass; item 4 passed only as far
+as its deploys were recorded, item 2 was accepted unpassed
 and item 3 was accepted at about 13 minutes against its 15-minute bound
 ([results](#results-of-5-december-2026)).
 

@@ -552,10 +552,12 @@ customer while one is open:
   which gate 1 relies on.
 
 PR #212 records measurements of the pause, among them one that exceeded
-the checklist's 10-minute bound, so checklist item 3 is not met by them.
-On 5 December 2026, with the guard fix of #341 and #344 deployed, the
-cluster paused about 13 minutes after the last request with the guard
-running, also past that bound (question 41). Checklist item 1 passed the
+the checklist's bound, then 10 minutes. On 5 December 2026, with the
+guard fix of #341 and #344 deployed, the cluster paused about 13 minutes
+after the last request with the guard running, also past that bound. The
+overnight ruling of 2026-12-07 under the owner's delegation (owner
+confirms) accepted about 13 minutes and set the bound to 15 minutes
+(question 41). Checklist item 1 passed the
 same day: five cold wakes answered in 19.2 to 26.5 seconds, with the data
 intact.
 
@@ -3940,7 +3942,7 @@ run is also listed here until the owner has read it.
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
 | [A failed mention reply ends at once (#203)](https://github.com/yuric/leverage/pull/203) | Merged; [question 45](#questions-for-the-owner) was answered yes on 2026-12-04. Merging it is one-way for any database that then writes a `failed` ending. |
-| [ADR 0035](adr/0035-one-fenced-lease-per-app-database.md), Accepted | Claude proposed one fenced lease per app database for Hosted apps, after four rounds of ownership fixes (#269, #285, #291, #295), and revised it after three reviews of #299: each finding is closed by one of its numbered invariants, and the service's first deployment is this release or later, never rolled back below it (infra/hosted-apps/README.md). The owner delegated accepting it on 2026-12-04, and it was accepted on the owner's behalf that day; the owner may reverse it. After the fifth review of #299, the same day, its item 5 was rewritten in place and its item 9 extended, by the managing agent's decision under that delegation: once an app has been live a Waive never drops its database or login, and once two deploys have been live on it no removal of one takes the whole app, so what a failed deploy made on such an app stays until the app is removed (the removal of the only deploy an app was live through still takes the app, after the sixth review), and a rollback across a later change of the record format is an operator procedure. Both were confirmed with the other decisions of 2026-12-04 by an overnight ruling of the orchestrator under the owner's delegation on 2026-12-07, which the owner confirms; HA-11 now says what a Waive leaves on an app that has been live. Spike item 4 is ticked on the verification deployment's deploys ([results](../infra/hosted-apps/README.md#results-of-5-december-2026)); a fenced statement refused with a lower token was not recorded on Aurora. |
+| [ADR 0035](adr/0035-one-fenced-lease-per-app-database.md), Accepted | Claude proposed one fenced lease per app database for Hosted apps, after four rounds of ownership fixes (#269, #285, #291, #295), and revised it after three reviews of #299: each finding is closed by one of its numbered invariants, and the service's first deployment is this release or later, never rolled back below it (infra/hosted-apps/README.md). The owner delegated accepting it on 2026-12-04, and it was accepted on the owner's behalf that day; the owner may reverse it. After the fifth review of #299, the same day, its item 5 was rewritten in place and its item 9 extended, by the managing agent's decision under that delegation: once an app has been live a Waive never drops its database or login, and once two deploys have been live on it no removal of one takes the whole app, so what a failed deploy made on such an app stays until the app is removed (the removal of the only deploy an app was live through still takes the app, after the sixth review), and a rollback across a later change of the record format is an operator procedure. Both were confirmed with the other decisions of 2026-12-04 by an overnight ruling of the orchestrator under the owner's delegation on 2026-12-07, which the owner confirms; HA-11 now says what a Waive leaves on an app that has been live. Spike item 4 was accepted on the verification deployment's deploys, with its own checks not recorded ([results](../infra/hosted-apps/README.md#results-of-5-december-2026)), so the fence, the sealed databases and the change of owner stay unproven on Aurora until item 4's own checks run. |
 | Questions 53 to 59, decided on the owner's behalf | On 2026-12-04 the owner delegated [questions 53 to 59](#questions-for-the-owner) and asked for them to be decided on the built or recommended option. Each was decided as built; the owner confirms or reverses each one. The sentences proposed in questions 53, 56, 57 and 58 are now in HA-18, FR-023, FR-180 and FR-192. |
 | [ADR 0037](adr/0037-subscription-plans-in-an-admin-edited-table.md), Accepted | Claude, as the Master Orchestration Thread, recorded on 2026-12-05 under the owner's delegation the already built decision of #142 (the owner's decision of 2026-12-02): subscription plans live in an admin-edited `plans` table of the account service and the Mac reads `GET /subscription/plans`, not a shared fact file or Stripe as the source. The owner may reverse it and reads it. |
 | [ADR 0038](adr/0038-swap-the-restored-database-in-by-rename.md), Proposed | Claude proposed it in [#391](https://github.com/yuric/leverage/pull/391), in a delegated run. `bin/restore --replace` now sets the database aside and gives the restored copy its name in one transaction, where decision 6 of [ADR 0010](adr/0010-daily-backup-and-restore.md) dropped it first. The Master Orchestration Thread let the code merge while the ADR waits. Accept it, and ADR 0010 is marked as superseded in that step; reject it, and reverting #391 brings back decision 6 as built. Decision 3 was amended with the fix for v0.1.0-beta.9's missing `dropdb`: an earlier build's `_restoring_` copy is now dropped once the live database is shown to hold every event it holds. |
@@ -3956,7 +3958,7 @@ run is also listed here until the owner has read it.
 | [ADR 0047](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md), Proposed | Claude proposed it in [#421](https://github.com/yuric/leverage/pull/421), in a delegated run, under the owner's delegation, for item 7 of [#59](https://github.com/yuric/leverage/issues/59), with FR-222 to FR-224. A Wait tag keeps a task from being offered until the task it names is Done, and a cancelled named task opens a Needs you item. Accept it, and phase 2 builds it; reject it, and tasks are released by hand as today. |
 | [ADR 0048](adr/0048-named-writes-beside-the-transition-function.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Claude proposed it on 2026-12-07, in a delegated run, from an architecture audit ([question 68](#questions-for-the-owner)). Two writes on a controller's path, the earlier local password wait and the hosted session's lease checkpoint, pass the static "no controller or read writes" test of [ADR 0011](adr/0011-gating-reads-and-the-transition-function-writes.md). Accept it, and the rule names the modules allowed to write beside the transition function and a runtime test holds it; reject it, and the two writes either move into Transitions entries with events or stay as they are, untested. |
 | [ADR 0049](adr/0049-hosted-sessions-expire-and-a-seat-that-connects-on-its-own-keeps-its-token.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Claude proposed it on 2026-12-07, in a delegated run, from the same audit ([question 69](#questions-for-the-owner)). It brings two sentences of [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) in line with FR-053 and the landing prompt: a hosted session expires, and a seat that connects on its own keeps its token in a file or its MCP settings. Accept it, and ADR 0006 is read with it; reject it, and ADR 0006 stays as written while the code differs from it. No code changes either way. |
-| Owner items ruled overnight on 2026-12-07; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Each was ruled under the owner's delegation and is recorded where it applies. U30: the account service's alert box in [the first public release](first-public-release.md#todo-before-inviting-a-first-public-user) is ticked (11 alarms OK, alert email confirmed); invitations stay held until the Hosted apps alert emails are confirmed. P53: FR-010 says Cancel ends only the checkout its sheet opened, as [#195](https://github.com/yuric/leverage/pull/195) built it. D136: the Hosted apps decisions of 2026-12-04 recorded in the ADR 0035 row above are confirmed, and HA-11 says what a Waive leaves on an app that has been live, or that two deploys have been live on. D140: [spike](../infra/hosted-apps/README.md#the-spike-as-an-operator-checklist) items 4 to 7 are ticked with their results, item 2 is accepted unpassed, and item 3 is accepted at about 13 minutes against a bound of 15 ([question 41](#questions-for-the-owner)). D109: see the Hosted apps list below. P59: the acceptance on 2026-12-04 of the rewrites of FR-014, FR-015, FR-097 and FR-190 that [#206](https://github.com/yuric/leverage/pull/206) carried is confirmed; #206 also carried the redesigned plan cards of the admin Settings page. V43: the Stripe sandbox evidence of P18 and P29 is accepted and cited in item 4 of the [admin page's Done when](admin/PRD.md#done-when). Q13: questions 25 to 27 are answered ([questions](#questions-for-the-owner)); ADR 0008 stays as written, and question 25 records its pointer to FR-048. Confirm them, and they stand; reverse one, and its entry is reverted. |
+| Owner items ruled overnight on 2026-12-07; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Each was ruled under the owner's delegation and is recorded where it applies. U30: the account service's alert box in [the first public release](first-public-release.md#todo-before-inviting-a-first-public-user) is ticked (11 alarms OK, alert email confirmed, no test alert sent); invitations stay held until the Hosted apps alert emails are confirmed. P53: FR-010 says Cancel ends only the checkout its sheet opened, as [#195](https://github.com/yuric/leverage/pull/195) built it. D136: the Hosted apps decisions of 2026-12-04 recorded in the ADR 0035 row above are confirmed, and HA-11 says what a Waive leaves on an app that has been live, or that two deploys have been live on. D140: [spike](../infra/hosted-apps/README.md#the-spike-as-an-operator-checklist) items 5 to 7 are ticked with their results, item 4 is accepted on the verification deploys with its own checks not recorded, item 2 is accepted unpassed, and item 3 is accepted at about 13 minutes against a bound of 15 ([question 41](#questions-for-the-owner)). D109: see the Hosted apps list below. P59: the acceptance on 2026-12-04, which is not recorded in the repository, of the rewrites of FR-014, FR-015, FR-097 and FR-190 that [#206](https://github.com/yuric/leverage/pull/206) carried is confirmed; #206 also carried the redesigned plan cards of the admin Settings page. V43: the Stripe sandbox evidence of P18 and P29 is accepted and cited in item 4 of the [admin page's Done when](admin/PRD.md#done-when). Q13: questions 25 to 27 are answered ([questions](#questions-for-the-owner)); ADR 0008 stays as written, and question 25 records its pointer to FR-048. Confirm them, and they stand; reverse one, and its entry is reverted. |
 | [ADR 0024](adr/0024-tokens-through-opencode.md) item 17, an amendment; overnight ruling by the orchestrator under the owner's delegation; owner confirms | The overnight ruling of 2026-12-07 (tracker item R6) confirms ADR 0024 and calls for an amendment of its item 17. ADR 0024 is Accepted, so its text is not edited here. Item 17 says the per-run ceiling is "required for a token and set at Add credential"; the contract and the server also accept a token with no ceiling, which is no candidate until the owner sets one, and a Set spend ceiling that does not change it writes no event (`openapi.json`, `AddCredential`, `SetSpendCeiling`). Whether that difference is the amendment the ruling meant is not stated in the ruling. The owner confirms the amendment's text, and ADR 0024 then gains it in its own step. |
 | A real probe of opencode's `subagent` deny rule | A precondition of FR-221 for opencode ([question 63](#questions-for-the-owner)), run by the maintainer once the owner accepts it: on the pinned opencode version, run a token build with the rule in `leverage-build`'s inline configuration and a prompt that asks for a subagent, and record whether a subagent started. It runs on opencode 2.4.3, the descriptor's version; the runner today accepts any opencode 2 or later (`OpenCodeTranslation.swift:167-177`). If a subagent started, `subagent_off` is recorded as none and token runs keep going as today until the owner accepts a reduced ceiling or a refusal. The rule is read from opencode's documentation only, not its source; until the probe passes, the runner does not rely on it. |
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
@@ -4030,7 +4032,8 @@ changes they need are separate pull requests.
   the database's 113-second resume after about 30 hours paused was
   accepted for launch by the master orchestration thread under the
   owner's delegation. Checklist item 2, an app's wake after more than 24
-  hours paused, is still open
+  hours paused, was accepted unpassed (2026-12-07); its 30-second bar is
+  not met
   ([results](../infra/hosted-apps/README.md#results-of-5-december-2026)).
 - **The database guard.** On 5 December 2026 the guard fix,
   [#341](https://github.com/yuric/leverage/pull/341) and
@@ -4046,19 +4049,18 @@ changes they need are separate pull requests.
   control API at its Lambda function URL. This is accepted for invited
   users only, by an overnight ruling of the orchestrator under the
   owner's delegation (2026-12-07; the owner confirms it). A stable host
-  name on CloudFront, with a WAF rule, comes with the next change to the
-  hosting service.
-- **The daily cost one account can add.** The estimates of what one
-  free account can add to the hosting bill in a day, on paths the budget
-  stop does not bound, are accepted and recorded by the same ruling
-  (owner confirms). The estimates are not measured and are kept outside
-  the repository.
+  name on CloudFront comes with the next change to the hosting
+  service.
+- **The hosting cost estimates.** The hosting cost estimates of the
+  2026-12-05 review are accepted and recorded by the same ruling (owner
+  confirms); they are not measured and are kept outside the repository.
 - **The alerts reach the owner.** Invitations stay held until the
   Hosted apps alert emails are confirmed.
 
 1. **The PRD and ADR 0030.** [Hosted apps](hosted-apps/PRD.md#proposed-answers)
-   and [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) were ruled on 2026-12-01 under the owner's
-   delegation (overnight ruling; owner confirms) and folded into
+   and [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) were accepted on 2026-12-01 under the owner's
+   delegation; marked by the overnight ruling of 2026-12-07; owner
+   confirms. They were folded into
    the main PRD as FR-170 to FR-188; the owner has not read them. Keep or
    override the fifteen answers and the rulings marked "Decided by Claude
    for the owner, 2026-12-01" (names Leverage chooses, the 60-second
@@ -4079,8 +4081,8 @@ changes they need are separate pull requests.
    outside the guards. The decision is the owner's; its wording is
    Claude's.
 3. **ADR 0031 and ADR 0028's amendment line.** [ADR 0031](adr/0031-the-account-service-roles-call-the-hosting-admin-api.md) was
-   ruled on 2026-12-02 under the owner's delegation (overnight ruling;
-   owner confirms). It amends [ADR 0028](adr/0028-host-the-account-service-with-a-web-task-role.md)'s role scopes
+   accepted on 2026-12-02 under the owner's delegation; marked by the
+   overnight ruling of 2026-12-07; owner confirms. It amends [ADR 0028](adr/0028-host-the-account-service-with-a-web-task-role.md)'s role scopes
    only, giving the account service's web and worker task roles the
    hosting admin API's function URL (FR-182 to FR-186); ADR 0028 stays
    Accepted and gains the line "Amended by ADR 0031 (role scopes for the
@@ -4119,7 +4121,8 @@ changes they need are separate pull requests.
    which were deleted that day at the owner's request; the results are in
    [Results of 5 December 2026](../infra/hosted-apps/README.md#results-of-5-december-2026).
    Item 1 passed (19.2 to 26.5 seconds), item 3 paused about 13 minutes
-   after the last request, and item 2 stays open. The measurements that
+   after the last request, and item 2 was accepted unpassed (2026-12-07);
+   its 30-second bar is not met. The measurements that
    the
    [gates before the first deploy](#gates-before-the-first-hosted-apps-deploy)
    still need are listed as
