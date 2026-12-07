@@ -13,6 +13,125 @@ make.
 
 ## [Unreleased]
 
+## [0.1.0-beta.11] - 2026-12-07
+
+### Added
+
+- A live app's card can offer Rename, which asks for a new name's prefix,
+  shows the address it gives and says the old address and QR code stop
+  working for good. It shows only while the server's renaming setting is
+  on, which is off in every public build (FR-205).
+- The card records a live app's new address after an admin renamed it,
+  and the task log says who renamed it (FR-205).
+
+### Fixed
+
+- Deleting a hosted account no longer goes ahead while Stripe would still
+  bill any of its subscriptions. The service records one subscription per
+  Stripe environment, so the deletion, the admin Delete included, now lists
+  every subscription of the account's Stripe Customer before it goes on,
+  and is refused while any would still be billed, or, when Stripe cannot
+  answer, to be tried again. An `incomplete` subscription counts as billed,
+  since its first invoice can still be paid. An account with a live Stripe
+  Customer waits while the service is not on live keys.
+- With `STRIPE_ACCOUNT_ID` set, the deletion relies on a subscription list
+  only while the key's Stripe account is that one; a key that cannot read
+  its account refuses. The account read is kept ten minutes per process.
+- A Checkout an earlier release marked complete without its subscription is
+  read from Stripe before the account is deleted, whatever subscription
+  rows the account has: each completed attempt now names its subscription.
+  A session Stripe twice says it does not hold no longer refuses the
+  deletion forever. A Customer Stripe does not hold either counts only on
+  the Stripe account `STRIPE_ACCOUNT_ID` names (FR-086).
+- `bin/restore --replace` no longer leaves a moment with no workspace
+  database: the live database is set aside and the restored one takes its
+  name in one transaction, and the set-aside copy is dropped afterwards.
+  The next restore clears up what an interrupted one left behind.
+- Claiming a review and submitting a task no longer read the provider rule
+  once per open review or ask every connected reviewer while every other
+  command of the workspace waits for them. With 50 agents, a review claim
+  and a submit each hold the workspace about half as long (#369).
+- The hosting service wakes the shared apps database once a day, so it is
+  never paused for a whole day. After a longer pause its wake took 75 to
+  113 seconds, and a hosted app's first visit could fail (ADR 0030, Waking
+  and warm invokes).
+- When Stripe still bills a subscription that Leverage for Mac doesn't show,
+  so the account can't be deleted, the web deletion page now offers to open
+  Stripe's billing portal, which shows your Stripe subscriptions, and the
+  refusal's message says how to get there. Nothing is cancelled for you.
+- A deletion refused because a subscription's first payment is still
+  pending now says so, and that Stripe ends the subscription in about a day
+  if it stays unpaid, instead of asking you to cancel a subscription the
+  app doesn't show.
+- The operator step that closes every Checkout request before a rollback
+  now goes on past one account it can't close, closes the others, and
+  still fails at the end.
+- The web page that refuses to delete an account for a subscription waiting
+  for its first payment now also offers Stripe's billing portal, and no
+  longer promises that deletion will work after a day.
+- Closing Checkout requests before a rollback goes on past an owner whose
+  Stripe call fails, as it does for the other failures, and still ends with
+  an error.
+- The web page that refuses to delete an account for a running or pending
+  subscription no longer tells the owner to sign in and choose Delete account
+  on the page they are on; it points to the billing portal button below. The
+  admin's message for a pending first payment now says the owner can see every
+  subscription in Stripe's billing portal if deletion is still refused.
+- Closing Checkout requests before a rollback says the Stripe key was refused
+  and must be checked, rather than to run it again in five minutes, when
+  every failure was Stripe refusing the key.
+- Once the account service runs on a live Stripe key, deleting an account
+  that still has a sandbox Stripe checkout open is refused until Stripe has
+  closed that checkout by itself, in about a day. Before, the deletion removed
+  the checkout's records without closing it, since the live key cannot.
+- Deleting an account that has a live Stripe checkout open while the account
+  service has no live Stripe key is still refused, as the service cannot close
+  that checkout. The web deletion page and the admin page now say why (the
+  service must be back on a live key) instead of "try again in a few minutes".
+  The Mac keeps its own fixed text for this refusal. The refusal keeps its
+  code.
+- On the Mac app, restoring a backup no longer fails at its last step, and
+  an upgrade no longer leaves a full copy of the workspace database behind.
+  The app's PostgreSQL has no `dropdb`, so databases are now dropped with
+  `psql`. When it opens an existing workspace, the app drops the copies
+  earlier versions left, but only those whose every event the workspace
+  still holds, and logs each one it drops or keeps.
+- When no reviewer may take a waiting review and the app runs the
+  reviewers, a submit and a seat, rule or account change no longer read
+  each reviewer's logins while every other command of the workspace waits
+  for them (#369).
+- A claim, a review claim and a submit read the workspace's enabled rules
+  once instead of five to nine times while every other command of the
+  workspace waits for them (#369).
+- When no reviewer may take a waiting review, a submit and a seat, rule or
+  account change no longer read the task's builders and the provider rule
+  again for each connected reviewer while every other command of the
+  workspace waits for them (#369).
+- A task made Ready no longer reads every builder's logins and the task's
+  needs once per builder while every other command of the workspace waits
+  for it. Completing a contract with 50 builders sends 68 statements
+  instead of about 360 (#379).
+- A task made Ready in a project at its budget, with the budget rule on,
+  no longer asks the rules once per builder while every other command of
+  the workspace waits for it. Completing such a contract with 50 builders
+  sends 69 statements instead of 216 (#379).
+- A plan change, cancellation or resume that Stripe applied but whose answer
+  was lost is now recorded in billing history as made by the admin or
+  customer who confirmed it, also when that confirmation is sent again, or
+  a new review made, before Stripe's event arrives. It was recorded with an
+  unknown actor.
+- A new account service database, such as a new stack or a rebuilt one, now
+  gets the Starter, Plus and Pro plans from `STRIPE_PRICE_STARTER`,
+  `STRIPE_PRICE_PLUS` and `STRIPE_PRICE_PRO`. The release job
+  `infra/accounts/run-job.sh migrate` runs `accounts:seed_plans` after
+  `db:migrate`, and `bin/rails db:prepare` seeds the same plans. The
+  database had no plans, so billing stayed off until an admin made them.
+  A database that has plans is not changed.
+- An older Share on or Share off can no longer overwrite a newer one when
+  the two reach the hosting service out of order: each Share carries a
+  change sequence from the server, and the hosting service ignores one
+  older than the last it applied (FR-187).
+
 ## [0.1.0-beta.9] - 2026-12-05
 
 ### Added
