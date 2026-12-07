@@ -78,15 +78,19 @@ module Hosting
     # rename allows it (allow_brand).
     BRANDS = %w[paypal apple google microsoft amazon stripe].freeze
     BLOCKED_WORDS = (LEVERAGE_NAMES + SIGN_IN_WORDS + BRANDS).freeze
-    # How a person may read a name. 1, i and l read as one letter, in the
-    # name and in the blocked words alike. The hyphens are dropped, and the
-    # digits are read two ways: 0, 3, 4, 5, 7 and 8 as o, e, a, s, t and b,
-    # or only 0, 3 and 5 as letters; the other digits are dropped. The same
-    # tables are the API's (HostedApps.prefix_problem): keep them equal.
+    # How a person may read a name. 1, i and l look alike, so all three
+    # read as l, in the name and in the blocked words alike ("1og1n",
+    # "iogin", "slgnin"). The hyphens are dropped, and the digits are read
+    # two ways: 0, 3, 4, 5, 7 and 8 as o, e, a, s, t and b ("p4ypal"), or
+    # only 0, 3 and 5 as letters ("log4in" reads "login"); the other digits
+    # are dropped. The same tables are the API's (HostedApps.prefix_problem):
+    # keep them equal.
     ONE_LIKE = %w[1i ll].freeze
     DIGIT_READINGS = [%w[034578 oeastb], %w[035 oes]].freeze
-    # rn reads as m and vv as w: each blocked word is searched for in every
-    # spelling these allow, in the name as it is written.
+    # rn reads as m and vv as w. Each blocked word is spelled every way
+    # these allow ("rnicrosoft"), and the name is read as it is written, so
+    # a letter of the word is never paired with a neighbour of it
+    # ("ageoflevern" is refused).
     LETTER_PAIRS = { "m" => %w[m rn], "w" => %w[w vv] }.freeze
 
     def spellings(word)

@@ -59,13 +59,14 @@ class ControlApiTest < Minitest::Test
     assert_equal 201, @w.call("POST", "/v1/push-grants", @w.grant_body.merge("catalog_entry" => nil)).first
   end
 
-  # A new app's short name follows a rename prefix's rule (HA-28). A
-  # refusal writes no app and no name.
-  def test_a_new_apps_short_name_with_a_blocked_word_is_refused_and_writes_nothing
+  # A new app's short name is held to the rule a rename's prefix is (HA-28):
+  # no blocked word and no "--" (so no "xn--" label). A refusal writes no
+  # app and no name.
+  def test_a_short_name_a_rename_would_refuse_is_refused_and_writes_nothing
     tables = @w.kv.instance_variable_get(:@tables)
     snapshot = -> { tables.to_h { |name, rows| [name, Marshal.load(Marshal.dump(rows.to_h))] } }
     before = snapshot.call
-    %w[leverage-tools piggy-bank].each do |short_name|
+    %w[leverage-tools leverage-signin paypa1 piggy-bank xn--pple-43d my--app].each do |short_name|
       assert_equal ["invalid_request", 400], refusal(@w.grant(short_name: short_name)), short_name
     end
     assert_equal before, snapshot.call
@@ -85,9 +86,9 @@ class ControlApiTest < Minitest::Test
     assert_equal "app-aaaa", body["app"]["name"]
   end
 
-  # The short name is checked when a grant makes an app; an app that exists
-  # deploys again under its name.
-  def test_an_existing_app_deploys_again_under_its_name
+  # The short name is checked when a grant makes an app. An app that exists
+  # keeps being deployed, whatever its prefix reads as now.
+  def test_an_existing_apps_next_grant_is_not_refused_for_its_short_name
     assert_equal 201, @w.grant.first
     status, body = @w.grant(short_name: "piggy-bank")
     assert_equal 201, status
@@ -95,7 +96,7 @@ class ControlApiTest < Minitest::Test
     assert_match(/\Apocket-to-do-[a-z0-9]{4}\z/, body["app"]["name"])
   end
 
-  def test_catalog_short_names_are_granted
+  def test_a_catalog_short_name_is_still_granted
     %w[pocket-to-do habit-streaks link-in-bio-page].each do |short_name|
       @w = World.new
       status, body = @w.grant(short_name: short_name)

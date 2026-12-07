@@ -353,11 +353,12 @@ module Leverage
     # HA-28: a prefix of 1 to 42 lowercase letters, digits and single
     # hyphens, starting and ending with a letter or digit, holding no
     # blocked word as a person reads it: in lower case, with 1, i and l
-    # read as one letter (in the blocked words too), the hyphens dropped,
-    # and the digits read two ways, 0, 3, 4, 5, 7 and 8 as o, e, a, s, t
-    # and b, or only 0, 3 and 5 as letters, the other digits dropped. rn
-    # reads as m and vv as w: each blocked word is searched for in every
-    # spelling these allow. One of LEVERAGE_NAMES is refused anywhere in
+    # all read as l (in the blocked words too), the hyphens dropped, and
+    # the digits read two ways, 0, 3, 4, 5, 7 and 8 as o, e, a, s, t and
+    # b, or only 0, 3 and 5 as letters, the other digits dropped. rn reads
+    # as m and vv as w: each blocked word is spelled every way they allow
+    # and the prefix is read as it is written, so "ageoflevern" is
+    # refused. One of LEVERAGE_NAMES is refused anywhere in
     # the prefix read whole; one of SIGN_IN_WORDS only as a whole part
     # between hyphens, each part read the same way; one of BRANDS at the
     # start of a part (only an admin, on the admin page, may allow one).

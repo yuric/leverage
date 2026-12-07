@@ -2888,6 +2888,57 @@ class HostedAppsTest < ActiveSupport::TestCase
     end
   end
 
+  # The full readings tables, the same as the hosting service's Ids tests
+  # (hosting/test/ids_test.rb): keep them equal. How a person may read a
+  # prefix: 1, i and l read as one letter (ONE_LIKE), the digits read two
+  # ways (DIGIT_READINGS) and rn and vv read as m and w (LETTER_PAIRS).
+  DIGIT_LETTERS = { "0" => "o", "3" => "e", "4" => "a", "5" => "s", "7" => "t", "8" => "b" }.freeze
+
+  # Each word of the shared lists in api/contract/app_names.json, spelled
+  # each way a reading allows, is refused as the word itself is.
+  test "prefix_problem refuses each listed word in each reading (HA-28)" do
+    names = Leverage::Contract.load("app_names.json")
+    { "leverage" => "leverage_names", "sign_in" => "sign_in_words", "brand" => "brands" }.each do |refusal, list|
+      names.fetch(list).each do |word|
+        spellings = %w[1 i l].map { |one| word.tr("il", one * 2) }
+        spellings += DIGIT_LETTERS.filter_map { |digit, letter| word.tr(letter, digit) if word.include?(letter) }
+        spellings << word.gsub("m", "rn") << word.gsub("w", "vv")
+        (spellings.uniq - [ word ]).each do |prefix|
+          assert_equal [ refusal ], [ H.prefix_refusal(prefix) ], "#{prefix} (#{word})"
+          assert_includes H.prefix_problem(prefix).to_s, "\"#{word}\"", prefix
+        end
+      end
+    end
+  end
+
+  # Lookalikes, each with the check that refuses it, and lookalikes that
+  # pass: since D51b a sign-in word's spelling inside a longer part passes
+  # ("vverify", "vvvallet", "mylog1n", "b4nking"), and a brand's past the
+  # start of a part ("pine4pple").
+  LOOKALIKES = {
+    "s1gn1n" => "sign_in", "l0g1n" => "sign_in", "ver1fy" => "sign_in", "b4nk" => "sign_in", "8ank" => "sign_in",
+    "4ccount" => "sign_in", "4cc0unt" => "sign_in", "vvallet" => "sign_in", "s1gnin" => "sign_in", "53cure" => "sign_in",
+    "my-1ogin" => "sign_in", "v-verify" => "sign_in", "1og1n" => "sign_in", "iog1n" => "sign_in", "iogin" => "sign_in",
+    "1ogln" => "sign_in", "slgnin" => "sign_in", "verlfy" => "sign_in", "log4in" => "sign_in", "sign7in" => "sign_in",
+    "my-l0g1n-page" => "sign_in", "l0gin4" => "sign_in", "s3cure7" => "sign_in", "5ecure8" => "sign_in",
+    "str1pe" => "brand", "s7ripe" => "brand", "5tr1p3" => "brand", "p4ypal" => "brand", "4pple" => "brand",
+    "4pplesauce" => "brand", "my-4pple" => "brand", "4mazon" => "brand", "amaz8on" => "brand", "rnicrosoft" => "brand",
+    "rnicrosoft-tips" => "brand", "arnazon" => "brand", "mlcrosoft" => "brand", "paypa1" => "brand", "g00gle" => "brand",
+    "lever4ge" => "leverage", "l3v3r4g3" => "leverage", "ieverage" => "leverage", "lever-4-age" => "leverage",
+    "ageoflevern" => "leverage", "ageoflever-n" => "leverage"
+  }.freeze
+  LOOKALIKES_PASSING = %w[pocket-to-do birthday-sam banjo 4-you 8-ball 7-up barn vivid vverify vvvallet mylog1n 8anking
+                          b4nking pine4pple rnybank].freeze
+
+  test "prefix_problem reads lookalike digits and letters as the hosting service does (HA-28)" do
+    LOOKALIKES.each do |prefix, refusal|
+      assert_equal [ refusal ], [ H.prefix_refusal(prefix) ], prefix
+      refute_nil H.prefix_problem(prefix), prefix
+    end
+    LOOKALIKES_PASSING.each { |prefix| assert_nil H.prefix_problem(prefix), prefix }
+    assert_includes H.prefix_problem("slgnin"), "\"signin\"", "the message names the blocked word as listed"
+  end
+
   test "every entry of the launch catalog keeps its id as its short name (HA-28)" do
     ids = JSON.parse(ImaginariumCatalog::LAUNCH_FILE.read).fetch("entries").map { |entry| entry.fetch("id") }
     refute_empty ids
@@ -2900,7 +2951,8 @@ class HostedAppsTest < ActiveSupport::TestCase
   test "a catalog entry's short name falls back to app when its id would be refused as a new app's name" do
     entry = ->(id) { H.catalog_entry(Struct.new(:imaginarium_entry_id, :imaginarium_catalog_version).new(id, 3)) }
     assert_equal({ "id" => "pocket-to-do", "version" => 3, "short_name" => "pocket-to-do" }, entry.call("pocket-to-do"))
-    { "piggy-bank" => "app", "Secure Vault" => "app", "leverage-tools" => "app" }.each do |id, short|
+    { "piggy-bank" => "app", "Secure Vault" => "app", "leverage-tools" => "app", "xn--pple-43d" => "app", "a--b" => "app",
+      "my-l0gin" => "app" }.each do |id, short|
       assert_equal({ "id" => id, "version" => 3, "short_name" => short }, entry.call(id), id)
     end
     assert_nil entry.call(nil)
