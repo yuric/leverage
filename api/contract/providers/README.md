@@ -57,7 +57,7 @@ on is its own pull request (FR-071).
 | --- | --- |
 | Provider name, kind, group | `api/contract/registry.json` |
 | Display name, carries out work, single login, a token's API (base address, token header, validity request, reader kind, allowed response headers, wire families, chat base address, HTTP outcome rules) | `api/contract/providers/<provider>.json` |
-| Runtime, accepted logins and wire families, can review, can act, can run commands, whether a mention can run with file and shell tools off or under best-effort isolation, whether an agent the app runs on it has an image tool, whether a token's key is hidden from its commands, the tool (program, version, account folder variable, key variable, status check, sign-in, installer, extra environment, extra search folders) | `api/contract/harnesses/<harness>.json` |
+| Runtime, accepted logins and wire families, can review, can act, can run commands, whether a mention can run with file and shell tools off or under best-effort isolation, whether an agent the app runs on it has an image tool, whether a token's key is hidden from its commands, the two subagent facts (whether its usage reading includes subagents, and the way to turn them off), the tool (program, version, account folder variable, key variable, status check, sign-in, installer, extra environment, extra search folders) | `api/contract/harnesses/<harness>.json` |
 | A login's models, efforts, default model, whether the driver passes an effort; a token provider's priced snapshot (each model's vendor, tools, context window and price) | `api/contract/models.json` |
 | The reply file each HTTP outcome rule names | `mac/Tests/StandIns/replies/<harness>/<provider>/run-*.json` |
 | Usage figures and tested tool versions | `api/contract/readers.json` |
@@ -144,6 +144,19 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   True needs evidence `probe` from a real run whose prompt asked for a
   picture and that wrote one in the work folder; leave it false while no
   such run has been made, with evidence `unverified`.
+- For FR-221, record `subagent_usage_read` and `subagent_off` in each
+  harness descriptor, each with the tool version it was checked on, or
+  null when it never was. `subagent_usage_read` is `true` only when the
+  runner's reading includes every subagent's usage and, for a harness that
+  runs tokens, reads each subagent request's usage as it arrives; otherwise
+  `false` or `unknown`. `subagent_off` names the way the runner turns
+  subagents off, or `none`; a new way also needs its case in the runner's
+  translation. FR-221 applies a named way even when it was never run. For
+  now, as a temporary narrowing while
+  [question 63](../../../docs/IMPLEMENTATION.md#questions-for-the-owner)
+  waits for the maintainer's probe, the reference runner applies a way only
+  once its evidence is `probe`, from a run that asked for a subagent and
+  saw none start.
 - For FR-131, record `can_disable_file_and_shell_tools` in each harness
   descriptor. Cite the vendor source and the CLI version checked in its
   `sources` entry. Require a run-scoped setting that makes all file and

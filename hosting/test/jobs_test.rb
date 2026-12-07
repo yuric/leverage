@@ -416,6 +416,224 @@ class JobsTest < Minitest::Test
                   "ALTER ROLE #{login} CONNECTION LIMIT 5"], @w.database.statements.drop(6)
   end
 
+  # The hourly figures record each app's whole image store, every image in
+  # its repository and not only the live one, and log the sum over the
+  # live and reserved apps for the alarm on it (infra/hosted-apps/alarms.yaml).
+  def test_figures_record_each_repositorys_size_and_log_the_sum
+    first = @w.deploy!["app"]["app_id"]
+    @w.registry.push(first, World::OTHER_DIGEST, size_bytes: 20_000_000)
+    @w.accounts.limits[World::ACCOUNT] = 3
+    _, grant = @w.grant(task: "00000000-0000-4000-8000-000000000402", action: "00000000-0000-4000-8000-000000000401")
+    second = grant["app"]["app_id"]
+    @w.registry.push(second, World::DIGEST, size_bytes: 5_000_000)
+    @w.lines.clear
+    asked = 0
+    @w.registry.define_singleton_method(:image) { |*| asked += 1 }
+    @jobs.figures
+    assert_equal 170_000_000, @w.store.app(first)["repository_size_bytes"]
+    assert_equal 150_000_000, @w.store.app(first)["image_size_bytes"], "the live image's own size is kept as before"
+    assert_equal 5_000_000, @w.store.app(second)["repository_size_bytes"]
+    assert_equal [{ "event" => "image_store_size", "bytes" => 175_000_000, "repositories" => 2, "unread" => 0 }],
+                 @w.lines.select { |line| line["event"] == "image_store_size" }
+    assert_equal [first, second].sort, @w.registry.reads.sort, "each repository is read once"
+    assert_equal 0, asked, "and no image is asked for apart from that read"
+  end
+
+  def test_figures_log_an_empty_image_store_as_zero
+    @w.lines.clear
+    @jobs.figures
+    assert_equal [{ "event" => "image_store_size", "bytes" => 0, "repositories" => 0, "unread" => 0 }],
+                 @w.lines.select { |line| line["event"] == "image_store_size" }
+  end
+
+  # An approved image whose grant expired before its deploy started, and
+  # another image in the repository, are handed to a teardown worker,
+  # which deletes them; the live image stays.
+  def test_images_nothing_may_bring_live_are_pruned_and_the_live_one_stays
+    app_id = @w.deploy!["app"]["app_id"]
+    _, grant = @w.grant(digest: World::OTHER_DIGEST)
+    @w.registry.push(app_id, World::OTHER_DIGEST)
+    @w.registry.push(app_id, World::THIRD_DIGEST)
+    @w.functions.async.clear
+    @jobs.figures
+    assert_equal [{ "prune_images" => app_id, "digests" => [World::THIRD_DIGEST] }], prunes,
+                 "the newest grant may still start: only the other image is extra"
+    @w.run_teardown_worker
+    assert_nil @w.registry.image(app_id, World::THIRD_DIGEST)
+    refute_nil @w.registry.image(app_id, World::OTHER_DIGEST), "its grant may still start a deploy"
+
+    @w.time = Time.iso8601(grant["expires_at"]) + Hosting::Images::GRANT_MARGIN + 1
+    @w.functions.async.clear
+    @jobs.figures
+    assert_equal [{ "prune_images" => app_id, "digests" => [World::OTHER_DIGEST] }], prunes
+    @w.run_teardown_worker
+    assert_nil @w.registry.image(app_id, World::OTHER_DIGEST), "an expired grant's image is deleted"
+    refute_nil @w.registry.image(app_id, World::DIGEST), "the live image stays"
+
+    @w.functions.async.clear
+    @jobs.figures
+    assert_empty prunes, "nothing more to prune"
+  end
+
+  # A repository that cannot be read is logged and counted as last
+  # recorded; the other apps are sized, and the run fails afterwards so
+  # its alarm fires.
+  def test_one_unreadable_repository_does_not_stop_the_others
+    first = @w.deploy!["app"]["app_id"]
+    @w.accounts.limits[World::ACCOUNT] = 3
+    second = @w.deploy!(task: "00000000-0000-4000-8000-000000000402", action: "00000000-0000-4000-8000-000000000401")["app"]["app_id"]
+    @w.registry.push(first, World::OTHER_DIGEST, size_bytes: 20_000_000)
+    @jobs.figures
+    assert_equal 170_000_000, @w.store.app(first)["repository_size_bytes"]
+    @w.registry.push(first, World::THIRD_DIGEST, size_bytes: 1)
+    @w.registry.read_failures = { first => RuntimeError.new("made-up ECR failure") }
+    @w.lines.clear
+    @w.functions.async.clear
+    error = assert_raises(RuntimeError) { @jobs.figures }
+    assert_match "1 image repositories were not read: #{first}", error.message
+    assert_includes @w.lines, { "event" => "image_store_read_failed", "app_id" => first, "error" => "RuntimeError" }
+    assert_equal 150_000_000, @w.store.app(second)["repository_size_bytes"]
+    assert_equal 170_000_000, @w.store.app(first)["repository_size_bytes"], "the size last recorded stays"
+    assert_includes @w.lines, { "event" => "image_store_size", "bytes" => 320_000_000, "repositories" => 1, "unread" => 1 }
+    refute_nil @w.store.app(first).dig("figures", "as_of"), "its other figures are written all the same"
+  end
+
+  # The reads of the repositories have a time limit in all. Past it, the
+  # sum is still logged, with each repository not read counted as last
+  # recorded, the rest of the run goes on, and the run fails at its end.
+  # The next hour starts from another app.
+  def test_the_image_reads_stop_at_their_time_limit_and_the_sum_is_still_logged
+    @w.accounts.limits[World::ACCOUNT] = 4
+    apps = [1, 2, 3].map do |n|
+      @w.deploy!(task: "00000000-0000-4000-8000-00000000050#{n}", action: "00000000-0000-4000-8000-00000000060#{n}")["app"]["app_id"]
+    end
+    @jobs.figures
+    order = @w.registry.reads.dup
+    assert_equal apps.sort, order.sort
+    world = @w
+    slow = @w.registry.method(:repository_images)
+    @w.registry.define_singleton_method(:repository_images) do |app_id, **options|
+      world.time += Hosting::Jobs::IMAGE_READ_SECONDS / 2
+      slow.call(app_id, **options)
+    end
+    @w.registry.push(order[0], World::OTHER_DIGEST, size_bytes: 1_000_000)
+    @w.registry.reads.clear
+    @w.lines.clear
+    mended = false
+    mend = @w.store.method(:reconcile_edge)
+    @w.store.define_singleton_method(:reconcile_edge) do
+      mended = true
+      mend.call
+    end
+    error = assert_raises(RuntimeError) { @jobs.figures }
+    assert_equal order.first(2), @w.registry.reads, "the third read would begin past the limit"
+    assert_match "1 image repositories were not read: #{order[2]}", error.message
+    assert_includes @w.lines, { "event" => "image_store_read_failed", "app_id" => order[2], "error" => "out_of_time" }
+    assert_equal [{ "event" => "image_store_size", "bytes" => 451_000_000, "repositories" => 2, "unread" => 1 }],
+                 @w.lines.select { |line| line["event"] == "image_store_size" }
+    assert mended, "the mends ran"
+
+    @w.registry.define_singleton_method(:repository_images, slow)
+    @w.time += 3600
+    @w.registry.reads.clear
+    @jobs.figures
+    assert_equal order.rotate(1), @w.registry.reads, "the next hour starts one app on"
+  end
+
+  # A repository with more images than one run reads is counted as what
+  # was read of it, or as last recorded when that is more; what was read
+  # is still handed over for deletion, and the run fails at its end.
+  def test_a_repository_too_large_to_read_whole_is_counted_in_part_and_still_pruned
+    app_id = @w.deploy!["app"]["app_id"]
+    pages = Hosting::Jobs::REPOSITORY_PAGES
+    (pages * Fakes::Registry::PAGE).times { |i| @w.registry.push(app_id, format("%064x", i + 1), size_bytes: 10) }
+    @w.lines.clear
+    @w.functions.async.clear
+    error = assert_raises(RuntimeError) { @jobs.figures }
+    assert_match "1 image repositories were not read: #{app_id}", error.message
+    assert_includes @w.lines, { "event" => "image_store_read_failed", "app_id" => app_id, "error" => "too_large" }
+    read = (pages * Fakes::Registry::PAGE) - 1
+    assert_equal [{ "event" => "image_store_size", "bytes" => 150_000_000 + (read * 10), "repositories" => 0, "unread" => 1 }],
+                 @w.lines.select { |line| line["event"] == "image_store_size" }
+    refute @w.store.app(app_id).key?("repository_size_bytes"), "a part is not recorded as the whole"
+    assert_equal [Hosting::Jobs::PRUNE_BATCH], prunes.map { |payload| payload["digests"].length }
+  end
+
+  # One worker is handed at most PRUNE_BATCH digests of an app; the next
+  # hour hands over what is left.
+  def test_one_hour_hands_over_a_bounded_number_of_digests
+    app_id = @w.deploy!["app"]["app_id"]
+    extra = (1..(Hosting::Jobs::PRUNE_BATCH + 100)).map { |i| format("%064x", i) }
+    extra.each { |digest| @w.registry.push(app_id, digest) }
+    @w.functions.async.clear
+    @jobs.figures
+    first = prunes.sole["digests"]
+    assert_equal [500, 500, []], [Hosting::Jobs::PRUNE_BATCH, first.uniq.length, first - extra]
+    @w.run_teardown_worker
+    assert_equal 101, @w.registry.images[app_id].length
+    @w.time += 3600
+    @w.functions.async.clear
+    @jobs.figures
+    assert_equal (extra - first).sort, prunes.sole["digests"].sort
+    @w.run_teardown_worker
+    assert_equal [World::DIGEST], @w.registry.images[app_id].keys
+  end
+
+  # Images the registry will not delete are logged and come back each
+  # hour; each hour's batch begins where the last ended, so the other
+  # images still get their turn.
+  def test_images_the_registry_will_not_delete_do_not_keep_the_others_waiting
+    app_id = @w.deploy!["app"]["app_id"]
+    stuck = (1..Hosting::Jobs::PRUNE_BATCH).map { |i| format("%064x", i) }
+    others = (1..100).map { |i| format("%064x", 10_000 + i) }
+    (stuck + others).each { |digest| @w.registry.push(app_id, digest) }
+    @w.registry.delete_refusals = stuck.to_h { |digest| [digest, "ImageReferencedByManifestList"] }
+    @w.lines.clear
+    hours = 0
+    while hours < 4 && !(others & @w.registry.images[app_id].keys).empty?
+      hours += 1
+      @w.functions.async.clear
+      @jobs.figures
+      assert_operator prunes.sole["digests"].length, :<=, Hosting::Jobs::PRUNE_BATCH
+      @w.run_teardown_worker
+      @w.time += 3600
+    end
+    assert_empty others & @w.registry.images[app_id].keys, "every other image went, after #{hours} hours"
+    assert_equal stuck.length + 1, @w.registry.images[app_id].length
+    assert_includes @w.lines, { "event" => "image_delete_refused", "app_id" => app_id, "digest" => stuck.first,
+                                "code" => "ImageReferencedByManifestList" }
+    assert_equal 100, @w.lines.select { |line| line["event"] == "images_pruned" }.sum { |line| line["deleted"] }
+  end
+
+  # A hand-over that fails is logged as that, not as a failed read: the
+  # repository's size is recorded, the other apps go on, and the run
+  # fails at its end.
+  def test_a_deletion_that_cannot_be_handed_over_is_logged_as_that
+    first = @w.deploy!["app"]["app_id"]
+    @w.accounts.limits[World::ACCOUNT] = 3
+    second = @w.deploy!(task: "00000000-0000-4000-8000-000000000402", action: "00000000-0000-4000-8000-000000000401")["app"]["app_id"]
+    [first, second].each { |app_id| @w.registry.push(app_id, World::THIRD_DIGEST, size_bytes: 1) }
+    functions = @w.functions
+    invoke = functions.method(:invoke_async)
+    functions.define_singleton_method(:invoke_async) do |name, payload, **options|
+      raise "made-up invoke failure" if payload["prune_images"] == first
+      invoke.call(name, payload, **options)
+    end
+    @w.lines.clear
+    @w.functions.async.clear
+    error = assert_raises(RuntimeError) { @jobs.figures }
+    assert_match "the image deletions of 1 apps were not started: #{first}", error.message
+    assert_includes @w.lines, { "event" => "image_prune_not_started", "app_id" => first, "error" => "RuntimeError" }
+    assert_empty(@w.lines.select { |line| line["event"] == "image_store_read_failed" })
+    assert_equal 150_000_001, @w.store.app(first)["repository_size_bytes"]
+    assert_includes @w.lines, { "event" => "image_store_size", "bytes" => 300_000_002, "repositories" => 2, "unread" => 0 }
+    assert_equal [{ "prune_images" => second, "digests" => [World::THIRD_DIGEST] }], prunes
+  end
+
+  private def prunes
+    @w.functions.async.select { |name, _| name == "leverage-hosting-teardown" }.map { |entry| entry[1] }.select { |payload| payload["prune_images"] }
+  end
+
   # One failing close never stops the guard from closing the next app.
   def test_one_database_that_will_not_close_does_not_stop_the_guard
     first = @w.deploy!["app"]["app_id"]

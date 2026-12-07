@@ -1068,7 +1068,7 @@ module Hosting
     # the router), and the old one withdrawn, which fails the call if it
     # fails, with the entry marked, so the retry withdraws it
     # (resync_rename).
-    def rename!(app, entry, new_name, by:, owner:, sequence: nil, rename_id: nil)
+    def rename!(app, entry, new_name, by:, owner:, sequence: nil, rename_id: nil, allow_brand: false)
       grant_id = app["latest_grant_id"]
       grant = grant_id && grant(grant_id)
       deploy_id = grant && grant["deploy_id"]
@@ -1105,7 +1105,9 @@ module Hosting
       writes << { check: :records, key: deploy_key(deploy_id), condition: { exists: true, not_in: { "state" => UNFINISHED } } } if deploy_id
       writes << { check: :records, key: account_key(app["account_id"]), condition: unheld(app["account_id"]).last } if owner
       @kv.write_all(writes)
-      @log.call({ "event" => "app_renamed", "app_id" => app["app_id"], "from" => old_name, "to" => new_name, "by" => by })
+      # allow_brand only on an admin's rename that allowed a brand (HA-28).
+      line = { "event" => "app_renamed", "app_id" => app["app_id"], "from" => old_name, "to" => new_name, "by" => by }
+      @log.call(allow_brand ? line.merge("allow_brand" => true) : line)
       if @edge
         sync_edge(new_name, nil, fresh)
         sync_edge(old_name, entry, Store.applied(entry, set: retire, add: {}))
@@ -1468,16 +1470,19 @@ module Hosting
 
     # Marks the app's digest as being deleted by owner, only while no
     # other deletion holds the mark, the app's newest grant is
-    # latest_grant_id, its live deploy is live_deploy_id (whose rollback
-    # the caller read) and the app is not live on the digest, in one
-    # transaction; ConditionFailed otherwise.
-    def begin_image_delete(app_id, digest, latest_grant_id, owner, live_deploy_id: nil)
+    # latest_grant_id, its live deploy is live_deploy_id, the deploy whose
+    # repair withdrew its route is withdrawn_by (nil for none: the caller
+    # read what either could put back, Images.restorable_digests) and the
+    # app is not live on the digest, in one transaction; ConditionFailed
+    # otherwise.
+    def begin_image_delete(app_id, digest, latest_grant_id, owner, live_deploy_id: nil, withdrawn_by: nil)
       now = @clock.call.to_i
       @kv.update_checked(:records, image_key(app_id, digest),
                          set: { "deleting_until" => now + IMAGE_DELETE_SECONDS, "owner" => owner },
                          condition: { below: { "deleting_until" => now } },
                          checks: [[:records, app_key(app_id), { exists: true, equals: { "latest_grant_id" => latest_grant_id,
-                                                                                         "live_deploy_id" => live_deploy_id },
+                                                                                         "live_deploy_id" => live_deploy_id,
+                                                                                         WITHDRAWN_BY => withdrawn_by },
                                                                 not_in: { "live_digest" => [digest] } }]])
     end
 

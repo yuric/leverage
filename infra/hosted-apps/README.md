@@ -19,7 +19,7 @@ Python 3.
 | Stack | Template | Account | Responsibility |
 | --- | --- | --- | --- |
 | `leverage-hosting-organization` | [Organization](organization.yaml) | Management (the shared account) | The apps member account and the service control policies at the root and on it (HA-25). |
-| `leverage-hosting-roles` | [Roles](roles.yaml) | Apps | An IAM administrator creates the app execution role, the router, control (`leverage-hosting`), jobs, deploy, site unpacker and push roles, and one role per schedule. |
+| `leverage-hosting-roles` | [Roles](roles.yaml) | Apps | An IAM administrator creates the app execution role, the router, control (`leverage-hosting`), admin, jobs, deploy, teardown, site unpacker and push roles, and one role per schedule. |
 | `leverage-hosting-network` | [Network](network.yaml) | Apps | The VPC, two private subnets with only the local route, the `apps` and `db` security groups and the DNS Firewall. |
 | `leverage-hosting-data` | [Data](data.yaml) | Apps | The names, records and figures tables, the static sites bucket, the router's log group and the router's key. |
 | `leverage-hosting-database` | [Database](database.yaml) | Apps | The shared Aurora PostgreSQL Serverless v2 cluster, at most 2 ACU, its parameter group and its administrator secret. |
@@ -658,16 +658,20 @@ accepted for launch, and the wait is unchanged.
   `BypassPolicyLockoutSafetyCheck`: without it KMS refuses to make the
   key, as the first deployment showed.
 - Only the deploy role may pass the app execution role, and the control,
-  jobs, deploy and site unpacker roles may pass no other role;
+  admin, jobs, deploy, teardown and site unpacker roles may pass no other
+  role;
   CloudFormation's infrastructure role passing the hosting roles to their
   functions is unaffected.
 - The control API, the only hosting function with a public URL besides the
   router, runs as `leverage-hosting` alone: records, push grants, starting
   deploys and teardowns, and the receipt keys' public halves. The name is
   kept because the account service checks its calls against it, and the
-  push role and the receipt keys' policies trust it. The admin API and the
-  scheduled jobs run as `leverage-hosting-jobs`, which holds the Data API,
-  the database administrator secret and invoke on app functions.
+  push role and the receipt keys' policies trust it. The admin API runs as
+  `leverage-hosting-admin` and the scheduled jobs as
+  `leverage-hosting-jobs`. The admin role holds no invoke on app
+  functions, no Data API and no database administrator secret
+  ([Roles of the admin API and the teardown
+  worker](#roles-of-the-admin-api-and-the-teardown-worker)).
 - A static site's layers are read by the site unpacker,
   `leverage-hosting-site-unpack`, whose role can only read the apps'
   repositories and write under `sites/`; the deploy worker invokes it and
@@ -684,8 +688,8 @@ accepted for launch, and the wait is unchanged.
   sends no answer CloudFront may keep: `no-store`, or `private` for a
   shared app's own caching. The cache key holds no cookie, which is why a
   router answer must never be kept. Every function that writes a name
-  entry updates the store (the control, jobs and deploy roles hold
-  `leverage-hosting-edge-writes`), and the hourly figures reconcile
+  entry updates the store (the control, admin, jobs, deploy and teardown
+  roles hold `leverage-hosting-edge-writes`), and the hourly figures reconcile
   it. Every write names the store's ETag and is checked against the name
   entry after reading it; a withdrawal (before it deletes the name), and
   the deletion of a site's previous files, write the key `_fence` to
@@ -1033,6 +1037,86 @@ Apps that are no longer used keep their places; nothing expires them.
   update the alarms stack's and the service stack's `ConcurrencyQuota`;
   until then, take down apps that are no longer used through the admin
   page.
+
+## Image store
+
+Each app's images live in its own ECR repository, `apps/<app id>`. The
+hosting service bounds them itself (HA-29); no ECR lifecycle policy is
+used, because an image count rule cannot spare the images listed under
+"What is kept".
+
+- A deploy whose image is over 1 GiB by its compressed size in ECR, or
+  whose size ECR does not report, fails `image_invalid` at its first
+  step, before any function, database or file is made. The cap applies
+  to the image a deploy runs.
+- The hourly figures read each live or reserved app's repository once,
+  1,000 images to a call. They record `image_size_bytes`, the live
+  image's size, and `repository_size_bytes`, the sum over every image.
+- Every image read that the app is not keeping is handed to a teardown
+  worker by its digest, at most 500 for an app each hour. The worker
+  reads the app again and deletes each through the check the cleanup and
+  a Waive use, and logs `images_pruned` with the number deleted. An app
+  with more than 500 such images takes more than one hour: each hour's
+  500 begin where the last hour's ended.
+- An image ECR answers that it did not delete, such as one an image
+  index still names, logs `image_delete_refused` with the app, the
+  digest and ECR's `code`. It stays and is handed over again in a later
+  hour.
+- The figures log the sum over the live and reserved apps as
+  `"event": "image_store_size"` with `bytes`, `repositories` and
+  `unread`, before the mends and the sweep.
+  `leverage-hosting-image-store-size` fires when the sum is over 300 GB
+  for two hours running, twice the PRD's 1,000 apps of about 150 MB each.
+  The apps' `repository_size_bytes` in `leverage-hosting-records` show
+  which repository grew.
+
+### What is kept
+
+- The live image.
+- Every image a Waive could put back: the one the live deploy replaced,
+  the one the deploy before it replaced, and so on back, up to a deploy
+  whose replaced version was already deleted. A succeeded deploy's
+  cleanup deletes the version two back, so this is normally one image.
+- The same images while the app is reserved after a repair withdrew
+  its route, when it names no live image. That covers a repair that has
+  yet to put the earlier version back. It also covers one that ended
+  with nothing to put back: the app stays reserved, and those images
+  are kept until its next deploy goes live.
+- The newest grant's image while its deploy runs or may still start.
+
+A deletion is marked first, and only while the app still has the same
+newest grant and the same live or withdrawn deploy as when it was read.
+A grant for a digest being deleted is refused until the deletion ends.
+The deploy worker itself deletes nothing at the end of a failed run
+(the table in `deployer.rb`); the hourly pass does. Retry deploy takes a
+new grant and pushes again.
+
+### When a repository is not read
+
+The reads of all repositories have 240 seconds between them in one run,
+and one repository is read for at most 10 calls. A repository that is
+not read whole logs `image_store_read_failed` with the app and `error`: the
+error's class, `out_of_time` or `too_large`. Then:
+
+- its `repository_size_bytes` stays as last recorded, and the sum counts
+  that value, or what was read of it when that is more;
+- what was read of it is still handed over for deletion;
+- the other apps, the mends and the sweep go on, and the run fails at
+  its end, so the figures function's `Errors` alarm fires.
+
+Each hour starts from another app, so the same repositories are not the
+ones left unread every time. A hand-over to the teardown worker that
+fails logs `image_prune_not_started` and fails the run at its end in the
+same way; the next hour hands the digests over again.
+
+The registry token a grant hands over is ECR's regional authorization
+token, which AWS documents as valid for 12 hours. The grant's own `expires_at` bounds only
+when a deploy may start.
+
+No new permission is needed. The teardown worker deletes with the
+`ecr:BatchDeleteImage` it already has and is handed the digests, so it
+lists no repository; the figures function reads with its
+`ecr:DescribeImages`.
 
 ## The shared cluster's connections
 
@@ -1946,8 +2030,11 @@ deploy, the verification deployment included.
   (docs/IMPLEMENTATION.md, Gates before the first Hosted apps deploy, and
   the pull request that fixed the grant script,
   [#153](https://github.com/yuric/leverage/pull/153)).
-- That a 15-minute ECR global token can be issued from the push session,
-  as ADR 0030 assumes. Deferred to the first deploy.
+- The push session's registry token is ECR's regional authorization
+  token, which AWS documents as valid for 12 hours, not a 15-minute
+  global one. No run has measured how long it works
+  ([ADR 0030](../../docs/adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md),
+  correction of 7 December 2026; [Image store](#image-store)).
 - Resolved by the spike, item 6: the app's credentials used outside AWS
   were refused the calls they must not make, on the verification
   deployment of 5 December 2026
@@ -1962,9 +2049,6 @@ deploy, the verification deployment included.
 - That the figures' Logs Insights query accepts
   `by app, datefloor(@timestamp, 1d) as day`, and that its rows' times
   read as UTC. Deferred to the first deploy.
-- Whether the registry token made from the 15-minute push session stops
-  working when the session ends, or lasts its own lifetime. Deferred to
-  the first deploy.
 - Whether an Inactive app function comes back when other functions share
   its network interface (ADR 0030, Waking and warm invokes). Deferred to
   the first deploy.
@@ -2114,6 +2198,90 @@ guarantees. Before such a rollback:
    update does not put back what was changed by hand.
 
 The router goes on serving live apps throughout.
+
+## Roles of the admin API and the teardown worker
+
+The admin API and the teardown worker once ran as the jobs role and the
+deploy role, and held what those roles hold for other functions. Each now
+has a role of its own, with what its code calls and no more:
+
+| Role | Function | Holds | Does not hold |
+| --- | --- | --- | --- |
+| `leverage-hosting-admin` | `leverage-hosting-admin` | `GetItem`, `Query`, `PutItem`, `UpdateItem` and `ConditionCheckItem` on the names and records tables and their indexes, `Query` on the figures table, invoke of `leverage-hosting-teardown`, the edge key value store writes (`leverage-hosting-edge-writes`), its own log streams | The Data API, `secretsmanager:GetSecretValue`, invoke of `app-*`, `DeleteItem`, `Scan`, ECR, S3, CloudWatch reads, any `kms:` action |
+| `leverage-hosting-teardown` | `leverage-hosting-teardown` | `DeleteFunction`, `GetFunction` and `ListVersionsByFunction` on `app-*`, `ecr:BatchDeleteImage` and `ecr:DeleteRepository` on `apps/*`, the Data API and the database administrator secret (to drop an app's database), `s3:ListBucket` and `s3:DeleteObject` on the sites bucket, DynamoDB on names and records (and `Scan` of records), `Query` and `DeleteItem` on figures, the edge writes, its own log streams | Any `kms:` action, so it cannot sign a receipt and is in no receipt key's policy; `iam:PassRole`; creating, updating or publishing a function; any invoke, itself included |
+
+The deploy role keeps `ecr:GetRepositoryPolicy` and
+`ecr:SetRepositoryPolicy`, and no other role holds either. Nothing in
+`hosting/`, `infra/` or `scripts/` calls them, but Lambda needs them: during
+`CreateFunction` and `UpdateFunctionCode` from an image it uses the caller's
+rights, and when the repository's policy lacks the Lambda grant it adds the
+grant only if the caller may get and set that policy. The hosting service
+makes repositories with no policy, and the app role has no ECR rights, so
+without them the first deploy of every new app fails. The deploy role also
+keeps the rights its worker's own cleanup needs (`Remover#run`,
+`Images.delete_unused`), and still signs receipts through
+`DeploySignsReceipts`.
+
+The log rights move in two phases. This change leaves the admin function's
+log group on the jobs role and the teardown worker's on the deploy role,
+so a service rollback to a release from before this change, which runs
+those functions as the old roles again, still logs. A follow-up change
+removes both once no such release is a rollback target. The jobs role's
+inline policy keeps its name, `run-the-admin-api-and-jobs`: renaming it
+may delete the old policy and put the new one, a window with no rights (not
+checked against CloudFormation).
+
+The service control policy `HostingRolesPassOnlyTheAppRole` lists both new
+roles, so neither can pass any role. The receipt key stacks are unchanged:
+their policy already denies `kms:Sign` to every principal but the deploy
+role, so the teardown worker, which used to sign through the deploy role,
+is now refused by the key as well as by its own policy.
+
+### Updating a deployed account
+
+Update the stacks in this order, each through a change set. The IAM
+administrator updates the roles stack, and the operator the rest.
+
+1. The roles stack, with every parameter unchanged. Pass the current
+   `ReceiptKeyArns` as it is (`UsePreviousValue=true`): an empty value
+   removes `DeploySignsReceipts` and `HostingReadsReceiptKeys`, and the
+   deploy worker could no longer sign. The change set should show two new
+   roles (`AdminRole`, `TeardownRole`) and changes to `JobsRole`,
+   `DeployRole` and `EdgeWrites`, and no replacement of any existing role.
+   It goes first: the service stack names the new roles, which must exist
+   when it updates the two functions. Until the service stack follows, the
+   admin and teardown functions keep running as the jobs and deploy roles,
+   which still hold all they held, so nothing is lost in between.
+   Before step 3, check that the CloudFormation service role (the
+   infrastructure role, `InfraRoleName`) may pass the two new roles,
+   `leverage-hosting-admin` and `leverage-hosting-teardown`, to Lambda, as
+   it does the others: if its `iam:PassRole` names roles one by one, add
+   them, or the update of the two functions fails.
+2. The organization stack, in the management account, with every
+   parameter at its current value, the four network parameters included
+   (`attach-placement-guard.sh` keeps them). It only adds the two role
+   names to `HostingRolesPassOnlyTheAppRole`; it may be updated before
+   step 3 or after it, but before step 3 covers the new roles from their
+   first use.
+3. The service stack, through `release_service.py` as in
+   [Publishing a service release](#publishing-a-service-release). The
+   change set should show the `Admin` and `Teardown` functions modified in
+   place (their `Role`), and no replacement. Any release made from this
+   template moves them.
+4. Afterwards, run `check-guardrails.sh`, call the admin API once through
+   the account service (list one account's apps), and take down a
+   disposable app. Read the `leverage-hosting-admin` and
+   `leverage-hosting-teardown` log groups for `AccessDenied`, and see that
+   the `leverage-hosting-admin-failures`, `leverage-hosting-teardown-errors`
+   and `leverage-hosting-deploy-errors` alarms stay quiet.
+
+The receipt key stacks, the network, data, database and alarms stacks do
+not change. To go back, roll the service stack back to the earlier
+release: its functions then run as the jobs and deploy roles again, which
+still hold every right they had, the log groups included. Roll the roles
+stack back last. Once the follow-up has removed those two log groups
+from the jobs and deploy roles, a rollback to a release from before this
+change leaves those two functions without logs.
 
 ## Rollback and teardown
 

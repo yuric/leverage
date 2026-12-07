@@ -361,6 +361,32 @@ def check_descriptors(cases):
     cases.check("an omitted image-tool fact fails before Swift is generated",
                 missing_code == 1 and "has_image_tool" in missing_output, missing_output)
 
+    # FR-221, ADR 0046 item 3: the two subagent facts reach Swift with their
+    # evidence and tool version, and a way to turn subagents off names the
+    # version it was read on.
+    usage_cases = {"true": "yes", "false": "no", "unknown": "unknown"}
+    off_cases = {"none": "noneKnown", "build_agent_deny_rule": "buildAgentDenyRule"}
+    for path in sorted(HARNESSES.glob("*.json")):
+        descriptor = load(path)
+        usage, off = descriptor["subagent_usage_read"], descriptor["subagent_off"]
+        block = re.search(r"harness: \." + re.sub(r"_([a-z])", lambda m: m[1].upper(), descriptor["harness"])
+                          + r",.*?subagents: SubagentFacts\(usageRead: Evidenced\(\.(\w+), \.(\w+)\), "
+                          + r"usageReadVersion: ([^,]+), off: Evidenced\(\.(\w+), \.(\w+)\), offVersion: ([^)]+)\)",
+                          swift, re.S)
+        version = (lambda value: "nil" if value is None else f'"{value}"')
+        cases.check(f"{descriptor['harness']} carries its subagent facts into Swift",
+                    block is not None and block.group(1) == usage_cases[usage["value"]]
+                    and block.group(3) == version(usage["tool_version"])
+                    and block.group(4) == off_cases[off["way"]] and block.group(6) == version(off["tool_version"]))
+
+    def way_without_version(providers, harnesses, schemas):
+        def change(descriptor):
+            descriptor["subagent_off"] = {"way": "build_agent_deny_rule", "tool_version": None}
+        edit(harnesses / "codex.json", change)
+    way_code, way_output, _, _ = run_descriptors(way_without_version)
+    cases.check("a way to turn subagents off without its tool version fails before Swift is generated",
+                way_code == 1 and "subagent_off" in way_output, way_output)
+
     for path in sorted(HARNESSES.glob("*.json")):
         descriptor = load(path)
         best_effort = str(descriptor["best_effort_isolation"]).lower()
@@ -511,7 +537,7 @@ def check_token_descriptors(cases, swift):
                 'replyFile: "opencode/openrouter/run-signed-out.json", basis: .invented)' in swift)
     cases.check("only opencode, which runs tokens, records its key variable and whether its commands can read it",
                 swift.count("keyHiddenFromCommands: Evidenced(") == 1
-                and "keyHiddenFromCommands: Evidenced(false, .unverified))" in swift
+                and "keyHiddenFromCommands: Evidenced(false, .unverified)," in swift
                 and 'keyVariable: Evidenced("LEVERAGE_OPENCODE_API_KEY", .unverified)' in swift)
 
     code, out, made, _ = run_descriptors(lambda providers, harnesses, schemas: made_up_token_harness(harnesses))

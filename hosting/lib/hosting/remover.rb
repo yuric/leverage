@@ -774,6 +774,10 @@ module Hosting
         # switched version unchecked or a repair pending: never its steps
         # or its receipt (Deployer#repair).
         Deployer.new(deps).repair(event["clean_up"])
+      elsif event["prune_images"]
+        # An app whose repository the hourly figures found holding images
+        # nothing may bring live (Images.prune).
+        Images.prune(deps, event["prune_images"], event["digests"])
       else
         Teardown.new(deps).run(event.fetch("teardown_account"))
       end

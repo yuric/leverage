@@ -5,6 +5,9 @@ module Leverage
     # clock read once after the lock, shared by every event of the command),
     # and the events written so far. Entries write events through emit.
     class Context
+      # ADR 0015: only Finishing.complete writes task.done.
+      class TaskDoneOutsideFinishing < StandardError; end
+
       attr_reader :request, :workspace, :at, :events, :write_seconds
 
       # The caller the commands row is stored under: the request's, or the
@@ -48,6 +51,10 @@ module Leverage
       # a fresh lease's or an interruption's run (FR-199); it writes no
       # event.
       def emit(type, **fields)
+        if type.to_s == "task.done" && !@completing_task
+          raise TaskDoneOutsideFinishing, "task.done is written only by Finishing.complete (ADR 0015)"
+        end
+
         fields = { cause_id: @cause_id }.merge(fields) if @cause_id
         fields = fields.merge(effective_at: not_before_task(fields)) unless effective_at == at || fields.key?(:effective_at)
         event = EventLog.append(self, type: type, **fields)
@@ -57,6 +64,16 @@ module Leverage
         TaskTags.on_done(self, event) if type == "task.done"
         TaskRuns.on_event(self, event)
         event
+      end
+
+      # Lets the block write task.done (ADR 0015). Finishing.complete opens
+      # it; so do test fixtures that write a Done task's history.
+      def completing_task
+        saved = @completing_task
+        @completing_task = true
+        yield
+      ensure
+        @completing_task = saved
       end
 
       # Runs the block as the requester of a pending transition (milestone

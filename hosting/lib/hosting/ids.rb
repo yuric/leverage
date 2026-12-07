@@ -41,18 +41,19 @@ module Hosting
     # The catalog entry's short name and four random letters and digits,
     # within the 63 characters of a DNS label, and never a reserved name.
     # The suffix keeps every name off the reserved list today; the check
-    # keeps it so if the form ever changes. rename: a rename's new name
-    # (HA-28), whose four characters never complete a blocked word
-    # (blocked_name?): that draw is drawn again. A new app's name is not
-    # checked for blocked words.
-    def app_name(short_name, random = SecureRandom, reserved: RESERVED_NAMES, rename: false)
+    # keeps it so if the form ever changes. check_words: the name of a new
+    # app and of a rename (HA-28), whose four characters never complete a
+    # blocked word (blocked_name?, with a brand the admin allowed): that
+    # draw is drawn again. The prefix is checked by the caller
+    # (Check.new_short_name, rename_prefix?).
+    def app_name(short_name, random = SecureRandom, reserved: RESERVED_NAMES, check_words: false, allow_brand: false)
       prefix = short_name || "app"
       raise ArgumentError, "bad short name" unless SHORT_NAME.match?(prefix)
       NAME_ATTEMPTS.times do
         name = "#{prefix}-#{token(4, NAME_SUFFIX, random)}"
-        return name unless reserved.include?(name) || (rename && blocked_name?(name))
+        return name unless reserved.include?(name) || (check_words && blocked_name?(name, allow_brand: allow_brand))
       end
-      raise ArgumentError, "only reserved names drawn"
+      raise ArgumentError, "no free or allowed name drawn"
     end
 
     # The prefix of a name app_name made: the name without its hyphen and
@@ -61,32 +62,99 @@ module Hosting
       name.sub(/-[a-z0-9]{4}\z/, "")
     end
 
-    # Words no rename's prefix may hold (HA-28): Leverage's own, which
-    # would pass an app off as the service, and the commonest words of
-    # sign-in pages and of brands they imitate. A new app's short name,
-    # which comes from Leverage's own catalog, is not checked. A full brand
-    # check is the owner's decision.
-    BLOCKED_WORDS = %w[leverage ageoflever login signin verify account secure wallet bank paypal apple google microsoft
-                       amazon stripe].freeze
-    # Digits read as the letters they stand in for, before the other
-    # digits are dropped: "paypa1" is "paypal".
-    LOOKALIKES = %w[0135 oles].freeze
+    # Words no rename's prefix, and no new app's short name, may hold
+    # (HA-28). A full brand check is the owner's decision. The API and the
+    # Mac app hold the same lists, and api/contract/app_names.json the
+    # cases all three are tested against.
+    #
+    # Leverage's own names, which would pass an app off as the service:
+    # refused anywhere, the hyphens dropped.
+    LEVERAGE_NAMES = %w[leverage ageoflever].freeze
+    # The commonest words of sign-in pages: refused as a whole part between
+    # hyphens, so "my-bank" is refused and "bankside-cafe" is not.
+    SIGN_IN_WORDS = %w[login signin verify account secure wallet bank].freeze
+    # Brands sign-in pages imitate: refused at the start of a part, so
+    # "apple-pie" is refused and "pineapple" is not, unless an admin's
+    # rename allows it (allow_brand).
+    BRANDS = %w[paypal apple google microsoft amazon stripe].freeze
+    BLOCKED_WORDS = (LEVERAGE_NAMES + SIGN_IN_WORDS + BRANDS).freeze
+    # How a person may read a name. 1, i and l read as one letter, in the
+    # name and in the blocked words alike. The hyphens are dropped, and the
+    # digits are read two ways: 0, 3, 4, 5, 7 and 8 as o, e, a, s, t and b,
+    # or only 0, 3 and 5 as letters; the other digits are dropped. The same
+    # tables are the API's (HostedApps.prefix_problem): keep them equal.
+    ONE_LIKE = %w[1i ll].freeze
+    DIGIT_READINGS = [%w[034578 oeastb], %w[035 oes]].freeze
+    # rn reads as m and vv as w: each blocked word is searched for in every
+    # spelling these allow, in the name as it is written.
+    LETTER_PAIRS = { "m" => %w[m rn], "w" => %w[w vv] }.freeze
 
-    # Whether a name, read as a person would read it, holds a blocked word:
-    # in lower case, with the lookalike digits read as letters, then the
-    # hyphens and the other digits dropped.
-    def blocked_name?(name)
-      read = name.to_s.downcase.tr(*LOOKALIKES).delete("-0-9")
-      BLOCKED_WORDS.any? { |word| read.include?(word) }
+    def spellings(word)
+      word.tr(*ONE_LIKE).chars.reduce([""]) do |heads, char|
+        heads.product(LETTER_PAIRS.fetch(char, [char])).map(&:join)
+      end
     end
 
-    # The prefix an owner or an admin types to rename an app (HA-28): the
+    BLOCKED_SPELLINGS = BLOCKED_WORDS.to_h { |word| [word, spellings(word)] }.freeze
+
+    # The ways a person may read a text: in lower case, its hyphens
+    # dropped, read with each of DIGIT_READINGS.
+    def reads(text)
+      text = text.downcase.delete("-").tr(*ONE_LIKE)
+      DIGIT_READINGS.map { |from, to| text.tr(from, to).delete("0-9") }
+    end
+
+    # The blocked word a name holds, read as a person would read it, or nil:
+    # one of LEVERAGE_NAMES anywhere in the whole name, one of SIGN_IN_WORDS
+    # as a whole part between its hyphens, or one of BRANDS at the start of
+    # a part, unless allow_brand.
+    def blocked_word(name, allow_brand: false)
+      word_refusal_and_word(name, allow_brand: allow_brand)&.last
+    end
+
+    # Which check refuses a name, as api/contract/app_names.json names it
+    # ("leverage", "sign_in" or "brand"), or nil.
+    def word_refusal(name, allow_brand: false)
+      word_refusal_and_word(name, allow_brand: allow_brand)&.first
+    end
+
+    def word_refusal_and_word(name, allow_brand: false)
+      whole = reads(name.to_s)
+      part_reads = name.to_s.split("-").flat_map { |part| reads(part) }
+      if (word = word_spelled(LEVERAGE_NAMES) { |spelling| whole.any? { |read| read.include?(spelling) } })
+        ["leverage", word]
+      elsif (word = word_spelled(SIGN_IN_WORDS) { |spelling| part_reads.include?(spelling) })
+        ["sign_in", word]
+      elsif !allow_brand && (word = word_spelled(BRANDS) { |spelling| part_reads.any? { |read| read.start_with?(spelling) } })
+        ["brand", word]
+      end
+    end
+
+    # The first of words with a spelling the block accepts.
+    def word_spelled(words)
+      words.find { |word| BLOCKED_SPELLINGS[word].any? { |spelling| yield spelling } }
+    end
+
+    def blocked_name?(name, allow_brand: false)
+      !blocked_word(name, allow_brand: allow_brand).nil?
+    end
+
+    # The prefix an owner or an admin types to rename an app, and the short
+    # name a new app's grant carries (HA-28): the
     # short name's form, with no two hyphens together (so no label reads as
     # an IDNA "xn--" one) and no blocked word (blocked_name?). Leverage adds
     # the hyphen and the four random characters (app_name), so a renamed
     # app's name, like a new one's, never equals a reserved name.
-    def rename_prefix?(prefix)
-      prefix.is_a?(String) && SHORT_NAME.match?(prefix) && !prefix.include?("--") && !blocked_name?(prefix)
+    def rename_prefix?(prefix, allow_brand: false)
+      refusal(prefix, allow_brand: allow_brand).nil?
+    end
+
+    # Why a prefix is refused, as api/contract/app_names.json names it
+    # ("form", "leverage", "sign_in" or "brand"), or nil. allow_brand: an
+    # admin's rename that allows a brand.
+    def refusal(prefix, allow_brand: false)
+      return "form" unless prefix.is_a?(String) && SHORT_NAME.match?(prefix) && !prefix.include?("--")
+      word_refusal(prefix, allow_brand: allow_brand)
     end
   end
 end

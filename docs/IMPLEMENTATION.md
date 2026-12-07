@@ -626,7 +626,10 @@ against stand-ins, not that AWS has been seen to behave as it expects.
    throttle.** Closed. Control runs alone as `leverage-hosting`, narrowed
    to records, push grants, starting deploys and teardowns, and the
    receipt keys' public halves: no Data API, no database secret, no invoke
-   on `app-*`. The admin API and the jobs run as `leverage-hosting-jobs`.
+   on `app-*`. The admin API runs as `leverage-hosting-admin` (no Data API,
+   no database secret, no invoke on `app-*`) and the jobs as
+   `leverage-hosting-jobs`; the teardown worker has its own role and no
+   receipt key.
    Router and control have reserved concurrency (`RouterConcurrency`,
    `ControlConcurrency`) and a control throttle alarm. With no CloudFront
    in front of control, each execution environment limits an address to
@@ -1138,7 +1141,7 @@ The plan's `[owner-later]` choices are in question 10, not here.
 | --- | --- |
 | PV-1, PV-2 | PV-1: Evidence levels: `probe`, `help`, `documented`, `unverified`. PV-2: The runner's command lines, in [ARCHITECTURE.md](ARCHITECTURE.md#providers-tools). |
 | PV-3, PV-7, PK-2, PK-5, PK-6 | PV-3, PV-7: Where the helper looks for a tool; the stand-in tools. PK-2: The app writes the server folder once and starts the containers. PK-5, PK-6: Plain HTTP on loopback; the first sign-in is in the app. |
-| PK-7, TS-8 | PK-7: A seat's token lives only in its runner's environment. TS-8: Golden traces 09 and 10 run whole; 01 to 08 are listed as not yet runnable, each with its milestone. |
+| PK-7, TS-8 | PK-7: A seat's token reaches only its runner, as the first line of the runner's standard input, never its environment ([ADR 0051](adr/0051-tokens-reach-the-helper-and-runner-on-standard-input.md), Proposed). TS-8: Golden traces 09 and 10 run whole; 01 to 08 are listed as not yet runnable, each with its milestone. |
 | TS-9, TS-10 | One end-to-end script; test 6 is a claim race and a reader tailing by `seq`. |
 
 **Mac app:**
@@ -2168,7 +2171,7 @@ skeleton's pull request description, as rule AR-004 asks.
     | Q-3 | Projects, Activity, deleting content, workspace settings and the MCP server arrive in Questions and approvals. | Now, or no milestone. |
     | Q-4 | API tokens in Add credential arrive in Credentials. | Both kinds now. |
     | Q-5 | Packaging row: helper and runner ship inside the app, which starts containers through Docker Desktop; built on the owner's Mac, not notarized. | A launch agent, or a notarized installer. |
-    | Q-6 | App issues the helper a new token at each start, in its environment only; HTTP on loopback, HTTPS once the server leaves the Mac. | A stored token. |
+    | Q-6 | App issues the helper a new token at each start, on its standard input only ([ADR 0051](adr/0051-tokens-reach-the-helper-and-runner-on-standard-input.md), Proposed); HTTP on loopback, HTTPS once the server leaves the Mac. | A stored token. |
     | Q-7 | Pasted API token reaches the helper over standard input and goes into the Keychain, built with API tokens. | Decide it with that milestone. |
     | Q-8 | Speed row carries the measured 4.7 ms. | Leave the figure a guess. |
     | Q-9 | A builder may read the notes of its task's failed reviews, returned with the briefing outside its hash. | Rework without knowing why the review failed. |
@@ -2205,7 +2208,7 @@ skeleton's pull request description, as rule AR-004 asks.
     | MA-7 | Owner's session kept in the login Keychain; a rebuilt app may ask once to read it. | Sign in at every launch. |
     | PK-1 | One app bundle, built on the owner's Mac by `scripts/build_app.sh`, signed ad hoc. | A launch agent; a notarized installer. |
     | PK-3 | Docker Desktop must already be installed; the app starts it. | Bundle another container runtime. |
-    | PK-4 | New helper token at each app start, in the helper's environment only, restarted at most three times a minute. | Keychain token and a helper that outlives the app. |
+    | PK-4 | New helper token at each app start, on the helper's standard input only, restarted at most three times a minute. | Keychain token and a helper that outlives the app. |
     | PK-8 | Agents work only while the app is open; closing the window keeps them, quitting stops them. | A helper that outlives the app. |
     | PK-9 | Whole loop runs in CI on Linux (`e2e` job); if not buildable there in two attempts, the job is removed and the script stays local (first-run failure fixed, passed on `main`). | A fake server on the Mac side. |
     | PK-10 | First run on real logins is the owner's (below). | None; no agent can sign in. |
@@ -3745,6 +3748,25 @@ skeleton's pull request description, as rule AR-004 asks.
     unknown, which would refuse every token run until each fact is checked
     on the installed opencode version.
 
+    **Built behind the switch** in [#457](https://github.com/yuric/leverage/pull/457), still a proposal: the
+    API's `LEVERAGE_SUBAGENTS_ENABLED`, off unless exactly `true` and never
+    set by the native runtime; the claim's and the review start's
+    `subagents_enabled`, present only while it is on; the join
+    instructions' and the runner's text, only while it is on; and the two
+    facts in every harness descriptor. FR-221 is built but inert: the
+    runner applies a way only once its `subagent_off` evidence is `probe`,
+    and opencode's deny rule stays `documented`, so no run changes until
+    the maintainer's probe passes. The refusal of a token run whose harness
+    names no way is not built, as no token run may be refused before the
+    owner accepts. No harness names any other way, so with the switch on a
+    login run goes ahead as today and only its instructions change; a token
+    run is not told it may start subagents, as its usage reading is not
+    shown to include them. The runner reads the switch only from a claim or
+    review start this runner made, and keeps it while the work stays held
+    (a changed briefing, a pause and its resume). Any run without that
+    result, including a rework after a failed review and any run after the
+    runner restarts, runs as with the switch off.
+
 <!-- markdownlint-disable-next-line MD029 -->
 64. **What a build may run.** Item 5 of
     [#59](https://github.com/yuric/leverage/issues/59) (tracker item N7):
@@ -3920,6 +3942,43 @@ skeleton's pull request description, as rule AR-004 asks.
     the owner confirms or reverses it.
 
 <!-- markdownlint-disable-next-line MD029 -->
+71. **Limiting sign-in guesses per account (ADR 0050).** The account
+    service limits wrong passwords per client address only. A per-account
+    limit was built and withdrawn in review, because it could keep an
+    owner out of the account. Proposed by the orchestrator under the
+    owner's delegation as
+    [ADR 0050](adr/0050-limiting-sign-in-guesses-per-account.md): a
+    per-account limit on wrong passwords, with a device token, issued at a
+    successful sign-in or a completed password reset, that exempts the
+    owner's devices from it. An emailed sign-in link and a rate limit at
+    the network edge are its alternatives; the second can be added beside
+    it. The orchestrator rules on it overnight under the owner's
+    delegation, and the owner confirms. *Chosen meanwhile:* sign-in stays
+    limited per address, as before; nothing is built until the owner
+    confirms.
+
+<!-- markdownlint-disable-next-line MD029 -->
+72. **Tokens on standard input instead of the environment
+    ([ADR 0051](adr/0051-tokens-reach-the-helper-and-runner-on-standard-input.md)).**
+    Any process of the same user can read another process's startup
+    environment, so a coding tool an app-run seat starts could read every
+    running seat's token and the helper's token. *Chosen:* the app writes
+    the helper's token as the first line of the helper's standard input,
+    and the helper writes a seat's token as the first line of its runner's
+    standard input, with a token run's API token on the second line;
+    neither token is in a process environment. That amends item 3 of
+    ADR 0004 and item 6 of ADR 0006, which stay Accepted, and the "one
+    line" of ADR 0024 item 8. It was an overnight ruling by the
+    orchestrator under the owner's delegation; the owner confirms. Once
+    the owner accepts, the PRD's sentences that the seat token "reaches
+    the run through the process environment" (Credentials, "Two kinds") and that
+    the helper's token is passed "in the helper's process environment"
+    (Open decisions, "How the helper signs in to the server") change to say
+    standard input. Still open: an outside client's `LeverageMCP` takes
+    its seat token from its environment, and a token run's provider key
+    is in opencode's environment.
+
+<!-- markdownlint-disable-next-line MD029 -->
 73. **The hosting service's events carry a per-app token (ADR 0052).** A web
     app's events front cannot tell the hosting service's migrate and warm
     events from any other request on its port, so the handler has
@@ -3937,6 +3996,95 @@ skeleton's pull request description, as rule AR-004 asks.
     the events path under `/.leverage/` as well, and when the deployer
     should start refusing images whose front lacks the check. Nothing is
     built until the owner confirms.
+
+<!-- markdownlint-disable-next-line MD029 -->
+74. **A new app's catalog short name and HA-28's prefix rule.** HA-28
+    holds the prefix a person types to rename an app to a rule: no two
+    hyphens together and no blocked word, read as a person reads it. A
+    new app's name starts with its catalog entry's short name, which
+    comes from Leverage's own catalog. Is that short name held to the
+    same rule? *Chosen meanwhile, by an overnight ruling of the
+    orchestrator under the owner's delegation (2026-12-07):* it is, so
+    the blocked words, approved on 2026-12-05 for renames only, now apply
+    to new apps too. The hosting service refuses a push grant for a new app whose short name
+    fails the rule, an app that exists keeps deploying, the four drawn
+    characters of a new app's name never complete a blocked word, and the
+    server names the short name `app` when a catalog entry's id would fail
+    the rule. Every entry of the launch catalog passes. The same ruling
+    has HA-28 read more lookalike letters and digits, for a rename and a
+    new app alike. Open: the owner confirms or reverses both
+    ([HA-28](hosted-apps/PRD.md#requirements)).
+
+<!-- markdownlint-disable-next-line MD029 -->
+75. **The restore's swap (ADR 0038).** Proposed; overnight ruling by the
+    orchestrator under the owner's delegation; owner confirms. The ruling
+    accepts [ADR 0038](adr/0038-swap-the-restored-database-in-by-rename.md)
+    with changes. When the reply to the swap's COMMIT was lost,
+    `bin/restore` said the database was kept as it was, although the swap
+    may have committed, and the next run then dropped the set-aside
+    original. It now looks for the set-aside copy before it reports: if
+    the copy is there, the swap committed and the restore finishes; if the
+    server cannot be reached, it reports the outcome as unknown. A
+    set-aside copy is marked once its swap is confirmed, and a later run
+    drops only marked copies. The ADR now says that the compared copy's
+    other tables are an older snapshot, not derived from events; that
+    `--stage-runtime` skips the clean-up and the public app's start of its
+    workspace runs only its earlier-copy part; that the Mac app never runs the full
+    clean-up; and that rejecting it needs more than reverting #391,
+    because of [#415](https://github.com/yuric/leverage/pull/415). Open:
+    whether the owner confirms the ruling.
+<!-- markdownlint-disable-next-line MD029 -->
+77. **How each app's image store is bounded
+    ([HA-29](hosted-apps/PRD.md#requirements)).** Neither the hosted-apps
+    PRD nor the cost model stated a cap on an app's images. *Chosen
+    meanwhile, proposed by the orchestrator under the owner's delegation
+    (2026-12-07):* every hour the hosting service deletes any image
+    nothing may still bring live, a failed deploy's among them, at most
+    500 for an app each hour, always keeping the live image, every image
+    a Waive or a pending repair could put back and the newest grant's
+    while it may still go live. A deploy refuses an image over 1 GiB
+    compressed. An operator alarm fires when the live and
+    reserved apps' repositories hold over 300 GB for two hours. No ECR
+    lifecycle policy is used, because a count rule could expire the live
+    image. The push grant's registry token lasts 12 hours, and ADR 0030
+    carries a dated correction. Open: the owner confirms the 1 GiB cap
+    and the 300 GB threshold, or sets others.
+
+<!-- markdownlint-disable-next-line MD029 -->
+79. **HA-28's name check by whole part (tracker item D51b).** The check
+    refused a name holding a blocked word anywhere, read with its hyphens
+    dropped, so `blog-index` (b-login-dex), `bankside-cafe` and
+    `secured-notes` were refused. *Chosen meanwhile, by an overnight
+    ruling of the orchestrator under the owner's delegation
+    (2026-12-07):* Leverage's own names stay refused anywhere; a sign-in
+    word is refused only as a whole part between hyphens; a brand is
+    refused at the start of a part, and an admin's rename may allow one
+    (AD-19, `allow_brand`). No override existed, so the smallest one was
+    added: a box on the admin's Rename confirmation. The readings of
+    question 74 are kept, applied to the whole name and to each part. The
+    API, the hosting service and the Mac app share the word lists and
+    test cases in `api/contract/app_names.json`. A word split by a hyphen,
+    such as `sign-in` or `pay-pal`, now passes, as the whole-part rule
+    intends. So does a brand behind a leading `0`, `1`, `3`, `5`, `i` or
+    `l`, which are read as letters (`0paypal`, `1apple`), while a digit
+    that is dropped does not hide one (`2paypal` is refused). Renaming
+    stays off. Open: the owner confirms or reverses it
+    ([HA-28](hosted-apps/PRD.md#requirements)).
+
+<!-- markdownlint-disable-next-line MD029 -->
+76. **The two halves of ADR 0041.**
+    [ADR 0041](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md)
+    designs the eight findings the first review of #312 left, in two halves
+    that can be accepted separately. *Ruled overnight on 2026-12-07 by the
+    orchestrator under the owner's delegation:* the hosted-access half
+    (findings 1 to 3 and 8) is accepted on the owner's behalf, and the
+    owner may reverse it. Its guard had shipped with the proposal; a deletion
+    confirmed after the workspace locked now only sets a notice on Sign in,
+    keeping the mode, the fields and a sign-in in progress. The
+    invoice-identity half (findings 4 to 7) is not accepted: no code
+    changes for it, and the ADR records each finding as a residual with its
+    preconditions. Open: whether the owner confirms both parts of the
+    ruling, and whether any of findings 4 to 7 should be closed after all.
 
 ## Waiting for the owner
 
@@ -3964,11 +4112,11 @@ run is also listed here until the owner has read it.
 | [ADR 0035](adr/0035-one-fenced-lease-per-app-database.md), Accepted | Claude proposed one fenced lease per app database for Hosted apps, after four rounds of ownership fixes (#269, #285, #291, #295), and revised it after three reviews of #299: each finding is closed by one of its numbered invariants, and the service's first deployment is this release or later, never rolled back below it (infra/hosted-apps/README.md). The owner delegated accepting it on 2026-12-04, and it was accepted on the owner's behalf that day; the owner may reverse it. After the fifth review of #299, the same day, its item 5 was rewritten in place and its item 9 extended, by the managing agent's decision under that delegation: once an app has been live a Waive never drops its database or login, and once two deploys have been live on it no removal of one takes the whole app, so what a failed deploy made on such an app stays until the app is removed (the removal of the only deploy an app was live through still takes the app, after the sixth review), and a rollback across a later change of the record format is an operator procedure. Both were confirmed with the other decisions of 2026-12-04 by an overnight ruling of the orchestrator under the owner's delegation on 2026-12-07, which the owner confirms; HA-11 now says what a Waive leaves on an app that has been live. Spike item 4 was accepted on the verification deployment's deploys, with its own checks not recorded ([results](../infra/hosted-apps/README.md#results-of-5-december-2026)), so the fence, the sealed databases and the change of owner stay unproven on Aurora until item 4's own checks run. |
 | Questions 53 to 59, decided on the owner's behalf | On 2026-12-04 the owner delegated [questions 53 to 59](#questions-for-the-owner) and asked for them to be decided on the built or recommended option. Each was decided as built; the owner confirms or reverses each one. The sentences proposed in questions 53, 56, 57 and 58 are now in HA-18, FR-023, FR-180 and FR-192. |
 | [ADR 0037](adr/0037-subscription-plans-in-an-admin-edited-table.md), Accepted | Claude, as the Master Orchestration Thread, recorded on 2026-12-05 under the owner's delegation the already built decision of #142 (the owner's decision of 2026-12-02): subscription plans live in an admin-edited `plans` table of the account service and the Mac reads `GET /subscription/plans`, not a shared fact file or Stripe as the source. The owner may reverse it and reads it. |
-| [ADR 0038](adr/0038-swap-the-restored-database-in-by-rename.md), Proposed | Claude proposed it in [#391](https://github.com/yuric/leverage/pull/391), in a delegated run. `bin/restore --replace` now sets the database aside and gives the restored copy its name in one transaction, where decision 6 of [ADR 0010](adr/0010-daily-backup-and-restore.md) dropped it first. The Master Orchestration Thread let the code merge while the ADR waits. Accept it, and ADR 0010 is marked as superseded in that step; reject it, and reverting #391 brings back decision 6 as built. Decision 3 was amended with the fix for v0.1.0-beta.9's missing `dropdb`: an earlier build's `_restoring_` copy is now dropped once the live database is shown to hold every event it holds. |
+| [ADR 0038](adr/0038-swap-the-restored-database-in-by-rename.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Claude proposed it in [#391](https://github.com/yuric/leverage/pull/391), in a delegated run. `bin/restore --replace` now sets the database aside and gives the restored copy its name in one transaction, where decision 6 of [ADR 0010](adr/0010-daily-backup-and-restore.md) dropped it first. The Master Orchestration Thread let the code merge while the ADR waits. Decision 3 was amended with the fix for v0.1.0-beta.9's missing `dropdb`: an earlier build's `_restoring_` copy is now dropped once the live database is shown to hold every event it holds. The overnight ruling of 2026-12-07 accepts it with changes ([question 75](#questions-for-the-owner)): a swap whose COMMIT reply is lost is checked before it is reported, and the ADR's account of the clean-up and its limits is corrected. Accept it, and ADR 0010 is marked as superseded in that step; reject it, and reverting #391 alone is not enough, as [#415](https://github.com/yuric/leverage/pull/415) built on it. |
 | Beta setup item 1: the native workspace's overruns; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Ruled on 2026-12-07 ([question 70](#questions-for-the-owner)): both accepted as shipped, and the 6 December native figures are the [budgets](DEPLOY.md#native-runtime-budgets), flagged over 12 seconds or 700 MiB. Subtask 1.1 of the [beta setup brief](beta-setup/PRD.md) makes the beta's figures from the same Mac the budgets and has overruns recorded for the owner. The question was: accept the native workspace's 0.4 s longer first start (10.05 s against 9.67 s) and 428 MiB larger app (637 MiB against 208.6 MiB), against no Docker Desktop (2.10 GiB), or reject them. Measured on signed v0.1.0-beta.9 on a shared Mac on 2026-12-06 ([runtime evaluation](beta-setup/runtime-evaluation.md#native-workspace-resources-against-the-beta-december-6-2026)). Confirm it, and the budgets stand; reverse it, and the native runtime's size or first start is reworked before the next beta. |
 | [ADR 0039](adr/0039-seed-the-plans-of-an-empty-accounts-database.md), Proposed; overnight ruling by the orchestrator under the owner's delegation: accept as written; owner confirms | Claude proposed it in [#400](https://github.com/yuric/leverage/pull/400), in a delegated run. A new account service database now gets the three default plans from `STRIPE_PRICE_*` through `db/seeds.rb` and the release job's `accounts:seed_plans`. Accept it, and ADR 0037's "The seed" bullet is marked as superseded in that step; reject it, and reverting #400 brings back a database with no plans until an admin creates them. |
-| [ADR 0040](adr/0040-deletion-reads-every-subscription-from-stripe.md), Proposed | Claude proposed it in [#405](https://github.com/yuric/leverage/pull/405), in a delegated run, at the Master Orchestration Thread's request. Account deletion now lists the Customer's subscriptions in Stripe and refuses while any would still bill, settles each completed Checkout attempt on its own, and has a bounded way out for a session or Customer Stripe no longer finds. Accept it, and ADR 0023's sentence "That is the only Stripe call deletion makes" is marked as superseded in that step; reject it, and the deletion check goes back to the one subscription row, which can miss a second subscription that bills. |
-| [ADR 0041](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md), Proposed | Claude proposed it in [#411](https://github.com/yuric/leverage/pull/411), in a delegated run, at the Master Orchestration Thread's request (tracker item P65). A design for the eight findings the first review of #312 left. Findings 1 to 3 are recorded as practically unreachable while there is one hosted account per workspace and per running process, an invariant guarded where a granted lease is saved by a check that ships with it and logs a mismatch, stopping only debug builds. Its known exception, a declined beta import, leaves a residual of finding 3, which is stated. A late deletion confirmation no longer resets the Sign in form, and a failed payment keeps the invoice id it was given. Its two halves, hosted access and invoice identity, can be accepted separately. Accept one or both, and each is implemented in its own pull request; reject it, and the findings stay as they are on `main`. |
+| [ADR 0040](adr/0040-deletion-reads-every-subscription-from-stripe.md), Proposed; overnight ruling by the orchestrator under the owner's delegation: accept with changes; owner confirms | Claude proposed it in [#405](https://github.com/yuric/leverage/pull/405), in a delegated run, at the Master Orchestration Thread's request. The overnight ruling of 2026-12-07 accepted it with changes: an open Checkout whose session Stripe twice answers as missing is set aside and reads as expired, the Mac shows the service's running-subscription refusal with its billing portal route, the runbook's restricted key gets Accounts Read, and the ADR records two known limits (nothing reads Stripe again between the list and the delete; an unknown subscription status counts as not billed). The rule stays: refuse while billed, never cancel. Account deletion now lists the Customer's subscriptions in Stripe and refuses while any would still bill, settles each completed Checkout attempt on its own, and has a bounded way out for a session or Customer Stripe no longer finds. Accept it, and ADR 0023's sentence "That is the only Stripe call deletion makes" is marked as superseded in that step; reject it, and the deletion check goes back to the one subscription row, which can miss a second subscription that bills. |
+| [ADR 0041](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md), Accepted on the owner's behalf, the hosted-access half only; overnight ruling by the orchestrator under the owner's delegation; the owner may reverse it | Claude proposed it in [#411](https://github.com/yuric/leverage/pull/411), in a delegated run, at the Master Orchestration Thread's request (tracker item P65). A design for the eight findings the first review of #312 left. On 2026-12-07 the hosted-access half was accepted on the owner's behalf and the invoice-identity half was not ([question 76](#questions-for-the-owner)). Findings 1 to 3 are recorded as practically unreachable while there is one hosted account per workspace and per running process, an invariant guarded where a granted lease is saved by a check that shipped with the proposal and logs a mismatch, stopping only debug builds. Its known exception, a declined beta import, leaves a residual of finding 3, which is stated. A late deletion confirmation no longer resets the Sign in form (finding 8). Findings 4 to 7 change no code and are recorded as residuals, each with its preconditions. The owner confirms or reverses the ruling. |
 | [ADR 0042](adr/0042-agents-manage-agents-inside-the-owners-grant.md), Accepted on the owner's behalf; the owner may reverse it | The orchestrator proposed it under the owner's delegation on 2026-12-07 in [#419](https://github.com/yuric/leverage/pull/419), with FR-207 to FR-209 (#59, tracker item N3): a seat with Manage agents connects, changes, pauses and removes only the agents it added, within the owner's limits, and those agents only build. The overnight ruling of the same day accepted it on the owner's behalf: agents add builders only, and an orchestrator creating an orchestrator is not planned; a seat grants only Work on tasks, Deliver tasks and Create tasks; Remove offers a removed seat's agents without cascading; the cap stays 1 to 10 with no default; no per-agent approval ([question 65](#questions-for-the-owner)). The owner confirms one point: item 10 hands a token to the adding seat, beyond ADR 0006 decision 6. Phase 2 may continue; nothing sets `LEVERAGE_AGENT_MANAGEMENT_ENABLED`, and turning it on stays the owner's. |
 | [ADR 0043](adr/0043-outward-actions-an-agent-adds.md), Proposed | Claude proposed it in [#423](https://github.com/yuric/leverage/pull/423), under the owner's delegation, for item 2 of issue #59, with FR-210 to FR-212 ([question 66](#questions-for-the-owner)). Accept it, and phase 2 builds the Add outward actions permission, advisory conditions the builder reports on and owner-only approval of every action an agent adds, all behind a server switch that stays off until the owner turns it on; reject it, and an agent's Add task keeps taking no outward actions. |
 | [ADR 0044](adr/0044-a-project-scoped-board-read-for-seats.md), Proposed | Claude proposed it in [#420](https://github.com/yuric/leverage/pull/420), as the orchestrator under the owner's delegation of 2026-12-07, for issue #59 item N6, with FR-213 to FR-215 ([question 67](#questions-for-the-owner)). Behind the server setting `LEVERAGE_BOARD_READ_ENABLED`, off by default and with no app control, Read the board is a seat permission scoped to the projects the owner names, answered by a paged, rate-limited allowlist read. Accept it and phase 2 builds it; reject it and no seat reads the board. |
@@ -3977,6 +4125,8 @@ run is also listed here until the owner has read it.
 | [ADR 0047](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md), Proposed | Claude proposed it in [#421](https://github.com/yuric/leverage/pull/421), in a delegated run, under the owner's delegation, for item 7 of [#59](https://github.com/yuric/leverage/issues/59), with FR-222 to FR-224. A Wait tag keeps a task from being offered until the task it names is Done, and a cancelled named task opens a Needs you item. Accept it, and phase 2 builds it; reject it, and tasks are released by hand as today. |
 | [ADR 0048](adr/0048-named-writes-beside-the-transition-function.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Claude proposed it on 2026-12-07, in a delegated run, from an architecture audit ([question 68](#questions-for-the-owner)). Two writes on a controller's path, the earlier local password wait and the hosted session's lease checkpoint, pass the static "no controller or read writes" test of [ADR 0011](adr/0011-gating-reads-and-the-transition-function-writes.md). Accept it, and the rule names the modules allowed to write beside the transition function and a runtime test holds it; reject it, and the two writes either move into Transitions entries with events or stay as they are, untested. |
 | [ADR 0049](adr/0049-hosted-sessions-expire-and-a-seat-that-connects-on-its-own-keeps-its-token.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Claude proposed it on 2026-12-07, in a delegated run, from the same audit ([question 69](#questions-for-the-owner)). It brings two sentences of [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) in line with FR-053 and the landing prompt: a hosted session expires, and a seat that connects on its own keeps its token in a file or its MCP settings. Accept it, and ADR 0006 is read with it; reject it, and ADR 0006 stays as written while the code differs from it. No code changes either way. |
+| [ADR 0050](adr/0050-limiting-sign-in-guesses-per-account.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Claude proposed it on 2026-12-07, in a delegated run ([question 71](#questions-for-the-owner)), after a per-account sign-in limit was withdrawn in review because it could keep an owner out. Sign-in stays limited per address. Accept it, and the account service limits wrong passwords per account and exempts devices that hold a token issued at sign-in or password reset, in the account service and the Mac; reject it, and sign-in stays limited per address only. |
+| [ADR 0051](adr/0051-tokens-reach-the-helper-and-runner-on-standard-input.md), Proposed | Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms ([question 72](#questions-for-the-owner)). Claude proposed it in a delegated run. The helper's token and a seat's token reach the helper and the runner as the first line of standard input, never in a process environment, amending item 3 of ADR 0004 and item 6 of ADR 0006. Accept it, and ADR 0004 and ADR 0006 note the amendment and the PRD's two sentences change; reject it, and reverting the change brings back the environment. |
 | Owner items ruled overnight on 2026-12-07; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Each was ruled under the owner's delegation and is recorded where it applies. U30: the account service's alert box in [the first public release](first-public-release.md#todo-before-inviting-a-first-public-user) is ticked (11 alarms OK, alert email confirmed, no test alert sent); invitations stay held until the Hosted apps alert emails are confirmed. P53: FR-010 says Cancel ends only the checkout its sheet opened, as [#195](https://github.com/yuric/leverage/pull/195) built it. D136: the Hosted apps decisions of 2026-12-04 recorded in the ADR 0035 row above are confirmed, and HA-11 says what a Waive leaves on an app that has been live, or that two deploys have been live on. D140: [spike](../infra/hosted-apps/README.md#the-spike-as-an-operator-checklist) items 5 to 7 are ticked with their results, item 4 is accepted on the verification deploys with its own checks not recorded, item 2 is accepted unpassed, and item 3 is accepted at about 13 minutes against a bound of 15 ([question 41](#questions-for-the-owner)). D109: see the Hosted apps list below. P59: the acceptance on 2026-12-04, which is not recorded in the repository, of the rewrites of FR-014, FR-015, FR-097 and FR-190 that [#206](https://github.com/yuric/leverage/pull/206) carried is confirmed; #206 also carried the redesigned plan cards of the admin Settings page. V43: the Stripe sandbox evidence of P18 and P29 is accepted and cited in item 4 of the [admin page's Done when](admin/PRD.md#done-when). Q13: questions 25 to 27 are answered ([questions](#questions-for-the-owner)); ADR 0008 stays as written, and question 25 records its pointer to FR-048. Confirm them, and they stand; reverse one, and its entry is reverted. |
 | [ADR 0024](adr/0024-tokens-through-opencode.md) item 17, an amendment; overnight ruling by the orchestrator under the owner's delegation; owner confirms | The overnight ruling of 2026-12-07 (tracker item R6) confirms ADR 0024 and calls for an amendment of its item 17. ADR 0024 is Accepted, so its text is not edited here. Item 17 says the per-run ceiling is "required for a token and set at Add credential"; the contract and the server also accept a token with no ceiling, which is no candidate until the owner sets one, and a Set spend ceiling that does not change it writes no event (`openapi.json`, `AddCredential`, `SetSpendCeiling`). Whether that difference is the amendment the ruling meant is not stated in the ruling. The owner confirms the amendment's text, and ADR 0024 then gains it in its own step. |
 | [ADR 0052](adr/0052-the-hosting-services-events-carry-a-per-app-token.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Proposed on 2026-12-07 in a delegated run ([question 73](#questions-for-the-owner)). Each web app gets its own random events token, kept on its record; the deployer puts it in the app function's environment and in the migrate event, the weekly warm job in the warm event, and the generated events front refuses an event without the right token with 400 and forwards nothing, a second layer beside the router's path rules. Hosting ships first and old fronts ignore the field; each app is protected from its next deploy from an updated Mac build. Confirm it, and the hosting and Mac changes are built in their own pull requests; reject it, and the front keeps no check of its own. |
@@ -4076,6 +4226,15 @@ changes they need are separate pull requests.
   confirms); they are not measured and are kept outside the repository.
 - **The alerts reach the owner.** Invitations stay held until the
   Hosted apps alert emails are confirmed.
+- **A new app's short name and HA-28's prefix rule.** Proposed;
+  overnight ruling by the orchestrator under the owner's delegation;
+  owner confirms. A new app's catalog short name follows a rename
+  prefix's rule, and the rule reads more lookalike letters and digits
+  ([question 74](#questions-for-the-owner)).
+- **HA-28's name check by whole part.** Proposed; overnight ruling by the
+  orchestrator under the owner's delegation; owner confirms. Sign-in
+  words are refused only as a whole part and brands at the start of a
+  part, with an admin's override ([question 79](#questions-for-the-owner)).
 
 1. **The PRD and ADR 0030.** [Hosted apps](hosted-apps/PRD.md#proposed-answers)
    and [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) were accepted on 2026-12-01 under the owner's

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "app_names.json",
+  "description": "The shape of the hosted-app name rule file: the three word lists and the cases every copy of the rule is checked against (the API's hosted_app_names_contract_test.rb, the Mac app's LiveAppRenameTests, and the hosting service's copy through the account service's hosted_name_rules_cross_check_test.rb).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["description", "leverage_names", "sign_in_words", "brands", "cases"],
+  "$defs": {
+    "words": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z]+$"}}
+  },
+  "properties": {
+    "description": {"type": "string", "minLength": 1},
+    "leverage_names": {"$ref": "#/$defs/words"},
+    "sign_in_words": {"$ref": "#/$defs/words"},
+    "brands": {"$ref": "#/$defs/words"},
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["prefix", "refused"],
+        "properties": {
+          "prefix": {"type": "string"},
+          "refused": {"enum": [null, "form", "leverage", "sign_in", "brand"]}
+        }
+      }
+    }
+  }
+}

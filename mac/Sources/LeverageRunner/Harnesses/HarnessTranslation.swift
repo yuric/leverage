@@ -22,6 +22,10 @@ struct TranslationInput: Sendable {
     /// transcripts (FR-201). A harness that needs a flag to read outside
     /// its folder passes one for each; an isolated invocation gets none.
     var readableFolders: [String] = []
+    /// The way the runner turns the tool's subagents off for this run
+    /// (FR-221), nil to leave them as the tool has them. An isolated
+    /// invocation never gets one: its arguments do not change.
+    var subagentsOff: SubagentOffWay? = nil
 }
 
 /// What one line of a tool's standard output says while the tool runs

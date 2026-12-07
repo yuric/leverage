@@ -10,8 +10,9 @@ import LeverageKit
 // going away (a crash, SIGKILL) is the same stop (RunnerParent, PK-8). When
 // the account stops (a limit or a sign-out) it exits 5 and prints one
 // report line on standard output, for the helper to send (HD-5, HD-6).
-// A run on an API token reads the token once from standard input and holds
-// it in memory only (FR-069).
+// The seat token is the first line of standard input, never the environment;
+// a run on an API token reads that token from the next line. Both are read
+// once and held in memory only (FR-069).
 
 let environment = ProcessInfo.processInfo.environment
 

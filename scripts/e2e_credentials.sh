@@ -119,10 +119,38 @@ for test in "${tests[@]}"; do
     scan+=(--provider-api-record "$case_dir/StandIns/state/provider-api/calls.jsonl"
            --token-markers "$case_dir/token-markers.txt")
   fi
-  for record in "$case_dir"/StandIns/state/{calls,app-server}.jsonl; do
-    if [ -f "$record" ]; then scan+=("$record"); fi
-  done
-  say "$test: scanning logs, the database and the backup listing"
+  # Everything the stand-ins wrote under their state folder is scanned: every
+  # *.jsonl and *.json file (any case of the extension) and any *.tmp leftover
+  # of one. Only request records count toward the case: *.jsonl files (their
+  # tools' calls, the app server's, the docker stand-in's) and the runner
+  # stand-in's environment files in state/runner/. Counters and the docker
+  # stand-in's image and context lists are scanned but are not requests.
+  # Three files are left out. provider-api/calls.jsonl in case 2 is read on its
+  # own by --provider-api-record, which allows exactly the expected token
+  # markers in its credential headers. state/scenario.json and
+  # state/provider-api/scenario.json (only those two paths) are inputs the test
+  # writes for the stand-ins, with the planted test keys and markers they
+  # accept (provider_tool.py), not records of a request. A missing state
+  # folder, or no request record, fails the case.
+  state="$case_dir/StandIns/state"
+  if [ ! -d "$state" ]; then
+    say "$test: the stand-ins' state folder is missing"
+    exit 1
+  fi
+  records=0
+  while IFS= read -r -d '' record; do
+    if [ "$n" -eq 2 ] && [ "$record" = "$state/provider-api/calls.jsonl" ]; then continue; fi
+    scan+=("$record")
+    case "$record" in
+      "$state"/runner/*.json | *.jsonl | *.JSONL) records=$((records + 1)) ;;
+    esac
+  done < <(find "$state" -type f \( -iname '*.jsonl' -o -iname '*.json' -o -iname '*.jsonl.tmp' -o -iname '*.json.tmp' \) \
+             ! -path "$state/scenario.json" ! -path "$state/provider-api/scenario.json" -print0 | sort -z)
+  if [ "$records" -eq 0 ]; then
+    say "$test: the stand-ins recorded no request to scan"
+    exit 1
+  fi
+  say "$test: scanning logs, the database, the backup listing and $records stand-in request record(s)"
   "${scan[@]}" "$case_dir/support/logs" "$folder/containers.log" "$folder/backups.txt"
 
   end_project

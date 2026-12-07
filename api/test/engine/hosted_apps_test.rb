@@ -2872,11 +2872,13 @@ class HostedAppsTest < ActiveSupport::TestCase
   test "Rename app refuses a prefix that is not a name or holds a blocked word (HA-28)" do
     at(:done)
     with_renames do
-      %w[my-bank-app paypa1 l0g-in secure].each do |prefix|
+      # l0g-in passes since D51b: neither part is a sign-in word.
+      %w[my-bank-app paypa1 l0gin secure apple-pie-recipes].each do |prefix|
         assert_raises(Leverage::Transitions::Invalid, prefix) { rename(prefix) }
       end
       assert_nil request("rename_app")
       assert H.prefix_problem("birthday-sam").nil?
+      %w[blog-index bankside-cafe secured-notes l0g-in].each { |prefix| assert_nil H.prefix_problem(prefix), prefix }
       assert_includes H.prefix_problem("my-bank"), "bank"
       assert_includes H.prefix_problem("l0gin"), "login"
       refute_nil H.prefix_problem("a--b")
@@ -2884,6 +2886,24 @@ class HostedAppsTest < ActiveSupport::TestCase
       refute_nil H.prefix_problem("a" * 43)
       assert_nil H.prefix_problem("a" * 42)
     end
+  end
+
+  test "every entry of the launch catalog keeps its id as its short name (HA-28)" do
+    ids = JSON.parse(ImaginariumCatalog::LAUNCH_FILE.read).fetch("entries").map { |entry| entry.fetch("id") }
+    refute_empty ids
+    ids.each do |id|
+      assert_nil H.prefix_problem(id), id
+      assert_equal id, H.catalog_entry(Struct.new(:imaginarium_entry_id, :imaginarium_catalog_version).new(id, 1))["short_name"], id
+    end
+  end
+
+  test "a catalog entry's short name falls back to app when its id would be refused as a new app's name" do
+    entry = ->(id) { H.catalog_entry(Struct.new(:imaginarium_entry_id, :imaginarium_catalog_version).new(id, 3)) }
+    assert_equal({ "id" => "pocket-to-do", "version" => 3, "short_name" => "pocket-to-do" }, entry.call("pocket-to-do"))
+    { "piggy-bank" => "app", "Secure Vault" => "app", "leverage-tools" => "app" }.each do |id, short|
+      assert_equal({ "id" => id, "version" => 3, "short_name" => short }, entry.call(id), id)
+    end
+    assert_nil entry.call(nil)
   end
 
   test "a failed or silent rename opens Live app change failed naming the rename, and the card offers it again (FR-205)" do
@@ -3367,7 +3387,7 @@ class HostedAppsTest < ActiveSupport::TestCase
   test "each blocked word is refused, read as a person reads it (HA-28)" do
     at(:done)
     with_renames do
-      H::BLOCKED_WORDS.each do |word|
+      (H::LEVERAGE_NAMES + H::SIGN_IN_WORDS + H::BRANDS).each do |word|
         assert_raises(Leverage::Transitions::Invalid, word) { rename("my-#{word}-app") }
         assert_includes H.prefix_problem(word.tr("oles", "0135")).to_s, word, "lookalike digits"
       end

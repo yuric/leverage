@@ -54,13 +54,13 @@ struct RealGeminiThroughAppTests {
             try await owner.waitUntilRunning([builder])
 
             // The reviewer: a seat that connects on its own, its token shown
-            // once and given only to the runner's environment.
+            // once and given only to the runner's standard input.
             let prompt = try await owner.connectByPrompt("Stand-in reviewer", role: .reviewer, provider: .codex)
             let token = prompt.seatToken
             try folder.record(secrets: [token])
             let account = try folder.folder("reviewer-account")
             try tools.signIn("codex", accountFolder: account)
-            reviewerRun = try Subprocess.start(SubprocessRequest(
+            reviewerRun = try await Subprocess.start(SubprocessRequest(
                 executable: try EndToEnd.program("LeverageRunner").path,
                 arguments: [],
                 environment: [
@@ -68,7 +68,6 @@ struct RealGeminiThroughAppTests {
                     EnvironmentKeys.home: try folder.folder("reviewer-home").path,
                     EnvironmentKeys.lang: "en_US.UTF-8",
                     EnvironmentKeys.apiURL: EndToEnd.apiURL.absoluteString,
-                    EnvironmentKeys.seatToken: token,
                     EnvironmentKeys.seatRole: SeatRole.reviewer.rawValue,
                     EnvironmentKeys.provider: Provider.codex.rawValue,
                     EnvironmentKeys.toolPath: tools.tool("codex").path,
@@ -77,7 +76,7 @@ struct RealGeminiThroughAppTests {
                     EnvironmentKeys.supportDir: folder.support.path,
                     EnvironmentKeys.workRoot: try folder.folder("reviewer-work").path,
                 ],
-                gracePeriod: .seconds(20)))
+                gracePeriod: .seconds(20)), input: Data("\(token)\n".utf8))
 
             let task = try await owner.addReadyTask(
                 title: "Real Gemini check",

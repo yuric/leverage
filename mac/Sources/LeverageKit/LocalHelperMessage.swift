@@ -8,6 +8,12 @@ public enum LocalHelperMessage: Sendable, HidesToken {
     /// and gives the helper it launched, at that helper's start (FR-188). A
     /// helper someone else started never has it.
     case hostedSession(token: String)
+    /// The helper's own token, which the app issued for the helper it
+    /// launches and writes as the first line of that helper's standard
+    /// input, before any other message. It is never in an environment: any
+    /// process of the same user can read another's startup environment.
+    /// The helper reads it once at start and ignores it after that.
+    case helperToken(token: String)
 
     public enum CodingError: Error, Equatable, Sendable {
         case invalidLine
@@ -32,7 +38,7 @@ public enum LocalHelperMessage: Sendable, HidesToken {
             message = WireMessage(version: kind.version, kind: kind, credentialID: id, provider: provider, token: token)
         case .forget(let id):
             message = WireMessage(version: kind.version, kind: kind, credentialID: id, provider: nil, token: nil)
-        case .hostedSession(let token):
+        case .hostedSession(let token), .helperToken(let token):
             guard !token.isEmpty else { throw CodingError.invalidLine }
             message = WireMessage(version: kind.version, kind: kind, credentialID: nil, provider: nil, token: token)
         }
@@ -62,6 +68,10 @@ public enum LocalHelperMessage: Sendable, HidesToken {
             guard message.credentialID == nil, message.provider == nil, let token = message.token, !token.isEmpty
             else { throw CodingError.invalidLine }
             return .hostedSession(token: token)
+        case .helperToken:
+            guard message.credentialID == nil, message.provider == nil, let token = message.token, !token.isEmpty
+            else { throw CodingError.invalidLine }
+            return .helperToken(token: token)
         }
     }
 
@@ -70,13 +80,14 @@ public enum LocalHelperMessage: Sendable, HidesToken {
         case .token: return .token
         case .forget: return .forget
         case .hostedSession: return .hostedSession
+        case .helperToken: return .helperToken
         }
     }
 
     private var credentialID: UUID? {
         switch self {
         case .token(let id, _, _), .forget(let id): return id
-        case .hostedSession: return nil
+        case .hostedSession, .helperToken: return nil
         }
     }
 
@@ -84,6 +95,7 @@ public enum LocalHelperMessage: Sendable, HidesToken {
         case token
         case forget
         case hostedSession = "hosted_session"
+        case helperToken = "helper_token"
 
         // An older helper must refuse a token line whose provider it would ignore.
         var version: Int { self == .token ? 2 : 1 }

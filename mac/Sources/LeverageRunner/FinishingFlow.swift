@@ -56,7 +56,9 @@ struct FinishingFlow: Sendable {
         let prompt = Prompts.action(contract: contract, action: action, nonce: nonce)
         // A possibly completed outward action must never be attempted
         // again, including on the build flow's short rate-limit path.
-        switch try await context.runBuilderTool(taskID: taskID, prompt: prompt, folder: folder, retryInPlace: false) {
+        // An outward action is no build run: subagents are not allowed in it (FR-219).
+        switch try await context.runBuilderTool(
+            taskID: taskID, prompt: prompt, folder: folder, retryInPlace: false, subagents: false) {
         case .step(let step):
             return step
         case .tool(.accountStopped(let report)):
