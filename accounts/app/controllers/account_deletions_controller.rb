@@ -53,7 +53,8 @@ class AccountDeletionsController < ApplicationController
       return refuse(User::CHECKOUT_ELSEWHERE, "billing_unavailable", :service_unavailable)
     end
 
-    # The log names no account: the deleted address is not kept for auditing.
+    # The deleted address is not kept for auditing. AccountDeletionLog has
+    # already logged the account's ID and time, for a database restore.
     Rails.logger.info("Account deleted on request of its owner")
     if native_request?
       head :no_content

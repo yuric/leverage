@@ -678,6 +678,37 @@ drill also demonstrates that backup data can be used.
    a separate cutover decision and coordination of secret versions, worker
    restart and session revocation.
 
+### Deletions after the restore point
+
+A database restored from a point before an account deletion brings the
+deleted account back. Each completed deletion, by its owner or by an admin,
+writes one line to the service's log, `ACCOUNT_DELETED id=<account ID>
+at=<time>`, with no email or other personal data, once its transaction
+commits. The log group keeps it for 30 days, longer than the 14 days of
+database backups, so the line outlives every restore point; a row in the
+database could not, as the restore takes it back with the account.
+
+In a production recovery, right after cutover and before the account
+service takes traffic again, run this from the repository root with the
+authorized operator profile in `AWS_PROFILE`, with the restore point in
+UTC:
+
+```sh
+infra/accounts/run-job.sh reapply-deletions 2026-12-07T10:15:00Z
+```
+
+It reads the deletion lines logged since a minute before the restore point
+and passes them, in batches of 50, to the `accounts:reapply_deletions` task
+on the deployed web task. The task deletes again each account logged as
+deleted at or after the restore point, with its sessions, grants and billing
+rows, and queues its apps' teardown again. It mails no second confirmation.
+It is safe to run again: an account already gone counts as absent. It
+deletes by account ID and keeps any account created at or after the restore
+point, so an account made later with a deleted account's email is never
+deleted. It refuses every line of a batch when one deletion line cannot be
+read. Each batch's counts are in the web task's log. Do not run it during a
+restore drill: the drill's clone is not the serving database.
+
 RDS CA certificates in the image come from the
 [public us-east-1 RDS trust bundle](https://truststore.pki.rds.amazonaws.com/us-east-1/us-east-1-bundle.pem).
 Review the CA bundle and its validity before rotating the RDS server CA.

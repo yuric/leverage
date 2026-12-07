@@ -6,6 +6,23 @@ namespace :accounts do
     user.with_lock { user.update!(role: "admin") }
   end
 
+  # After a database restore: DELETIONS holds the service's ACCOUNT_DELETED
+  # log lines since RESTORE_POINT, which run-job.sh reapply-deletions reads.
+  desc "Delete again each account that DELETIONS logs as deleted at or after RESTORE_POINT"
+  task reapply_deletions: :environment do
+    restore_point = begin
+      Time.iso8601(ENV["RESTORE_POINT"].to_s)
+    rescue ArgumentError
+      abort "Set RESTORE_POINT to the restore point in UTC, as YYYY-MM-DDTHH:MM:SSZ."
+    end
+    counts = AccountDeletionLog.reapply(ENV["DELETIONS"], restore_point)
+    puts "Account deletions re-applied: #{counts[:reapplied]}. Already absent: #{counts[:absent]}. " \
+      "Kept, created at or after the restore point: #{counts[:kept]}. " \
+      "Logged before the restore point: #{counts[:before]}."
+  rescue AccountDeletionLog::Malformed => error
+    abort error.message
+  end
+
   desc "Retry pending Stripe Customer email changes"
   task sync_stripe_emails: :environment do
     pending = 0

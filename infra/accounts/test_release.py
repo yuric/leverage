@@ -60,7 +60,15 @@ else:
         obj = json.loads(after('--cli-input-json'))
         assert obj['containerDefinitions'][0]['image'] == env['IMAGE']
         print('new-task')
-    elif action == 'ecs run-task': emit({'tasks':[{'taskArn':'running'}]})
+    elif action == 'logs filter-log-events':
+        assert after('--log-group-name') == '/leverage/accounts/production'
+        assert after('--filter-pattern') == '"ACCOUNT_DELETED"'
+        emit(json.loads(env.get('LOGGED', '[]')))
+    elif action == 'ecs run-task':
+        overrides = after('--overrides')
+        if overrides.startswith('file://'): overrides = Path(overrides[7:]).read_text()
+        with open(env['CALLS'], 'a') as log: print(json.dumps(['overrides', json.loads(overrides)]), file=log)
+        emit({'tasks':[{'taskArn':'running'}]})
     elif action == 'ecs describe-tasks': emit({'tasks':[{'containers':[{'exitCode':0}]}]})
     elif action not in ('ecs deregister-task-definition','ecs wait'): sys.exit(24)
 '''
@@ -190,6 +198,42 @@ class ReleaseTest(unittest.TestCase):
                                      DEPLOYED_IMAGE=image)
                 self.assertEqual(accepted, result.returncode == 0, result.stderr)
                 self.assertEqual(accepted, 'run-task' in str(self.history()))
+
+    def runs(self):
+        return [call[1]['containerOverrides'][0] for call in self.history() if call[0] == 'overrides']
+
+    def test_reapply_deletions_sends_every_logged_deletion_in_batches(self):
+        ids = [f'{n:08x}-0000-4000-8000-000000000000' for n in range(120)]
+        logged = [f'ACCOUNT_DELETED id={i} at=2026-12-07T10:16:00.000000Z\n' for i in ids]
+        logged[0] = '[tag] ' + logged[0]
+        result = self.invoke('run-job.sh', 'reapply-deletions', '2026-12-07T10:15:00Z', LOGGED=json.dumps(logged))
+        self.assertEqual(0, result.returncode, result.stderr)
+        query = next(call for call in self.history() if 'filter-log-events' in call)
+        self.assertEqual(str((1796638500 - 60) * 1000), query[query.index('--start-time') + 1])
+        runs = self.runs()
+        self.assertEqual(3, len(runs))
+        sent = []
+        for run in runs:
+            self.assertEqual(['bin/rails', 'accounts:reapply_deletions'], run['command'])
+            env = {item['name']: item['value'] for item in run['environment']}
+            self.assertEqual('2026-12-07T10:15:00Z', env['RESTORE_POINT'])
+            self.assertLess(len(json.dumps(run)), 8192)
+            sent += env['DELETIONS'].split('\n')
+        self.assertEqual([line.strip() for line in logged], sent)
+
+    def test_reapply_deletions_with_nothing_logged_runs_no_task(self):
+        result = self.invoke('run-job.sh', 'reapply-deletions', '2026-12-07T10:15:00Z')
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn('No account deletion', result.stdout)
+        self.assertEqual([], self.runs())
+
+    def test_reapply_deletions_refuses_an_unclear_restore_point(self):
+        for point in ('2026-12-07', '2026-12-07T10:15:00+00:00', 'yesterday'):
+            with self.subTest(point=point):
+                result = self.invoke('run-job.sh', 'reapply-deletions', point)
+                self.assertNotEqual(0, result.returncode)
+                self.assertNotIn('filter-log-events', str(self.history()))
+                self.assertEqual([], self.runs())
 
 
 if __name__ == '__main__':

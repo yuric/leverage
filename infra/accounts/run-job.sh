@@ -5,7 +5,8 @@ set -euo pipefail
 aws_cmd=(aws --profile "$AWS_PROFILE" --region us-east-1)
 case "${1:-}/$#" in
   bootstrap/3|migrate/3|check/3|check/1|make-admin/1|sync-stripe-emails/1|close-checkout-requests/1|backfill-billing-history/1) ;;
-  *) echo 'Use bootstrap or migrate with SHA DIGEST, check [SHA DIGEST], make-admin, sync-stripe-emails, close-checkout-requests or backfill-billing-history.' >&2; exit 2 ;;
+  reapply-deletions/2|reapply-deletions-batch/1) ;;
+  *) echo 'Use bootstrap or migrate with SHA DIGEST, check [SHA DIGEST], make-admin, sync-stripe-emails, close-checkout-requests, backfill-billing-history or reapply-deletions RESTORE_POINT.' >&2; exit 2 ;;
 esac
 case "${1:-}" in
   bootstrap) task=BootstrapTask; overrides='{}' ;;
@@ -32,7 +33,37 @@ case "${1:-}" in
     jq -nce '{containerOverrides:[{name:"web",command:["bin/rails","accounts:make_admin"],environment:[{name:"EMAIL",value:$ENV.EMAIL}]}]}' > "$override_file"
     overrides="file://$override_file"
     ;;
-  *) echo 'Choose bootstrap, migrate, check, make-admin, sync-stripe-emails, close-checkout-requests or backfill-billing-history.' >&2; exit 2 ;;
+  reapply-deletions)
+    # Each completed deletion logged one ACCOUNT_DELETED line with the
+    # account's ID and time; the log outlives the database's backups. Read
+    # the lines since the restore point (less a minute, for clock skew;
+    # the task skips earlier ones) and send them in batches that fit
+    # ECS's 8 KiB override limit.
+    [[ "$2" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ||
+      { echo 'Give the restore point in UTC, as YYYY-MM-DDTHH:MM:SSZ.' >&2; exit 2; }
+    [[ "$("${aws_cmd[@]}" sts get-caller-identity --query Account --output text)" == 138035228493 ]]
+    since=$(jq -nr --arg point "$2" '($point | fromdateiso8601) - 60 | . * 1000')
+    logged=$("${aws_cmd[@]}" logs filter-log-events --log-group-name /leverage/accounts/production \
+      --start-time "$since" --filter-pattern '"ACCOUNT_DELETED"' --query 'events[].message' --output json)
+    batches=$(jq -c '[.[] | rtrimstr("\n")] | [range(0; length; 50) as $i | .[$i:$i + 50] | join("\n")] | .[]' \
+      <<<"${logged:-[]}")
+    [[ -n "$batches" ]] || { echo 'No account deletion is logged since the restore point.'; exit 0; }
+    while read -r batch; do
+      RESTORE_POINT="$2" DELETIONS="$(jq -r . <<<"$batch")" bash "$0" reapply-deletions-batch
+    done <<<"$batches"
+    exit 0
+    ;;
+  reapply-deletions-batch)
+    : "${RESTORE_POINT:?Set RESTORE_POINT}" "${DELETIONS:?Set DELETIONS}"
+    task=WebTask
+    override_file=$(mktemp)
+    trap 'rm -f "$override_file"' EXIT
+    export RESTORE_POINT DELETIONS
+    jq -nce '{containerOverrides:[{name:"web",command:["bin/rails","accounts:reapply_deletions"],environment:[
+      {name:"RESTORE_POINT",value:$ENV.RESTORE_POINT},{name:"DELETIONS",value:$ENV.DELETIONS}]}]}' > "$override_file"
+    overrides="file://$override_file"
+    ;;
+  *) echo 'Choose bootstrap, migrate, check, make-admin, sync-stripe-emails, close-checkout-requests, backfill-billing-history or reapply-deletions.' >&2; exit 2 ;;
 esac
 [[ "$("${aws_cmd[@]}" sts get-caller-identity --query Account --output text)" == 138035228493 ]]
 
