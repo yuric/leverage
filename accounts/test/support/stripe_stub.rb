@@ -199,6 +199,12 @@ module StripeStub
     block_given? ? stub.to_return { |request| stripe_json(yield(request), status: status) } : stub.to_return(stripe_json(body, status: status))
   end
 
+  # The Customer's subscriptions, as the state read lists them when a
+  # webhook may have been missed (Billing::Reread).
+  def stub_subscription_list(*subscriptions)
+    stub_stripe(:get, "/subscriptions", { object: "list", has_more: false, url: "/v1/subscriptions", data: subscriptions })
+  end
+
   def stripe_form(request)
     Rack::Utils.parse_nested_query(request.body)
   end
