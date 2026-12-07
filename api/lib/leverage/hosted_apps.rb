@@ -586,13 +586,22 @@ module Leverage
     end
 
     # FR-187: a receipt named the app and no app.removed followed it.
-    def live_app?(action)
-      return false unless deploy?(action) && action.app_address.present?
+    def live_app?(action) = live_app_ids(action.workspace_id, [ action ]).include?(action.id)
 
-      receipt = Event.where(workspace_id: action.workspace_id, subject_id: action.id, type: "action.reported_done", actor_kind: "app")
-        .maximum(:seq)
-      removed = Event.where(workspace_id: action.workspace_id, subject_id: action.id, type: "app.removed").maximum(:seq)
-      receipt.present? && (removed.nil? || removed < receipt)
+    # live_app? for many actions of one workspace in one read (FR-085's
+    # export): the IDs of those whose app is live.
+    def live_app_ids(workspace_id, actions)
+      ids = actions.select { |action| deploy?(action) && action.app_address.present? }.map(&:id)
+      return Set.new if ids.empty?
+
+      last = Event.where(workspace_id: workspace_id, subject_id: ids)
+        .where("(type = 'action.reported_done' AND actor_kind = 'app') OR type = 'app.removed'")
+        .group(:subject_id, :type).maximum(:seq)
+      ids.select do |id|
+        receipt = last[[ id, "action.reported_done" ]]
+        removed = last[[ id, "app.removed" ]]
+        receipt.present? && (removed.nil? || removed < receipt)
+      end.to_set
     end
 
     # FR-178, FR-187: a started deploy held with deploy_failed whose
