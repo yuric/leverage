@@ -8,8 +8,6 @@ postgres://leverage_api:$role_password@127.0.0.1:5432
 postgresql://#{role}:#{password}@localhost
 http://127.0.0.1:#{@port}")
 # Redaction tests' made-up credential samples (example.invalid hosts, placeholder key ids, base64 of "ABC").
------BEGIN PRIVATE KEY-----
------BEGIN RSA PRIVATE KEY-----
 AKIAABCDEFGHIJKLMNOP
 ASIA0123456789ABCDEF
 http://l

@@ -4,6 +4,11 @@ import Testing
 
 @testable import LeverageKit
 
+// Synthetic fixtures. The PEM headers are assembled at runtime so the push
+// scanner's private-key rule stays active for this repository.
+fileprivate let pemPrivate = "-----BEGIN " + "PRIVATE KEY-----"
+fileprivate let pemRSA = "-----BEGIN " + "RSA PRIVATE KEY-----"
+
 /// `Redaction.redactingTokens` on the text a run's transcript holds: values
 /// inside JSON-escaped text and after colour codes, long and adversarial
 /// input, and look-alikes that stay. Every value here is made up.
@@ -78,7 +83,7 @@ struct TokenRedactionShapeTests {
     @Test("a token after a very long run of token characters is still removed")
     func afterLongRun() {
         let run = String(repeating: "a", count: 300_000)
-        for prefix in ["lvs_", "eyJ", "ya29.", "ghp_", "sk-", "AKIA", "-----BEGIN PRIVATE KEY-----\n"] {
+        for prefix in ["lvs_", "eyJ", "ya29.", "ghp_", "sk-", "AKIA", "\(pemPrivate)\n"] {
             let output = t(prefix + run + " then \(Self.seat), \(Self.jwt) and \(Self.sk) end")
             #expect(output.hasSuffix(" then [x], [x] and [x] end"), "\(prefix)")
         }
@@ -88,7 +93,7 @@ struct TokenRedactionShapeTests {
     }
 
     @Test("adversarial input of 1 MB is redacted in well under a second each", arguments: [
-        "eyJ-", "eyJa", "-----BEGIN PRIVATE KEY-----\n", "a://b:c", "ya29.", "sk-a", "authorization: ",
+        "eyJ-", "eyJa", "\(pemPrivate)\n", "a://b:c", "ya29.", "sk-a", "authorization: ",
     ])
     func adversarialSpeed(unit: String) {
         let text = String(repeating: unit, count: 1_000_000 / unit.utf16.count)
@@ -148,25 +153,25 @@ struct TokenRedactionShapeTests {
 
     @Test("a private key's body is removed when its END line is missing, in PGP form and when long")
     func privateKeys() {
-        #expect(t("key:\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw\nMIIEvQIBADANBgk")
+        #expect(t("key:\n\(pemPrivate)\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw\nMIIEvQIBADANBgk")
             == "key:\n[x]")
-        #expect(t("-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw\\n-----END PRIVATE KEY-----\\n")
+        #expect(t("\(pemPrivate)\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw\\n-----END PRIVATE KEY-----\\n")
             == "[x]\\n")
         // Cut short in indented YAML, a quoted mail and a diff.
         let body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw\nMIIEvQIBADANBgk"
         for prefix in ["  ", "> ", "+", "| "] {
-            let lines = ("-----BEGIN PRIVATE KEY-----\n" + body).split(separator: "\n").map { prefix + $0 }
+            let lines = ("\(pemPrivate)\n" + body).split(separator: "\n").map { prefix + $0 }
             #expect(t("key: |\n" + lines.joined(separator: "\n")) == "key: |\n\(prefix)[x]", "\(prefix)")
         }
         let pgp = "-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: made up\n\nlQOYBGMadeUpBody0001\n=ab12\n"
             + "-----END PGP PRIVATE KEY BLOCK-----"
         #expect(t("a\n\(pgp)\nb") == "a\n[x]\nb")
         let line = String(repeating: "QUJD", count: 16)
-        let long = "-----BEGIN RSA PRIVATE KEY-----\n" + Array(repeating: line, count: 320).joined(separator: "\n")
+        let long = "\(pemRSA)\n" + Array(repeating: line, count: 320).joined(separator: "\n")
             + "\n-----END RSA PRIVATE KEY-----"
         #expect(long.count > 20_000)
         #expect(t("a \(long) b") == "a [x] b")
-        untouched(["-----BEGIN PRIVATE KEY----- alone", "-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----"])
+        untouched(["\(pemPrivate) alone", "-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----"])
     }
 
     // MARK: Look-alikes
@@ -202,7 +207,7 @@ struct TokenRedactionShapeTests {
             Self.ghp, Self.jwt, Self.google, Self.hosting, Self.sk, Self.akia, Self.seat,
             "redis://:pw0001@cache", #"{"password": "hunter2"}"#, #"{\"api_key\": \"abc\"}"#,
             "Authorization: Bearer abc", "Bearer abcdefghij0123456789",
-            "-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----\nQUJD",
+            "\(pemPrivate)\nQUJD\n-----END PRIVATE KEY-----", "\(pemPrivate)\nQUJD",
         ].joined(separator: "\n")
         let once = t(text)
         #expect(t(once) == once)

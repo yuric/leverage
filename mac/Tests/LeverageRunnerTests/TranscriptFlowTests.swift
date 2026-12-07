@@ -8,6 +8,10 @@ import Testing
 
 @testable import LeverageRunner
 
+// Synthetic fixtures. The PEM headers are assembled at runtime so the push
+// scanner's private-key rule stays active for this repository.
+fileprivate let pemPrivate = "-----BEGIN " + "PRIVATE KEY-----"
+
 /// A builder's run transcript (FR-200) and its earlier runs (FR-201),
 /// against FakeAgentAPI and a scripted tool: each prompt is sent before the
 /// tool runs, what the tool showed after it, an interruption's note before
@@ -304,7 +308,7 @@ struct TranscriptFlowTests {
 
         // Private keys that shrink to the mark pull later text forward: a
         // token cut at the end of the window must not come with them.
-        let key = "-----BEGIN PRIVATE KEY-----\n" + String(repeating: "QUJD", count: 1_000) + "\n-----END PRIVATE KEY-----\n"
+        let key = "\(pemPrivate)\n" + String(repeating: "QUJD", count: 1_000) + "\n-----END PRIVATE KEY-----\n"
         let ghp = "ghp_" + String(repeating: "aB3", count: 12)
         let keys = String(repeating: key, count: 3)
         for inside in stride(from: 4, through: ghp.count - 4, by: 4) {
@@ -330,7 +334,7 @@ struct TranscriptFlowTests {
             + String(repeating: "sig2", count: 500)
         #expect(jwt.count > 10_000)
         // Private keys before it shrink to the mark and pull it forward.
-        let key = "-----BEGIN PRIVATE KEY-----\n" + String(repeating: "QUJD", count: 1_000) + "\n-----END PRIVATE KEY-----\n"
+        let key = "\(pemPrivate)\n" + String(repeating: "QUJD", count: 1_000) + "\n-----END PRIVATE KEY-----\n"
         var cuts = 0
         for inside in stride(from: 500, to: jwt.count, by: 500) {
             // The JWT's first `inside` characters are inside the window.

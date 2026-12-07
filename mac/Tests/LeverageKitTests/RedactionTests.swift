@@ -3,6 +3,11 @@ import Testing
 
 @testable import LeverageKit
 
+// Synthetic fixtures. The PEM headers are assembled at runtime so the push
+// scanner's private-key rule stays active for this repository.
+fileprivate let pemPrivate = "-----BEGIN " + "PRIVATE KEY-----"
+fileprivate let pemRSA = "-----BEGIN " + "RSA PRIVATE KEY-----"
+
 /// What is removed before the Mac side writes a line (plan CL-29, IN-18).
 /// Every value here is made up.
 @Suite("Redaction")
@@ -211,10 +216,10 @@ struct LogTests {
 
     @Test("a PEM private key block is removed whole")
     func pemBlock() {
-        let pem = "-----BEGIN PRIVATE KEY-----\nTUFERS1VUC1LRVk=\nbWFkZS11cA==\n-----END PRIVATE KEY-----"
+        let pem = "\(pemPrivate)\nTUFERS1VUC1LRVk=\nbWFkZS11cA==\n-----END PRIVATE KEY-----"
         both("key:\n\(pem)\nafter", "key:\n[removed]\nafter", "key:\n[x]\nafter")
-        both("-----BEGIN RSA PRIVATE KEY-----\nQUJD\n-----END RSA PRIVATE KEY-----", "[removed]", "[x]")
-        untouched(["-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----", "-----BEGIN PRIVATE KEY----- alone"])
+        both("\(pemRSA)\nQUJD\n-----END RSA PRIVATE KEY-----", "[removed]", "[x]")
+        untouched(["-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----", "\(pemPrivate) alone"])
     }
 
     @Test("a hosting token with segments up to 512 characters is removed whole")
