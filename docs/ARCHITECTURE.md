@@ -1844,7 +1844,7 @@ missing from this list):
 - [0038. Swap the restored database in by rename](adr/0038-swap-the-restored-database-in-by-rename.md) (Proposed)
 - [0039. Seed the plans of an empty account service database](adr/0039-seed-the-plans-of-an-empty-accounts-database.md) (Proposed)
 - [0040. Account deletion reads every subscription from Stripe](adr/0040-deletion-reads-every-subscription-from-stripe.md) (Proposed)
-- [0041. One hosted account per workspace, a deletion notice that keeps Sign in, and invoice identity kept across unnamed refreshes](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md) (Proposed)
+- [0041. One hosted account per workspace, a deletion notice that keeps Sign in, and the invoice identity's residuals](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md)
 - [0042. Agents manage agents inside the owner's grant](adr/0042-agents-manage-agents-inside-the-owners-grant.md) (Proposed)
 - [0043. Outward actions an agent adds](adr/0043-outward-actions-an-agent-adds.md) (Proposed)
 - [0044. A project-scoped board read for seats](adr/0044-a-project-scoped-board-read-for-seats.md) (Proposed)

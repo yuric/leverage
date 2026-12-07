@@ -1,24 +1,33 @@
-# 0041. One hosted account per workspace, a deletion notice that keeps Sign in, and invoice identity kept across unnamed refreshes
+# 0041. One hosted account per workspace, a deletion notice that keeps Sign in, and the invoice identity's residuals
 
-Status: Proposed
+Status: Accepted
 
-Proposed on 6 December 2026 in pull request
-[#411](https://github.com/yuric/leverage/pull/411), in a delegated run. It
-waits for the owner. Once accepted, it changes the Sign in form's notice of
-a deleted account (FR-086) and the subscription file of FR-023, both on the
-owner's Mac. The record of revocations described under
+Written by Claude for the owner in pull request
+[#411](https://github.com/yuric/leverage/pull/411), proposed on 6 December
+2026 in a delegated run, and accepted on the owner's behalf on 2026-12-07,
+in an overnight ruling by the orchestrator under the owner's delegation; the
+owner may reverse it. **Only the hosted-access half (findings 1 to 3 and 8)
+is accepted.** The invoice-identity half (findings 4 to 7) was not
+accepted: nothing changes in the code for it, and the four findings are
+recorded as residuals under
+[Residuals of the failed payment's identity](#residuals-of-the-failed-payments-identity),
+each with the preconditions that reach it.
+
+The accepted half changes the Sign in form's notice of a deleted account
+(FR-086) on the owner's Mac. The record of revocations described under
 [Hosted workspace access](../ARCHITECTURE.md#hosted-workspace-access) does
-not change, and neither does the account service. The one code change that
-comes with this ADR is a guard that logs, and stops debug builds, if the
-invariant findings 1 to 3 rest on is ever broken
-(Decision, One hosted account, item 2).
+not change, and neither does the account service nor the subscription file
+of FR-023. The guard that logs, and stops debug builds, if the invariant
+findings 1 to 3 rest on is ever broken
+(Decision, One hosted account, item 2) shipped with the proposal; the
+notice of finding 8 ships with the ruling.
 
 The design has two halves that share no code and no data. The first is
 about hosted access: findings 1 to 3 are recorded as held in the code but
 practically unreachable, with the invariant that makes them so and its
 guard, and finding 8 is decided. The second is the failed payment's
-identity (findings 4 to 7). The owner may accept one without the other;
-each would then be implemented in its own pull request.
+identity (findings 4 to 7), which was proposed with a design and is now
+recorded as residuals instead.
 
 In this ADR a *workspace lease* is the Mac's offline access to the
 workspace (`HostedWorkspaceLease`, FR-053), not a Lease in the PRD's sense,
@@ -211,8 +220,10 @@ removes its hosted sessions with it (FR-086).
    component prefix (`<time> app warning: …`), because `Live.swift:221` passes
    the app's `Log` (`Log(component: "app", …)`, `Live.swift:283`; the format is
    `Log.swift:36`). Release builds never stop on it. The other saves rewrite the
-   stored lease itself (`observe`, line 416) or only a lease of the same account
-   (`bind`, lines 424 and 431). A stored lease that cannot be read passes the
+   stored lease itself (`observe`, line 416, and the marks of a pending
+   revocation, `beginRevocation` at line 478 and `revokeDeleted` at line 714,
+   which set `pendingRevocation` on the lease just read) or only a lease of the
+   same account (`bind`, lines 424 and 431). A stored lease that cannot be read passes the
    check, since whose it is cannot be said; it is read as before by the code
    around it. A change that lets a grant for a second account land over the
    first account's stored lease (a restore into the folder, a binding that can
@@ -280,79 +291,61 @@ removes its hosted sessions with it (FR-086).
    touching the mode, the fields or a submission in progress. A
    confirmation that ends the current session still resets the form, as
    now (`AppModel.swift:688` and 701). One that arrives when no session is
-   current only sets the notice, which the next submission clears. This
+   current only sets the notice, which the next submission clears, as does
+   a failure the form reports after it. This
    answers finding 8 and keeps FR-086's "shows Sign in, which says the
    account is deleted".
 
-### A failed payment keeps the identity it was given
+### Residuals of the failed payment's identity
 
-1. **A named payment stays named.** When an unnamed answer matches the
-   payment kept, by the comparison of `isSamePayment`, and the kept payment
-   names an invoice, the snapshot kept takes that invoice's id. The same
-   holds for an entry of `earlier` matched by an unnamed answer. An unnamed
-   answer that matches more than one named payment, kept or earlier, takes
-   no id and none of their notes: the kept payment then goes to `earlier`
-   with its notes, as it does today only when it is not matched
-   (`Subscription.swift:618`), and the answer is judged by the archive
-   alone. This answers finding 4.
-2. **Recovered notes go to their own payment.** When a part kept as
-   written holds a failed payment whose fields can be read on their own
-   (`invoice_id`, or plan, amount, currency and dates), its notes go to
-   `earlier` with that payment, not to the next payment kept. This holds
-   for each payment in a part that is a whole `earlier` list, and in an
-   `unreadable.file` section. Only notes with no readable payment beside
-   them go to the next failed payment, as today, and the part is marked as
-   carried. This answers finding 5.
-3. **An archived payment vouches for one invoice.** The first named invoice
-   that an unnamed payment of a released build's archive matches claims it.
-   The claim is kept in the version 3 file under a new top-level key,
-   `archive_claims`:
-   `{"<SHA-256 of the archive file's bytes>":"<invoice id>"}`.
-   The key is the bytes' SHA-256 alone, not the file's name: the store
-   reads `subscription.json` where an earlier build left it
-   (`SubscriptionStore.swift:496`)
-   until it moves it aside, unchanged, to `subscription-v1.json` or a later
-   sibling (lines 296 to 301, retried at 361 and 380), so a name
-   would change under a claim already made, and the bytes do not. Two
-   archives with the same bytes share one claim, which can only announce
-   more, never less. A later named invoice that matches the same archive
-   is not known by it. One claim per archive errs toward announcing an
-   invoice twice, never toward missing one: the safe side, as "Failing
-   closed" says. The archive itself is never written, so its bytes, and
-   the key, do not change. This answers finding 6.
-4. **An unreadable question stays with the payment it was found with.**
-   The payment held when an unreadable question is found is the one it
-   asks about. An incoming payment takes the question only if it is that
-   payment, by id when both name one. Any other incoming payment is judged
-   by its own history. This answers finding 7.
+The design proposed for findings 4 to 7 (a named payment staying named,
+recovered notes going to their own payment, `archive_claims` in the version 3
+subscription file, and an unreadable question staying with its payment) was
+not accepted. Nothing changes in the code, the subscription file or its
+archives for them. Each finding stays as described in Context and is recorded
+here as a residual, with what must all hold to reach it. Line numbers are of
+`main` at `8257d3cc`.
 
-### Migration and compatibility
+1. **Finding 4: an unnamed refresh forgets the id.** It needs all of:
+   - an answer with no `invoice_id` for a failed payment, which only an
+     account service deployed before #309 gives, since today's sets
+     `failed_invoice_id` together with the due date
+     (`accounts/app/models/billing/sync.rb:142`); whether one is still
+     deployed is not verified;
+   - that answer arriving after a named invoice A was kept and matching A
+     by plan, amount, currency and overlapping dates (`keeping`,
+     `LeverageKit/Subscription.swift:616`);
+   - a later named invoice B with the same plan, amount and currency,
+     declined within A's 14 days to pay.
 
-- **The record of revocations and the Keychain.** Nothing changes: every
-  build reads and writes them as today.
-- **The guard.** It adds one log line on a mismatch and stops debug
-  builds; release builds otherwise behave as today.
-- **The subscription file.** It stays at version 3. `invoice_id` on a kept
-  payment is already optional, so an earlier version 3 build reads a
-  payment that took an id. Such a build writes back a top-level key it does
-  not know (`archive_claims`) as it was.
-- **Archives.** `subscription-v1.json` and its siblings are only read, as
-  now.
+   Then B takes A's notes and is not announced.
+2. **Finding 5: recovered notes go to whatever payment comes next.** It
+   needs a part of the subscription file that could not be decoded and was
+   kept as written, holding notes (a storage fault), and then a failed
+   payment other than the one that part held (`LeverageAppServices/SubscriptionStore.swift:388` to 396).
+   Then that payment shows the other payment's notes.
+3. **Finding 6: a released build's archive vouches for more than one
+   invoice.** It needs all of:
+   - a released build's archive (`subscription-v1.json` or a later
+     sibling, or `subscription.json` not yet moved aside) holding a failed
+     payment, which has no id;
+   - two distinct named invoices with that payment's plan, amount and
+     currency, declined within 14 days of each other, each matching the
+     archived payment by overlapping dates (`news`,
+     `SubscriptionStore.swift:487`).
 
-### Failing closed
+   Then neither is announced.
+4. **Finding 7: an unreadable question is given to the wrong payment.** It
+   needs the question kept for a failed payment A to be unreadable (a
+   storage fault), and the service then to answer with another failed
+   payment B straight away (`SubscriptionStore.swift:401` and 407). Then B
+   is asked again; when B was announced before and no archive holds it, B
+   is announced a second time.
 
-- An `archive_claims` value this build cannot read (not an object, a key
-  that is not 64 lowercase hexadecimal characters, or a value that is not
-  a non-empty string) is kept as it was written and written back unchanged
-  by every save, as an unknown top-level key is today. No claim is read
-  from it or added to it, so no archived payment vouches for a named
-  invoice: a named invoice not kept in this file is announced. It is
-  announced once, because the file then holds it and `news` takes a
-  payment held here as known (`SubscriptionStore.swift:407` and 485).
-- A payment whose identity is ambiguous gets no notes moved to it. Its
-  announcement is then decided by the archive alone. Without an archive
-  match it is announced: a second announcement is the lesser harm than a
-  missed failed payment.
+Findings 4 and 6 can miss an announcement (FR-017, FR-018); findings 5 and
+7 can move notes or a question to another payment (FR-140) and, for 7,
+announce a payment twice. A pull request that wants to close any of them
+proposes it again; the design set aside here is in the history of #411.
 
 ## Consequences
 
@@ -362,24 +355,18 @@ removes its hosted sessions with it (FR-086).
   hours. A change that breaks the invariant within one process is logged
   in every build and trips the guard in debug builds and tests.
 - A deletion confirmed while the owner is at Sign in no longer erases what
-  they typed.
-- In a rare ambiguous case, a failed payment can be announced twice
-  instead of not at all.
-- No PRD change is needed: FR-017, FR-018, FR-023, FR-086 and FR-140
-  already ask for this behaviour.
-- The code it touches, besides the findings' own lines: `SignInModel` and
-  `AppModel.deleteHostedAccount`, and in the subscription half
-  `SubscriptionKept.keeping`, `SubscriptionStore.keep` and `news`.
-- The design is proven only with fakes, as #301 and #312 were: a new
-  `SubscriptionStore` over the same folder for a restart, and a stubbed
-  account service.
+  they typed, nor ends a sign-in in progress.
+- Findings 4 to 7 stay as residuals, each reachable only under the
+  preconditions recorded above.
+- No PRD change is needed: FR-086 already asks for this behaviour.
+- The code it touches, besides the guard: `SignInModel` and
+  `AppModel.deleteHostedAccount`.
 
 ## Test plan
 
-The implementing pull requests add these tests. Each must fail with its
-part of the change reverted.
+Each test fails with its part of the change reverted.
 
-The guard ships with this ADR, with its test in
+The guard shipped with the proposal, with its test in
 `mac/Tests/LeverageKitTests/HostedSessionInvariantsTests.swift`: a stored
 lease of another account is flagged and logged once (the same check
 guards `accept` and `discardIssued`), the line names no
@@ -388,45 +375,14 @@ of the same account, or none, is neither flagged nor logged. No test can
 reach the guard through `accept`, since no path does
 (Decision, One hosted account, item 2).
 
-In `mac/Tests/LeverageKitTests/SubscriptionTests.swift`:
-
-- Named A, then an unnamed answer that matches it, then named B with the
-  same terms: the unnamed answer is kept with A's id, B has no notes, and B
-  is new (finding 4).
-- An unnamed answer that matches two named payments takes no id and no
-  notes, and the kept payment goes to `earlier` with its notes.
-
-In `mac/Tests/LeverageAppServicesTests/SubscriptionStoreTests.swift`:
-
-- An entry whose status says `active` and whose nested payment is invoice
-  A, then invoice B: B has no notes, and A's notes come back with A
-  (finding 5).
-- The same for a part that is a whole `earlier` list, and for an
-  `unreadable.file` section, each holding a readable payment.
-- A released build's archive with one unnamed payment, then two distinct
-  named invoices that match it: the first is known, the second is
-  announced; `archive_claims` names the first under the SHA-256 of the
-  archive's bytes alone; the archive is byte for byte unchanged
-  (finding 6).
-- The same with the archive still at `subscription.json` when the first
-  invoice claims it, then moved aside to `subscription-v1.json`: the
-  claim still holds, and the second invoice is announced.
-- A malformed `archive_claims` (not an object; a key that is not a
-  SHA-256; a value that is not a string): the value is written back byte
-  for byte, no claim is added, a named invoice matching the archive is
-  announced, and announced once across two refreshes.
-- An unreadable question with A held, then B straight away, B already in
-  `earlier` as announced: B is known; A still carries the question when it
-  comes back (finding 7).
-- A file with `archive_claims` written back unchanged by a store that
-  keeps another account's snapshot.
-
 In `mac/Tests/LeverageAppTests/AccountDeletionTests.swift`:
 
 - A confirmation that arrives while the owner is typing on Sign in, and
   one while a sign-in is in progress: the fields, the mode and the busy
   state are unchanged, and the notice says the account is deleted
-  (finding 8).
+  (finding 8). The sign-in in progress then shows its own answer.
 - A confirmation that ends the current session, the same account's or a
   later sign-in to it (`AppModel.swift:688`): the form still resets and
   says the account is deleted.
+
+The invoice-identity half adds no tests, since it changes no code.

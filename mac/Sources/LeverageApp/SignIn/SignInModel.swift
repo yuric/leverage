@@ -25,6 +25,11 @@ final class SignInModel {
     private(set) var mode: Mode
     private(set) var state: State = .idle
     private(set) var verificationResent = false
+    /// A line that is not this form's own failure, such as a deletion
+    /// confirmed while the owner is at Sign in (FR-086, ADR 0041). It changes
+    /// neither the mode, the fields nor a submission in progress, and the
+    /// next submission, or a failure reported after it, clears it.
+    private(set) var notice: SignInCopy?
 
     var email = "" { didSet { if email != oldValue { forgetKey() } } }
     var password = "" { didSet { if password != oldValue { forgetKey() } } }
@@ -66,6 +71,7 @@ final class SignInModel {
     }
 
     private func reportFailure(_ error: any Error, submittingCredentials: Bool) {
+        notice = nil
         if error as? HostedSessionError == .localPasswordRequired {
             let retry = mode == .localPassword
             mode = .localPassword
@@ -82,13 +88,20 @@ final class SignInModel {
         }
     }
 
-    /// After Delete account in Settings (FR-086).
+    /// After Delete account in Settings ends the current session (FR-086).
     func showAccountDeleted() {
+        notice = nil
         mode = .hosted
         email = ""
         password = ""
         localPassword = ""
         state = .failed(.accountDeleted)
+    }
+
+    /// After Delete account in Settings is confirmed while the owner is
+    /// already at Sign in: says so, and keeps what they are doing (ADR 0041).
+    func noteAccountDeleted() {
+        notice = .accountDeleted
     }
 
     /// After a Sign out this Mac could not record, and the device API did not acknowledge.
@@ -153,10 +166,13 @@ final class SignInModel {
 
     /// The line to show under the fields, if any.
     var failure: SignInCopy? {
-        if case .failed(let copy, _) = state { copy } else { nil }
+        if let notice { return notice }
+        if case .failed(let copy, _) = state { return copy }
+        return nil
     }
 
     var failureText: String? {
+        if let notice { return notice.text }
         if case .failed(_, let retryAfter?) = state { SignInCopy.localPasswordWait(seconds: retryAfter) } else { failure?.text }
     }
 
@@ -165,6 +181,7 @@ final class SignInModel {
     /// Sends Create sign-in or Sign in.
     func submit() async {
         guard canSubmit else { return }
+        notice = nil
         state = .busy
         if mode == .localPassword, case .hosted(_, let adopt, _) = backend {
             let proof = localPassword
