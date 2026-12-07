@@ -3,7 +3,8 @@
 Status: Proposed
 
 Proposed on 7 December 2026, in a delegated run, by the orchestrator under
-the owner's delegation. The decision is routed to the orchestrator.
+the owner's delegation. It waits for the owner: the orchestrator rules on
+it overnight under that delegation, and the owner confirms.
 
 ## Context
 
