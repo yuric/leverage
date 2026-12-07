@@ -54,10 +54,10 @@ mainly where the boundary sits and how it is enforced.
    While it is off, every agent call of FR-208 and FR-209 is refused,
    granting Manage agents is refused, the join instructions omit the calls,
    and Connect and Change hide the control, which they read from the server.
-   Nothing the owner sees changes until the operator turns the switch on.
-   This follows the owner's condition of 2026-12-07 that every new
-   capability ships behind a server-side switch that is off by default and
-   that the app cannot set.
+   Nothing the owner sees changes until the operator turns the switch on,
+   which stays the owner's call. This follows the owner's condition of
+   2026-12-07 that every new capability ships behind a server-side switch
+   that is off by default and that the app cannot set.
 2. **A grant, not a role.** Manage agents is a fourth permission, off by
    default for every seat, existing ones included, and set only by the owner.
    Turning it on requires its limits: the roles it may give, each named on
@@ -67,10 +67,11 @@ mainly where the boundary sits and how it is enforced.
    chooses them.
 3. **Never more than the granter has.** An agent it adds may have only
    Work on tasks, Deliver tasks and Create tasks, and of those only the ones
-   the seat has itself, and a strength rank no higher than its own. It never
-   has Manage agents or any other permission. Only the owner can give an
-   added agent Manage agents, so no chain of seats grows past what the owner granted. The
-   lineage rule (item 7) covers a chain the owner makes this way.
+   the seat has itself, and a strength rank no higher than its own. The seat
+   never gives it Manage agents or any other permission. Only the owner can
+   give an added agent Manage agents, so no chain of seats grows past what
+   the owner granted. The lineage rule (item 7) covers a chain the owner
+   makes this way.
 4. **Only its own agents.** A seat acts only on the agents it added. Any
    other seat, itself included, answers 404, so the calls reveal nothing
    about the rest of the roster. The owner keeps every power over every
