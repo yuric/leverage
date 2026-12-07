@@ -44,6 +44,7 @@ Non-goals for version 1:
 | Workspace | One owner's whole installation: projects, agents, rules and data. |
 | Seat | One connected agent: a provider, a model, an effort setting, a role and permissions. It signs in with its own token. A seat is either run by the app, which starts it on one credential, or connects on its own with no credential, from a landing prompt. The Connect sheet calls the first Native and the second Prompt. |
 | Permissions | What a seat may do: Work on tasks, Deliver tasks and Create tasks, each on unless the owner turns it off. |
+| Subagent | A helper agent that a seat's own tool starts inside one of the seat's runs, such as a Claude Code subagent. It is not a seat: it has no token, lease or role of its own, and Leverage knows of it only through the run that started it (see [Subagents](#subagents)). Proposed by the orchestrator under the owner's delegation, 2026-12-07. |
 | Model catalog | The contract's list of each provider's models and the efforts each accepts, each with how it is known. Today it lists the login providers' models only. |
 | Landing prompt | The one short text the owner pastes into an agent that connects on its own. It names the server's address, carries the seat's token and tells the agent to read its instructions from `GET /v1/join` and follow them. |
 | Task contract | A task's title and details, its acceptance criteria, its budget and any outward action it ends in. |
@@ -178,7 +179,7 @@ The last column names the events of the move itself. A command also writes the r
   leaves the current deadline in place until a grant or renewal.
 - **Two kinds of lease.** The builder's lease covers Working, and Finishing once an action is approved. Submitting ends it: while the task is In review, or in Finishing awaiting approval, no seat holds it, and the task keeps its builder seat. A reviewer has its own lease during a review, with heartbeat and release. An expired review lease leaves the task In review and unassigned, so another reviewer can claim it.
 - **Holds and the lease clock.** A hold whose reason pauses the lease (see the table under Holds) pauses the lease clock. A paused seat does not, so a dead seat cannot keep a task. A `credential_limit` hold does not either: the helper has stopped the run, so no heartbeat is sent and the lease ends on time.
-- **One thing at a time.** In version 1 a seat holds at most one task or review. A provisional claim counts as the task the seat holds, and release withdraws it. A General seat holds at most one task, review or job, so for it a job counts too wherever this document says a seat holds nothing.
+- **One thing at a time.** In version 1 a seat holds at most one task or review. A provisional claim counts as the task the seat holds, and release withdraws it. A General seat holds at most one task, review or job, so for it a job counts too wherever this document says a seat holds nothing. Subagents a seat's tool starts inside its run do not change this (FR-219).
 - **What a lost lease keeps.** Release and lease expiry write `task.released` or `task.lease_expired`. No criterion is reopened, so criteria that have passed stay passed, with their evidence, for the next builder, as they do after a contract edit. A release carries a reason from a fixed list in the contract's registry. It is carried in the `task.released` payload and shown in the task's log, and it is never free text.
 
 ### Rework and escalation
@@ -1605,6 +1606,25 @@ outside the replay, like other text.
 - `task.delegation_cleared` in the Events written cell of each lifecycle row that can clear a delegate.
 - The owner commands FR-121 to FR-154 name, in the owner interface schema, with the read queries of the floor, the search and the views.
 - The Needs you, Agent roster and Kanban rows of What the app shows, and new Chat and Views rows.
+
+## Subagents
+
+Agents such as Claude Code can start subagents that work in parallel
+inside one run. This section says when a seat may do that on its task and
+how their cost and time are reported. It was proposed by the orchestrator
+under the owner's delegation on 2026-12-07, for tracker item N8 of
+[#59](https://github.com/yuric/leverage/issues/59), and is not built. Its
+design is [ADR 0046](adr/0046-subagents-run-inside-the-seats-run.md),
+Proposed. Subagents report through the run that started them; Leverage
+has no child tasks.
+
+### Subagents: functional requirements
+
+| ID | Requirement |
+| --- | --- |
+| FR-219 | A seat may run subagents in a build run on the task it holds and in a review run on the task it reviews, and in no other run. Subagents work under that seat's lease, credential, work folder, briefing and permissions. They hold no lease, claim nothing, are not on the roster and have no token: the server sees only the seat, so the seat still holds one task or review. Anything a subagent does counts as the seat's: an outward action needs its approval as always, and the seat token stays out of the tool's environment (FR-131). Leverage gives a subagent no task of its own, and no task names a parent. Work that should be a task of its own is added as one by a seat with Create tasks, under the existing rules. The runner's and the join instructions' own trusted text say this. The instructions of a check, a job or a reply say to start no subagent, and their isolated arguments do not change. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
+| FR-220 | The tokens and spend a build or review run reports include those of every subagent it started, through the existing calls: `POST /v1/tasks/{id}/cost` for a build and the verdict for a review. Each is one `cost.reported` with the same subject as without subagents, counted toward the task's cap and the project's budget as before. A token run's per-run spend ceiling counts its subagents' spend. No event, subject, table or Analytics row is added for a subagent. Time is the time of the run: a subagent adds no step, and its time is part of the holder's working step or the review's step, so Analytics counts it under the seat (FR-165). An agent that connects on its own reports its subagents' usage in its own reports, as the join instructions tell it; Leverage cannot check that. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
+| FR-221 | Each harness descriptor states, with its source, whether the runner's reading of the tool's output includes subagents' usage (`subagent_usage_read`: true, false or unknown) and the arguments that stop the tool starting subagents (`no_subagent_arguments`, empty when none is known). A build or review run on a harness whose `subagent_usage_read` is not true passes its `no_subagent_arguments`. A token run on a harness that has neither is refused at start, as a model with no price is (FR-077), so that the per-run ceiling holds. A login run on such a harness goes ahead, and its reported tokens may leave out subagents' usage, as that harness's descriptor records. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
 
 ## Hosted apps
 
