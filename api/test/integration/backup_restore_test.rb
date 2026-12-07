@@ -1166,17 +1166,17 @@ class BackupRestoreTest < CommittingTestCase
   def with_the_swaps_reply_lost(unreachable: false)
     with_pg = B.method(:with_pg)
     rename_in = B.method(:rename_in)
-    renames = 0
+    staged = false
     lost = false
     B.define_singleton_method(:rename_in) do |pg, from, to|
-      renames += 1
+      staged ||= from.include?(B::STAGING)
       rename_in.call(pg, from, to)
     end
     B.define_singleton_method(:with_pg) do |target, database, &block|
       raise B::Failed, "could not reach #{database}: made-up server gone" if lost && unreachable
 
       result = with_pg.call(target, database, &block)
-      if renames == 2 && !lost
+      if staged && !lost
         lost = true
         raise B::Failed, "could not reach #{database}: made-up lost reply to COMMIT"
       end
@@ -1234,6 +1234,74 @@ class BackupRestoreTest < CommittingTestCase
     capture_io { B.restore(path, target: target(@scratch), replace: true, workspace_id: walk.workspace_id) }
     assert database_exists?(aside), "no later bin/restore drops the unconfirmed set-aside copy"
     assert_equal [ @scratch, aside ].sort, restoring_databases.sort
+  end
+
+  # With no database under the name before the swap, there is no set-aside
+  # copy to find: the staging name gone and the target there show the
+  # commit.
+  test "a restore into no database whose reply to COMMIT is lost finds the swap committed and finishes" do
+    walk = Walk.new(seed: 623).run
+    path = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+
+    _out, err = capture_io do
+      with_the_swaps_reply_lost do
+        B.restore(path, target: target(@scratch), workspace_id: walk.workspace_id)
+      end
+    end
+    assert_match(/made-up lost reply to COMMIT/, err)
+    assert_match(/the swap had committed/, err)
+    assert_equal [ @scratch ], restoring_databases
+    on_database(@scratch) { assert_empty Leverage::Replay.diff(walk.workspace_id) }
+  end
+
+  # Review of #468: with a database under the name, only the set-aside
+  # name shows the commit. A staging copy that vanished before the swap
+  # (dropped by hand or by another run) makes its rename fail and the swap
+  # roll back, with the target there and the staging name gone: that is
+  # the database kept as it was, never a restore that finished.
+  test "a restore with --replace whose staging copy vanishes before the swap reports the database kept, not restored" do
+    walk = Walk.new(seed: 624).run
+    path = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    task = scratch_with_a_task
+    original = B.method(:rename_in)
+    test = self
+    B.define_singleton_method(:rename_in) do |pg, from, to|
+      test.psql!("postgres", %(DROP DATABASE "#{from}")) if from.include?(B::STAGING)
+      original.call(pg, from, to)
+    end
+    error = nil
+    _out, err = capture_io do
+      error = assert_raises(B::Failed) do
+        B.restore(path, target: target(@scratch), replace: true, workspace_id: walk.workspace_id)
+      end
+    ensure
+      B.define_singleton_method(:rename_in, original)
+    end
+    assert_match(/kept as it was/, error.message)
+    refute_match(/had committed/, err)
+    assert_equal [ @scratch ], restoring_databases
+    on_database(@scratch) { assert Task.exists?(task.id), "the database is the earlier one" }
+  end
+
+  # A set-aside copy renamed back to the live name keeps its comment, as a
+  # comment follows the database. The swap clears it, so the copy set
+  # aside again is unmarked until its own commit is confirmed.
+  test "the swap clears a mark the live database carries, so an unconfirmed swap leaves its copy unmarked" do
+    walk = Walk.new(seed: 625).run
+    path = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    scratch_with_a_task
+    psql!("postgres", %(COMMENT ON DATABASE "#{@scratch}" IS '#{B::CONFIRMED_ASIDE}'))
+    error = assert_raises(B::Failed) do
+      capture_io do
+        with_the_swaps_reply_lost(unreachable: true) do
+          B.restore(path, target: target(@scratch), replace: true, workspace_id: walk.workspace_id)
+        end
+      end
+    end
+    assert_match(/outcome of the swap is unknown/, error.message)
+    aside = restoring_databases.find { |name| name.start_with?("#{@scratch}#{B::SET_ASIDE}") }
+    capture_io { assert_raises(B::Refused) { B.restore(path, target: target(@scratch)) } }
+    assert database_exists?(aside), "the copy set aside carries no mark, so it is kept"
   end
 
   # A connection lost before COMMIT rolls the swap back. The restore looks,

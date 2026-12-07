@@ -3876,8 +3876,8 @@ skeleton's pull request description, as rule AR-004 asks.
     set-aside copy is marked once its swap is confirmed, and a later run
     drops only marked copies. The ADR now says that the compared copy's
     other tables are an older snapshot, not derived from events; that
-    `--stage-runtime` skips the clean-up and every start of the public app
-    runs only its earlier-copy part; that the Mac app never runs the full
+    `--stage-runtime` skips the clean-up and the public app's start of its
+    workspace runs only its earlier-copy part; that the Mac app never runs the full
     clean-up; and that rejecting it needs more than reverting #391,
     because of [#415](https://github.com/yuric/leverage/pull/415). Open:
     whether the owner confirms the ruling.

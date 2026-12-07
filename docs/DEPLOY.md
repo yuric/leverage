@@ -1166,11 +1166,14 @@ the replay test, or a rename that fails, leaves the database as it was and
 removes the new one. When the rename fails because a session is still
 connected to the database, the message says so: stop the API, the sweep
 and the backup, and run it again. When the swap's connection fails, as
-when the reply to its COMMIT is lost, `bin/restore` first looks for the
-set-aside copy: if it is there, the swap committed and the restore
+when the reply to its COMMIT is lost, `bin/restore` waits a few seconds
+at most for the swap's server session to end, then looks for the
+set-aside copy (or, when there was no database, for the restored one
+under the name): if it is there, the swap committed and the restore
 finishes. If the server cannot be reached to look, the message says the
-outcome is unknown and names both copies; check which database has the
-name before dropping either by hand. A set-aside copy that cannot be dropped
+outcome is unknown and names the copies. The next `bin/restore` drops a
+staging copy that is still there but keeps a set-aside one; check which
+database has the name before dropping any copy by hand. A set-aside copy that cannot be dropped
 leaves the restore done: the message names the copy, and the next
 `bin/restore` drops it. This way of making the last step is
 [ADR 0038](adr/0038-swap-the-restored-database-in-by-rename.md), proposed
@@ -1184,8 +1187,9 @@ takes the name back; when there are several, it stops, renames none and
 names them, to rename the one to keep by hand. Then marked set-aside
 copies, of a swap known to have finished, and staging copies, of a
 restore that never did, are dropped. An unmarked set-aside copy, of a
-restore whose outcome was unknown or that was killed before the mark, is
-kept and named each time, to drop by hand. `--stage-runtime` skips this
+restore whose outcome was unknown, of one killed before the mark, or left
+by a build before the mark, is kept, and every `bin/restore` names it
+until it is dropped by hand. `--stage-runtime` skips this
 clean-up. A copy that refuses connections, which is a held runtime
 stage, is never dropped. A copy named `<name>_restoring_<hex>`, the
 staging name of earlier builds, may be the only one left, because those
