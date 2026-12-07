@@ -97,7 +97,8 @@ struct OpenCodeTranslation: IsolatedHarnessTranslation {
         environment["OPENCODE_DISABLE_AUTOUPDATE"] = "1"
         // The inline configuration outranks a repository's own, and writes
         // nothing to disk (config.ts L366-L407). It holds no secret.
-        environment["OPENCODE_CONFIG_CONTENT"] = Self.configuration(provider: input.provider, model: input.model)
+        environment["OPENCODE_CONFIG_CONTENT"] = Self.configuration(
+            provider: input.provider, model: input.model, subagentsOff: input.subagentsOff == .buildAgentDenyRule)
         if let variable = Harness.opencode.descriptor.tool?.keyVariable?.value {
             environment.merge(tool.keyEnvironment(variable: variable)) { _, key in key }
         }
@@ -118,7 +119,13 @@ struct OpenCodeTranslation: IsolatedHarnessTranslation {
     /// L113-L122); two agents (config/agent.ts L11-L26), whose ordered
     /// permission rules end with the last match winning; and sharing,
     /// updates, snapshots, LSP and automations off (config.ts L42-L70).
-    static func configuration(provider: Provider?, model: String?) -> String {
+    ///
+    /// With `subagentsOff`, `leverage-build` also denies the `subagent`
+    /// action (FR-221; spike, sections 6 and 10). The rule is read from
+    /// opencode's documentation only, and the runner asks for it only once
+    /// the descriptor's `subagent_off` has a probe's evidence
+    /// (`SubagentPolicy`).
+    static func configuration(provider: Provider?, model: String?, subagentsOff: Bool = false) -> String {
         var leverage: [String: Any] = [
             "name": "Leverage",
             "package": "@opencode/ai/providers/openai-compatible",
@@ -149,8 +156,11 @@ struct OpenCodeTranslation: IsolatedHarnessTranslation {
                         rule("read", "*.env.*", "deny"), rule("external_directory", "*", "deny"),
                     ],
                 ],
-                // opencode's defaults: edits and the shell allowed.
-                buildAgent: ["mode": "primary"],
+                // opencode's defaults: edits and the shell allowed; with
+                // subagentsOff, no subagent (FR-221).
+                buildAgent: subagentsOff
+                    ? ["mode": "primary", "permissions": [rule("subagent", "*", "deny")]] as [String: Any]
+                    : ["mode": "primary"] as [String: Any],
             ],
             "share": "disabled",
             "update": "disable",

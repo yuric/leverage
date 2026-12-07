@@ -124,7 +124,7 @@ class RouterTest < Minitest::Test
   def test_a_visitor_never_reaches_the_events_path_of_a_shared_app
     share(true)
     @w.time += 61
-    %w[/events].each do |path|
+    %w[/events /events/ /EVENTS /Events/ /events.json /events.x.y /EVENTS.JSON /events.].each do |path|
       response = @w.visit("POST", @host, path, headers: { "content-type" => "text/plain" }, body: '{"leverage":"migrate"}')
       assert_equal 404, response.status, path
       assert_includes response.body, "No app here", path
@@ -141,7 +141,7 @@ class RouterTest < Minitest::Test
 
   def test_a_visitor_never_reaches_the_events_path_of_a_private_app
     cookie = pair(sign_in("owner"))
-    %w[/events].each do |path|
+    %w[/events /events/ /EVENTS /events.json].each do |path|
       response = @w.visit("POST", @host, path, headers: { "content-type" => "text/plain", "sec-fetch-site" => "same-origin" },
                                                cookies: [cookie], body: '{"leverage":"migrate"}')
       assert_equal 404, response.status, path
@@ -159,7 +159,13 @@ class RouterTest < Minitest::Test
     "/café", "/caf\xC3".b, "/%7Euser", "/%7e", "/%41", "/%61", "/%5A", "/%7a", "/%30", "/%39", "/%2D", "/%2d",
     "/%5F", "/%5f", "/a%00", "/a%09", "/a%0A", "/a%0d", "/a%1F", "/a%7F", "/a%7f", "/a%", "/a%2", "/a%zz", "/a%2g",
     "/a%g2", "/a%%20", "/a%20%", "/%", "/a;b", "/a%20;", "/a?b", "/a#b", "/a\"b", "/a<b", "/a>b", "/a|b", "/a{b}",
-    "/a[b]", "/a^b", "/a`b", "a", "a/b", "./a", "../a", "", " /a", "\\a", "http://x/a", "*", "%2Fa", "@a"
+    "/a[b]", "/a^b", "/a`b", "a", "a/b", "./a", "../a", "", " /a", "\\a", "http://x/a", "*", "%2Fa", "@a",
+    "/%65vents", "/even%74s/", "/%45VENTS", "/%2Fevents", "/events%2F", "/events%2e", "/events%0a", "/events%09",
+    "/events%00", "/events;x", "/events;", "/events?", "/events#", "/events ", "/events\t", "/ev\tents", "/events\\",
+    "/\\events", "/events/.", "/events/%2e", "/%2e/events", "/.%2e/events", "/x/%2e%2e/events", "/x/%2E%2e/events",
+    "/x/../events", "/./events", "//events", "/x\\..\\events", "/x/..\\events", "/.\\events", "/%2e\\events",
+    "/x\\%2e%2e\\events", "/a/b\\..\\..\\events", "/a%2Fb/../events", "/a%2fb/%2e%2e/events", "/a%5Cb/../events",
+    "/a/b%2F..%2F../events", "/x/..%5cevents", "events", "./events", "../events", "/a%20b/../events"
   ].freeze
 
   def test_a_path_outside_the_allowed_characters_is_refused_before_the_app_is_looked_up
@@ -212,7 +218,7 @@ class RouterTest < Minitest::Test
   def test_ordinary_paths_and_the_gate_pass_the_path_check
     cookie = pair(sign_in("owner"))
     paths = ["/", "/a/", "/a.b/c..d/.e", "/...", "/.well-known/x", "/~user", "/a_b-c/D9.tar.gz", "/_next/static/x.js", "/a/b/c/",
-             "/a%20b", "/caf%C3%A9", "/a+b", "/u/@name", "/_next/static/chunks/pages/posts/%5Bid%5D-abc.js"]
+             "/a%20b", "/caf%C3%A9", "/a+b", "/u/@name", "/_next/static/chunks/pages/posts/%5Bid%5D-abc.js", "/events%20"]
     paths.each do |path|
       assert_equal 200, @w.visit("GET", @host, path, headers: PAGE, cookies: [cookie]).status, path
     end

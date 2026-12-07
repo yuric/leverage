@@ -101,7 +101,6 @@ struct RealRuleCheckTests {
         var environment = [
             EnvironmentKeys.lang: "en_US.UTF-8",
             EnvironmentKeys.apiURL: EndToEnd.apiURL.absoluteString,
-            EnvironmentKeys.seatToken: token,
             EnvironmentKeys.seatRole: SeatRole.orchestrator.rawValue,
             EnvironmentKeys.provider: provider.rawValue,
             EnvironmentKeys.toolPath: tool,
@@ -137,9 +136,10 @@ struct RealRuleCheckTests {
             environment[EnvironmentKeys.devToolLogin] = "1"
         }
         try FileManager.default.createDirectory(at: folder.logs, withIntermediateDirectories: true)
-        let runner = try Subprocess.start(SubprocessRequest(
+        // The seat token goes on standard input, as the helper gives it.
+        let runner = try await Subprocess.start(SubprocessRequest(
             executable: try EndToEnd.program("LeverageRunner").path, arguments: [], environment: environment,
-            gracePeriod: Patience.scaled(.seconds(30))))
+            gracePeriod: Patience.scaled(.seconds(30))), input: Data("\(token)\n".utf8))
         let follower = try await EventFollower.fromNow(owner: owner)
 
         try await withCleanup {

@@ -44,6 +44,42 @@ struct LocalHelperMessageTests {
             && object["token"] as? String == token
     }
 
+    @Test("the helper token message is a version 1 JSON line with only its token, and decodes back")
+    func helperTokenRoundTrips() throws {
+        let token = "lvh_madeUpHelperTokenForTestsOnly0000"
+        let line = try LocalHelperMessage.helperToken(token: token).encodeLine()
+
+        #expect(!line.contains(0x0A) && !line.contains(0x0D))
+        let object = try #require((try? JSONSerialization.jsonObject(with: line)) as? [String: Any])
+        #expect(Set(object.keys) == ["version", "kind", "token"])
+        #expect(object["version"] as? Int == 1)
+        #expect(object["kind"] as? String == "helper_token")
+        guard case .helperToken(let decoded) = try LocalHelperMessage.decodeLine(line) else {
+            Issue.record("the helper token line returned the wrong message kind")
+            return
+        }
+        #expect(decoded == token)
+
+        #expect(throws: LocalHelperMessage.CodingError.invalidLine) {
+            try LocalHelperMessage.helperToken(token: "").encodeLine()
+        }
+        for refused in [
+            #"{"version":1,"kind":"helper_token"}"#,
+            #"{"version":1,"kind":"helper_token","token":""}"#,
+            #"{"version":2,"kind":"helper_token","token":"\#(token)"}"#,
+            #"{"version":1,"kind":"helper_token","token":"\#(token)","credential_id":"\#(credentialID)"}"#,
+        ] {
+            #expect(refuses(Data(refused.utf8)), "\(refused)")
+        }
+
+        let message = LocalHelperMessage.helperToken(token: token)
+        var dumped = ""
+        dump(message, to: &dumped)
+        for text in [String(describing: message), String(reflecting: message), dumped] {
+            #expect(!text.contains(token) && text.contains("helper_token"), "\(text)")
+        }
+    }
+
     @Test("unknown kinds, wrong versions, missing fields and invalid JSON are refused")
     func invalidLines() throws {
         let lines = [

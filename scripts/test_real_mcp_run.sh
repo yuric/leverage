@@ -48,7 +48,8 @@ elif name == "swift":
     if "--show-bin-path" in args:
         print(p / "bin")
 elif name == "LeverageRunner":
-    assert os.environ["LEVERAGE_SEAT_TOKEN"] == "stand-in-reviewer-token"
+    assert "LEVERAGE_SEAT_TOKEN" not in os.environ
+    assert sys.stdin.readline() == "stand-in-reviewer-token\n"
     assert os.environ["LEVERAGE_SEAT_ROLE"] == "reviewer"
     assert "LEVERAGE_DEV_TOOL_LOGIN" not in os.environ
     assert pathlib.Path(os.environ["LEVERAGE_TOOL_PATH"]).parent == pathlib.Path(

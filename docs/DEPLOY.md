@@ -223,6 +223,17 @@ helper's rename `404`, which the card shows as a failed rename. The
 card's read of a renamed app (`read_app_name`) is not behind the switch,
 since an admin's rename can change an app's address while it is off.
 
+Subagents inside a seat's build or review run (FR-219, FR-220) have a switch
+of their own in the API: `LEVERAGE_SUBAGENTS_ENABLED`, off unless it is
+exactly `true` in the API's environment. No owner command, screen or agent
+call sets it. While it is on, the result of a task claim and of a review's
+start carries `subagents_enabled` true, which the runner reads for that run,
+and the join instructions of a seat that builds or reviews say that it may
+run subagents. While it is off the result has no such field and the join
+instructions have no such text. A source build may set it in the API's
+environment; the public app's native workspace never sets it, so it is off in
+every public build.
+
 Share's change sequence sets a deploy order. The helper sends each Share's
 `share_sequence` to Set share
 ([hosting-api.md](hosted-apps/hosting-api.md#set-share)). A hosting

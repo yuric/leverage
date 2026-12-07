@@ -16,6 +16,14 @@
   "best_effort_isolation": true,
   "reply_restricts_tools": true,
   "has_image_tool": true,
+  "subagent_usage_read": {
+    "value": "unknown",
+    "tool_version": null
+  },
+  "subagent_off": {
+    "way": "none",
+    "tool_version": null
+  },
   "tool": {
     "name": "codex",
     "version_arguments": [
@@ -139,6 +147,16 @@
       "source": "https://github.com/yuric/leverage/blob/14bd5254ff27792259338b0a86a08645eda2cff1/docs/IMPLEMENTATION.md?plain=1#L2526-L2538",
       "evidence": "probe",
       "note": "One real run on 2026-12-03, with the runner's flags, wrote a PNG in the work folder (one prompt; IMPLEMENTATION.md question 36)."
+    },
+    "subagent_usage_read": {
+      "source": "https://github.com/yuric/leverage/blob/03a44b9842c612d0cdec274416d70b33faf6a2f5/mac/Sources/LeverageRunner/Harnesses/Codex/CodexTranslation.swift#L56-L57",
+      "evidence": "unverified",
+      "note": "The runner sums each turn.completed event's usage. Whether subagents' turns reach that output was never checked."
+    },
+    "subagent_off": {
+      "source": "https://github.com/yuric/leverage/blob/03a44b9842c612d0cdec274416d70b33faf6a2f5/docs/adr/0046-subagents-run-inside-the-seats-run.md?plain=1#L81-L87",
+      "evidence": "unverified",
+      "note": "No way to turn Codex's subagents off is recorded: none was checked on any version, so a run leaves them as the tool has them."
     }
   }
 }
