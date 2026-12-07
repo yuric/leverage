@@ -1300,8 +1300,8 @@ and the API's own routes; the GUI and hosted sign-in were not measured.
 | --- | --- | --- | --- |
 | Idle memory | 516.0 MiB, four containers' working set | 482.6 MiB median summed RSS, 600 s | Pass |
 | Idle CPU | 4.57% | 0.30% of one core on average, p95 3% | Pass |
-| Start of an existing workspace | 9.67 s, warm images | 5.49 s to `/v1/health` 200 | Pass |
-| Start of a new workspace | 9.67 s, fresh volume | 10.05 s, with `initdb` and seed | 0.38 s over |
+| Start of an existing workspace | Not measured; the only beta start, 9.67 s, was a fresh volume | 5.49 s to `/v1/health` 200 | No beta figure; baseline |
+| Start of a new workspace | 9.67 s, warm images and a fresh volume | 10.05 s, with `initdb` and seed | 0.38 s over |
 | Installed size | 208.6 MiB app and 2.10 GiB Docker Desktop | 637 MiB app | Pass; 428 MiB over the beta app alone |
 | Peak memory and CPU | Not measured | 677.5 MiB and 129% under load; 797.1 MiB during `bin/backup --once` | Baseline |
 
@@ -1316,7 +1316,10 @@ PostgreSQL children.
 
 The two sides are measured differently. Summed RSS counts shared pages
 in each process; the beta's working set leaves out the Docker VM and
-Docker Desktop's own 1.45 GiB. The host was busy with other sessions'
+Docker Desktop's own 1.45 GiB. The beta's idle figures are the median of
+nine Docker samples over 30 s with the board open, not a 600 s median. The host was busy with other sessions'
 Docker tests (load 7 to 11 of 28 cores, no memory pressure), so the
 times may be long, and peaks shorter than a second may be missed. A
-dedicated idle Mac and a clean macOS 14 run remain open.
+dedicated idle Mac and a clean macOS 14 run remain open. The two
+overruns wait for the owner in
+[IMPLEMENTATION.md](../IMPLEMENTATION.md#waiting-for-the-owner).
