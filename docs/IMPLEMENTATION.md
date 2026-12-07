@@ -3765,8 +3765,9 @@ skeleton's pull request description, as rule AR-004 asks.
     and Delete may be added; whether a rule, not the builder, should check
     a condition. Nothing is built until the owner accepts.
 
-    *Built behind the switch* on 2026-12-07 in the pull request of branch
-    `feat/agent-outward-actions-59`, with ADR 0043 still Proposed and
+    *Built behind the switch* on 2026-12-07 in
+    [#470](https://github.com/yuric/leverage/pull/470), with ADR 0043 still
+    Proposed and
     FR-210 to FR-212 still proposed; the switch stays off. Choices made
     there as the narrowest safe reading: the permission is the seat column
     `may_add_actions`, sent and read as `may_add_actions` beside
