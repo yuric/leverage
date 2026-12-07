@@ -13,31 +13,62 @@ Its requirements are FR-219 to FR-221 under
 Claude Code, Codex and opencode can start subagents inside one run.
 Leverage models one seat holding one task or review at a time
 ([Timers and leases](../PRD.md#timers-and-leases)), and has no record or
-bound for subagents. What the code does today, on `main` at `43d86528`:
+bound for subagents. What the code does today, on `main` at `43d86528`
+(paths under `mac/Sources/LeverageRunner/` unless they say otherwise):
 
-- A build run on Claude Code gets `--permission-mode acceptEdits` and no
-  `--tools` restriction, so nothing stops it starting subagents
-  (`mac/Sources/LeverageRunner/Harnesses/ClaudeCode/ClaudeCodeTranslation.swift:45-58`).
-  Only a check, job or reply passes `--tools ""` (line 50).
-- The runner reads Claude Code's tokens from the result's `usage` field
-  only (line 65, `HarnessTranslation.swift:210-213`), Codex's from each
-  `turn.completed` event's `usage`, and opencode's from each
-  `step_finish` part (`OpenCode/OpenCodeTranslation.swift:24`, 227).
-  Whether any of these includes subagents' usage is not verified. The one
-  recorded Claude Code reply that mentions subagents,
-  `mac/Tests/StandIns/replies/claude/run-signed-out.json`, has a
-  `subagent_stats` object with none spawned, and no real tool was run for
-  this record.
-- The build reports its tokens and spend through `report_cost`
-  (`mac/Sources/LeverageRunner/BuilderFlow.swift:425-426`), which writes
-  `cost.reported` for the task.
-- The seat token is never in the tool's environment
-  (`mac/Sources/LeverageRunner/ToolDriver.swift:374-378`).
-- A seat can add tags only in `POST /v1/tasks`, naming tasks it added
-  (`api/lib/leverage/task_tags.rb:106`, 132-136). Adding a tag to an
-  existing task is an owner command
-  (`api/lib/leverage/http/route_table.rb:144`). So a seat cannot make the
-  task it holds wait for a task it adds.
+**Subagents already run, uncounted.**
+
+- A Claude Code build gets `--permission-mode acceptEdits` and no
+  `--tools` restriction (`Harnesses/ClaudeCode/ClaudeCodeTranslation.swift:45-58`;
+  only a check, job or reply passes `--tools ""`, line 50). Nothing stops
+  it starting subagents.
+- opencode's build agent `leverage-build` keeps opencode's defaults
+  (`Harnesses/OpenCode/OpenCodeTranslation.swift:152-153`), and the
+  read-only agent alone denies every action (lines 144-151). opencode
+  allows subagents by default, on the same provider key
+  ([the opencode spike](../research/multi-provider-architecture/research/opencode-spike.md),
+  section 10). So a token run on opencode can start subagents today.
+- The spend meter of FR-077 counts usage lines as they arrive
+  (`ToolDriver.swift:260-264`, 326-335) and stops the run at its
+  ceiling. Whether a subagent's requests reach the parent's output as
+  such lines is not verified. If they do not, a token run's subagents can
+  spend past its ceiling without the runner seeing it.
+
+**How each harness reads usage.**
+
+- Claude Code: the result's `usage` field only (line 65,
+  `Harnesses/HarnessTranslation.swift:210-213`). The one recorded reply
+  that mentions subagents, `mac/Tests/StandIns/replies/claude/run-signed-out.json`,
+  has a `subagent_stats` object with none spawned.
+- Codex: the sum of each `turn.completed` event's `usage`
+  (`Harnesses/Codex/CodexTranslation.swift:56-57`).
+- opencode: the sum of each `step_finish` part's tokens
+  (`Harnesses/OpenCode/OpenCodeTranslation.swift:24`, 227).
+- Antigravity: the result's `usage` field
+  (`Harnesses/Agy/AgyTranslation.swift:55`).
+- Grok: none; its reading always gives no usage
+  (`Harnesses/Grok/GrokTranslation.swift:59`).
+
+Whether any of these includes subagents' usage is not verified, and no
+real tool was run for this record.
+
+**Where cost is reported.** A build reports through `report_cost`
+(`BuilderFlow.swift:425-426`). A finished review reports with its verdict;
+a review that fails or is released first reports through
+`POST /v1/tasks/{id}/cost` (`ReviewerFlow.swift:130-147`).
+
+**The seat token.** An isolated run filters the seat token out explicitly
+(`ToolDriver.swift:374-378`). An ordinary build or review gets the
+translation's environment, built from an allow-list of the parent's
+variables (`ToolDriver.swift:382`,
+`mac/Sources/LeverageKit/ProviderCatalog.swift:299-321`); that the seat
+token is outside that list was read, not tested, for this record.
+
+**Child tasks.** A seat can add tags only in `POST /v1/tasks`, naming
+tasks it added (`api/lib/leverage/task_tags.rb:106`, 132-136). Adding a
+tag to an existing task is an owner command
+(`api/lib/leverage/http/route_table.rb:144`). So a seat cannot make the
+task it holds wait for a task it adds.
 
 ## Decision
 
@@ -46,45 +77,59 @@ bound for subagents. What the code does today, on `main` at `43d86528`:
    only in a build or review run (FR-219).
 2. Its cost goes through the run's existing `cost.reported`, with the same
    subject, and its time through the holder's or the review's step. No
-   event type, subject, table or payload field is added (FR-220).
-3. Each harness descriptor gains two sourced facts:
-   `subagent_usage_read` (true, false or unknown) and
-   `no_subagent_arguments`. Where the reading is not shown to include
-   subagents, a build or review passes the arguments that turn them off.
-   A token run on a harness with neither is refused at start, so the
-   per-run spend ceiling still holds (FR-221).
-4. Leverage adds no child tasks and no parent field.
-5. All of it sits behind a server-side switch, as the owner required for
-   every #59 proposal on 2026-12-07: `LEVERAGE_SUBAGENTS_ENABLED`, on only
-   when it is exactly `true` in the API's environment, off by default, and
-   read or changed by no owner command, screen or agent call. It follows
-   the account service's `HOSTING_RENAMES_ENABLED`
-   (`accounts/app/models/hosting.rb:27`). The claim and review-start
-   results say whether it is on, and the runner applies items 1 to 3 only
-   for a run that started while it was. While it is off, runs, briefings,
-   join instructions and the app are exactly as before (FR-219).
+   event type, subject, table or payload field is added for it (FR-220).
+3. Each harness descriptor gains two sourced facts, each with the tool
+   version it was checked on: `subagent_usage_read` (true, false or
+   unknown; true only when every subagent's usage is read, and for a
+   harness that runs tokens, read as it arrives) and `subagent_off` (the
+   arguments or configuration that turn subagents off, or none). A fact
+   checked on another version counts as unknown (FR-221).
+4. **The ceiling fix applies whatever the switch says.** A token run on a
+   harness whose `subagent_usage_read` is not true turns subagents off by
+   `subagent_off`; with neither, it is refused at start. This closes the
+   gap in Context and adds no capability. For opencode, `subagent_off` is
+   expected to be a `subagent` deny rule in `leverage-build`'s inline
+   configuration, the way the read-only agent denies actions; that is read
+   in the spike, not run.
+5. **The permission sits behind a server-side switch**, as the owner
+   required for every #59 proposal on 2026-12-07:
+   `LEVERAGE_SUBAGENTS_ENABLED`, on only when it is exactly `true` in the
+   API's environment, off by default, and changed by no owner command,
+   screen or agent call. It follows the account service's
+   `HOSTING_RENAMES_ENABLED` (`accounts/app/models/hosting.rb:27`). The
+   claim and review-start results say whether it is on. While it is on,
+   items 1 and 2 apply and a build or review on a harness whose usage
+   reading is not shown to include subagents turns them off. While it is
+   off, runs, briefings, join instructions and the app are as before,
+   apart from item 4.
+6. Leverage adds no child tasks and no parent field.
 
 ## Consequences
 
-- Until the owner sets the switch, nothing a user sees changes. The
-  descriptor facts can ship and be probed while it is off.
+- Until the owner sets the switch, the only change is item 4, which
+  shows nowhere in the app unless a token run is refused for lack of a
+  way to turn subagents off.
+- Login builds keep today's gap while the switch is off: their reported
+  tokens may leave out subagents' usage. The descriptor records it;
+  nothing estimates it.
+- Token runs on opencode lose subagents until a probe shows that their
+  usage arrives as usage lines on the parent's output.
+- Adding a harness now means stating these two facts with a tool version,
+  which the guide to adding a provider or a harness will name.
 - The issue's second criterion (a parent field, the board link, and a
   parent kept from Done while a child is open) does not apply.
-- Reported tokens of a login run on a harness with neither fact can leave
-  out subagents' usage. The descriptor records it; nothing estimates it.
-- If opencode has no argument that turns subagents off and its reading
-  leaves them out, token runs stop until one of the two is shown. That is
-  the price of keeping the ceiling a promise.
-- Adding a harness now means stating these two facts, which the guide to
-  adding a provider or a harness and the descriptor schema will name.
 
 ## Alternatives not chosen
 
+- **The ceiling fix behind the switch too.** It would keep every visible
+  behaviour unchanged, but it leaves a known way past the per-run ceiling
+  open. Question 62 asks the owner, with item 4 as the recommended
+  default.
 - **Child tasks.** A task names a parent; the parent cannot be submitted
   while a child is open. This needs a parent field, a board link and a new
-  refusal, and puts subagents on the roster. The narrower form, letting
-  the holder add a Blocked tag on its own task naming a task it added,
-  reuses FR-142 to FR-144 and is left as a question for the owner.
+  refusal. The narrower form, letting the holder add a Blocked tag on its
+  own task naming a task it added, reuses FR-142 to FR-144 and is left as
+  a question for the owner.
 - **A per-subagent cost record.** Tools do not report subagents in a
   shape common to all harnesses, and the owner's question is the task's
   cost, which the run total answers.

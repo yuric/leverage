@@ -3653,18 +3653,29 @@ skeleton's pull request description, as rule AR-004 asks.
 62. **Subagents on a task (FR-219 to FR-221, ADR 0046).** Tracker item N8
     of [#59](https://github.com/yuric/leverage/issues/59) asks whether a
     seat may run subagents on its task and how their cost and time are
-    reported. Proposed in [#422](https://github.com/yuric/leverage/pull/422) by the orchestrator under the
-    owner's delegation: a seat may run them in a build or review run, under
-    its own lease and credential; their tokens and spend go through the
-    run's existing `cost.reported` and their time through the holder's
-    step; a harness whose usage reading is not shown to include them turns
-    them off, and a token run with neither is refused at start. No child
-    tasks. All of it sits behind the server-side switch
+    reported. Proposed in
+    [#422](https://github.com/yuric/leverage/pull/422) by the orchestrator
+    under the owner's delegation: a seat may run them in a build or review
+    run, under its own lease and credential; their tokens and spend go
+    through the run's existing `cost.reported` and their time through the
+    holder's step. That permission sits behind the server-side switch
     `LEVERAGE_SUBAGENTS_ENABLED`, off by default and never set from the
-    app, as the owner required on 2026-12-07. Not chosen: child tasks
-    with a parent field, or letting the
-    holder add a Blocked tag on its own task naming a task it added. Not
-    built until the owner accepts it.
+    app, as the owner required on 2026-12-07. No child tasks. Not chosen:
+    child tasks with a parent field, or letting the holder add a Blocked
+    tag on its own task naming a task it added. Not built until the owner
+    accepts it.
+
+    **The question for the owner.** Subagents already run today without
+    being counted: Claude Code builds, and opencode's `leverage-build`
+    agent on a token's key, so a token run may already spend past its
+    per-run ceiling (FR-077). FR-221 turns subagents off for a token run
+    whose usage reading is not shown to include them, and refuses a token
+    run on a harness with no way to turn them off, whatever the switch
+    says. *Recommended and chosen meanwhile:* that fix applies regardless
+    of the switch, because it closes a gap and adds no capability; only
+    the permission waits for the switch. Not chosen: putting the fix
+    behind the switch too, which changes nothing visible but leaves the
+    ceiling open.
 
 ## Waiting for the owner
 

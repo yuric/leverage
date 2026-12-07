@@ -1609,27 +1609,39 @@ outside the replay, like other text.
 
 ## Subagents
 
-Agents such as Claude Code can start subagents that work in parallel
-inside one run. This section says when a seat may do that on its task and
-how their cost and time are reported. It was proposed by the orchestrator
+Agents such as Claude Code and opencode can start subagents that work in
+parallel inside one run. This section says when a seat may do that on its
+task, how their cost and time are reported, and how a token run's per-run
+spend ceiling holds when they run. It was proposed by the orchestrator
 under the owner's delegation on 2026-12-07, for tracker item N8 of
 [#59](https://github.com/yuric/leverage/issues/59), and is not built. Its
 design is [ADR 0046](adr/0046-subagents-run-inside-the-seats-run.md),
 Proposed. Subagents report through the run that started them; Leverage
 has no child tasks.
 
-Everything in this section sits behind a server-side switch, as the owner
-required for every #59 proposal on 2026-12-07: off by default, set only in
-the API's environment, never from the app, and with nothing the owner sees
-changing while it is off.
+**The gap today.** Nothing stops a build from starting subagents. A Claude
+Code build runs with no tool restriction, and opencode's `leverage-build`
+agent keeps opencode's defaults, under which subagents are allowed and use
+the same token. Whether the runner's reading of either tool's output
+counts what subagents use is not verified. So a login build's reported
+tokens may leave subagents out, and a token run's subagents may spend
+past its per-run ceiling (FR-077) without the runner seeing it.
+
+The permission to run subagents (FR-219, FR-220) sits behind a
+server-side switch, as the owner required for every #59 proposal on
+2026-12-07: off by default, set only in the API's environment, never from
+the app. The ceiling protection of FR-221 closes the gap above and adds no
+capability, so it applies whatever the switch says; whether the owner
+agrees is [question 62](IMPLEMENTATION.md#questions-for-the-owner) in the
+implementation record.
 
 ### Subagents: functional requirements
 
 | ID | Requirement |
 | --- | --- |
-| FR-219 | The server-side switch `LEVERAGE_SUBAGENTS_ENABLED` turns FR-219 to FR-221 on. Only the exact value `true` in the API's environment turns it on; unset or any other value is off, the default. No owner command, setting, screen or agent call reads or changes it. The result of a claim and of a review's start says whether it is on, and the runner reads it there for that run. While it is off, the runner, the join instructions, the briefings and the harness arguments are as they were before these requirements, no new refusal applies, and the app shows nothing new; there is no call or control of these requirements to refuse or hide. While it is on, a seat may run subagents in a build run on the task it holds and in a review run on the task it reviews, and in no other run. Subagents work under that seat's lease, credential, work folder, briefing and permissions. They hold no lease, claim nothing, are not on the roster and have no token: the server sees only the seat, so the seat still holds one task or review. Anything a subagent does counts as the seat's: an outward action needs its approval as always, and the seat token stays out of the tool's environment (FR-131). Leverage gives a subagent no task of its own, and no task names a parent. Work that should be a task of its own is added as one by a seat with Create tasks, under the existing rules. The runner's and the join instructions' own trusted text say this. The instructions of a check, a job or a reply say to start no subagent, and their isolated arguments do not change. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
-| FR-220 | While the switch of FR-219 is on, the tokens and spend a build or review run reports include those of every subagent it started, through the existing calls: `POST /v1/tasks/{id}/cost` for a build and the verdict for a review. Each is one `cost.reported` with the same subject as without subagents, counted toward the task's cap and the project's budget as before. A token run's per-run spend ceiling counts its subagents' spend. No event, subject, table or Analytics row is added for a subagent. Time is the time of the run: a subagent adds no step, and its time is part of the holder's working step or the review's step, so Analytics counts it under the seat (FR-165). An agent that connects on its own reports its subagents' usage in its own reports, as the join instructions tell it; Leverage cannot check that. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
-| FR-221 | Each harness descriptor states, with its source, whether the runner's reading of the tool's output includes subagents' usage (`subagent_usage_read`: true, false or unknown) and the arguments that stop the tool starting subagents (`no_subagent_arguments`, empty when none is known). The facts are contract data and change no run on their own. While the switch of FR-219 is on, a build or review run on a harness whose `subagent_usage_read` is not true passes its `no_subagent_arguments`. A token run on a harness that has neither is refused at start, as a model with no price is (FR-077), so that the per-run ceiling holds. A login run on such a harness goes ahead, and its reported tokens may leave out subagents' usage, as that harness's descriptor records. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
+| FR-219 | The server-side switch `LEVERAGE_SUBAGENTS_ENABLED` turns on the permission of FR-219 and FR-220. Only the exact value `true` in the API's environment turns it on; unset or any other value is off, the default. No owner command, setting, screen or agent call changes it. The result of a claim and of a review's start says whether it is on, and the runner reads it there for that run. While it is off, the runner, the join instructions, the briefings and the harness arguments are as they were before these requirements, apart from FR-221; these requirements add no call or control to refuse or hide, and the app shows nothing new. While it is on, a seat may run subagents in a build run on the task it holds and in a review run on the task it reviews, and in no other run, on a harness whose usage reading includes them (FR-221); on any other harness, the run turns them off by the descriptor's way. Subagents work under that seat's lease, credential, work folder, briefing and permissions. They hold no lease, claim nothing, are not on the roster and have no token: the server sees only the seat, so the seat still holds one task or review. Anything a subagent does counts as the seat's: an outward action needs its approval as always. Leverage gives a subagent no task of its own, and no task names a parent. Work that should be a task of its own is added as one by a seat with Create tasks, under the existing rules. The runner's and the join instructions' own trusted text say this. The instructions of a check, a job or a reply say to start no subagent, and their isolated arguments do not change. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
+| FR-220 | While the switch of FR-219 is on, the tokens and spend a build or review run reports include those of every subagent it started, through the existing calls: the verdict for a finished review, and `POST /v1/tasks/{id}/cost` for a build and for a review that fails or is released before its verdict. Each is one `cost.reported` with the same subject as without subagents, counted toward the task's cap and the project's budget as before. No event, subject, table or Analytics row is added for a subagent. Time is the time of the run: a subagent adds no step, and its time is part of the holder's working step or the review's step, so Analytics counts it under the seat (FR-165). An agent that connects on its own reports its subagents' usage in its own reports, as the join instructions tell it; Leverage cannot check that. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
+| FR-221 | Each harness descriptor states two facts, each with its source and the tool version it was checked on. `subagent_usage_read` is true, false or unknown: true only when the runner's reading includes every subagent's usage and, for a harness that runs tokens, reads each subagent request's usage as it arrives, so that the spend meter of FR-077 counts it while the run goes. `subagent_off` names the way the runner turns subagents off for that tool, arguments or configuration, or none when no way is known. A fact checked on another tool version than the one a run reads counts as unknown. Whatever the switch of FR-219 says, a token run on a harness whose `subagent_usage_read` is not true turns subagents off by its `subagent_off`, and a token run on a harness with neither is refused at start, as a model with no price is (FR-077), so that the per-run spend ceiling holds. A login run is changed by this requirement only through FR-219 while its switch is on; until then its reported tokens may leave out subagents' usage, as its descriptor records. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
 
 ## Hosted apps
 
