@@ -38,8 +38,7 @@ module Leverage
         def refusals(_ctx)
           codes = Eligibility.review_refusals(@review, @seat)
           # Waived actions and work completed before image recovery need no further action.
-          outward = Actions.for_task(@task).where.not(state: Actions::RESOLVED).exists?
-          codes << state_refusal(@task.state, [ outward ? "has_outward_action" : "no_outward_action" ])
+          codes << state_refusal(@task.state, [ Actions.all_resolved?(@task) ? "no_outward_action" : "has_outward_action" ])
           codes << "on_hold" if Eligibility.on_hold?(@task)
           codes << { missing: "briefing_not_acknowledged", changed: "briefing_changed" }[
             Briefing.acknowledgement(@task, seat: @seat, review: @review)]
@@ -58,14 +57,12 @@ module Leverage
             criterion.update!(state: "passed", passed_at: ctx.at, passed_by_seat_id: @seat.id)
           end
           finishing = @row.fetch("to") == "finishing"
-          @task.update!(state: finishing ? "finishing" : "done", holder_seat_id: nil)
+          @task.update!(state: @row.fetch("to"), holder_seat_id: nil)
           passed = ctx.emit("review.passed", task: @task, subject: @review, payload: {})
           actions = finishing ? Actions.request_all(ctx, @task) : []
           builds = finishing ? Actions.build_all(ctx, @task) : []
-          unless finishing
-            ctx.emit("task.done", task: @task, payload: {})
-            Questions.withdraw_jobs(ctx, @task)
-          end
+          # In review the task has no lease and no resume pending (submit).
+          Finishing.complete(ctx, @task) unless finishing
           Costs.report(ctx, task: @task, subject: @review,
             tokens: @params.fetch("tokens", 0), spend: @params.fetch("spend", 0))
           actions.each { |action| request_action(ctx, action) }
