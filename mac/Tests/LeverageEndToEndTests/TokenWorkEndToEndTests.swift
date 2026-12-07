@@ -575,7 +575,7 @@ private func checkTokenKept(_ world: CredentialsHarness, tokens: [Token], runs: 
     try FileManager.default.createDirectory(at: crashed, withIntermediateDirectories: true,
                                             attributes: [.posixPermissions: 0o700])
     try Data("left by a run that crashed\n".utf8).write(to: crashed.appendingPathComponent("opencode.db"))
-    let again = try await RunningHelper(token: world.helperToken, folder: world.folder, tools: world.tools,
+    let again = try RunningHelper(token: world.helperToken, folder: world.folder, tools: world.tools,
                                   providerAPIBase: world.providerAPI.endpoint)
     do {
         try await eventually("the helper removed the left run folder", deadline: 30) { try leftRuns().isEmpty }

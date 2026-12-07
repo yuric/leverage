@@ -164,7 +164,7 @@ final class RunningHelper: Sendable {
     init(
         token: String, folder: TestFolder, tools: StandInTools?, providerAPIBase: URL? = nil,
         executable: String? = nil
-    ) async throws {
+    ) throws {
         let base: URL
         let sink: ProviderSink?
         if let providerAPIBase {
@@ -180,7 +180,7 @@ final class RunningHelper: Sendable {
                 folder: folder, tools: tools, providerAPIBase: base,
                 executable: try executable ?? EndToEnd.program("LeverageHelper").path)
             logFile = folder.logs.appendingPathComponent("helper.log")
-            process = try await Self.launch(request, token: token)
+            process = try Self.launch(request, token: token)
         } catch {
             sink?.close()
             throw error
@@ -248,8 +248,8 @@ final class RunningHelper: Sendable {
 
     /// Starts the helper with its token as the first line of its standard
     /// input, as the app's `HelperSupervisor` does.
-    static func launch(_ request: SubprocessRequest, token: String) async throws -> RunningSubprocess {
-        try await Subprocess.startSession(request, firstLine: LocalHelperMessage.helperToken(token: token).encodeLine())
+    static func launch(_ request: SubprocessRequest, token: String) throws -> RunningSubprocess {
+        try Subprocess.startSession(request, firstLine: LocalHelperMessage.helperToken(token: token).encodeLine())
     }
 
     func send(_ message: LocalHelperMessage) async throws {

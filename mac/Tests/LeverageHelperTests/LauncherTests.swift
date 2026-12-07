@@ -272,9 +272,18 @@ struct LauncherTests {
         let log = CapturedLog()
         // A file where the logs folder goes, so the start fails before the
         // runner does; any start error takes this path.
-        try FileManager.default.createDirectory(
-            at: rig.settings.logsFolder.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data().write(to: rig.settings.logsFolder)
+        let logs = rig.settings.logsFolder
+        try FileManager.default.createDirectory(at: logs.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: logs)
+        // The error the launcher will meet, as this system words it.
+        var met: String?
+        do {
+            try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        } catch {
+            met = "\(error)"
+        }
+        // Up to the address of the error under it, which differs each time.
+        let reason = try #require(met?.components(separatedBy: "NSUnderlyingError=0x").first)
         let launcher = Launcher(api: rig.api, settings: rig.settings, timings: fastTimings, log: log.log)
         let seat = Seat()
 
@@ -282,11 +291,12 @@ struct LauncherTests {
 
         #expect(result.outcome == .failed)
         #expect(try rig.tools.runnerStarts().isEmpty)
-        let expected = "could not start the run of seat \(seat.seat.contractString): "
-        // The error follows on the same line.
-        let reason = log.text.components(separatedBy: expected).dropFirst().first?
-            .prefix { $0 != "\n" }.trimmingCharacters(in: .whitespaces) ?? ""
-        #expect(!reason.isEmpty, "\(log.text)")
+        // The error itself follows the colon.
+        #expect(reason.contains(logs.lastPathComponent))
+        #expect(
+            log.text.contains("could not start the run of seat \(seat.seat.contractString): \(reason)"),
+            "\(log.text)")
+        #expect(!log.text.contains("lvs_"))
     }
 
     @Test("a refused seat-token pickup starts no run")

@@ -16,7 +16,7 @@ struct HostedLockEndToEndTests {
         let helperToken = try #require(await owner.issueHelperToken(
             name: "Hosted lock test", idempotencyKey: IdempotencyKey().value))
         let follower = try await EventFollower.fromNow(owner: owner)
-        let helper = try await RunningHelper(token: helperToken, folder: folder, tools: tools)
+        let helper = try RunningHelper(token: helperToken, folder: folder, tools: tools)
         let observation = try #require(ProcessInfo.processInfo.environment["LEVERAGE_HOSTED_E2E_OBSERVATION"])
 
         try await withCleanup {

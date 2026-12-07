@@ -167,7 +167,7 @@ func withQuestionsApprovalsWorld(
     guard let helperToken = try await owner.issueHelperToken(
         name: "End-to-end Mac", idempotencyKey: IdempotencyKey().value
     ) else { throw EndToEndFailure("Issue helper token returned no token") }
-    let helper = try await RunningHelper(token: helperToken, folder: folder, tools: tools)
+    let helper = try RunningHelper(token: helperToken, folder: folder, tools: tools)
     try await withCleanup {
         let world = try QuestionsApprovalsWorld(folder: folder, tools: tools, owner: owner, helper: helper)
         try await world.start(configure(world))

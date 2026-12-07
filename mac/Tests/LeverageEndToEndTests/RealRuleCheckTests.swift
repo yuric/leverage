@@ -175,7 +175,7 @@ struct RealRuleCheckTests {
         }
         try folder.record(secrets: [helperToken])
         let follower = try await EventFollower.fromNow(owner: owner)
-        let helper = try await RunningHelper(token: helperToken, folder: folder, tools: tools)
+        let helper = try RunningHelper(token: helperToken, folder: folder, tools: tools)
 
         try await withCleanup {
             let gemini = try await owner.addLogin(.gemini, name: "Gemini (real rule check)", deadline: Patience.seconds(600))

@@ -101,17 +101,43 @@ struct SubprocessTests {
         }
     }
 
+    /// A child that records its process id in `folder`, ignores a request
+    /// to stop, does `first`, and then sleeps: only a forced end ends it.
+    private static func stubborn(
+        _ first: String = ":", in folder: TemporaryFolder, timeLimit: Duration = Patience.scaled(.seconds(30))
+    ) -> SubprocessRequest {
+        let script = "trap '' TERM; echo $$ > \"$1\"; \(first); : > \"$1.ready\"; while :; do /bin/sleep 1; done"
+        return SubprocessRequest(
+            executable: "/bin/sh", arguments: ["-c", script, "sh", folder.path("pid").path], environment: [:],
+            timeLimit: timeLimit, gracePeriod: .milliseconds(300))
+    }
+
+    /// Waits until the stubborn child has done its `first`.
+    private static func waitUntilReady(_ folder: TemporaryFolder) {
+        let deadline = ContinuousClock.now + Patience.scaled(.seconds(30))
+        while !FileManager.default.fileExists(atPath: folder.path("pid.ready").path), ContinuousClock.now < deadline {
+            usleep(10_000)
+        }
+    }
+
+    /// True when the stubborn child is gone: ended and reaped.
+    private static func isGone(_ folder: TemporaryFolder) throws -> Bool {
+        let text = try String(contentsOf: folder.path("pid"), encoding: .utf8)
+        let pid = try #require(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+        return kill(pid, 0) != 0 && errno == ESRCH
+    }
+
     @Test("a child that closes its input unread and runs on is stopped, and our signal is not called its end")
     func inputClosedChildRunsOn() async throws {
-        // It ignores the stop's request, so only the forced end ends it.
-        let script = "trap '' TERM; exec 0<&-; while :; do /bin/sleep 1; done"
+        let folder = try TemporaryFolder(prefix: "subprocess-runs-on")
+        defer { folder.remove() }
         let started = ContinuousClock.now
         await #expect(throws: SubprocessInputError.closedInputBeforeReading) {
             _ = try await Subprocess.start(
-                .init(executable: "/bin/sh", arguments: ["-c", script], environment: [:],
-                      timeLimit: Patience.scaled(.seconds(30)), gracePeriod: .milliseconds(200)),
-                input: Data(repeating: 0x41, count: 4 << 20))
+                Self.stubborn("exec 0<&-", in: folder), input: Data(repeating: 0x41, count: 4 << 20))
         }
+        // Waited for: a caller that starts it again never overlaps it.
+        #expect(try Self.isGone(folder))
         // The exit window, not the time limit.
         #expect(ContinuousClock.now - started < Patience.scaled(.seconds(15)))
         #expect(SubprocessInputError.closedInputBeforeReading.description
@@ -121,15 +147,16 @@ struct SubprocessTests {
     /// How a blocked start of a child that never reads is ended by us.
     enum OurEnd: CaseIterable, Sendable { case cancel, timeLimit }
 
-    @Test("a start that our cancel or time limit cuts short throws the write's own error", arguments: OurEnd.allCases)
+    @Test("a start that our cancel or time limit cuts short throws the write's own error, once the child has ended",
+          arguments: OurEnd.allCases)
     func startEndedByUs(_ end: OurEnd) async throws {
-        let request = SubprocessRequest(
-            executable: "/bin/sh", arguments: ["-c", "exec /bin/sleep \"$1\"", "sh",
-                                               String(Int(Patience.seconds(30).rounded(.up)))],
-            environment: [:], timeLimit: end == .timeLimit ? .seconds(1) : Patience.scaled(.seconds(30)))
+        let folder = try TemporaryFolder(prefix: "subprocess-ended-by-us")
+        defer { folder.remove() }
+        let request = end == .timeLimit
+            ? Self.stubborn(in: folder, timeLimit: .seconds(1)) : Self.stubborn(in: folder)
         let start = Task { try await Subprocess.start(request, input: Data(repeating: 0x41, count: 4 << 20)) }
         if end == .cancel {
-            try await Task.sleep(for: .milliseconds(300))
+            Self.waitUntilReady(folder)
             start.cancel()
         }
         do {
@@ -140,6 +167,7 @@ struct SubprocessTests {
             // Never the child's own end: the stop was ours.
             #expect(error == .writeFailed(errno: EPIPE) || error == .closed, "\(error)")
         }
+        #expect(try Self.isGone(folder))
     }
 
     @Test("a session exchanges one line at a time until its input is closed")
@@ -168,7 +196,7 @@ struct SubprocessTests {
 
     @Test("a session's first line is in its input before it is returned, ahead of every later line")
     func sessionFirstLine() async throws {
-        let child = try await Subprocess.startSession(.init(
+        let child = try Subprocess.startSession(.init(
             executable: "/bin/cat", arguments: [], environment: [:],
             timeLimit: Patience.scaled(.seconds(30))), firstLine: Data("first".utf8))
         defer { child.stop() }
@@ -178,8 +206,8 @@ struct SubprocessTests {
         let result = await child.wait()
         #expect(result.standardOutput == Data("first\nsecond\n".utf8))
 
-        await #expect(throws: SubprocessInputError.invalidLine) {
-            try await Subprocess.startSession(.init(
+        #expect(throws: SubprocessInputError.invalidLine) {
+            try Subprocess.startSession(.init(
                 executable: "/bin/cat", arguments: [], environment: [:],
                 timeLimit: Patience.scaled(.seconds(30))), firstLine: Data("two\nlines".utf8))
         }
@@ -188,12 +216,12 @@ struct SubprocessTests {
     @Test("a first line over 4096 bytes is refused before anything starts; 4096 bytes is taken")
     func sessionFirstLineLimit() async throws {
         #expect(Subprocess.firstLineLimit == 4096)
-        await #expect(throws: SubprocessInputError.invalidLine) {
-            try await Subprocess.startSession(.init(
+        #expect(throws: SubprocessInputError.invalidLine) {
+            try Subprocess.startSession(.init(
                 executable: "/bin/cat", arguments: [], environment: [:],
                 timeLimit: Patience.scaled(.seconds(30))), firstLine: Data(repeating: 0x61, count: 4097))
         }
-        let child = try await Subprocess.startSession(.init(
+        let child = try Subprocess.startSession(.init(
             executable: "/bin/cat", arguments: [], environment: [:],
             timeLimit: Patience.scaled(.seconds(30))), firstLine: Data(repeating: 0x61, count: 4096))
         child.closeInput()
@@ -213,8 +241,8 @@ struct SubprocessTests {
         let request = SubprocessRequest(
             executable: "/bin/sh", arguments: ["-c", "exit 7"], environment: [:],
             timeLimit: Patience.scaled(.seconds(30)))
-        await #expect(throws: SubprocessInputError.endedBeforeReadingInput(.exited(7))) {
-            _ = try await Subprocess.startSession(request, firstLine: Data("first".utf8), beforeWriting: Self.waitUntilExited)
+        #expect(throws: SubprocessInputError.endedBeforeReadingInput(.exited(7))) {
+            _ = try Subprocess.startSession(request, firstLine: Data("first".utf8), beforeWriting: Self.waitUntilExited)
         }
         #expect(SubprocessInputError.endedBeforeReadingInput(.exited(7)).description
             == "the child ended (exit 7) before it read the standard input it was started with")
@@ -222,45 +250,121 @@ struct SubprocessTests {
 
     @Test("a child that closed its input and is then ended by our time limit is not reported as ending by itself")
     func timeLimitWithinTheExitWindow() async throws {
-        // The write fails at once; the time limit's signal ends the child
-        // within the exit window.
-        let request = SubprocessRequest(
-            executable: "/bin/sh", arguments: ["-c", "exec 0<&-; exec /bin/sleep \"$1\"", "sh",
-                                               String(Int(Patience.seconds(30).rounded(.up)))],
-            environment: [:], timeLimit: .milliseconds(500))
+        // The write fails at once; the time limit's signal ends the child,
+        // in the end by force, within the exit window.
+        let folder = try TemporaryFolder(prefix: "subprocess-time-limit")
+        defer { folder.remove() }
         do {
-            let child = try await Subprocess.start(request, input: Data(repeating: 0x41, count: 4 << 20))
+            let child = try await Subprocess.start(
+                Self.stubborn("exec 0<&-", in: folder, timeLimit: .milliseconds(500)),
+                input: Data(repeating: 0x41, count: 4 << 20), exitWindow: Patience.scaled(.seconds(30)))
             child.stop()
             Issue.record("the start succeeded")
         } catch let error as SubprocessInputError {
             #expect(error == .writeFailed(errno: EPIPE) || error == .closed, "\(error)")
         }
+        #expect(try Self.isGone(folder))
     }
 
-    @Test("a cancel while a start waits for a child that closed its input is thrown as the cancel")
+    @Test("a cancel while a start waits for a child that closed its input is thrown as the cancel, once the child has ended")
     func cancelWithinTheExitWindow() async throws {
         let folder = try TemporaryFolder(prefix: "subprocess-closed-input")
-        let closed = folder.path("closed")
-        let request = SubprocessRequest(
-            executable: "/bin/sh", arguments: ["-c", "exec 0<&-; : > \"$1\"; exec /bin/sleep \"$2\"", "sh",
-                                               closed.path, String(Int(Patience.seconds(30).rounded(.up)))],
-            environment: [:], timeLimit: Patience.scaled(.seconds(30)))
-        let start = Task { try await Subprocess.start(request, input: Data(repeating: 0x41, count: 4 << 20)) }
-        // The child has closed its input, so the write has failed and the
-        // start is in its exit window.
-        let deadline = ContinuousClock.now + Patience.scaled(.seconds(30))
-        while !FileManager.default.fileExists(atPath: closed.path), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
+        defer { folder.remove() }
+        // The window is as patient as the test: the cancel lands within it
+        // however slow the run.
+        let request = Self.stubborn("exec 0<&-", in: folder)
+        let start = Task {
+            try await Subprocess.start(
+                request, input: Data(repeating: 0x41, count: 4 << 20), exitWindow: Patience.scaled(.seconds(30)))
         }
-        try #require(FileManager.default.fileExists(atPath: closed.path))
-        try await Task.sleep(for: .milliseconds(200))
+        // The child has closed its input, so the write fails and the start
+        // enters its exit window.
+        Self.waitUntilReady(folder)
+        try await Task.sleep(for: Patience.scaled(.milliseconds(500)))
         start.cancel()
         await #expect(throws: CancellationError.self) { _ = try await start.value }
+        #expect(try Self.isGone(folder))
+    }
+
+    @Test("a session whose child closed its input unread and runs on is stopped and has ended when the start throws")
+    func sessionInputClosedChildRunsOn() throws {
+        let folder = try TemporaryFolder(prefix: "subprocess-session-runs-on")
+        defer { folder.remove() }
+        #expect(throws: SubprocessInputError.closedInputBeforeReading) {
+            _ = try Subprocess.startSession(
+                Self.stubborn("exec 0<&-", in: folder), firstLine: Data("first".utf8),
+                exitWindow: .milliseconds(300), beforeWriting: { _ in Self.waitUntilReady(folder) })
+        }
+        #expect(try Self.isGone(folder))
+    }
+
+    @Test("a session whose child closed its input and is then ended by our time limit is not reported as ending by itself")
+    func sessionTimeLimitWithinTheExitWindow() throws {
+        let folder = try TemporaryFolder(prefix: "subprocess-session-time-limit")
+        defer { folder.remove() }
+        do {
+            let child = try Subprocess.startSession(
+                Self.stubborn("exec 0<&-", in: folder, timeLimit: .seconds(1)), firstLine: Data("first".utf8),
+                exitWindow: Patience.scaled(.seconds(30)), beforeWriting: { _ in Self.waitUntilReady(folder) })
+            child.stop()
+            Issue.record("the start succeeded")
+        } catch let error as SubprocessInputError {
+            // The write's own error, never the child's end; `closed` on a
+            // run so slow that the time limit came before the write.
+            #expect(error == .writeFailed(errno: EPIPE) || error == .closed, "\(error)")
+        }
+        #expect(try Self.isGone(folder))
+    }
+
+    @Test("a session that our stop ends before its first line is written throws the write's own error, once the child has ended")
+    func sessionStoppedBeforeWriting() throws {
+        let folder = try TemporaryFolder(prefix: "subprocess-session-stopped")
+        defer { folder.remove() }
+        #expect(throws: SubprocessInputError.closed) {
+            _ = try Subprocess.startSession(
+                Self.stubborn(in: folder), firstLine: Data("first".utf8),
+                beforeWriting: { child in
+                    Self.waitUntilReady(folder)
+                    child.stop()
+                })
+        }
+        #expect(try Self.isGone(folder))
+    }
+
+    @Test("a stop that comes once the child has exited by itself is not its end: the result is the child's own")
+    func stopAfterExitIsNotItsEnd() async throws {
+        // What it left in its group keeps its outputs open, so its result
+        // is not ready when the stop comes.
+        let child = try Subprocess.start(.init(
+            executable: "/bin/sh", arguments: ["-c", "/bin/sleep 30 & exit 5"], environment: [:],
+            timeLimit: Patience.scaled(.seconds(30))))
+        Self.waitUntilExited(child)
+        child.stop()
+        let result = await child.wait()
+        #expect(result.termination == .exited(5))
+        #expect(result.endedBy == nil)
+    }
+
+    @Test("bytes written to a child's input are zeroed where they are, with no copy left behind")
+    func writtenBytesAreZeroedInPlace() async throws {
+        let child = try Subprocess.startSession(.init(
+            executable: "/bin/cat", arguments: [], environment: [:], timeLimit: Patience.scaled(.seconds(30))))
+        defer { child.stop() }
+        let text = String(repeating: "made-up-secret-", count: 20) + "\n"
+        let bytes = SecretBytes(Data(text.utf8))
+        let before = bytes.bytes.withUnsafeBytes { UInt(bitPattern: $0.baseAddress) }
+        try await child.writeInput(bytes)
+        // Zeroed by the time the write returns, and in the same buffer: a
+        // second holder of it would have made the zeroing copy it.
+        #expect(bytes.bytes.count == text.utf8.count)
+        #expect(bytes.bytes.allSatisfy { $0 == 0 })
+        #expect(bytes.bytes.withUnsafeBytes { UInt(bitPattern: $0.baseAddress) } == before)
+        #expect(await child.readLine() == Data(text.utf8.dropLast()))
     }
 
     @Test("a child that reads its first line and then ends was given the line, and its own end is its result")
     func sessionFirstLineThenChildEnds() async throws {
-        let child = try await Subprocess.startSession(.init(
+        let child = try Subprocess.startSession(.init(
             executable: "/bin/sh", arguments: ["-c", "IFS= read -r line; [ \"$line\" = first ] || exit 9; exit 0"],
             environment: [:], timeLimit: Patience.scaled(.seconds(30))), firstLine: Data("first".utf8))
         defer { child.stop() }

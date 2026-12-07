@@ -7,7 +7,7 @@ struct CredentialsHarnessTests {
     @Test("The helper launch writes the token line first and keeps standard input open for credential messages")
     func helperInput() async throws {
         let token = ["made", "up", "helper", "value"].joined(separator: "-")
-        let child = try await RunningHelper.launch(.init(
+        let child = try RunningHelper.launch(.init(
             executable: "/bin/cat", arguments: [], environment: [:],
             timeLimit: Patience.scaled(.seconds(30))), token: token)
         try await withCleanup {

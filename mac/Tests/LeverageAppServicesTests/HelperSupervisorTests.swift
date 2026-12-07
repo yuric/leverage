@@ -555,46 +555,75 @@ struct HelperSupervisorTests {
         await fake.expectNothingLeft()
     }
 
-    /// Which launch a stop lands in: the first, or the restart after the
-    /// helper exited by itself.
-    enum HeldLaunch: Int, CaseIterable, Sendable { case first = 1, restart = 2 }
+    /// Lands a stop and then a start inside the token issue of the launch
+    /// that makes its second call, and notes what ran at each point.
+    private final class StopsAndStartsInSecondIssue: HelperTokenIssuing, @unchecked Sendable {
+        let helper: HelperSupervisor
+        let fake: FakeHelperProgram
+        let calls = Locked(0)
+        /// The runs alive when the second launch asked for its token.
+        let aliveAtSecondIssue = Locked<[Int]?>(nil)
+        /// The fake's processes alive when the stop inside it returned.
+        let aliveAfterInnerStop = Locked<[pid_t]?>(nil)
+        let innerStart = Locked<HelperState?>(nil)
 
-    @Test("a stop that lands while a helper is being started leaves it stopped, that helper ended, and a later start runs one",
-          arguments: HeldLaunch.allCases)
-    func stopDuringStart(_ held: HeldLaunch) async throws {
-        // A restart follows run 1's exit 3.
-        let fake = try FakeHelperProgram(exitCodes: held == .restart ? [3] : [])
-        let starts = Locked(0)
-        let stopped = Locked(false)
+        init(helper: HelperSupervisor, fake: FakeHelperProgram) {
+            self.helper = helper
+            self.fake = fake
+        }
+
+        func issueHelperToken(name: String, idempotencyKey: String) async throws -> String? {
+            let call = calls.update { value -> Int in value += 1; return value }
+            if call == 2 {
+                aliveAtSecondIssue.value = (1...3).filter { fake.isRunning(run: $0) }
+                await helper.stop()
+                aliveAfterInnerStop.value = fake.processesStillRunning
+                innerStart.value = await helper.start(apiBaseURL: apiURL, issuer: self)
+            }
+            return "lvh_made-up-\(call)"
+        }
+    }
+
+    @Test("a stop and a start that race a start never leave two helpers, and each stop returns with none alive")
+    func stopRacingStartNeverOverlaps() async throws {
+        let fake = try FakeHelperProgram(exitCodes: [])
+        // Run 1 ignores the request to stop: only the forced end ends it.
+        try fake.holdOnStop(run: 1)
         var configuration = HelperSupervisor.Configuration(
             helperProgram: fake.program, supportFolder: fake.support, environment: parentEnvironment)
         configuration.restartDelay = .zero
-        configuration.stopGracePeriod = Patience.scaled(.seconds(5))
-        // The held launch's start returns only once the stop has.
-        let helper = HelperSupervisor(
-            configuration: configuration, log: Log(component: "test", write: { _ in }),
-            afterStart: {
-                guard starts.update({ value -> Int in value += 1; return value }) == held.rawValue else { return }
-                _ = await eventually { stopped.value }
-            })
+        configuration.stopGracePeriod = .seconds(1)
+        let helper = HelperSupervisor(configuration: configuration, log: Log(component: "test", write: { _ in }))
+        let owner = StopsAndStartsInSecondIssue(helper: helper, fake: fake)
 
-        let first = Task { await helper.start(apiBaseURL: apiURL, issuer: issuer([])) }
-        // The held helper has started and counted itself.
-        #expect(await eventually { starts.value == held.rawValue && fake.runs == held.rawValue })
-        await helper.stop()
-        stopped.value = true
-        _ = await first.value
-        #expect(await eventually { await helper.state() == .stopped })
-        #expect(await eventually { fake.processesStillRunning.isEmpty })
+        #expect(await helper.start(apiBaseURL: apiURL, issuer: owner) == .running)
+        #expect(await eventually { fake.isRunning(run: 1) })
+
+        // The owner signs out and at once in again: the stop and the start
+        // race while run 1 still runs.
+        let stopping = Task {
+            await helper.stop()
+            return fake.isRunning(run: 1)
+        }
+        #expect(await eventually { fake.log.contains("fake helper run 1 asked to stop") })
+        let starting = Task { await helper.start(apiBaseURL: apiURL, issuer: owner) }
+
+        // That start's launch is itself stopped and started over while it
+        // waits for its token; it resumes to find it was overtaken.
+        _ = await starting.value
+        #expect(await stopping.value == false, "stop() returned while the helper it stopped was alive")
+        #expect(owner.aliveAtSecondIssue.value == [], "a launch began while run 1 was alive")
+        #expect(owner.aliveAfterInnerStop.value == [], "the stop inside the launch returned with a helper alive")
+        #expect(owner.innerStart.value == .running)
+        #expect(await eventually { fake.isRunning(run: 2) })
         try await Task.sleep(for: .milliseconds(300))
-        #expect(await helper.state() == .stopped)
-        #expect(fake.runs == held.rawValue)
+        #expect(fake.runs == 2, "the overtaken launch started a helper of its own")
+        #expect((1...3).filter { fake.isRunning(run: $0) } == [2])
+        #expect(owner.calls.value == 3)
+        #expect(await helper.state() == .running)
 
-        // The next start runs exactly one helper.
-        #expect(await helper.start(apiBaseURL: apiURL, issuer: issuer([])) == .running)
-        #expect(await eventually { fake.runs == held.rawValue + 1 && fake.isRunning(run: held.rawValue + 1) })
-        #expect((1...held.rawValue).allSatisfy { !fake.isRunning(run: $0) })
         await helper.stop()
+        #expect(fake.processesStillRunning.isEmpty, "the last stop() returned while a helper was alive")
         await fake.expectNothingLeft()
     }
 
