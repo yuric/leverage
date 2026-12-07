@@ -87,13 +87,15 @@ of refused characters let `env git push`, `sh -c` and
    another program or reaches outside the work folder: `arch`,
    `caffeinate`, `nice`, `time`, `sandbox-exec`, `script`, `osascript`,
    `open`, `launchctl` and `docker`; `find`, because a build may add
-   `-exec` after any entry; and the package runners `pnpm dlx` and
-   `yarn dlx`, which fetch and run a package as `npx` does. `xcrun`,
-   `bundle exec` and `uv run` are the ordinary way to run a project's
-   tests (`xcrun xcodebuild test`, `bundle exec rspec`, `uv run pytest`),
-   so they are admitted only when the entry names, as its next word, the
-   program they run, and that program is itself checked against the
-   list; an entry that ends with one of them is refused. Refusing these
+   `-exec` after any entry; and the runners `pnpm dlx`, `yarn dlx`,
+   `bundle exec`, `uv run` and `xcrun`, which fetch or run another
+   program as `npx` does. An entry that is only the leading part of a
+   refused entry is refused too, because a build may add the rest:
+   `bundle`, `uv`, `pnpm`, `yarn` and `xcrun`. A project that needs one
+   of those wrappers lists the program it runs directly, such as
+   `rspec`, `pytest` or `xcodebuild`. Whether `swift` runs code given on
+   its command line (`swift -e`) is unverified; phase 2
+   checks it. Refusing these
    limits only what an entry names directly: a listed program can still
    run anything, as [What this does not protect](#what-this-does-not-protect)
    says. The contract keeps that list, so the server
@@ -115,11 +117,21 @@ of refused characters let `env git push`, `sh -c` and
    - Claude Code: one `--allowedTools "Bash(<entry>:*)"` per entry.
      Limits commands to the list if the rule does what its documentation
      says, including for a compound command. Claude Code has a Bash
-     sandbox setting (`sandbox`, with `sandbox.network.allowedDomains`)
-     that the runner does not turn on today and that has not been tried.
-     Phase 2's harness facts check tries it with no allowed domains. If
-     it stops the network, the runner passes it through `--settings` and
-     the descriptor records that its sandbox stops the network.
+     sandbox setting that the runner does not turn on today and that has
+     not been tried. By its documentation
+     (code.claude.com/docs/en/sandboxing, read 2026-12-07), a command
+     that fails under the sandbox may be retried outside it with
+     `dangerouslyDisableSandbox`, and an allow rule that matches the
+     command, such as the runner's `Bash(<entry>:*)`, approves that
+     retry with no prompt; it can also allow sandboxed commands without
+     a prompt. So the runner's `--settings` would set `sandbox.enabled: true`, `sandbox.network.allowedDomains: []`, `sandbox.allowUnsandboxedCommands: false` and `sandbox.autoAllowBashIfSandboxed: false`, with no `excludedCommands`.
+     Phase 2's harness facts check tries those settings and must show
+     three things: a listed command that fails on the network is not
+     retried outside the sandbox; an unlisted command is still refused;
+     and the network refusal holds under the runner's permission mode.
+     Only if all three are shown does the runner pass the settings and
+     the descriptor record that its sandbox stops the network. Until
+     then, Claude Code counts as able to push.
    - Codex: commands already run in its sandbox, which by its
      documentation has no network in `workspace-write`. Not limited to the
      list.
@@ -225,7 +237,7 @@ the direct routes: an entry such as `npm` or `make`, with the arguments a
 build may add (`npm exec`, `make --eval`), or a test script the build
 rewrote, reaches any command. No entry names a push, but on a tool
 whose sandbox does not stop the network, opencode among them, and Claude
-Code until its sandbox setting is shown to stop it (decision 4), that
+Code until the three checks of decision 4 pass, that
 code can reach the network and push with the owner's git
 credentials, an SSH agent or the Keychain. The guarantee that a build
 cannot push holds only where the tool's sandbox stops the network, which
@@ -279,8 +291,12 @@ only the listed commands.
 - Builds on Claude Code and opencode can run only the listed programs
   directly, if their rules behave as their documentation or source says;
   what those programs run is not limited, and can reach the network unless
-  the tool's sandbox stops it. Claude Code's sandbox setting is tried in
-  phase 2.
+  the tool's sandbox stops it. Claude Code counts as able to push until
+  phase 2's three checks of its sandbox settings pass.
+- Projects that run their tests through `bundle exec`, `uv run`,
+  `xcrun`, `pnpm` or `yarn` list the program those wrappers run instead,
+  which may not find the project's dependencies the way the wrapper
+  would.
 - The check results in the summary are the tool's report, not a run by
   Leverage, and a build can make a check pass that tested nothing.
 - On Codex the list adds nothing to what a build can run.
@@ -297,8 +313,8 @@ only the listed commands.
   work snapshot is left open (#424 lists it).
 - Phase 2 adds the switch, the events, the owner command, the refusal and
   its program list, the briefing fields, the descriptor fields, the
-  runner's per-harness rendering (with Claude Code's sandbox setting if
-  its check passes), its walks and summary, the run record's summary
+  runner's per-harness rendering (with Claude Code's sandbox settings if
+  their three checks pass), its walks and summary, the run record's summary
   field, and the harness facts check's cases. It also updates
   [DEPLOY.md](../DEPLOY.md#folders-a-tool-may-change).
 
