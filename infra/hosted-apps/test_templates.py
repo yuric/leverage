@@ -2627,9 +2627,9 @@ class PushRoleTest(unittest.TestCase):
 
 class AsyncEventsDroppedAlarmsTest(unittest.TestCase):
     """The deploy and teardown workers are invoked asynchronously and retry
-    twice. An event Lambda drops after its retries raises no Errors and
-    writes no line of the worker's own, so Lambda's AsyncEventsDropped
-    metric is what shows it (D110)."""
+    twice. An event dropped after three failed attempts is already counted by
+    the -errors alarms; only AsyncEventsDropped shows an event that expired or
+    was throttled before it ran, which raises no Errors (D110)."""
 
     def setUp(self):
         self.alarm_blocks = block_text((HERE / "alarms.yaml").read_text(), "AWS::CloudWatch::Alarm")
@@ -2644,6 +2644,7 @@ class AsyncEventsDroppedAlarmsTest(unittest.TestCase):
                 self.assertIn("Namespace: AWS/Lambda", alarm)
                 self.assertIn("Statistic: Sum", alarm)
                 self.assertIn("Period: 300", alarm)
+                self.assertIn("EvaluationPeriods: 1\n", alarm)
                 self.assertIn("Threshold: 1\n", alarm)
                 self.assertIn("ComparisonOperator: GreaterThanOrEqualToThreshold", alarm)
                 self.assertIn("TreatMissingData: notBreaching", alarm)
