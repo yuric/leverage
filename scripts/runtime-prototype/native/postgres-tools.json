@@ -1,0 +1,4 @@
+{
+  "about": "The programs in bin/ of the signed PostgreSQL disk image (postgres.dmg) that package.py puts in the native workspace. Code the workspace runs may call no other PostgreSQL program; test_package.py checks it and package.py refuses an image without one of them.",
+  "bundled": ["createdb", "initdb", "pg_ctl", "pg_dump", "pg_isready", "pg_restore", "postgres", "psql"]
+}

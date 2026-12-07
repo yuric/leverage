@@ -58,5 +58,42 @@ class RuntimeCodeTests(unittest.TestCase):
         self.assertTrue((target / "lib/ruby/4.0.0/arm64-darwin25/date_core.bundle").is_file())
 
 
+class PostgresToolTests(unittest.TestCase):
+    """beta.9's workspace called dropdb, which its PostgreSQL does not ship,
+    so every restore failed and every upgrade left a database behind."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+
+    def test_every_postgres_program_the_workspace_runs_is_bundled(self):
+        called = package.postgres_programs_called()
+        self.assertIn("pg_dump", called, "the scan finds the backup's programs")
+        self.assertEqual(sorted(called - set(package.PG_TOOLS)), [],
+                         "programs the code runs but postgres-tools.json does not list")
+
+    def test_the_api_tests_bundle_the_same_programs(self):
+        source = (package.REPO / "api/test/integration/backup_restore_test.rb").read_text()
+        listed = package.re.search(r"BUNDLED_TOOLS = %w\[([^\]]*)\]", source)
+        self.assertIsNotNone(listed, "backup_restore_test.rb names BUNDLED_TOOLS")
+        self.assertEqual(sorted(listed.group(1).split()), sorted(package.PG_TOOLS))
+
+    def test_the_scan_reads_code_and_leaves_out_comments(self):
+        (self.root / "lib").mkdir()
+        (self.root / "lib/backup.rb").write_text(
+            '# dropdb once did this\n  tool!(t, s, "vacuumdb", name)\n  run(File.join(@pg, "pg_isready"))\n'
+            '  "SELECT datname FROM pg_database WHERE NOT rolcreatedb"\n  TOOLS = %w[pg_dumpall reindexdb]\n'
+            '  system("sh", "-c", "clusterdb -U x")\n')
+        self.assertEqual(package.postgres_programs_called(self.root, ("lib",)),
+                         {"vacuumdb", "pg_isready", "pg_dumpall", "reindexdb", "clusterdb"})
+
+    def test_names_the_listed_programs_a_bundle_lacks(self):
+        (self.root / "bin").mkdir()
+        for tool in package.PG_TOOLS:
+            if tool != "psql":
+                (self.root / "bin" / tool).write_text("")
+        self.assertEqual(package.missing_postgres_tools(self.root / "bin"), ["psql"])
+
+
 if __name__ == "__main__":
     unittest.main()

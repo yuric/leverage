@@ -43,10 +43,19 @@ or a database that cannot be dropped, leaves the database as it was.
      published.
    - It never drops a copy that refuses connections, which is a held
      runtime stage.
-   - It never drops a copy with the earlier staging name
-     `<name>_restoring_<hex>`. Earlier builds dropped the database before
-     the rename, so such a copy may be the only one left, and every run
-     names it.
+   - It drops a copy with the earlier staging name
+     `<name>_restoring_<hex>` only when that copy is redundant. Earlier
+     builds dropped the database before the rename, so such a copy may be
+     the only one left. It is redundant when the database under the name
+     exists, no session is connected to the copy, and for each of the
+     copy's workspaces the database holds the same events up to the
+     copy's last one. Any other such copy is kept, and every run names it
+     with the reason. So is every such copy when the database is named
+     `leverage`, the prefix earlier builds gave the copies of long-named
+     databases. The comparisons stop at a time limit, and a copy not
+     compared in time is kept for the next run. (Amended in the pull request that dropped databases
+     through `psql`: v0.1.0-beta.9's native workspace had no `dropdb`, so
+     each upgrade left one of these copies, and none could ever go.)
 4. **Unchanged from ADR 0010:** the maintainer runs `bin/restore`, in the
    `backup` service, with the services stopped. The staging copy and the
    replay test come before anything is renamed. The command keeps the
@@ -71,8 +80,13 @@ or a database that cannot be dropped, leaves the database as it was.
 - For the moment of the swap, the disk holds the database, its set-aside
   copy and nothing else, because the staging copy has become the database.
   Decision 6 already needed room for the database and the staging copy.
-- A copy with the earlier staging name stays until the maintainer drops it.
+- A copy with the earlier staging name stays until it is shown to be
+  redundant, or until the maintainer drops it.
 - **Known limits:**
+  - Only the events are compared. A copy whose other tables alone differ
+    from the database's is dropped. The other tables are derived from the
+    events, so the log loses nothing, but a row written outside the log in
+    that copy is lost with it.
   - For a database name too long for a suffix, the copies take a fixed
     `leverage` prefix. The clean-up then matches by that prefix alone, so
     two long-named databases in one cluster could see each other's copies.

@@ -99,6 +99,19 @@ class BackupRestoreTest < CommittingTestCase
 
   def target(name) = B::Target.current.with(database: name)
 
+  # The programs the signed PostgreSQL of the native Mac workspace ships
+  # (scripts/runtime-prototype/native/postgres-tools.json). A spawner that
+  # refuses every other one runs a step as that bundle would.
+  BUNDLED_TOOLS = %w[createdb initdb pg_ctl pg_dump pg_isready pg_restore postgres psql].freeze
+  BUNDLED_ONLY = lambda do |env, argv, **redirects|
+    raise Errno::ENOENT, argv.first unless BUNDLED_TOOLS.include?(argv.first)
+
+    B::SPAWN.call(env, argv, **redirects)
+  end
+
+  # The database a tool invocation drops, or nil.
+  def dropped_by(argv) = argv.first == "psql" ? argv.last[/\ADROP DATABASE IF EXISTS "(.+)"\z/, 1] : nil
+
   # Trace 09 committed into the worker's database: its rows stay (events
   # cannot be deleted), so they take ids of their own and never meet the
   # ids a later trace run in this database binds.
@@ -292,7 +305,8 @@ class BackupRestoreTest < CommittingTestCase
     id = on_database(@scratch) { Walk.new(seed: 606).run.workspace_id }
     psql!(@scratch, BEFORE_NEWEST_MIGRATION)
     on_database(@scratch) { assert_raises(B::Refused) { B.require_public_schema! } }
-    capture_io { B.prepare_public_upgrade!(folder: @folder, target: target(@scratch)) }
+    capture_io { B.prepare_public_upgrade!(folder: @folder, target: target(@scratch), spawner: BUNDLED_ONLY) }
+    assert_equal [ @scratch ], restoring_databases, "the verified staging copy is dropped with the bundled programs"
     dump = Dir[File.join(@folder, "before-upgrade-*.dump")].sole
     assert_equal 0o600, File.stat(dump).mode & 0o777
     on_database(@scratch) do
@@ -1003,7 +1017,7 @@ class BackupRestoreTest < CommittingTestCase
         original.call(pg, from, to)
       end
       spawner = lambda do |env, argv, **redirects|
-        raise Interrupt if drop && argv.first == "dropdb" && drop.match?(argv.last)
+        raise Interrupt if drop && dropped_by(argv)&.match?(drop)
 
         B::SPAWN.call(env, argv, **redirects)
       end
@@ -1038,7 +1052,7 @@ class BackupRestoreTest < CommittingTestCase
     task = scratch_with_a_task
     dropped = []
     spawner = lambda do |env, argv, **redirects|
-      dropped << argv.last if argv.first == "dropdb"
+      dropped << dropped_by(argv) if dropped_by(argv)
       B::SPAWN.call(env, argv, **redirects)
     end
     capture_io do
@@ -1155,8 +1169,8 @@ class BackupRestoreTest < CommittingTestCase
     task = scratch_with_a_task
     prefix = "#{@scratch}#{B::SET_ASIDE}"
     spawner = lambda do |env, argv, **redirects|
-      if argv.first == "dropdb" && argv.last.start_with?(prefix)
-        argv = [ "sh", "-c", "echo 'dropdb: made-up failure' >&2; exit 1" ]
+      if dropped_by(argv)&.start_with?(prefix)
+        argv = [ "sh", "-c", "echo 'drop: made-up failure' >&2; exit 1" ]
       end
       B::SPAWN.call(env, argv, **redirects)
     end
@@ -1171,6 +1185,205 @@ class BackupRestoreTest < CommittingTestCase
 
     capture_io { assert_raises(B::Refused) { B.restore(path, target: target(@scratch)) } }
     assert_equal [ @scratch ], restoring_databases, "the next run drops the set-aside copy"
+  end
+
+  # beta.9's native workspace bundles no dropdb, so the set-aside copy of
+  # every restore, and the staging copy of every upgrade, stayed behind.
+  test "a restore with --replace finishes and leaves no copy with only the bundled PostgreSQL programs" do
+    walk = Walk.new(seed: 617).run
+    path = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    task = scratch_with_a_task
+    _out, err = capture_io do
+      B.restore(path, target: target(@scratch), replace: true, workspace_id: walk.workspace_id, spawner: BUNDLED_ONLY)
+    end
+    refute_match(/could not/, err)
+    assert_equal [ @scratch ], restoring_databases, "neither the staging database nor the set-aside copy is left"
+    on_database(@scratch) do
+      refute Task.exists?(task.id)
+      assert_empty Leverage::Replay.diff(walk.workspace_id)
+    end
+  end
+
+  # The message of a swap that failed said the restored copy was removed
+  # even when its drop had failed too, and the copy was still there.
+  test "a failed swap whose restored copy cannot be dropped names the copy as kept, not removed" do
+    walk = Walk.new(seed: 618).run
+    path = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    scratch_with_a_task
+    prefix = "#{@scratch}#{B::STAGING}"
+    spawner = lambda do |env, argv, **redirects|
+      argv = [ "sh", "-c", "echo 'drop: made-up failure' >&2; exit 1" ] if dropped_by(argv)&.start_with?(prefix)
+      B::SPAWN.call(env, argv, **redirects)
+    end
+    session = PG.connect(host: config[:host], port: config[:port], user: config[:username],
+      password: config[:password], dbname: @scratch)
+    error = begin
+      assert_raises(B::Failed) do
+        B.restore(path, target: target(@scratch), replace: true, workspace_id: walk.workspace_id, spawner: spawner)
+      end
+    ensure
+      session.close
+    end
+    staged = restoring_databases.find { |name| name.start_with?(prefix) }
+    assert staged, "the restored copy is still there"
+    refute_match(/was removed/, error.message)
+    assert_includes error.message, "#{staged} could not be removed"
+  end
+
+  # What beta.9 left: the staging copies of its upgrades, under the earlier
+  # staging name. Such a copy is dropped only when the database under the
+  # live name holds every event it holds, so it cannot be the only copy;
+  # one in use, one holding events the live database lacks, and names that
+  # only look like it are kept. The live database is never touched.
+  test "an upgrade's start drops only earlier staging copies whose events the live database holds, and logs each" do
+    create_database_from_schema(@scratch)
+    live = on_database(@scratch) { Walk.new(seed: 619).run.workspace_id }
+    copy = ->(name) { psql!("postgres", %(CREATE DATABASE "#{name}" TEMPLATE "#{@scratch}")) }
+    redundant = "#{@scratch}#{B::EARLIER_STAGING}0123abcd"
+    behind = "#{@scratch}#{B::EARLIER_STAGING}4567abcd"
+    ahead = "#{@scratch}#{B::EARLIER_STAGING}89abcdef"
+    busy = "#{@scratch}#{B::EARLIER_STAGING}fedcba98"
+    changed = "#{@scratch}#{B::EARLIER_STAGING}0a0b0c0d"
+    empty = "#{@scratch}#{B::EARLIER_STAGING}1a1b1c1d"
+    held = "#{@scratch}#{B::EARLIER_STAGING}2a2b2c2d"
+    lookalikes = [ "#{@scratch}#{B::EARLIER_STAGING}0123abc", "#{@scratch}#{B::EARLIER_STAGING}0123abcdx" ]
+    copy.call(behind)
+    on_database(@scratch) { Scenario.new.task(state: "backlog") }
+    [ redundant, ahead, busy, changed, held, *lookalikes ].each { |name| copy.call(name) }
+    on_database(ahead) { Walk.new(seed: 621).run }
+    # The same workspace and the same number of events, one of them changed.
+    psql!(changed, "ALTER TABLE events DISABLE TRIGGER ALL")
+    psql!(changed, "UPDATE events SET created_at = created_at + interval '1 second' " \
+                   "WHERE seq = (SELECT max(seq) FROM events WHERE workspace_id = '#{live}') AND workspace_id = '#{live}'")
+    create_database_from_schema(empty)
+    psql!("postgres", %(ALTER DATABASE "#{held}" ALLOW_CONNECTIONS false))
+    before = on_database(@scratch) { log_figures }
+    session = PG.connect(host: config[:host], port: config[:port], user: config[:username],
+      password: config[:password], dbname: busy)
+    _out, err = begin
+      capture_io { B.prepare_public_upgrade!(folder: @folder, target: target(@scratch)) }
+    ensure
+      session.close
+    end
+
+    assert_equal [ @scratch, ahead, busy, changed, empty, held, *lookalikes ].sort, restoring_databases.sort
+    assert_match(/dropped #{redundant}/, err)
+    assert_match(/dropped #{behind}/, err)
+    assert_match(/#{ahead} .*its events differ from those of #{@scratch}/, err)
+    assert_match(/#{changed} .*its events differ from those of #{@scratch}/, err)
+    assert_match(/#{busy} .*in use/, err)
+    assert_match(/#{empty} .*holds no events/, err)
+    assert_match(/#{held} .*refuses connections/, err)
+    lookalikes.each { |name| refute_match(/#{Regexp.escape(name)}(?!\w)/, err) }
+    assert_equal before, on_database(@scratch) { log_figures }, "the live database is as it was"
+    assert_empty on_database(@scratch) { Leverage::Replay.diff(live) }
+    psql!("postgres", %(ALTER DATABASE "#{held}" ALLOW_CONNECTIONS true))
+  end
+
+  test "bin/restore drops an earlier staging copy whose events the live database holds, before refusing" do
+    path = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    create_database_from_schema(@scratch)
+    on_database(@scratch) { Walk.new(seed: 622).run }
+    redundant = "#{@scratch}#{B::EARLIER_STAGING}0123abcd"
+    psql!("postgres", %(CREATE DATABASE "#{redundant}" TEMPLATE "#{@scratch}"))
+    error = assert_raises(B::Refused) { B.restore(path, target: target(@scratch), spawner: BUNDLED_ONLY) }
+    assert_match(/dropped #{redundant}, left by an earlier build/, error.message)
+    assert_equal [ @scratch ], restoring_databases
+  end
+
+  test "earlier staging copies not reached within the clean-up's time are kept for the next run" do
+    create_database_from_schema(@scratch)
+    on_database(@scratch) { Walk.new(seed: 624).run }
+    redundant = "#{@scratch}#{B::EARLIER_STAGING}0123abcd"
+    psql!("postgres", %(CREATE DATABASE "#{redundant}" TEMPLATE "#{@scratch}"))
+    changed, kept = B.recover_interrupted!(target(@scratch), B::SPAWN, budget: 0)
+    assert_empty changed
+    assert_match(/#{redundant} .*not checked this time/, kept.sole)
+    assert database_exists?(redundant)
+    B.recover_interrupted!(target(@scratch), B::SPAWN)
+    refute database_exists?(redundant), "the next run drops it"
+  end
+
+  # The clock is read for the deadline, before the copy, before the copy's
+  # comparison and before the live database's: it passes the deadline
+  # there, so no comparison starts after it.
+  test "the clean-up of earlier copies stops at its deadline between one comparison and the next" do
+    create_database_from_schema(@scratch)
+    on_database(@scratch) { Walk.new(seed: 625).run }
+    redundant = "#{@scratch}#{B::EARLIER_STAGING}0123abcd"
+    psql!("postgres", %(CREATE DATABASE "#{redundant}" TEMPLATE "#{@scratch}"))
+    reads = 0
+    clock = -> { (reads += 1) >= 4 ? 1000.0 : 0.0 }
+    changed, kept = B.recover_interrupted!(target(@scratch), B::SPAWN, clock: clock)
+    assert_equal 4, reads
+    assert_empty changed
+    assert_match(/#{redundant} .*not checked this time/, kept.sole)
+    assert database_exists?(redundant)
+  end
+
+  test "a comparison that runs past its time keeps the earlier copy, named" do
+    create_database_from_schema(@scratch)
+    on_database(@scratch) { Walk.new(seed: 626).run }
+    redundant = "#{@scratch}#{B::EARLIER_STAGING}0123abcd"
+    psql!("postgres", %(CREATE DATABASE "#{redundant}" TEMPLATE "#{@scratch}"))
+    lock = PG.connect(host: config[:host], port: config[:port], user: config[:username],
+      password: config[:password], dbname: @scratch)
+    lock.exec("BEGIN")
+    lock.exec("LOCK TABLE events IN ACCESS EXCLUSIVE MODE")
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    changed, kept = B.recover_interrupted!(target(@scratch), B::SPAWN, digest_timeout: 0.2)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 10
+    assert_empty changed
+    assert_match(/#{redundant} .*could not be checked or dropped: .*statement timeout/, kept.sole)
+    assert database_exists?(redundant)
+  ensure
+    lock&.close
+  end
+
+  test "with no database under the live name, an earlier copy that holds events is kept" do
+    create_database_from_schema(@scratch)
+    on_database(@scratch) { Walk.new(seed: 627).run }
+    copy = "#{@scratch}#{B::EARLIER_STAGING}0123abcd"
+    psql!("postgres", %(CREATE DATABASE "#{copy}" TEMPLATE "#{@scratch}"))
+    psql!("postgres", %(DROP DATABASE "#{@scratch}"))
+    _out, err = capture_io { B.clear_leftover_copies(target(@scratch)) }
+    assert_match(/#{copy} .*there is no database #{@scratch}/, err)
+    assert database_exists?(copy)
+  end
+
+  test "a start clears only earlier builds' copies, and leaves this build's to bin/restore" do
+    create_database_from_schema(@scratch)
+    on_database(@scratch) { Walk.new(seed: 628).run }
+    aside = "#{@scratch}#{B::SET_ASIDE}0123abcd"
+    staged = "#{@scratch}#{B::STAGING}0123abcd"
+    [ aside, staged ].each { |name| psql!("postgres", %(CREATE DATABASE "#{name}" TEMPLATE "#{@scratch}")) }
+    _out, err = capture_io { B.clear_leftover_copies(target(@scratch)) }
+    assert_empty err
+    assert_equal [ @scratch, aside, staged ].sort, restoring_databases.sort
+    changed, _kept = B.recover_interrupted!(target(@scratch), B::SPAWN)
+    assert_equal 2, changed.size
+    assert_equal [ @scratch ], restoring_databases
+  end
+
+  test "an earlier copy of a database named leverage is kept, as its name is also the long-name prefix" do
+    row = { "datname" => "leverage#{B::EARLIER_STAGING}0123abcd", "datallowconn" => "t" }
+    reason = B.earlier_copy_kept_because(target("leverage"), row, live: true, time_left: -> { flunk "compared" })
+    assert_match(/also the one an earlier build gave copies of databases with long names/, reason)
+  end
+
+  # Past 44 bytes every database's copies share the prefix leverage_restoring_,
+  # so such a copy cannot be told apart from another database's, and is kept.
+  test "an earlier staging copy under the shared long-name prefix is never dropped" do
+    long = "#{@scratch}_#{'x' * (50 - @scratch.bytesize)}"
+    shared = "leverage#{B::EARLIER_STAGING}#{SecureRandom.hex(4)}"
+    create_database_from_schema(long)
+    on_database(long) { Walk.new(seed: 623).run }
+    psql!("postgres", %(CREATE DATABASE "#{shared}" TEMPLATE "#{long}"))
+    _out, err = capture_io { B.prepare_public_upgrade!(folder: @folder, target: target(long)) }
+    assert_match(/#{shared} .*too long to say which database/, err)
+    assert database_exists?(shared)
+  ensure
+    Open3.capture2e(tool_env, "dropdb", *tool_args, "--maintenance-db=postgres", "--if-exists", "--force", shared) if shared
   end
 
   test "bin/restore with no file, or a file that is not there, exits non-zero" do
