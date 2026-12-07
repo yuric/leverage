@@ -210,7 +210,8 @@ struct ContinuationTests {
             environment["LEVERAGE_MODEL"] = model
             environment["LEVERAGE_CREDENTIAL_ID"] = UUID().contractString
             environment["LEVERAGE_CONTINUE_TASK_ID"] = taskID.contractString
-            let configuration = try RunnerConfiguration(environment: environment)
+            let configuration = try RunnerConfiguration(
+                environment: environment, readSeatToken: { "lvs_made_up_seat_token_for_tests_only" })
             _ = try await RunDrivers.driver(for: configuration.run)
                 .run(prompt: DriverTests.buildPrompt, in: setup.work, purpose: .build)
             let argv = try setup.lastCall().argv

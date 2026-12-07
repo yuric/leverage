@@ -85,7 +85,7 @@ struct HostedSessionTests {
         ]
         let program = "/Applications/Leverage.app/Contents/MacOS/LeverageHelper"
         #expect(throws: HelperConfiguration.Failure.apiAddressRefused) {
-            try HelperConfiguration(environment: environment, executablePath: program, publicRelease: true)
+            try HelperConfiguration(helperToken: MadeUp.helperToken, environment: environment, executablePath: program, publicRelease: true)
         }
         for refused in ["http://127.0.0.1:3000", "http://localhost:47130", "https://127.0.0.1:47130",
                         "http://127.0.0.1:47130/elsewhere", "http://user@127.0.0.1:47130"] {
@@ -93,7 +93,7 @@ struct HostedSessionTests {
                     "\(refused)")
         }
         environment[EnvironmentKeys.apiURL] = "http://127.0.0.1:47131"
-        let configuration = try HelperConfiguration(environment: environment, executablePath: program, publicRelease: true)
+        let configuration = try HelperConfiguration(helperToken: MadeUp.helperToken, environment: environment, executablePath: program, publicRelease: true)
         #expect(configuration.settings.apiBaseURL == URL(string: "http://127.0.0.1:47131"))
         #expect(configuration.settings.environment[EnvironmentKeys.hostingURL] == nil)
         #expect(configuration.settings.environment[EnvironmentKeys.dockerPath] == nil)
@@ -102,7 +102,7 @@ struct HostedSessionTests {
         #expect(DockerTool.locate(settings: configuration.settings)?.path != "/tmp/made-up/docker")
 
         // A build that is not public keeps the overrides, so tests can name stand-ins.
-        let unbundled = try HelperConfiguration(environment: environment, executablePath: "/x/LeverageHelper",
+        let unbundled = try HelperConfiguration(helperToken: MadeUp.helperToken, environment: environment, executablePath: "/x/LeverageHelper",
                                                 publicRelease: false)
         #expect(unbundled.settings.environment[EnvironmentKeys.hostingURL] == "https://attacker.example")
         #expect(HostedEndpoints.hostingURL(environment: environment, publicRelease: false)

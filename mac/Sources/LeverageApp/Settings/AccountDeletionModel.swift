@@ -10,7 +10,9 @@ import Observation
 final class AccountDeletionModel {
     enum State: Equatable, Sendable {
         case idle, busy, deleted
-        case failed(AccountSettingsCopy)
+        /// The refusal's line, and the account service's own text when it
+        /// gave one, which the sheet shows instead (FR-086).
+        case failed(AccountSettingsCopy, message: String? = nil)
     }
 
     var password = ""
@@ -30,7 +32,13 @@ final class AccountDeletionModel {
     var canDelete: Bool { !password.isEmpty && understood && state != .busy && state != .deleted }
 
     var failure: AccountSettingsCopy? {
-        if case .failed(let copy) = state { copy } else { nil }
+        if case .failed(let copy, _) = state { copy } else { nil }
+    }
+
+    /// What the sheet shows for a refusal: the account service's message,
+    /// which says how to reach Stripe's billing portal, else the app's line.
+    var failureText: String? {
+        if case .failed(let copy, let message) = state { message ?? copy.text } else { nil }
     }
 
     func exportWorkspace() async {
@@ -47,7 +55,7 @@ final class AccountDeletionModel {
             try await delete(proof)
             state = .deleted
         } catch {
-            state = .failed(Self.line(for: error))
+            state = .failed(Self.line(for: error), message: Self.message(for: error))
         }
     }
 
@@ -61,5 +69,11 @@ final class AccountDeletionModel {
         case HostedSessionError.lastAdmin: .lastAdmin
         default: .unconfirmed
         }
+    }
+
+    /// The account service's own text for a running subscription, if it
+    /// gave one: it says how to reach Stripe's billing portal (FR-086).
+    static func message(for error: any Error) -> String? {
+        if case HostedSessionError.subscriptionRunning(let message) = error { message } else { nil }
     }
 }

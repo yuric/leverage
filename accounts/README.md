@@ -275,7 +275,11 @@ for the attempt. If Stripe twice answers that it holds no such session (a
 Stripe account), the Customer's subscriptions are listed instead and any
 that has not ended is recorded. While Stripe would still bill one of them,
 deletion is refused and the attempt stays as it is, to be read again;
-otherwise the attempt becomes `missing`, which deletion no longer reads. A
+otherwise the attempt becomes `missing`, which deletion no longer reads.
+An open attempt whose session Stripe twice answers that way, which can
+then be neither expired nor read, is set aside the same way, but becomes
+`expired`, so the app is never told it was paid; Stripe is not asked to
+expire it. A
 completed attempt whose owner has no Stripe Customer binding refuses the
 deletion to be tried again: bindings go only with their account, so the
 database needs looking into. If Stripe holds no such Customer (a 400 with
@@ -516,7 +520,7 @@ A Checkout is a row of `checkout_requests`, and then a row of
 | Requested | A request: the exact parameters of the session, which are the Stripe Customer, the plan and its Price, the account's id and the return page. Its id is in the idempotency key `checkout-request-<id>` and in the session's `metadata.leverage_checkout_request`. | No session, or one whose URL nobody has. | A Checkout call finds no subscription that has not ended, no open attempt and no request. The step commits before Stripe is asked. |
 | Open | An attempt with the session's id and its Price, `open`. The request is removed in the same transaction. | An open session. | A plan choice or Cancel sends the request and learns its session: Stripe's answer, its answer to the same key again, or, after any other answer or none, its list of the Customer's sessions. The deletion's close learns it from the list alone. |
 | Complete | The attempt, `complete`, naming its subscription. | A paid session. | A read of the session says so: a Checkout call, deletion's close, the state read, or `checkout.session.completed`. The subscription is written first. An account deletion reads the session of a completed attempt that names no subscription again before it goes on. |
-| Expired | The attempt, `expired`. | An expired session. | The service's expire call succeeded, with the key `checkout-attempt-<id>-expire`, or a read says so. |
+| Expired | The attempt, `expired`. | An expired session, or none under this key. | The service's expire call succeeded, with the key `checkout-attempt-<id>-expire`, or a read says so; or an account deletion read an open attempt, Stripe twice answered `resource_missing` for its session, and none of the Customer's subscriptions would still be billed. |
 | Missing | The attempt, `missing`. The Mac is told `complete`. | None under this key. | An account deletion read a completed attempt that names no subscription, Stripe twice answered `resource_missing` for its session, and none of the Customer's subscriptions would still be billed. Those that have not ended are recorded first. |
 | Retired | None. | No session, or one whose URL nobody has. | Stripe's list of the Customer's sessions has none of this request, and one of: Stripe answered the request's key with a refusal (a 400 or 404) or a failure of its own (500 and above); the plan has moved to another Price, so the request is not sent; or an account deletion finds it five minutes after it was made or last claimed. |
 
