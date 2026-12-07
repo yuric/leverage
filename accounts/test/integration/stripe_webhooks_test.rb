@@ -9,6 +9,10 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
     @user = User.create!(email_address: "subscriber@example.test", password: "example secure passphrase", verified_at: Time.current)
     @token = UserSession.issue(@user, "native")
     StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    # A state read while a payment is due also asks Stripe again
+    # (Billing::Reread); these tests settle the state through events, so
+    # the list it reads holds nothing beyond them.
+    stub_subscription_list
   end
 
   def state

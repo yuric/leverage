@@ -15,6 +15,9 @@ class SubscriptionManagementTest < ActionDispatch::IntegrationTest
   setup do
     @user = User.create!(email_address: "subscriber@example.test", password: "example secure passphrase", verified_at: Time.current)
     @token = UserSession.issue(@user, "native")
+    # A state read while a payment is due also asks Stripe again
+    # (Billing::Reread); it lists nothing beyond the recorded row here.
+    stub_subscription_list
   end
 
   def auth(token = @token)
@@ -68,6 +71,7 @@ class SubscriptionManagementTest < ActionDispatch::IntegrationTest
     assert_equal "cancelled", state.fetch("status")
     Subscription.sole.update!(cancel_at_period_end: false, failed_invoice_id: "in_test_1", failed_amount_cents: 2000,
       first_failed_at: Time.utc(2026, 12, 15), payment_due_by: Time.utc(2026, 12, 29))
+    stub_stripe(:get, "/invoices/in_test_1", invoice_object)
     assert_equal "payment_due", state.fetch("status")
     assert_not_requested :post, PREVIEW
 
@@ -80,6 +84,7 @@ class SubscriptionManagementTest < ActionDispatch::IntegrationTest
   test "a payment due carries the end of the paid period" do
     subscribe(status: "past_due", failed_invoice_id: "in_test_1", failed_amount_cents: 2000,
       failed_currency: "usd", first_failed_at: Time.utc(2026, 12, 15, 8, 0, 0), payment_due_by: Time.utc(2026, 12, 29, 8, 0, 0))
+    stub_stripe(:get, "/invoices/in_test_1", invoice_object)
     assert_equal({ "plan" => "plus", "invoice_id" => "in_test_1", "amount_cents" => 2000, "currency" => "usd",
       "declined_on" => "2026-12-15T08:00:00Z", "pay_by" => "2026-12-29T08:00:00Z", "period_ends_on" => "2027-01-15T00:00:00Z" }, state.fetch("payment_due"))
   end
@@ -258,6 +263,7 @@ class SubscriptionManagementTest < ActionDispatch::IntegrationTest
     subscribe(status: "past_due", failed_invoice_id: "in_test_1", failed_amount_cents: 2000,
       first_failed_at: Time.utc(2026, 12, 15), payment_due_by: Time.utc(2026, 12, 29))
     stub_stripe(:post, "/subscriptions/sub_test_1", subscription_object(status: "past_due", cancel_at_period_end: true))
+    stub_stripe(:get, "/invoices/in_test_1", invoice_object)
     json_post "/subscription/cancel"
     assert_response :success
     assert_equal "payment_due", response.parsed_body.dig("subscription", "status")
