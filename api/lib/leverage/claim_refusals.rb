@@ -5,8 +5,11 @@ module Leverage
     ITEM = "refused_for_every_agent".freeze
     EXCLUSION = Rules::Checkers::GiveBackExclusion
     TASK_EVENTS = %w[task.claimed task.ready task.returned task.released task.promoted task.contract_changed
-                     task.returned_for_rework question.answered task.submitted check.overridden
-                     task.tag_added task.tag_changed task.tag_removed task.tag_resolved].freeze
+                     task.returned_for_rework question.answered task.submitted check.overridden].freeze
+    # A tag event changes whether a task is offered only through a Wait tag
+    # (FR-222), so a Blocked or Warning tag, which a Done on another task
+    # resolves, re-checks nothing.
+    TAG_EVENTS = %w[task.tag_added task.tag_changed task.tag_removed task.tag_resolved].freeze
     WORKSPACE_COMMANDS = %w[connect_seat change_seat pause_seat resume_seat remove_seat install_shipped_rules
                             enable_rule disable_rule save_rule revert_rule reviewer_eligibility].freeze
 
@@ -20,7 +23,7 @@ module Leverage
       # in ReviewerEligibility. The sweep's reviewer_eligibility timer
       # handles what changed without a command, such as a seat going quiet.
       all = false if entry.command == "change_seat" && ctx.events.none? { |event| event.type == "seat.changed" }
-      changes = ctx.events.select { |event| TASK_EVENTS.include?(event.type) }.index_by(&:task_id)
+      changes = ctx.events.select { |event| TASK_EVENTS.include?(event.type) || wait_event?(event) }.index_by(&:task_id)
       return if !all && changes.empty?
 
       scope = Task.where(workspace_id: ctx.workspace.id)
@@ -39,6 +42,11 @@ module Leverage
         cache[seat_id] = Gating.claimable_filter(seat_id: seat_id, kind: :task).excluded_task_ids.to_set
       end
       tasks.each { |task| reconcile(ctx, task, rule, seats, items[task.id], changes[task.id], excluded_tasks) }
+    end
+
+    # A change to or from Wait: its kind is Wait, or a tag changed kind.
+    def wait_event?(event)
+      TAG_EVENTS.include?(event.type) && (event.payload.to_h.with_indifferent_access[:kind] == "wait" || event.type == "task.tag_changed")
     end
 
     def reconcile(ctx, task, rule, seats, item, cause, excluded_tasks)

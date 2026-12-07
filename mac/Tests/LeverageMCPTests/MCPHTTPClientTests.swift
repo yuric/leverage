@@ -8,6 +8,16 @@ import Testing
 @testable import LeverageMCP
 
 struct MCPHTTPClientTests {
+    @Test func noToolOffersTheWaitKindWhateverTheGeneratorOrdersTheEnumBy() throws {
+        for order in [["blocked", "warning", "wait"], ["wait", "blocked", "warning"]] {
+            let schema: [String: JSONValue] = ["properties": .object(["kind": .object([
+                "enum": .array(order.map(JSONValue.string))])])]
+            let stripped = ToolCatalog.withoutWaitKind(schema)["properties"]?.objectValue?["kind"]?.objectValue?["enum"]
+            #expect(stripped?.arrayValue?.contains(.string("wait")) == false)
+            #expect(stripped?.arrayValue?.count == 2)
+        }
+    }
+
     @Test func createTaskToolNeverOffersTheWaitKind() throws {
         let create = try #require(ToolCatalog().tool(named: "create_task"))
         let kinds = create.inputSchema["properties"]?.objectValue?["tags"]?.objectValue?["items"]?.objectValue?["properties"]?

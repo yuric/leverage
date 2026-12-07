@@ -22598,7 +22598,7 @@
           },
           "wait_tags_offered": {
             "type": "boolean",
-            "description": "Whether this server accepts new Wait tags (FR-222). False while its switch is off; open Wait tags still show."
+            "description": "Present and true only while this server accepts new Wait tags (FR-222); open Wait tags show whatever it says."
           },
           "inverse_tags": {"type": "array", "items": {"$ref": "#/components/schemas/OwnerTaskTag"}},
           "labels": {

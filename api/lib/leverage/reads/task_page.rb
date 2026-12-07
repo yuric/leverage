@@ -75,7 +75,7 @@ module Leverage
         labels = Labels.by_task(workspace_id, [ task.id ]).fetch(task.id, [])
         { task: Shapes.owner_task_summary(task), delegation: delegation, tags: tags.owner(task.id), inverse_tags: tags.inverse(task.id),
           labels: labels.map { |label| Shapes.workspace_label(label) },
-          wait_tags_offered: Leverage::TaskTags.wait_tags_enabled?,
+          **(Leverage::TaskTags.wait_tags_enabled? ? { wait_tags_offered: true } : {}),
           blocked_release_seat_ids: TagReleaseExclusion.where(workspace_id: workspace_id, task_id: task.id).order(:seat_id).pluck(:seat_id),
           criteria: criteria.map { |criterion| Shapes.criterion(criterion, evidence.fetch(criterion.id, [])) },
           actions: actions(task, items, events),

@@ -336,7 +336,7 @@ class WaitTagsTest < ActiveSupport::TestCase
     assert_equal [ "wait", "open" ], page.fetch(:tags).sole.fetch("tag").values_at("kind", "state")
     switch(nil)
     page = Leverage::Reads::TaskPage.call(scenario.workspace_id, task.id)
-    assert_equal false, page.fetch(:wait_tags_offered)
+    refute page.key?(:wait_tags_offered), "with the switch off the read is main's"
     assert_equal [ tag.id ], page.fetch(:tags).map { |row| row.fetch("tag").fetch("id") }
     exported = Leverage::Reads::TaskTags.new(scenario.workspace_id, [ task ]).export(task.id)
     assert_equal [ [ tag.id, "wait", target.id ] ], exported.map { |row| row.values_at("id", "kind", "target_task_id") }
@@ -374,8 +374,9 @@ class WaitTagsTest < ActiveSupport::TestCase
     refute Leverage::TaskTags.waiting?(task), warning.kind
   end
 
-  test "a seat that completes a contract cannot change a tag to Wait, and the owner can" do
-    # The target is the seat's own, so the tag's target does not refuse it.
+  test "a seat's Complete contract that changes a Warning to Wait is refused forbidden, and the owner's completes" do
+    # Whichever rule refuses it, the seat never changes a tag to Wait; the
+    # target is the seat's own so the target rule is not what refuses it.
     made = contract_body.slice("title", "details", "criteria").merge("project_id" => scenario.project.id)
     task = scenario.task(state: "backlog", project: scenario.project)
     target = Task.find(assert_completed(seat_command(@builder, "add_task", made)).result.fetch("task_id"))
@@ -400,6 +401,29 @@ class WaitTagsTest < ActiveSupport::TestCase
     end
     assert_equal [ "open", 1, nil ], tag.reload.values_at(:state, :revision, :removed_at)
     task.update_columns(holder_seat_id: nil) # the log never made it
+  end
+
+  test "Done resolving a dependent's Blocked tag leaves its Refused for every agent item and the log audit alone" do
+    switch(nil)
+    Leverage::Timers.apply_workspace(scenario.workspace_id, "install_shipped_rules", at: scenario.database_now)
+    details = Rule.find_by(workspace_id: scenario.workspace_id, key: "specific_details")
+    assert_completed owner_command("disable_rule", { "id" => details.id }) if details
+    reviewer = scenario.seat(role: "reviewer")
+    named, review = ready_for_verdict(reviewer)
+    dependent = scenario.task(state: "ready")
+    assert_completed owner_command("add_tag", { "id" => dependent.id, "kind" => "blocked", "target_task_id" => named.id })
+    assert_completed seat_command(@builder, "claim")
+    assert_completed seat_command(@builder, "release", { "id" => dependent.id, "reason" => "unable_to_continue" })
+    refusal = -> { InboxItem.find_by(workspace_id: scenario.workspace_id, about_id: dependent.id, kind: "refused_for_every_agent", state: "open") }
+    assert refusal.call, "the only builder gave it back"
+    scenario.seat(last_polled_at: scenario.database_now) # another builder is online now
+    seq0 = Event.where(workspace_id: scenario.workspace_id).maximum(:seq)
+
+    assert_completed seat_command(reviewer, "pass_review", pass_body(review))
+    assert_equal "resolved", TaskTag.find_by!(task_id: dependent.id, kind: "blocked").state
+    assert refusal.call, "a tag that is not a Wait tag re-checks no other task"
+    assert_empty Leverage::LogAudit.call(scenario.workspace_id, after_seq: seq0)
+    assert_empty Leverage::Replay.diff(scenario.workspace_id)
   end
 
   test "the log audit accepts add, a first and a second cancel, change, Remove the wait and Done" do
