@@ -194,6 +194,9 @@ class SubscriptionsController < ActionController::API
         code: "portal_unavailable_during_grant" }, status: :conflict
     when :no_customer then problem("There is no subscription to manage.", :conflict)
     when :no_subscription then problem("There is no subscription to change or cancel.", :conflict)
+    when :flow_unavailable
+      render json: { error: "That billing portal page is not available. Open the billing portal without it.",
+        code: "portal_flow_unavailable" }, status: :unprocessable_entity
     else render json: { portal: { url: result } }, status: :created
     end
   end
@@ -269,8 +272,9 @@ class SubscriptionsController < ActionController::API
       interval: row.interval, interval_count: row.interval_count }.compact
   end
 
-  # A missing attempt's session was paid before Stripe stopped holding it,
-  # so the app, which knows no other status, is told it is complete.
+  # A missing attempt's session was paid before Stripe stopped holding it
+  # (an open one Stripe stopped holding is marked expired instead), so the
+  # app, which knows no other status, is told it is complete.
   def described(attempt, status)
     status = "complete" if status.to_s == "missing"
     { id: attempt.public_id, plan: attempt.plan, expires_at: attempt.expires_at&.utc&.iso8601, status: status }

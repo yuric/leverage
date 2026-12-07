@@ -802,6 +802,36 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
   end
 
+  # FR-085: Export Workspace carries the address of a live app and the
+  # grant the deploy's last start recorded; once the app is removed it
+  # carries no address, and the grant stays.
+  test "the export carries the live app's address and the last start's grant, and no address once the app is removed" do
+    at(:started)
+    with_hosting_key do
+      assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t1", digest: HASH) }).completed?
+      assert held("deploy_failed")
+      assert_equal [ nil, "grant-t1" ], exported_deploy.values_at(:app_address, :grant_id)
+      assert apply("retry_deploy", @owner, { "id" => @action.id }).completed?
+      asked = request("deploy_app")
+      assert apply("start_action", @helper, { "id" => @action.id, "helper_request_id" => asked.id, "grant_id" => "grant-t2" }).completed?
+      assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t2") }).completed?
+    end
+    assert_equal [ "grant-t1", "grant-t2" ], H.starts(@action).map { |event| event.payload["grant_id"] }
+    assert_equal "live", card[:step]
+    assert_equal [ "https://pocket-to-do-7k2q.apps.example", "grant-t2" ], exported_deploy.values_at(:app_address, :grant_id)
+
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    assert finish(request("remove_app")).completed?
+    assert_equal "removed", card[:step]
+    assert_equal "https://pocket-to-do-7k2q.apps.example", @action.reload.app_address, "the column keeps the last address"
+    assert_equal [ nil, "grant-t2" ], exported_deploy.values_at(:app_address, :grant_id)
+  end
+
+  def exported_deploy
+    task = Leverage::Reads::WorkspaceExport.call(@workspace_id).fetch(:tasks).find { |row| row[:id] == @task.id }
+    task.fetch(:actions).find { |row| row[:kind] == "deploy" }
+  end
+
   # The receipt is checked against the deploy's latest start, so read that
   # start by seq. Event ids are UUIDs: an unordered .last picks either start
   # once a Retry has made two, and the first fails the bound whenever the two
@@ -2872,11 +2902,13 @@ class HostedAppsTest < ActiveSupport::TestCase
   test "Rename app refuses a prefix that is not a name or holds a blocked word (HA-28)" do
     at(:done)
     with_renames do
-      %w[my-bank-app paypa1 l0g-in secure].each do |prefix|
+      # l0g-in passes since D51b: neither part is a sign-in word.
+      %w[my-bank-app paypa1 l0gin secure apple-pie-recipes].each do |prefix|
         assert_raises(Leverage::Transitions::Invalid, prefix) { rename(prefix) }
       end
       assert_nil request("rename_app")
       assert H.prefix_problem("birthday-sam").nil?
+      %w[blog-index bankside-cafe secured-notes l0g-in].each { |prefix| assert_nil H.prefix_problem(prefix), prefix }
       assert_includes H.prefix_problem("my-bank"), "bank"
       assert_includes H.prefix_problem("l0gin"), "login"
       refute_nil H.prefix_problem("a--b")
@@ -2896,12 +2928,18 @@ class HostedAppsTest < ActiveSupport::TestCase
   end
 
   test "a catalog entry's short name falls back to app when its id would be refused as a new app's name" do
-    entry = ->(id) { H.catalog_entry(Struct.new(:imaginarium_entry_id, :imaginarium_catalog_version).new(id, 3)) }
-    assert_equal({ "id" => "pocket-to-do", "version" => 3, "short_name" => "pocket-to-do" }, entry.call("pocket-to-do"))
+    entry = ->(id) { H.catalog_entry(Struct.new(:imaginarium_entry_id, :imaginarium_catalog_version).new(id, 1)) }
+    assert_equal({ "id" => "pocket-to-do", "version" => 1, "short_name" => "pocket-to-do" }, entry.call("pocket-to-do"))
     { "piggy-bank" => "app", "Secure Vault" => "app", "leverage-tools" => "app" }.each do |id, short|
-      assert_equal({ "id" => id, "version" => 3, "short_name" => short }, entry.call(id), id)
+      assert_equal({ "id" => id, "version" => 1, "short_name" => short }, entry.call(id), id)
     end
     assert_nil entry.call(nil)
+  end
+
+  test "a catalog entry's short name is app when its id is not in the task's published revision (HA-30)" do
+    entry = ->(id, version) { H.catalog_entry(Struct.new(:imaginarium_entry_id, :imaginarium_catalog_version).new(id, version)) }
+    assert_equal({ "id" => "my-notes", "version" => 1, "short_name" => "app" }, entry.call("my-notes", 1))
+    assert_equal({ "id" => "pocket-to-do", "version" => 99, "short_name" => "app" }, entry.call("pocket-to-do", 99))
   end
 
   test "a failed or silent rename opens Live app change failed naming the rename, and the card offers it again (FR-205)" do
@@ -3146,6 +3184,26 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal "owner", read_names("birthday-sam-4x7m", RENAMED)["renamed_by"]
   end
 
+  # HA-30: a name's prefix drops 4 to 11 drawn characters, so the read
+  # matches the owner's rename's prefix whatever the suffix's length.
+  test "the prefix of a name drops 4 to 11 drawn characters" do
+    { "birthday-sam-4x7m" => "birthday-sam", "birthday-sam-4x7m9qz" => "birthday-sam", "birthday-sam-4x7m9qzab12" => "birthday-sam",
+      "birthday-sam-4x7m9qzab12c" => "birthday-sam-4x7m9qzab12c", "birthday-sam-4x7" => "birthday-sam-4x7" }.each do |name, prefix|
+      assert_equal prefix, H.prefix_of(name), name
+    end
+  end
+
+  test "a name with a longer suffix, as a new app may have, reads back to its owner's prefix" do
+    at(:done)
+    with_renames do
+      assert rename.completed?
+      asked = request("rename_app")
+      assert step(asked).completed?
+      assert finish(asked, "failed").completed?
+    end
+    assert_equal "owner", read_names("birthday-sam-4x7m9qz", "https://birthday-sam-4x7m9qz.apps.example")["renamed_by"]
+  end
+
   test "an owner's rename that landed, lost its answer and was given up once renaming was off reads as the owner's" do
     at(:done)
     asked = with_renames do
@@ -3385,7 +3443,7 @@ class HostedAppsTest < ActiveSupport::TestCase
   test "each blocked word is refused, read as a person reads it (HA-28)" do
     at(:done)
     with_renames do
-      H::BLOCKED_WORDS.each do |word|
+      (H::LEVERAGE_NAMES + H::SIGN_IN_WORDS + H::BRANDS).each do |word|
         assert_raises(Leverage::Transitions::Invalid, word) { rename("my-#{word}-app") }
         assert_includes H.prefix_problem(word.tr("oles", "0135")).to_s, word, "lookalike digits"
       end

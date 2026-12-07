@@ -37,9 +37,10 @@ Task board has Board and List layouts with grouped rows, priority marks,
 labels and saved views. A task's agent is its holder, builder or delegate,
 in that order. The Views heading shows distinct task counts. Saved views
 and label results in the command menu open the matching board or list.
-Export Workspace writes format version 2 with each retained task's
-delegate, tags and labels, the workspace labels and views, and retained
-chat messages. The Mac also reads version 1.
+Export Workspace writes format version 3 with each retained task's
+delegate, tags and labels, the workspace labels and views, retained chat
+messages, and each deploy action's app address and push grant ID. The
+Mac also reads versions 1 and 2.
 Agents that manage agents (FR-207 to FR-209, proposed, and
 [ADR 0042](docs/adr/0042-agents-manage-agents-inside-the-owners-grant.md),
 accepted on the owner's behalf) are built behind the API's switch

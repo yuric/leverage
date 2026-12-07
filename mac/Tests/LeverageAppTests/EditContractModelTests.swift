@@ -362,7 +362,7 @@ extension EditContractModelTests {
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.orderBack(nil)
+        window.orderInWithoutAnimation()
         defer { window.close() }
         host.layoutSubtreeIfNeeded()
         func textEditor(in view: NSView) -> NSTextView? {

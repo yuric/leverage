@@ -692,8 +692,10 @@ final class AppModel {
             } else {
                 // The workspace locked before the confirmation came and no
                 // session has opened since: the owner is at Sign in, and
-                // is told there that the account is deleted (FR-086).
-                signIn?.showAccountDeleted()
+                // is told there that the account is deleted (FR-086),
+                // without losing what they typed or a sign-in in progress
+                // (ADR 0041, finding 8).
+                signIn?.noteAccountDeleted()
             }
             _ = try? await account.finishRevocation { try await self.revokeLocal($0, at: url) }
             return

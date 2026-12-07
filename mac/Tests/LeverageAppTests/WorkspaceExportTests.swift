@@ -118,6 +118,79 @@ struct WorkspaceExportTests {
         #expect(WorkspaceExportMarkdown.render(export).contains("A legacy task"))
     }
 
+    @Test("a hosted app's address and grant reach workspace.json and workspace.md, and other actions write null")
+    func hostedAppAddressAndGrant() throws {
+        let address = "https://made-up-garden-7k2q.apps.example"
+        let grant = "grant_abcdefghijklmnopqrstuvwxyz"
+        let base = Self.sample.tasks[0]
+        let task = ExportTask(
+            id: base.id, projectID: base.projectID, title: base.title, details: base.details,
+            workReference: base.workReference, state: "done", priority: base.priority, round: base.round,
+            imaginariumEntryID: nil, createdAt: base.createdAt, updatedAt: base.updatedAt, criteria: [],
+            actions: [
+                ExportAction(
+                    position: 1, kind: "deploy", description: "Deploy the made-up garden app.", state: "done",
+                    appAddress: address, grantID: grant),
+                ExportAction(position: 2, kind: "publish", description: "Post a made-up photo.", state: "contracted"),
+            ],
+            questions: [], comments: [], reviews: [], timeline: [])
+        let export = WorkspaceExport(
+            exportedAt: Self.sample.exportedAt, asOfSeq: 2, projects: Self.sample.projects, tasks: [task],
+            deletedProjects: 0, deletedTasks: 0)
+
+        let data = try WorkspaceExportWriter.jsonData(export)
+        #expect(try LeverageJSON.decoder().decode(WorkspaceExport.self, from: data) == export)
+        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["format_version"] as? Int == 3)
+        let tasks = try #require(object["tasks"] as? [[String: Any]])
+        let actions = try #require(tasks.first?["actions"] as? [[String: Any]])
+        #expect(actions[0]["app_address"] as? String == address)
+        #expect(actions[0]["grant_id"] as? String == grant)
+        #expect(actions[1]["app_address"] is NSNull)
+        #expect(actions[1]["grant_id"] is NSNull)
+        #expect(Set(actions[0].keys) == ["position", "kind", "description", "state", "app_address", "grant_id"])
+
+        let markdown = WorkspaceExportMarkdown.render(export)
+        #expect(markdown.contains(
+            "- Deploy: Deploy the made-up garden app. (Done)\n    - App address: \(address)\n    - Push grant: \(grant)"))
+        #expect(markdown.contains("- Publish: Post a made-up photo. (Contracted)\n"))
+    }
+
+    @Test func aVersionTwoExportKeepsItsActionsOriginalShape() throws {
+        let original = Data("""
+        {"format":"leverage-workspace-export","format_version":2,"exported_at":"2026-01-01T00:00:00Z","as_of_seq":3,
+         "projects":[],"tasks":[{"id":"task","title":"A version two task","details":"Earlier work","state":"done",
+         "priority":"normal","round":1,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z",
+         "criteria":[],"actions":[{"position":1,"kind":"deploy","description":"Deploy a made-up app.","state":"done"}],
+         "questions":[],"comments":[],"reviews":[],"timeline":[],
+         "project_id":null,"work_reference":null,"imaginarium_entry_id":null,"delegate_seat_id":null,
+         "delegate_name":null,"tags":[],"label_ids":[]}],
+         "labels":[],"views":[],"chat":[],"deleted_projects":0,"deleted_tasks":0}
+        """.utf8)
+        let export = try LeverageJSON.decoder().decode(WorkspaceExport.self, from: original)
+        #expect(export.formatVersion == 2)
+        #expect(export.tasks.first?.actions.first?.appAddress == nil)
+        let decoder = JSONDecoder()
+        let expected = try decoder.decode(JSONValue.self, from: original)
+        let written = try decoder.decode(JSONValue.self, from: WorkspaceExportWriter.jsonData(export))
+        #expect(expected == written)
+        #expect(!WorkspaceExportMarkdown.render(export).contains("App address"))
+    }
+
+    @Test func aVersionThreeExportWhoseActionLacksTheHostedFieldsIsRefused() throws {
+        var object = try #require(
+            JSONSerialization.jsonObject(with: WorkspaceExportWriter.jsonData(Self.sample)) as? [String: Any])
+        var tasks = try #require(object["tasks"] as? [[String: Any]])
+        var actions = try #require(tasks[0]["actions"] as? [[String: Any]])
+        #expect(actions[0]["grant_id"] is NSNull)
+        actions[0].removeValue(forKey: "app_address")
+        actions[0].removeValue(forKey: "grant_id")
+        tasks[0]["actions"] = actions
+        object["tasks"] = tasks
+        let wire = try JSONSerialization.data(withJSONObject: object)
+        #expect(throws: DecodingError.self) { try LeverageJSON.decoder().decode(WorkspaceExport.self, from: wire) }
+    }
+
     @Test("JSON and Markdown preserve active labels, view settings, tag evidence, delegation and retained chat")
     func directingContent() throws {
         var object = try #require(JSONSerialization.jsonObject(with: WorkspaceExportWriter.jsonData(Self.sample)) as? [String: Any])
@@ -155,7 +228,7 @@ struct WorkspaceExportTests {
         let json = try #require(JSONSerialization.jsonObject(with: WorkspaceExportWriter.jsonData(export)) as? [String: Any])
         let rows = try #require(json["tasks"] as? [[String: Any]])
         let labels = try #require(json["labels"] as? [[String: Any]])
-        #expect(json["format_version"] as? Int == 2)
+        #expect(json["format_version"] as? Int == 3)
         let views = try #require(json["views"] as? [[String: Any]])
         #expect(views.first?["missing_label_ids"] as? [String] == [removedLabel])
         #expect(views.first?["filter_agents"] as? [[String: String]] == [["id": silentAgent, "name": "Silent grower"]])

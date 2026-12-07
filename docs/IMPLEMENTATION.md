@@ -4025,6 +4025,93 @@ skeleton's pull request description, as rule AR-004 asks.
     new app alike. Open: the owner confirms or reverses both
     ([HA-28](hosted-apps/PRD.md#requirements)).
 
+<!-- markdownlint-disable-next-line MD029 -->
+75. **The restore's swap (ADR 0038).** Proposed; overnight ruling by the
+    orchestrator under the owner's delegation; owner confirms. The ruling
+    accepts [ADR 0038](adr/0038-swap-the-restored-database-in-by-rename.md)
+    with changes. When the reply to the swap's COMMIT was lost,
+    `bin/restore` said the database was kept as it was, although the swap
+    may have committed, and the next run then dropped the set-aside
+    original. It now looks for the set-aside copy before it reports: if
+    the copy is there, the swap committed and the restore finishes; if the
+    server cannot be reached, it reports the outcome as unknown. A
+    set-aside copy is marked once its swap is confirmed, and a later run
+    drops only marked copies. The ADR now says that the compared copy's
+    other tables are an older snapshot, not derived from events; that
+    `--stage-runtime` skips the clean-up and the public app's start of its
+    workspace runs only its earlier-copy part; that the Mac app never runs the full
+    clean-up; and that rejecting it needs more than reverting #391,
+    because of [#415](https://github.com/yuric/leverage/pull/415). Open:
+    whether the owner confirms the ruling.
+<!-- markdownlint-disable-next-line MD029 -->
+77. **How each app's image store is bounded
+    ([HA-29](hosted-apps/PRD.md#requirements)).** Neither the hosted-apps
+    PRD nor the cost model stated a cap on an app's images. *Chosen
+    meanwhile, proposed by the orchestrator under the owner's delegation
+    (2026-12-07):* every hour the hosting service deletes any image
+    nothing may still bring live, a failed deploy's among them, at most
+    500 for an app each hour, always keeping the live image, every image
+    a Waive or a pending repair could put back and the newest grant's
+    while it may still go live. A deploy refuses an image over 1 GiB
+    compressed. An operator alarm fires when the live and
+    reserved apps' repositories hold over 300 GB for two hours. No ECR
+    lifecycle policy is used, because a count rule could expire the live
+    image. The push grant's registry token lasts 12 hours, and ADR 0030
+    carries a dated correction. Open: the owner confirms the 1 GiB cap
+    and the 300 GB threshold, or sets others.
+
+<!-- markdownlint-disable-next-line MD029 -->
+78. **Bounds on how a new hosted app's name is chosen (HA-30).** How
+    far should the hosting service bound the names it gives new apps?
+    *Chosen meanwhile, by an overnight ruling of the orchestrator under
+    the owner's delegation (2026-12-07):* a new app's name starts with a
+    short name from the hosting service's list of catalog short names,
+    or `app`; each account makes at most 50 new app names a UTC day,
+    refused over that with `403 name_limit_reached`; and a drawn name
+    found taken is drawn again with one more character, up to 8 draws,
+    so the suffix is 4 to 11 characters. Renames are outside both the
+    daily limit and the longer suffix by design, while renaming stays
+    off (`RENAMES_ENABLED`): a rename keeps four characters and is
+    capped at 20 per app (HA-28). The owner confirms that before turning
+    renames on. Open: the owner confirms or changes the limit of 50
+    ([HA-30](hosted-apps/PRD.md#requirements)).
+
+<!-- markdownlint-disable-next-line MD029 -->
+79. **HA-28's name check by whole part (tracker item D51b).** The check
+    refused a name holding a blocked word anywhere, read with its hyphens
+    dropped, so `blog-index` (b-login-dex), `bankside-cafe` and
+    `secured-notes` were refused. *Chosen meanwhile, by an overnight
+    ruling of the orchestrator under the owner's delegation
+    (2026-12-07):* Leverage's own names stay refused anywhere; a sign-in
+    word is refused only as a whole part between hyphens; a brand is
+    refused at the start of a part, and an admin's rename may allow one
+    (AD-19, `allow_brand`). No override existed, so the smallest one was
+    added: a box on the admin's Rename confirmation. The readings of
+    question 74 are kept, applied to the whole name and to each part. The
+    API, the hosting service and the Mac app share the word lists and
+    test cases in `api/contract/app_names.json`. A word split by a hyphen,
+    such as `sign-in` or `pay-pal`, now passes, as the whole-part rule
+    intends. So does a brand behind a leading `0`, `1`, `3`, `5`, `i` or
+    `l`, which are read as letters (`0paypal`, `1apple`), while a digit
+    that is dropped does not hide one (`2paypal` is refused). Renaming
+    stays off. Open: the owner confirms or reverses it
+    ([HA-28](hosted-apps/PRD.md#requirements)).
+
+<!-- markdownlint-disable-next-line MD029 -->
+76. **The two halves of ADR 0041.**
+    [ADR 0041](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md)
+    designs the eight findings the first review of #312 left, in two halves
+    that can be accepted separately. *Ruled overnight on 2026-12-07 by the
+    orchestrator under the owner's delegation:* the hosted-access half
+    (findings 1 to 3 and 8) is accepted on the owner's behalf, and the
+    owner may reverse it. Its guard had shipped with the proposal; a deletion
+    confirmed after the workspace locked now only sets a notice on Sign in,
+    keeping the mode, the fields and a sign-in in progress. The
+    invoice-identity half (findings 4 to 7) is not accepted: no code
+    changes for it, and the ADR records each finding as a residual with its
+    preconditions. Open: whether the owner confirms both parts of the
+    ruling, and whether any of findings 4 to 7 should be closed after all.
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged
@@ -4051,11 +4138,11 @@ run is also listed here until the owner has read it.
 | [ADR 0035](adr/0035-one-fenced-lease-per-app-database.md), Accepted | Claude proposed one fenced lease per app database for Hosted apps, after four rounds of ownership fixes (#269, #285, #291, #295), and revised it after three reviews of #299: each finding is closed by one of its numbered invariants, and the service's first deployment is this release or later, never rolled back below it (infra/hosted-apps/README.md). The owner delegated accepting it on 2026-12-04, and it was accepted on the owner's behalf that day; the owner may reverse it. After the fifth review of #299, the same day, its item 5 was rewritten in place and its item 9 extended, by the managing agent's decision under that delegation: once an app has been live a Waive never drops its database or login, and once two deploys have been live on it no removal of one takes the whole app, so what a failed deploy made on such an app stays until the app is removed (the removal of the only deploy an app was live through still takes the app, after the sixth review), and a rollback across a later change of the record format is an operator procedure. Both were confirmed with the other decisions of 2026-12-04 by an overnight ruling of the orchestrator under the owner's delegation on 2026-12-07, which the owner confirms; HA-11 now says what a Waive leaves on an app that has been live. Spike item 4 was accepted on the verification deployment's deploys, with its own checks not recorded ([results](../infra/hosted-apps/README.md#results-of-5-december-2026)), so the fence, the sealed databases and the change of owner stay unproven on Aurora until item 4's own checks run. |
 | Questions 53 to 59, decided on the owner's behalf | On 2026-12-04 the owner delegated [questions 53 to 59](#questions-for-the-owner) and asked for them to be decided on the built or recommended option. Each was decided as built; the owner confirms or reverses each one. The sentences proposed in questions 53, 56, 57 and 58 are now in HA-18, FR-023, FR-180 and FR-192. |
 | [ADR 0037](adr/0037-subscription-plans-in-an-admin-edited-table.md), Accepted | Claude, as the Master Orchestration Thread, recorded on 2026-12-05 under the owner's delegation the already built decision of #142 (the owner's decision of 2026-12-02): subscription plans live in an admin-edited `plans` table of the account service and the Mac reads `GET /subscription/plans`, not a shared fact file or Stripe as the source. The owner may reverse it and reads it. |
-| [ADR 0038](adr/0038-swap-the-restored-database-in-by-rename.md), Proposed | Claude proposed it in [#391](https://github.com/yuric/leverage/pull/391), in a delegated run. `bin/restore --replace` now sets the database aside and gives the restored copy its name in one transaction, where decision 6 of [ADR 0010](adr/0010-daily-backup-and-restore.md) dropped it first. The Master Orchestration Thread let the code merge while the ADR waits. Accept it, and ADR 0010 is marked as superseded in that step; reject it, and reverting #391 brings back decision 6 as built. Decision 3 was amended with the fix for v0.1.0-beta.9's missing `dropdb`: an earlier build's `_restoring_` copy is now dropped once the live database is shown to hold every event it holds. |
+| [ADR 0038](adr/0038-swap-the-restored-database-in-by-rename.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Claude proposed it in [#391](https://github.com/yuric/leverage/pull/391), in a delegated run. `bin/restore --replace` now sets the database aside and gives the restored copy its name in one transaction, where decision 6 of [ADR 0010](adr/0010-daily-backup-and-restore.md) dropped it first. The Master Orchestration Thread let the code merge while the ADR waits. Decision 3 was amended with the fix for v0.1.0-beta.9's missing `dropdb`: an earlier build's `_restoring_` copy is now dropped once the live database is shown to hold every event it holds. The overnight ruling of 2026-12-07 accepts it with changes ([question 75](#questions-for-the-owner)): a swap whose COMMIT reply is lost is checked before it is reported, and the ADR's account of the clean-up and its limits is corrected. Accept it, and ADR 0010 is marked as superseded in that step; reject it, and reverting #391 alone is not enough, as [#415](https://github.com/yuric/leverage/pull/415) built on it. |
 | Beta setup item 1: the native workspace's overruns; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Ruled on 2026-12-07 ([question 70](#questions-for-the-owner)): both accepted as shipped, and the 6 December native figures are the [budgets](DEPLOY.md#native-runtime-budgets), flagged over 12 seconds or 700 MiB. Subtask 1.1 of the [beta setup brief](beta-setup/PRD.md) makes the beta's figures from the same Mac the budgets and has overruns recorded for the owner. The question was: accept the native workspace's 0.4 s longer first start (10.05 s against 9.67 s) and 428 MiB larger app (637 MiB against 208.6 MiB), against no Docker Desktop (2.10 GiB), or reject them. Measured on signed v0.1.0-beta.9 on a shared Mac on 2026-12-06 ([runtime evaluation](beta-setup/runtime-evaluation.md#native-workspace-resources-against-the-beta-december-6-2026)). Confirm it, and the budgets stand; reverse it, and the native runtime's size or first start is reworked before the next beta. |
 | [ADR 0039](adr/0039-seed-the-plans-of-an-empty-accounts-database.md), Proposed; overnight ruling by the orchestrator under the owner's delegation: accept as written; owner confirms | Claude proposed it in [#400](https://github.com/yuric/leverage/pull/400), in a delegated run. A new account service database now gets the three default plans from `STRIPE_PRICE_*` through `db/seeds.rb` and the release job's `accounts:seed_plans`. Accept it, and ADR 0037's "The seed" bullet is marked as superseded in that step; reject it, and reverting #400 brings back a database with no plans until an admin creates them. |
-| [ADR 0040](adr/0040-deletion-reads-every-subscription-from-stripe.md), Proposed | Claude proposed it in [#405](https://github.com/yuric/leverage/pull/405), in a delegated run, at the Master Orchestration Thread's request. Account deletion now lists the Customer's subscriptions in Stripe and refuses while any would still bill, settles each completed Checkout attempt on its own, and has a bounded way out for a session or Customer Stripe no longer finds. Accept it, and ADR 0023's sentence "That is the only Stripe call deletion makes" is marked as superseded in that step; reject it, and the deletion check goes back to the one subscription row, which can miss a second subscription that bills. |
-| [ADR 0041](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md), Proposed | Claude proposed it in [#411](https://github.com/yuric/leverage/pull/411), in a delegated run, at the Master Orchestration Thread's request (tracker item P65). A design for the eight findings the first review of #312 left. Findings 1 to 3 are recorded as practically unreachable while there is one hosted account per workspace and per running process, an invariant guarded where a granted lease is saved by a check that ships with it and logs a mismatch, stopping only debug builds. Its known exception, a declined beta import, leaves a residual of finding 3, which is stated. A late deletion confirmation no longer resets the Sign in form, and a failed payment keeps the invoice id it was given. Its two halves, hosted access and invoice identity, can be accepted separately. Accept one or both, and each is implemented in its own pull request; reject it, and the findings stay as they are on `main`. |
+| [ADR 0040](adr/0040-deletion-reads-every-subscription-from-stripe.md), Proposed; overnight ruling by the orchestrator under the owner's delegation: accept with changes; owner confirms | Claude proposed it in [#405](https://github.com/yuric/leverage/pull/405), in a delegated run, at the Master Orchestration Thread's request. The overnight ruling of 2026-12-07 accepted it with changes: an open Checkout whose session Stripe twice answers as missing is set aside and reads as expired, the Mac shows the service's running-subscription refusal with its billing portal route, the runbook's restricted key gets Accounts Read, and the ADR records two known limits (nothing reads Stripe again between the list and the delete; an unknown subscription status counts as not billed). The rule stays: refuse while billed, never cancel. Account deletion now lists the Customer's subscriptions in Stripe and refuses while any would still bill, settles each completed Checkout attempt on its own, and has a bounded way out for a session or Customer Stripe no longer finds. Accept it, and ADR 0023's sentence "That is the only Stripe call deletion makes" is marked as superseded in that step; reject it, and the deletion check goes back to the one subscription row, which can miss a second subscription that bills. |
+| [ADR 0041](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md), Accepted on the owner's behalf, the hosted-access half only; overnight ruling by the orchestrator under the owner's delegation; the owner may reverse it | Claude proposed it in [#411](https://github.com/yuric/leverage/pull/411), in a delegated run, at the Master Orchestration Thread's request (tracker item P65). A design for the eight findings the first review of #312 left. On 2026-12-07 the hosted-access half was accepted on the owner's behalf and the invoice-identity half was not ([question 76](#questions-for-the-owner)). Findings 1 to 3 are recorded as practically unreachable while there is one hosted account per workspace and per running process, an invariant guarded where a granted lease is saved by a check that shipped with the proposal and logs a mismatch, stopping only debug builds. Its known exception, a declined beta import, leaves a residual of finding 3, which is stated. A late deletion confirmation no longer resets the Sign in form (finding 8). Findings 4 to 7 change no code and are recorded as residuals, each with its preconditions. The owner confirms or reverses the ruling. |
 | [ADR 0042](adr/0042-agents-manage-agents-inside-the-owners-grant.md), Accepted on the owner's behalf; the owner may reverse it | The orchestrator proposed it under the owner's delegation on 2026-12-07 in [#419](https://github.com/yuric/leverage/pull/419), with FR-207 to FR-209 (#59, tracker item N3): a seat with Manage agents connects, changes, pauses and removes only the agents it added, within the owner's limits, and those agents only build. The overnight ruling of the same day accepted it on the owner's behalf: agents add builders only, and an orchestrator creating an orchestrator is not planned; a seat grants only Work on tasks, Deliver tasks and Create tasks; Remove offers a removed seat's agents without cascading; the cap stays 1 to 10 with no default; no per-agent approval ([question 65](#questions-for-the-owner)). The owner confirms one point: item 10 hands a token to the adding seat, beyond ADR 0006 decision 6. Phase 2 may continue; nothing sets `LEVERAGE_AGENT_MANAGEMENT_ENABLED`, and turning it on stays the owner's. |
 | [ADR 0043](adr/0043-outward-actions-an-agent-adds.md), Proposed | Claude proposed it in [#423](https://github.com/yuric/leverage/pull/423), under the owner's delegation, for item 2 of issue #59, with FR-210 to FR-212 ([question 66](#questions-for-the-owner)). Accept it, and phase 2 builds the Add outward actions permission, advisory conditions the builder reports on and owner-only approval of every action an agent adds, all behind a server switch that stays off until the owner turns it on; reject it, and an agent's Add task keeps taking no outward actions. |
 | [ADR 0044](adr/0044-a-project-scoped-board-read-for-seats.md), Proposed | Claude proposed it in [#420](https://github.com/yuric/leverage/pull/420), as the orchestrator under the owner's delegation of 2026-12-07, for issue #59 item N6, with FR-213 to FR-215 ([question 67](#questions-for-the-owner)). Behind the server setting `LEVERAGE_BOARD_READ_ENABLED`, off by default and with no app control, Read the board is a seat permission scoped to the projects the owner names, answered by a paged, rate-limited allowlist read. Accept it and phase 2 builds it; reject it and no seat reads the board. |
@@ -4170,6 +4257,15 @@ changes they need are separate pull requests.
   owner confirms. A new app's catalog short name follows a rename
   prefix's rule, and the rule reads more lookalike letters and digits
   ([question 74](#questions-for-the-owner)).
+- **Bounds on a new app's name (HA-30).** Proposed; overnight ruling by
+  the orchestrator under the owner's delegation; owner confirms. Catalog
+  short names come from a list, each account makes at most 50 new app
+  names a day, and a taken name is drawn again with a longer suffix
+  ([question 78](#questions-for-the-owner)).
+- **HA-28's name check by whole part.** Proposed; overnight ruling by the
+  orchestrator under the owner's delegation; owner confirms. Sign-in
+  words are refused only as a whole part and brands at the start of a
+  part, with an admin's override ([question 79](#questions-for-the-owner)).
 
 1. **The PRD and ADR 0030.** [Hosted apps](hosted-apps/PRD.md#proposed-answers)
    and [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) were accepted on 2026-12-01 under the owner's

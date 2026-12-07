@@ -75,7 +75,9 @@ class ControlApiTest < Minitest::Test
   # The four drawn characters of a new app's name are drawn again when they
   # complete a blocked word.
   def test_a_new_apps_draw_that_completes_a_blocked_word_is_drawn_again
-    script = [0] * 12 + [11, 4, 28, 29] + [0] * 4
+    # b, a, n, k would make the part "bank". (Before D51b this drew l, e, 2,
+    # 3, "app-le23"; a brand split by the hyphen is now kept.)
+    script = [0] * 12 + [1, 0, 13, 10] + [0] * 4
     @w.deps.random = Class.new(Random) do
       define_method(:rand) { |*args| script.empty? ? super(*args) : script.shift }
     end.new(7)
@@ -100,6 +102,71 @@ class ControlApiTest < Minitest::Test
       assert_equal 201, status, short_name
       assert_match(/\A#{short_name}-[a-z0-9]{4}\z/, body["app"]["name"])
     end
+  end
+
+  # A new app's name starts with a listed catalog short name or "app"
+  # (HA-30).
+  def test_a_short_name_not_on_the_list_names_the_app_app
+    status, body = @w.grant(short_name: "my-notes")
+    assert_equal 201, status
+    assert_match(/\Aapp-[a-z0-9]{4}\z/, body["app"]["name"])
+  end
+
+  # Each account makes at most Store::NEW_NAMES_PER_DAY new app names a
+  # UTC day (HA-30): the next is refused and writes nothing, an app that
+  # exists still deploys, and the next day the account may make more.
+  def test_new_app_names_per_day_are_limited
+    @w.accounts.limits[World::ACCOUNT] = 1000
+    site = { "stack" => "static_site" }
+    task = ->(n) { format("00000000-0000-4000-8000-%012d", 1000 + n) }
+    limit = Hosting::Store::NEW_NAMES_PER_DAY
+    assert_equal 50, limit
+    limit.times { |n| assert_equal 201, @w.grant(task: task.call(n), action: task.call(n), manifest: site).first, n }
+    tables = @w.kv.instance_variable_get(:@tables)
+    names = tables[:names].size
+    assert_equal ["name_limit_reached", 403], refusal(@w.grant(task: task.call(limit), action: task.call(limit), manifest: site))
+    assert_equal names, tables[:names].size, "a refused grant claims no name"
+    assert_nil @w.store.app_for_task(World::ACCOUNT, World::WORKSPACE, task.call(limit))
+    status, body = @w.grant(task: task.call(0), action: task.call(0), manifest: site)
+    assert_equal 201, status, "an app that exists deploys again"
+    refute body["new_app"]
+    assert_equal 201, @w.grant(task: task.call(0), action: task.call(0), manifest: site, token: World::OTHER_TOKEN).first,
+                 "another account has its own allowance"
+    @w.time += 86_400
+    assert_equal 201, @w.grant(task: task.call(limit), action: task.call(limit), manifest: site).first
+  end
+
+  # A web app's grant also counts toward the day, after its web app place
+  # in the same write; over the limit it takes no place either.
+  def test_new_web_app_names_per_day_are_limited
+    @w.accounts.limits[World::ACCOUNT] = 1000
+    task = ->(n) { format("00000000-0000-4000-8000-%012d", 2000 + n) }
+    limit = Hosting::Store::NEW_NAMES_PER_DAY
+    limit.times { |n| assert_equal 201, @w.grant(task: task.call(n), action: task.call(n)).first, n }
+    places = @w.kv.get(:records, Hosting::Store::WEB_APP_PLACES)["places"]
+    assert_equal ["name_limit_reached", 403], refusal(@w.grant(task: task.call(limit), action: task.call(limit)))
+    assert_equal places, @w.kv.get(:records, Hosting::Store::WEB_APP_PLACES)["places"], "no web app place is taken"
+    assert_equal limit, @w.store.account(World::ACCOUNT)["places"]
+  end
+
+  # A name found taken is drawn again with one more character, up to
+  # ControlApi::NAME_ATTEMPTS draws; then the grant is refused 503
+  # unavailable and writes nothing.
+  def test_a_taken_name_is_drawn_again_with_a_longer_suffix
+    @w.kv.put(:names, { "name" => "pocket-to-do-aaaa", "app_id" => "aaaaaaaaaaaa", "state" => "removed" })
+    @w.deps.random = Class.new(Random) { define_method(:rand) { |*_| 0 } }.new(7)
+    _, body = @w.grant
+    assert_equal "pocket-to-do-aaaaa", body["app"]["name"]
+  end
+
+  def test_the_grant_is_refused_when_every_drawn_name_is_taken
+    attempts = Hosting::ControlApi::NAME_ATTEMPTS
+    attempts.times { |i| @w.kv.put(:names, { "name" => "pocket-to-do-#{"a" * (4 + i)}", "app_id" => "aaaaaaaaaaaa", "state" => "removed" }) }
+    @w.deps.random = Class.new(Random) { define_method(:rand) { |*_| 0 } }.new(7)
+    status, body = @w.grant
+    assert_equal [503, "unavailable"], [status, body.dig("error", "code")]
+    assert_nil @w.store.app_for_task(World::ACCOUNT, World::WORKSPACE, World::TASK)
+    assert_equal 0, @w.store.account(World::ACCOUNT)["places"].to_i
   end
 
   # HA-18: by app, not by deploy, and atomic.

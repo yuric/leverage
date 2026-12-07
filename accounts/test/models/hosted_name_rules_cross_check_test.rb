@@ -5,22 +5,27 @@ require "test_helper"
 # hosting service checks it again (hosting/lib/hosting/ids.rb,
 # rename_prefix?), and this service limits and reads names too. A copy that
 # drifts lets one side accept a name the other refuses. compose.test.yaml
-# mounts the hosting lib/ in HOSTING_LIB and the API's hosted_apps.rb in
-# API_HOSTED_APPS, both read-only; each is loaded into a module of its own,
-# so neither Hosting nor Leverage meets this service's.
+# mounts the hosting lib/ in HOSTING_LIB, the API's hosted_apps.rb in
+# API_HOSTED_APPS and the API's contract file app_names.json in APP_NAMES,
+# all read-only; each Ruby file is loaded into a module of its own, so
+# neither Hosting nor Leverage meets this service's. app_names.json holds
+# the word lists and the cases every copy of the rule is checked against:
+# the API's and the Mac app's tests read it themselves, and the hosting
+# service's, whose test image holds only hosting/, is checked here.
 #
 # The API file is loaded by path, outside the API's Rails app, so its
-# load-time constants (PREFIX, BLOCKED_WORDS, SHORT_NAME and the rest) must
+# load-time constants (PREFIX, the word lists, SHORT_NAME and the rest) must
 # stay literals: one built from another API class would raise NameError
 # here. Method bodies may use other classes, except the ones this test
-# calls (prefix_problem and prefix_of).
+# calls (prefix_problem, prefix_refusal and prefix_of).
 #
-# These tests only assert that the two copies agree, and that every blocked
-# word is refused. Whether a given lookalike ("p4ypal") is refused is the
-# rule's business, so the rule can change on both sides without this file.
+# The generated corpus only asserts that the two copies agree, and that
+# every blocked word is refused. Whether a given lookalike ("p4ypal") is
+# refused is the rule's business, which app_names.json's cases state.
 class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
-  # The rename prefix's name suffix: the hyphen and four drawn characters.
-  SUFFIX_LITERAL = "/-[a-z0-9]{4}\\z/".freeze
+  # A name's suffix: the hyphen and its drawn characters, four for a
+  # rename and up to eleven for a new app (HA-30).
+  SUFFIX_LITERAL = "/-[a-z0-9]{4,11}\\z/".freeze
   # Letter pairs that read as one letter ("rn" as m, "vv" as w, "cl" as d,
   # "ii" as u), for folds of more than one character.
   PAIRS = %w[rn vv cl ii].freeze
@@ -28,8 +33,9 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
   setup do
     lib = ENV["HOSTING_LIB"].presence
     api = ENV["API_HOSTED_APPS"].presence
-    unless lib && api
-      message = "HOSTING_LIB and API_HOSTED_APPS name the other services' sources (compose.test.yaml mounts them)"
+    names = ENV["APP_NAMES"].presence
+    unless lib && api && names
+      message = "HOSTING_LIB, API_HOSTED_APPS and APP_NAMES name the other services' sources (compose.test.yaml mounts them)"
       # On CI (compose passes CI through) a missing mount must not pass as a skip.
       ENV["CI"].present? ? flunk(message) : skip(message)
     end
@@ -37,16 +43,39 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
     @api_path = api
     @hosting = load_into_sandbox(@hosting_path)::Hosting::Ids
     @api = load_into_sandbox(@api_path)::Leverage::HostedApps
+    @names = JSON.parse(File.read(names))
   end
 
-  test "both services block the same words" do
-    assert_equal @hosting::BLOCKED_WORDS.sort, @api::BLOCKED_WORDS.sort
+  test "both services hold the contract file's word lists" do
+    %w[LEVERAGE_NAMES leverage_names SIGN_IN_WORDS sign_in_words BRANDS brands].each_slice(2) do |constant, key|
+      assert_equal @names.fetch(key), @hosting.const_get(constant), "hosting's #{constant}"
+      assert_equal @names.fetch(key), @api.const_get(constant), "the API's #{constant}"
+    end
+    %w[ONE_LIKE DIGIT_READINGS LETTER_PAIRS].each do |table|
+      assert_equal @hosting.const_get(table), @api.const_get(table), table
+    end
   end
 
-  test "both services accept and refuse the same rename prefixes" do
+  # The cases of app_names.json, on the hosting service's copy (the API's
+  # contract tests run them on the API's): the owner's rename, and an
+  # admin's that allows a brand, which then refuses only what else the
+  # case is refused for.
+  test "the hosting service refuses each of the contract file's cases as it says" do
+    @names.fetch("cases").each do |entry|
+      prefix, refused = entry.values_at("prefix", "refused")
+      # In arrays: a verdict may be nil, which assert_equal will not take.
+      assert_equal [refused], [@hosting.refusal(prefix)], prefix.inspect
+      assert_equal refused.nil?, @hosting.rename_prefix?(prefix), prefix.inspect
+      allowed_brand = refused == "brand" ? nil : refused
+      assert_equal [allowed_brand], [@hosting.refusal(prefix, allow_brand: true)], "#{prefix.inspect}, brand allowed"
+    end
+  end
+
+  test "both services accept and refuse the same rename prefixes, for the same reason" do
     corpus.each do |name|
       assert_equal @hosting.rename_prefix?(name), @api.prefix_problem(name).nil?,
         "hosting and the API disagree about the prefix #{name.inspect}"
+      assert_equal [@hosting.refusal(name)], [@api.prefix_refusal(name)], "hosting and the API refuse #{name.inspect} differently"
     end
   end
 
@@ -54,19 +83,43 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
     verdicts = corpus.map { |name| @hosting.rename_prefix?(name) }
     assert_includes verdicts, true
     assert_includes verdicts, false
-    (@hosting::BLOCKED_WORDS | @api::BLOCKED_WORDS).each do |word|
+    blocked_words.each do |word|
       assert_not @hosting.rename_prefix?(word), "hosting accepts the blocked word #{word.inspect}"
-      assert_includes @api.prefix_problem(word).to_s, "can't contain", "the API accepts the blocked word #{word.inspect}"
+      assert_includes @api.prefix_problem(word).to_s, "\"#{word}\"", "the API accepts the blocked word #{word.inspect}"
     end
   end
 
   test "both services read a name's prefix the same way" do
     # The names with a newline tell \z from $ in the suffix pattern.
     names = ["shop-abcd", "my-app-0z9y", "a-b2c3", "shop-abc", "shop-abcde", "shop-ABCD", "abcd", "-abcd", "shop-ab_d", "",
-             "shop-abcd\n", "shop-abcd\nrest", "shop-abcd\n\n", "\nshop-abcd"]
+             "shop-abcd\n", "shop-abcd\nrest", "shop-abcd\n\n", "\nshop-abcd", "shop-abcdefghijk", "shop-abcdefghijkl",
+             "link-in-bio-page-x1y2z3"]
     (names + corpus.grep(String)).each do |name|
       assert_equal @hosting.prefix_of(name), @api.prefix_of(name), "prefix_of differs for #{name.inspect}"
     end
+    # A new app's suffix is 4 to 11 characters (HA-30).
+    { "shop-abcde" => "shop", "shop-abcdefghijk" => "shop", "shop-abcdefghijkl" => "shop-abcdefghijkl",
+      "link-in-bio-page-x1y2z3" => "link-in-bio-page", "shop-abc" => "shop-abc" }.each do |name, prefix|
+      assert_equal prefix, @hosting.prefix_of(name), name
+    end
+  end
+
+  # The hosting service's list of catalog short names (CatalogNames, HA-30)
+  # is the one list; its test image holds only hosting/, so it is checked
+  # here against the launch catalog the API publishes, whose entry ids are
+  # their own short names (HostedApps.catalog_entry). An entry missing from
+  # the list would deploy as "app-…".
+  test "the hosting service lists every launch catalog entry's short name" do
+    catalog = ENV["IMAGINARIUM_CATALOG"].presence
+    unless catalog
+      message = "IMAGINARIUM_CATALOG names the API's launch catalog (compose.test.yaml mounts it)"
+      ENV["CI"].present? ? flunk(message) : skip(message)
+    end
+    listed = load_into_sandbox(File.join(ENV.fetch("HOSTING_LIB"), "hosting/catalog_names.rb"))::Hosting::CatalogNames::SHORT_NAMES
+    ids = JSON.parse(File.read(catalog)).fetch("entries").map { |entry| entry.fetch("id") }
+    shorts = ids.map { |id| id.downcase.gsub(/[^a-z0-9-]+/, "-")[0, 42].gsub(/\A-+|-+\z/, "") }
+    assert_equal ids, shorts, "each launch entry's id is its own short name"
+    assert_equal shorts.sort, listed.sort
   end
 
   # A text tripwire, not a behavioural check: the accounts copies are inline
@@ -92,6 +145,10 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
 
   private
 
+  def blocked_words
+    %w[LEVERAGE_NAMES SIGN_IN_WORDS BRANDS].flat_map { |list| @hosting.const_get(list) | @api.const_get(list) }
+  end
+
   def load_into_sandbox(path)
     sandbox = Module.new
     sandbox.module_eval(File.read(path), path)
@@ -109,7 +166,7 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
   # A few thousand names.
   def corpus
     @corpus ||= begin
-      words = @hosting::BLOCKED_WORDS | @api::BLOCKED_WORDS
+      words = blocked_words
       substitutes = ("0".."9").to_a + PAIRS
       generated = words.flat_map do |word|
         replaced = word.length.times.flat_map do |i|
@@ -119,7 +176,8 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
         replaced + inserted + [
           word, word.upcase, "my-#{word}", "#{word}-shop", "x#{word}y", word.chars.join("-"), word.chars.join("1"),
           word.tr("oles", "0135"), word.tr("oles", "0135").upcase, word[0..-2], word[1..],
-          "#{word[0..1]}-#{word[2..]}", "#{word}#{word}"
+          "#{word[0..1]}-#{word[2..]}", "#{word}#{word}", "#{word}s", "#{word}s-shop", "my-#{word}s", "pre#{word}",
+          "pre-#{word}", "#{word}-#{word}", "#{word}2", "2#{word}-x"
         ]
       end
       printable = (32..126).map(&:chr).flat_map { |c| ["a#{c}b", "#{c}a", "a#{c}"] }
@@ -131,7 +189,8 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
         "pa-ypal", "pay-pal", "paypa1", "pa1pal", "g00gle", "go0gle", "l0gin", "app1e", "5ecure", "wal1et",
         "leve-rage", "lev3rage", "ageofl3ver", "age-of-lever", "mic-ro-soft", "micr0s0ft"
       ]
-      (generated + printable + edges).uniq + [nil, 42, :shop, ["shop"]]
+      cases = @names.fetch("cases").map { |entry| entry["prefix"] }
+      (generated + printable + edges + cases).uniq + [nil, 42, :shop, ["shop"]]
     end
   end
 end
