@@ -7,8 +7,10 @@ namespace :accounts do
   end
 
   # After a database restore: DELETIONS holds the service's ACCOUNT_DELETED
-  # log lines since RESTORE_POINT, which run-job.sh reapply-deletions reads.
-  desc "Delete again each account that DELETIONS logs as deleted at or after RESTORE_POINT"
+  # log lines since a minute before RESTORE_POINT, which run-job.sh
+  # reapply-deletions reads. A line that does not verify is skipped and
+  # counted; the others are applied.
+  desc "Delete again each account that DELETIONS logs as deleted since a minute before RESTORE_POINT"
   task reapply_deletions: :environment do
     restore_point = begin
       Time.iso8601(ENV["RESTORE_POINT"].to_s)
@@ -18,9 +20,8 @@ namespace :accounts do
     counts = AccountDeletionLog.reapply(ENV["DELETIONS"], restore_point)
     puts "Account deletions re-applied: #{counts[:reapplied]}. Already absent: #{counts[:absent]}. " \
       "Kept, created at or after the restore point: #{counts[:kept]}. " \
-      "Logged before the restore point: #{counts[:before]}."
-  rescue AccountDeletionLog::Malformed => error
-    abort error.message
+      "Logged over a minute before the restore point: #{counts[:before]}. " \
+      "Skipped, not verified or later than now: #{counts[:skipped]}."
   end
 
   desc "Retry pending Stripe Customer email changes"

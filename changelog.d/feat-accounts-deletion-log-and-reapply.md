@@ -2,8 +2,8 @@
 
 - After a restore of the account database, the operator can delete again
   every account deleted after the restore point, from the one line each
-  deletion now logs with the account's ID and time. An account created
-  later with the same email is kept.
+  deletion now logs with the account's ID, the time and a MAC the service
+  verifies. An account created later with the same email is kept.
 
 ### Changed
 

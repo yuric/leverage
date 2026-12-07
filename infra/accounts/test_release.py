@@ -202,24 +202,67 @@ class ReleaseTest(unittest.TestCase):
     def runs(self):
         return [call[1]['containerOverrides'][0] for call in self.history() if call[0] == 'overrides']
 
+    def deletion(self, n):
+        return (f'ACCOUNT_DELETED id={n:08x}-0000-4000-8000-000000000000 '
+                f'at=2026-12-07T10:16:00.000000Z mac={n:064x}')
+
     def test_reapply_deletions_sends_every_logged_deletion_in_batches(self):
-        ids = [f'{n:08x}-0000-4000-8000-000000000000' for n in range(120)]
-        logged = [f'ACCOUNT_DELETED id={i} at=2026-12-07T10:16:00.000000Z\n' for i in ids]
+        lines = [self.deletion(n) for n in range(400)]
+        logged = [line + '\n' for line in lines]
         logged[0] = '[tag] ' + logged[0]
         result = self.invoke('run-job.sh', 'reapply-deletions', '2026-12-07T10:15:00Z', LOGGED=json.dumps(logged))
         self.assertEqual(0, result.returncode, result.stderr)
         query = next(call for call in self.history() if 'filter-log-events' in call)
         self.assertEqual(str((1796638500 - 60) * 1000), query[query.index('--start-time') + 1])
         runs = self.runs()
-        self.assertEqual(3, len(runs))
+        self.assertGreater(len(runs), 1)
         sent = []
         for run in runs:
             self.assertEqual(['bin/rails', 'accounts:reapply_deletions'], run['command'])
             env = {item['name']: item['value'] for item in run['environment']}
             self.assertEqual('2026-12-07T10:15:00Z', env['RESTORE_POINT'])
-            self.assertLess(len(json.dumps(run)), 8192)
+            self.assertLess(len(json.dumps(run).encode()), 8192)
             sent += env['DELETIONS'].split('\n')
-        self.assertEqual([line.strip() for line in logged], sent)
+        self.assertEqual(lines, sent)
+
+    def test_reapply_deletions_sends_only_lines_in_the_deletion_format(self):
+        kept = [self.deletion(1), self.deletion(2)]
+        other = [
+            self.deletion(3).rsplit(' mac=', 1)[0],
+            self.deletion(4) + ' ' + 'x' * 9000,
+            'x' * 9000 + ' ' + self.deletion(5),
+            'Parameters: ' + self.deletion(6),
+            'error\n' + self.deletion(7),
+            self.deletion(8) + '\nmore',
+            self.deletion(9).replace('mac=', 'mac=A'),
+        ]
+        result = self.invoke('run-job.sh', 'reapply-deletions', '2026-12-07T10:15:00Z',
+                             LOGGED=json.dumps([kept[0], *other, kept[1]]))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn(f'not sent: {len(other)}.', result.stderr)
+        runs = self.runs()
+        self.assertEqual(1, len(runs))
+        env = {item['name']: item['value'] for item in runs[0]['environment']}
+        self.assertEqual('\n'.join(kept), env['DELETIONS'])
+
+    def test_reapply_deletions_batch_checks_what_it_is_given(self):
+        good = self.deletion(1)
+        cases = [
+            ('2026-12-07', good),
+            ('2026-12-07T10:15:00Z\nx', good),
+            ('2026-12-07T10:15:00Z', good + '\nACCOUNT_DELETED id=x'),
+            ('2026-12-07T10:15:00Z', '[tag] ' + good),
+            ('2026-12-07T10:15:00Z', '\n'.join([good] * 60)),
+        ]
+        for point, deletions in cases:
+            with self.subTest(point=point, deletions=deletions[:80]):
+                result = self.invoke('run-job.sh', 'reapply-deletions-batch', RESTORE_POINT=point, DELETIONS=deletions)
+                self.assertEqual(2, result.returncode, result.stderr)
+                self.assertEqual([], self.runs())
+        result = self.invoke('run-job.sh', 'reapply-deletions-batch', RESTORE_POINT='2026-12-07T10:15:00Z',
+                             DELETIONS='\n'.join([good] * 30))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(1, len(self.runs()))
 
     def test_reapply_deletions_with_nothing_logged_runs_no_task(self):
         result = self.invoke('run-job.sh', 'reapply-deletions', '2026-12-07T10:15:00Z')

@@ -9,7 +9,8 @@ class AccountDeletionLogTest < ActiveSupport::TestCase
   PASSWORD = "a long example passphrase".freeze
 
   setup do
-    @user = User.create!(email_address: EMAIL, password: PASSWORD, verified_at: Time.current)
+    # Created well before any restore point below, unless a test says otherwise.
+    @user = User.create!(email_address: EMAIL, password: PASSWORD, verified_at: Time.current, created_at: 1.hour.ago)
   end
 
   # Production logs at info, as config/environments/production.rb sets.
@@ -27,12 +28,14 @@ class AccountDeletionLogTest < ActiveSupport::TestCase
     User.delete_now(user, by_admin: by_admin, listed: true) { true }
   end
 
-  def line(id, at) = "ACCOUNT_DELETED id=#{id} at=#{at.utc.iso8601(6)}"
+  def line(id, at) = AccountDeletionLog.line(id, at.utc.iso8601(6))
+
+  def entries(text, **) = AccountDeletionLog.entries(text, **).first
 
   test "a completed deletion logs the account's ID and the time, and no email" do
     id = @user.id
     log = capture_log { assert_equal :deleted, delete(@user) }
-    entries = AccountDeletionLog.entries(log)
+    entries = entries(log)
     assert_equal [id], entries.map(&:first)
     assert_in_delta Time.current, entries.sole.last, 5
     refute_includes log, EMAIL
@@ -42,7 +45,7 @@ class AccountDeletionLogTest < ActiveSupport::TestCase
   test "an admin's deletion logs the same line" do
     id = @user.id
     log = capture_log { assert_equal :deleted, delete(@user, by_admin: true) }
-    assert_equal [id], AccountDeletionLog.entries(log).map(&:first)
+    assert_equal [id], entries(log).map(&:first)
   end
 
   test "a refused or rolled-back deletion logs nothing" do
@@ -54,7 +57,7 @@ class AccountDeletionLogTest < ActiveSupport::TestCase
       end
     end
     assert User.exists?(@user.id)
-    assert_empty AccountDeletionLog.entries(log)
+    assert_empty entries(log)
   end
 
   test "re-applying deletes a restored account again, once, without a second notice" do
@@ -87,28 +90,94 @@ class AccountDeletionLogTest < ActiveSupport::TestCase
     end
   end
 
-  test "a deletion logged before the restore point is left alone" do
+  test "a deletion logged over a minute before the restore point is left alone" do
     restore_point = Time.current
-    counts = AccountDeletionLog.reapply(line(@user.id, restore_point - 1), restore_point)
+    counts = AccountDeletionLog.reapply(line(@user.id, restore_point - 61), restore_point)
     assert_equal 1, counts[:before]
     assert User.exists?(@user.id)
   end
 
-  # Request parameters are logged inside a line, never at its start, so a
-  # value someone sends cannot pass for a deletion.
   test "a deletion line quoted inside another line is ignored" do
     restore_point = 1.minute.ago
-    forged = %(  Parameters: {"note" => "#{line(@user.id, Time.current)}"})
-    assert_empty AccountDeletionLog.entries(forged)
-    assert_equal 0, AccountDeletionLog.reapply(forged, restore_point)[:reapplied]
+    quoted = %(  Parameters: {"note" => "#{line(@user.id, Time.current)}"})
+    assert_empty entries(quoted)
+    assert_equal 0, AccountDeletionLog.reapply(quoted, restore_point)[:reapplied]
     assert User.exists?(@user.id)
   end
 
-  test "a malformed deletion line refuses the whole run" do
+  test "a deletion line without a valid MAC is skipped and counted" do
     restore_point = 1.minute.ago
-    lines = "#{line(@user.id, Time.current)}\nACCOUNT_DELETED id=#{@user.id} at=yesterday\n"
-    assert_raises(AccountDeletionLog::Malformed) { AccountDeletionLog.reapply(lines, restore_point) }
+    at = Time.current.utc.iso8601(6)
+    unsigned = "ACCOUNT_DELETED id=#{@user.id} at=#{at}"
+    wrong_key = "#{unsigned} mac=#{OpenSSL::HMAC.hexdigest('SHA256', 'another key', "#{@user.id}\0#{at}")}"
+    counts = AccountDeletionLog.reapply("#{unsigned}\n#{wrong_key}\n", restore_point)
+    assert_equal 0, counts[:reapplied]
+    assert_equal 2, counts[:skipped]
     assert User.exists?(@user.id)
+  end
+
+  test "a line whose ID or time was changed after signing is skipped" do
+    restore_point = 1.minute.ago
+    other = User.create!(email_address: "other@example.test", password: PASSWORD, verified_at: Time.current,
+                         created_at: 1.hour.ago)
+    signed = line(other.id, Time.current)
+    changed_id = signed.sub(other.id, @user.id)
+    changed_at = signed.sub(/at=\S+/, "at=#{(Time.current - 1).utc.iso8601(6)}")
+    counts = AccountDeletionLog.reapply("#{changed_id}\n#{changed_at}\n", restore_point)
+    assert_equal({ reapplied: 0, skipped: 2 }, counts.slice(:reapplied, :skipped))
+    assert User.exists?(@user.id)
+    assert User.exists?(other.id)
+  end
+
+  test "a line with a time later than the run is skipped" do
+    restore_point = 1.minute.ago
+    counts = AccountDeletionLog.reapply(line(@user.id, 1.minute.from_now), restore_point)
+    assert_equal({ reapplied: 0, skipped: 1 }, counts.slice(:reapplied, :skipped))
+    assert User.exists?(@user.id)
+  end
+
+  test "an unreadable or unknown line is skipped and counted, and the verified lines still apply" do
+    restore_point = 1.minute.ago
+    other = User.create!(email_address: "other@example.test", password: PASSWORD, verified_at: Time.current,
+                         created_at: 1.hour.ago)
+    now = Time.current.utc.iso8601(6)
+    unknown = SecureRandom.uuid
+    lines = [
+      "ACCOUNT_DELETED id=#{@user.id} at=yesterday",
+      AccountDeletionLog.line("not-an-id", now),
+      "ACCOUNT_DELETED id=#{@user.id} at=#{now} mac=#{AccountDeletionLog.mac(@user.id, now)} more",
+      line(other.id, Time.current),
+      line(unknown, Time.current)
+    ].join("\n")
+    counts = AccountDeletionLog.reapply(lines, restore_point)
+    assert_equal({ reapplied: 1, absent: 1, skipped: 3 }, counts.slice(:reapplied, :absent, :skipped))
+    assert User.exists?(@user.id)
+    refute User.exists?(other.id)
+  end
+
+  test "a deletion logged up to a minute before the restore point is applied, and none earlier" do
+    restore_point = Time.current.change(usec: 0)
+    other = User.create!(email_address: "other@example.test", password: PASSWORD, verified_at: Time.current,
+                         created_at: 1.hour.ago)
+    @user.update_columns(created_at: restore_point - 1.hour)
+    other.update_columns(created_at: restore_point - 1.hour)
+    edge = restore_point - AccountDeletionLog::SKEW
+    counts = AccountDeletionLog.reapply("#{line(@user.id, edge)}\n#{line(other.id, edge - 0.000001)}", restore_point)
+    assert_equal({ reapplied: 1, before: 1 }, counts.slice(:reapplied, :before))
+    refute User.exists?(@user.id)
+    assert User.exists?(other.id)
+  end
+
+  test "an account created just before the restore point is deleted, and one created at it is kept" do
+    restore_point = Time.current.change(usec: 0)
+    other = User.create!(email_address: "other@example.test", password: PASSWORD, verified_at: Time.current,
+                         created_at: 1.hour.ago)
+    @user.update_columns(created_at: restore_point - 0.000001)
+    other.update_columns(created_at: restore_point)
+    counts = AccountDeletionLog.reapply("#{line(@user.id, restore_point)}\n#{line(other.id, restore_point)}", restore_point)
+    assert_equal({ reapplied: 1, kept: 1 }, counts.slice(:reapplied, :kept))
+    refute User.exists?(@user.id)
+    assert User.exists?(other.id)
   end
 
   test "the operator task needs a restore point and reports its counts" do
@@ -125,6 +194,7 @@ class AccountDeletionLogTest < ActiveSupport::TestCase
     ENV["DELETIONS"] = line(@user.id, restore_point + 1)
     output, = travel(2.minutes) { capture_io { Rake::Task["accounts:reapply_deletions"].execute } }
     assert_match(/re-applied: 1\b/, output)
+    assert_match(/Skipped, not verified or later than now: 0\b/, output)
     refute User.exists?(@user.id)
     refute_includes output, @user.id
   ensure
