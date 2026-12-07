@@ -4034,6 +4034,27 @@ skeleton's pull request description, as rule AR-004 asks.
     because of [#415](https://github.com/yuric/leverage/pull/415). Open:
     whether the owner confirms the ruling.
 
+<!-- markdownlint-disable-next-line MD029 -->
+79. **HA-28's name check by whole part (tracker item D51b).** The check
+    refused a name holding a blocked word anywhere, read with its hyphens
+    dropped, so `blog-index` (b-login-dex), `bankside-cafe` and
+    `secured-notes` were refused. *Chosen meanwhile, by an overnight
+    ruling of the orchestrator under the owner's delegation
+    (2026-12-07):* Leverage's own names stay refused anywhere; a sign-in
+    word is refused only as a whole part between hyphens; a brand is
+    refused at the start of a part, and an admin's rename may allow one
+    (AD-19, `allow_brand`). No override existed, so the smallest one was
+    added: a box on the admin's Rename confirmation. The readings of
+    question 74 are kept, applied to the whole name and to each part. The
+    API, the hosting service and the Mac app share the word lists and
+    test cases in `api/contract/app_names.json`. A word split by a hyphen,
+    such as `sign-in` or `pay-pal`, now passes, as the whole-part rule
+    intends. So does a brand behind a leading `0`, `1`, `3`, `5`, `i` or
+    `l`, which are read as letters (`0paypal`, `1apple`), while a digit
+    that is dropped does not hide one (`2paypal` is refused). Renaming
+    stays off. Open: the owner confirms or reverses it
+    ([HA-28](hosted-apps/PRD.md#requirements)).
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged
@@ -4179,6 +4200,10 @@ changes they need are separate pull requests.
   owner confirms. A new app's catalog short name follows a rename
   prefix's rule, and the rule reads more lookalike letters and digits
   ([question 74](#questions-for-the-owner)).
+- **HA-28's name check by whole part.** Proposed; overnight ruling by the
+  orchestrator under the owner's delegation; owner confirms. Sign-in
+  words are refused only as a whole part and brands at the start of a
+  part, with an admin's override ([question 79](#questions-for-the-owner)).
 
 1. **The PRD and ADR 0030.** [Hosted apps](hosted-apps/PRD.md#proposed-answers)
    and [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) were accepted on 2026-12-01 under the owner's

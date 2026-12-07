@@ -26,6 +26,7 @@ and leaves its meaning to the PRD.
 | `needs_you.json` | The Needs you items, their choices and the facts each stores. |
 | `readers.json` | The credential readers per provider, and which are provisional. |
 | `goal_fold.json` | How a task's goal was folded into its details, with examples (decisions.md, UI-1). |
+| `app_names.json` | The word lists of a hosted app name's check and the cases the API's, the hosting service's and the Mac app's copies of it are tested against (HA-28). |
 | `models.json` | The model catalog: each login provider's models, the efforts each accepts and its default model, and each token provider's priced model snapshot, each with how it is known (decisions.md, UX-4; FR-070). |
 | `providers/<provider>.json` | One provider descriptor per registry credential provider: display name, whether it carries out work, single login, and a token's API, each fact with its source ([ADR 0022](../../docs/adr/0022-providers-and-harnesses.md)). [Its README](providers/README.md) is the guide to adding a provider or a harness. |
 | `harnesses/<harness>.json` | One harness descriptor per harness: runtime, the logins it accepts, what work it can do and its command-line tool, each fact with its source. |

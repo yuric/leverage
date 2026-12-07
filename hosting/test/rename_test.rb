@@ -18,8 +18,9 @@ class RenameTest < Minitest::Test
     @w.call("PUT", app_path("/name"), { "action_id" => action, "prefix" => prefix, "rename_sequence" => sequence }, token: token)
   end
 
-  def admin_rename(app_id, prefix, rename_id = SecureRandom.uuid)
-    @w.admin_call("POST", "/admin/v1/apps/#{app_id}/rename", { "prefix" => prefix, "rename_id" => rename_id })
+  def admin_rename(app_id, prefix, rename_id = SecureRandom.uuid, **brand)
+    @w.admin_call("POST", "/admin/v1/apps/#{app_id}/rename",
+                  { "prefix" => prefix, "rename_id" => rename_id }.merge(brand.transform_keys(&:to_s)))
   end
 
   def share(on)
@@ -154,6 +155,24 @@ class RenameTest < Minitest::Test
     refute_equal taken, body["app"]["name"]
     assert_equal "cccccccccccc", @w.store.name(taken)["app_id"]
     assert_equal body["app"]["name"], @w.store.app(app_id)["name"]
+  end
+
+  # A rename's four drawn characters that would make the name refused are
+  # drawn again (check_words), also when an admin allowed a brand: a, g, e,
+  # 1 would read "lever-age1", and b, a, n, k would make the part "bank".
+  def test_a_renames_draw_that_would_make_the_name_refused_is_drawn_again
+    app_id = @w.deploy!["app"]["app_id"]
+    scripted = lambda do |script|
+      Class.new(Random) { define_method(:rand) { |*args| script.empty? ? super(*args) : script.shift } }.new(7)
+    end
+    @w.deps.random = scripted.call([0, 6, 4, 27, 0, 0, 0, 0])
+    status, body = rename("lever", 10)
+    assert_equal 200, status
+    assert_equal "lever-aaaa", body["app"]["name"]
+    @w.deps.random = scripted.call([1, 0, 13, 10, 1, 1, 1, 1])
+    status, body = admin_rename(app_id, "apple-pie", allow_brand: true)
+    assert_equal 200, status
+    assert_equal "apple-pie-bbbb", body["name"]
   end
 
   def test_an_app_is_renamed_at_most_twenty_times
@@ -377,17 +396,47 @@ class RenameTest < Minitest::Test
 
   def test_a_prefix_holding_a_blocked_word_is_refused
     app_id = @w.deploy!["app"]["app_id"]
-    %w[my-paypa1-login lever-age g00gle paypa1 s3cure 5tripe my-wallet bank4 sign-in].each_with_index do |prefix, i|
+    %w[my-paypa1-login lever-age g00gle paypa1 s3cure 5tripe my-wallet bank4 apple-pie-recipes].each_with_index do |prefix, i|
       assert_equal ["invalid_name", 400], refusal(rename(prefix, 10 + i)), prefix
       assert_equal ["invalid_name", 400], refusal(admin_rename(app_id, prefix)), prefix
     end
-    assert_equal 200, rename("birthday-sam", 100).first
+    # A sign-in word inside a longer part, or split by a hyphen, passes (D51b).
+    %w[birthday-sam blog-index bankside-cafe secured-notes sign-in].each_with_index do |prefix, i|
+      assert_equal 200, rename(prefix, 100 + i).first, prefix
+    end
+  end
+
+  # An admin may allow a brand at the start of a part (allow_brand), and
+  # nothing else the check refuses; the owner's call takes no such field.
+  def test_an_admin_may_allow_a_brand
+    app_id = @w.deploy!["app"]["app_id"]
+    %w[apple-login leverage-apple my-bank].each do |prefix|
+      assert_equal ["invalid_name", 400], refusal(admin_rename(app_id, prefix, allow_brand: true)), prefix
+    end
+    assert_equal ["invalid_name", 400], refusal(admin_rename(app_id, "apple-pie-recipes", allow_brand: false))
+    old = @w.store.app(app_id)["name"]
+    status, body = admin_rename(app_id, "apple-pie-recipes", allow_brand: true)
+    assert_equal 200, status
+    assert_match(/\Aapple-pie-recipes-[a-z0-9]{4}\z/, body["name"])
+    # The log line says the admin allowed a brand; an ordinary rename's does not.
+    assert_includes @w.lines, { "event" => "app_renamed", "app_id" => app_id, "from" => old, "to" => body["name"], "by" => "admin",
+                                "allow_brand" => true }
+    status, body = admin_rename(app_id, "party")
+    assert_equal 200, status
+    assert_includes @w.lines, { "event" => "app_renamed", "app_id" => app_id, "from" => body["previous_name"],
+                                "to" => body["name"], "by" => "admin" }
+    assert_equal ["invalid_request", 400], refusal(admin_rename(app_id, "apple-pie", allow_brand: "yes"))
+    assert_equal ["invalid_request", 400],
+                 refusal(@w.call("PUT", app_path("/name"),
+                                 { "action_id" => World::ACTION, "prefix" => "apple-pie", "rename_sequence" => 10, "allow_brand" => true }))
   end
 
   # A short name with a blocked word is refused for a new app's grant and
   # as a rename's prefix.
   def test_a_short_name_with_a_blocked_word_is_refused_for_a_new_app_and_a_rename
-    %w[piggy-bank bankside-cafe blog-index].each_with_index do |short_name, i|
+    # bankside-cafe and blog-index were refused here before D51b; they now
+    # pass (test_a_prefix_holding_a_blocked_word_is_refused).
+    %w[piggy-bank my-wallet apple-pie-recipes].each_with_index do |short_name, i|
       @w = World.new
       assert_equal ["invalid_request", 400], refusal(@w.grant(short_name: short_name)), short_name
       assert_equal ["invalid_name", 400], refusal(rename(short_name, 10 + i)), short_name

@@ -25,8 +25,9 @@ class HostingRename < ApplicationRecord
   # submission, neither recorded nor written again), [:waiting, row] while
   # another rename of the app waits, or [:queued, row], having replaced the
   # app's last outcome. The block runs before the write, in its
-  # transaction: the caller records the change there (FR-103).
-  def self.queue(app_id, prefix, rename_id, from_name)
+  # transaction: the caller records the change there (FR-103). allow_brand:
+  # the admin allowed a part of the prefix to start with a brand (HA-28).
+  def self.queue(app_id, prefix, rename_id, from_name, allow_brand: false)
     transaction do
       if (same = find_by(rename_id: rename_id))
         next [:resubmitted, same]
@@ -36,8 +37,8 @@ class HostingRename < ApplicationRecord
 
       yield
       row ||= new(app_id: app_id)
-      row.update!(rename_id: rename_id, prefix: prefix, from_name: from_name, state: "pending", outcome: nil,
-        last_error: nil, attempts: 0, available_at: Time.current, created_at: Time.current, finished_at: nil)
+      row.update!(rename_id: rename_id, prefix: prefix, from_name: from_name, allow_brand: allow_brand, state: "pending",
+        outcome: nil, last_error: nil, attempts: 0, available_at: Time.current, created_at: Time.current, finished_at: nil)
       [:queued, row]
     end
   rescue ActiveRecord::RecordNotUnique
@@ -98,7 +99,7 @@ class HostingRename < ApplicationRecord
       return finish("superseded", app["name"])
     end
 
-    outcome, detail = admin.rename(app_id, prefix, rename_id)
+    outcome, detail = admin.rename(app_id, prefix, rename_id, allow_brand: allow_brand)
     case outcome
     when :renamed then finish("done", detail["name"])
     when :refused then finish("refused", detail)
