@@ -119,10 +119,16 @@ for test in "${tests[@]}"; do
     scan+=(--provider-api-record "$case_dir/StandIns/state/provider-api/calls.jsonl"
            --token-markers "$case_dir/token-markers.txt")
   fi
-  for record in "$case_dir"/StandIns/state/{calls,app-server}.jsonl; do
-    if [ -f "$record" ]; then scan+=("$record"); fi
-  done
-  say "$test: scanning logs, the database and the backup listing"
+  # Every request the stand-ins recorded (their tools' calls, the app server's,
+  # the docker stand-in's and any other *.jsonl under their state folder), apart
+  # from the stand-in API's record that --provider-api-record reads.
+  records=0
+  while IFS= read -r -d '' record; do
+    if [ "$n" -eq 2 ] && [ "$record" = "$case_dir/StandIns/state/provider-api/calls.jsonl" ]; then continue; fi
+    scan+=("$record")
+    records=$((records + 1))
+  done < <(find "$case_dir/StandIns/state" -type f -name '*.jsonl' -print0 2>/dev/null | sort -z)
+  say "$test: scanning logs, the database, the backup listing and $records stand-in request record(s)"
   "${scan[@]}" "$case_dir/support/logs" "$folder/containers.log" "$folder/backups.txt"
 
   end_project

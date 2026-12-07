@@ -225,6 +225,10 @@ if [ "$1" = test ]; then
   printf '%s\\n' "$FAKE_SECRET" >"$folder/secrets.txt"
   printf '{"meta":{"kind":"usage","marker":"LVRG-REPLY-000000000001"},"stdout":"%s"}\\n' \
     "$FAKE_REPLY_LINE" >"$folder/StandIns/replies/codex/usage-test-only.json"
+  if [ -n "${FAKE_RECORD_NAME:-}" ]; then
+    mkdir -p "$folder/StandIns/state/$(dirname "$FAKE_RECORD_NAME")"
+    printf '{"argv": ["%s"]}\\n' "$FAKE_RECORD_VALUE" >"$folder/StandIns/state/$FAKE_RECORD_NAME"
+  fi
   if [ -z "${FAKE_NO_HELPER_LOG:-}" ]; then
     printf '%s\\n' "$FAKE_HELPER_LINE" >"$folder/support/logs/helper.log"
   fi
@@ -257,6 +261,22 @@ class CredentialsScriptTests(unittest.TestCase):
         self.assertIn("helper.log", output)
         self.assertIn("usage-test-only.json", output)
         self.assertNotIn(COPIED_REPLY_LINE, output)
+
+
+    def test_a_secret_shape_in_any_stand_in_request_record_fails_the_run(self):
+        # Made up: the shape of a Leverage session token.
+        shaped = "lvs_" + "A1b2C3d4" * 2 + "E5f6"
+        for record in ("calls.jsonl", "app-server.jsonl", "docker-calls.jsonl", "runner/requests.jsonl"):
+            with self.subTest(record=record):
+                code, output = self.run_credentials(FAKE_RECORD_NAME=record, FAKE_RECORD_VALUE=shaped)
+                self.assertEqual(code, 1, output)
+                self.assertIn(Path(record).name, output)
+                self.assertNotIn(shaped, output)
+
+    def test_clean_stand_in_request_records_pass(self):
+        code, output = self.run_credentials(FAKE_RECORD_NAME="docker-calls.jsonl", FAKE_RECORD_VALUE="build")
+        self.assertEqual(code, 0, output)
+        self.assertIn("1 stand-in request record(s)", output)
 
 
 class SpeedRunTests(unittest.TestCase):
