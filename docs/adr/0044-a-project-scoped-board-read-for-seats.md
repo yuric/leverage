@@ -2,9 +2,10 @@
 
 Status: Proposed
 
-Proposed on 7 December 2026 by Claude, as the orchestrator under the owner's
-delegation, for item N6 of [issue #59](https://github.com/yuric/leverage/issues/59).
-It waits for the owner, with requirements FR-213 to FR-215 of the
+Proposed on 7 December 2026 in pull request
+[#420](https://github.com/yuric/leverage/pull/420) by Claude, as the
+orchestrator under the owner's delegation, for item N6 of
+[issue #59](https://github.com/yuric/leverage/issues/59). It waits for the owner, with requirements FR-213 to FR-215 of the
 [PRD](../PRD.md#reading-the-board-functional-requirements).
 
 ## Context
