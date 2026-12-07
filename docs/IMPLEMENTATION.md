@@ -3718,6 +3718,8 @@ skeleton's pull request description, as rule AR-004 asks.
     leaves the ceiling open; or refusing a token run whenever a fact is
     unknown, which would refuse every token run until each fact is checked
     on the installed opencode version.
+
+<!-- markdownlint-disable-next-line MD029 -->
 65. **Let agents connect, land and remove other agents (#59, tracker item
     N3).** Proposed by the orchestrator under the owner's delegation on
     2026-12-07 in [#419](https://github.com/yuric/leverage/pull/419): FR-207 to FR-209 and

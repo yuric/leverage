@@ -1645,6 +1645,7 @@ This list is proposed with FR-207 to FR-209 and is not in the contract yet.
 - The build-only rule and the lineage rule of FR-208 in Who may check, the Eligibility bullet, the reviewer and checker counts, and the reviewer provider rule.
 - The Roles table: besides what its role may change, a seat with Manage agents may change the agents it added, within its limits.
 - The Agent roster row of What the app shows: Manage agents and its limits in Connect and Change, and "Added by".
+
 ## Subagents
 
 Agents such as Claude Code and opencode can start subagents that work in
