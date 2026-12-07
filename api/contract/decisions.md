@@ -1815,7 +1815,9 @@ open. Each is open to the owner's override with the acceptance.
   gallery) for `build_image` and `deploy_app`, since the push grant
   request names the task and the hosting service names the app after the
   entry (HA-26). Widened in place, as no release has queued these
-  requests yet.
+  requests yet. A new app's `short_name` follows a rename prefix's rule
+  (HA-28, `prefix_problem`), so the server names the short name `app`
+  when the entry's id would not (`HostedApps.catalog_entry`).
 - **Share, Remove app and the teardown on waive (FR-180, FR-187).**
   `[reading]` Set app share and Remove app are owner commands with no
   event, carried out by the helper through `set_share` and `remove_app`

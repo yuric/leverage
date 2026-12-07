@@ -473,6 +473,18 @@ units that do not run on the owner's Mac.
   to completed work, helper requests and Needs you items. Replay checks
   the count and item. The roster read uses `RolePresence` to evaluate
   the last poll for a seat that connects on its own (FR-050).
+
+  A task reaches Done in one place, `Finishing.complete`, which
+  `Finishing.settle` ([ADR 0015](adr/0015-one-method-decides-what-a-finishing-task-does-next.md)),
+  Report action done, Record deploy receipt and Review passes with no
+  outward action call. It ends the lease, sets Done with no holder and
+  no resume pending, writes `task.done` and withdraws question jobs.
+  `Actions.all_resolved?` and `Actions.last_open?` decide whether an
+  action is left. `Transitions::Context#emit` raises for a `task.done`
+  written outside `Finishing.complete`; `api/test/engine/one_completion_test.rb`
+  shows the raise and scans the code as a backstop. Review passes still
+  sets the task's state from its state table row, `done` here, before it
+  calls `Finishing.complete`.
 - **Owns:** the PostgreSQL database and the HTTP interface under `/v1`.
 - **Depends on:** PostgreSQL, and the gems in `api/Gemfile`. In a build
   for hosted sign-in (its sealed `leverage-owner-auth` is `hosted`: under
@@ -627,7 +639,10 @@ units that do not run on the owner's Mac.
   (`TranscriptRecorder`, FR-200): the prompt is sent with
   `record_transcript` before the tool starts, then what the harness's
   translation reads from its output, redacted of the seat token and a
-  token run's key, and an interruption's note before the `RunEndReport`.
+  token run's key and then of any credential `Redaction.redactingTokens`
+  knows by its shape, also in JSON-escaped text, within a window of
+  about 25,000 characters past the 8,000 kept, and an interruption's note
+  before the `RunEndReport`.
   What it recorded is sent before a submit or a release, while the seat
   still holds the task; the server then ends the run, and the runner's
   next flow on the task records from position 0.
@@ -1853,3 +1868,5 @@ missing from this list):
 - [0047. Waiting for other tasks as a third tag kind](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md) (Proposed)
 - [0048. Named writes beside the transition function](adr/0048-named-writes-beside-the-transition-function.md) (Proposed)
 - [0049. Hosted sessions expire, and a seat that connects on its own keeps its token](adr/0049-hosted-sessions-expire-and-a-seat-that-connects-on-its-own-keeps-its-token.md) (Proposed)
+- [0050. Limiting sign-in guesses per account](adr/0050-limiting-sign-in-guesses-per-account.md) (Proposed)
+- [0052. The hosting service's events carry a per-app token](adr/0052-the-hosting-services-events-carry-a-per-app-token.md) (Proposed)

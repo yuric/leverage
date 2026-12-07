@@ -748,6 +748,7 @@ Resources:
           try { prefix = await kvs.get(name); } catch (e) { return request; }
           var path = request.uri;
           if (path.charAt(path.length - 1) === '/') path += 'index.html';
+          if (/%(2e|2f|5c)/i.test(path)) return request;
           var parts = path.slice(1).split('/');
           for (var i = 0; i < parts.length; i++) {
             if (parts[i] === '' || parts[i].charAt(0) === '.') return request;

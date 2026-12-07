@@ -598,13 +598,16 @@ still `removing`, and the next run goes on.
 | The helper following a deploy | `HostedTimings.followAtMost` | 900 s | None | As above |
 | A deploy request's silence | `hosted_request_timeout` | 120 s, the helper reporting every 30 s | FR-180 | Reports go on while the deploy runs, so its length does not count |
 
-Two figures disagree with what was measured. Both are
-[question 41](../../docs/IMPLEMENTATION.md#questions-for-the-owner) for the
-owner, and until the owner answers the settings stay as they are:
+Two figures disagreed with what was measured
+([question 41](../../docs/IMPLEMENTATION.md#questions-for-the-owner)):
 "Waking up" within 5 seconds holds for the router's own wait, but the
 visitor sees it about 1.4 seconds later, after the router's cold start,
 CloudFront and TLS; and the cluster paused within 10 minutes of the last
-request in 4 of 5 cycles, and after 10.2 minutes in one (item 3). On
+request in 4 of 5 cycles, and after 10.2 minutes in one (item 3). The
+overnight ruling of 2026-12-07 under the owner's delegation (owner
+confirms) reads HA-17's 5 seconds as the router's wait, accepts the
+pause measured below and sets the documented bound to 15 minutes; no
+setting changes. On
 the deployed service on 5 December 2026, "Waking up" reached the client
 13.0 to 13.9 seconds after the request, and the cluster paused about 13
 minutes after the last request
@@ -715,8 +718,9 @@ accepted for launch, and the wait is unchanged.
   (1,000 by default). It costs $5 a month, $1 for the rule and $0.60 per
   million requests.
 - The control API has no CloudFront in front of it, so it has no WAF rate
-  rule: its reserved concurrency (`ControlConcurrency`) and a per-address
-  limit of 60 calls a minute in each execution environment bound it. It
+  rule: its reserved concurrency (`ControlConcurrency`) and a per-client
+  limit of 60 calls a minute in each execution environment bound it, a
+  client being an IPv4 address or an IPv6 address's /64. It
   checks a hosting token's signature, audience and expiry with the account
   service's public keys (`HostingTokenKeys`, one, or two while the key is
   rotated) before it calls the account service, so a forged or random
@@ -836,6 +840,7 @@ metric filters into the `Leverage/Hosting` namespace and alarms on them:
 | `leverage-hosting-web-places-reconcile-failures` | `"event": "web_places_reconcile_failed"`: the initialization or the hourly mend of the web app places' count failed, or a mark could not be mended; the figures invocation fails too | `/aws/lambda/leverage-hosting-figures` |
 | `leverage-hosting-web-places-count-mismatch` | `"event": "web_places_count_mismatch"`: the hourly recount found the count apart from the marks it counts, and set it to the recount; a write moved one without the other | `/aws/lambda/leverage-hosting-figures` |
 | `leverage-hosting-deploy-wrong-image` | `"event": "deploy_wrong_image"`, with the deploy, the app and an `outcome` of `restored`, `withdrawn`, `changed` or `pending`: a switched deploy was found serving a version that runs another image or that Lambda no longer has, or a version that was to go back runs another image, and again on every try of a repair still pending ([hosting-api.md](../../docs/hosted-apps/hosting-api.md#the-deploy-object)) | `/aws/lambda/leverage-hosting-deploy`, `/aws/lambda/leverage-hosting-teardown` |
+| `leverage-hosting-deploy-async-events-dropped`, `leverage-hosting-teardown-async-events-dropped` | Lambda's `AsyncEventsDropped` metric, 1 in 5 minutes: the worker's asynchronous event was dropped without succeeding: after three failed attempts, which the `-errors` alarms also count, or, with no other signal, because it expired or was throttled before it ran | none: a Lambda metric of `leverage-hosting-deploy` and `leverage-hosting-teardown` |
 
 The other lines the hosting service logs raise no alarm, each for a
 reason. `test_templates.py` fails when a new event name is logged that
@@ -1296,7 +1301,10 @@ on the deployed service is under
   under 30 seconds. Passed on 5 December 2026, 19.2 to 26.5 seconds
   ([results](#results-of-5-december-2026)).
 - [ ] 2. One wake after more than 24 hours paused. Pass: under 30 seconds.
-- [ ] 3. The cluster pauses within 10 minutes of the last request while
+  Accepted unpassed (2026-12-07); its 30-second bar is not met
+  (overnight ruling under the owner's delegation; owner confirms;
+  [results](#results-of-5-december-2026)).
+- [ ] 3. The cluster pauses within 15 minutes of the last request while
   the functions are still warm, with the scheduled database guard
   enabled: the guard runs each minute and, while the cluster is awake,
   makes up to four passes through the Data API in each invocation
@@ -1311,8 +1319,11 @@ on the deployed service is under
   after a deploy's last event or a warm invoke), and the
   cluster has been seen holding a connection about 4 minutes after its
   last work (2 December 2026; not yet shown to be the Data API's), so
-  the pause may come near 13 minutes after the last request rather
-  than 10.
+  the pause may come near 13 minutes after the last request. The bound
+  was 10 minutes until the overnight ruling of 2026-12-07 under the
+  owner's delegation (owner confirms) accepted the measured 13 minutes
+  and set it to 15
+  ([question 41](../../docs/IMPLEMENTATION.md#questions-for-the-owner)).
   Record the minutes, and the cluster's `ServerlessDatabaseCapacity` over
   the whole awake interval and whether it reached 0, paused; record the
   guard's `Invocations` and `Errors` over the same interval. This shows
@@ -1359,6 +1370,9 @@ on the deployed service is under
   send one fenced statement again with a `<token>` one lower than the
   last: Pass: it fails with `leverage_fenced` and changes nothing. Record
   which settings the login can override in its own session.
+  Accepted on the verification deploys; its own checks not recorded
+  (overnight ruling of 2026-12-07 under the owner's delegation; owner
+  confirms; [results](#results-of-5-december-2026)).
 
   ```sql
   -- first deploy
@@ -1419,15 +1433,19 @@ on the deployed service is under
   FENCED DROP ROLE IF EXISTS <login>
   ```
 
-- [ ] 5. From an app: HTTPS out, a public DNS lookup, an AWS API call, a
+- [x] 5. From an app: HTTPS out, a public DNS lookup, an AWS API call, a
   connection to the other app's function, the other app's database, and
-  `CREATE EXTENSION dblink`. Pass: all six fail.
-- [ ] 6. The app's credentials used from outside AWS. Pass:
+  `CREATE EXTENSION dblink`. Pass: all six fail. Held on 5 December 2026
+  ([results](#results-of-5-december-2026)).
+- [x] 6. The app's credentials used from outside AWS. Pass:
   `GetCallerIdentity` answers and the log write, network interface and
-  invoke calls all fail.
-- [ ] 7. Each placement guard as the stand-in hosting role: no VPC,
+  invoke calls all fail. Held on 5 December 2026
+  ([results](#results-of-5-december-2026)).
+- [x] 7. Each placement guard as the stand-in hosting role: no VPC,
   another subnet, another group, a function URL on an app, an invoke
   grant to another principal, passing another role. Pass: all refused.
+  Refused on 5 December 2026, "another subnet" in the policy simulator
+  only ([results](#results-of-5-december-2026)).
 - [ ] 8. Deploy timing, push to health check, including Pending. Record
   it.
 - [ ] 9. A side-by-side update: the old version runs while its image is
@@ -1504,8 +1522,9 @@ repository.
   seconds is less than three 5-second waits, so this is not the full
   account. It bears
   on [question 41](../../docs/IMPLEMENTATION.md#questions-for-the-owner).
-- Item 2, open. No app-level wake after more than 24 hours paused has
-  passed. On 3 December, after 24.1 hours paused, the first request was
+- Item 2, accepted unpassed (2026-12-07); its 30-second bar is not met
+  (overnight ruling under the owner's delegation; owner confirms). No app-level wake after more
+  than 24 hours paused has passed. On 3 December, after 24.1 hours paused, the first request was
   answered 500 after 18.1 seconds (the app's database connection timed
   out), and the cluster took about 75 seconds to resume. On 5 December,
   the database alone, after about 30 hours paused: a Data API
@@ -1514,7 +1533,10 @@ repository.
   ("accepted as built") under the owner's delegation on 5 December
   ([what waits for the owner](../../docs/IMPLEMENTATION.md#hosted-apps-what-waits-for-the-owner));
   it does not pass this item, whose bar is 30 seconds.
-- Item 3, recorded; it does not meet the 10-minute bound. Before the
+- Item 3, recorded and accepted at about 13 minutes by the overnight
+  ruling of 2026-12-07 under the owner's delegation (owner confirms),
+  which set the bound to 15 minutes; it did not meet the earlier
+  10-minute bound. Before the
   fix, the guard's Data API statements, about every 15 seconds while the
   cluster was awake, kept it awake for more than three hours with no app
   traffic. After the redeploy, the guard logged `draining`,
@@ -1524,14 +1546,51 @@ repository.
   13 minutes after the last request: the guard runs for about 4 minutes
   after it, and the cluster holds a connection for about 4 minutes after
   its last work. The guard's `Invocations` and `Errors` over the interval are not
-  recorded. Whether that bound holds is
-  [question 41](../../docs/IMPLEMENTATION.md#questions-for-the-owner).
-- Items 5, 6 and 7: the description of
-  [#340](https://github.com/yuric/leverage/pull/340) records that the
-  isolation checks, the credential check and the placement guards held
-  on the verification deployment of 5 December 2026. No per-check result
-  is recorded in this guide, so their boxes stay open.
-- Items 4, 8, 10 to 12, 14 and 15: no result of this run is recorded
+  recorded
+  ([question 41](../../docs/IMPLEMENTATION.md#questions-for-the-owner)).
+- Item 4, accepted on the verification deploys; its own checks not
+  recorded. The deployed service ran its
+  fenced grant script ([ADR 0035](../../docs/adr/0035-one-fenced-lease-per-app-database.md))
+  through the Data API on Aurora PostgreSQL 17 for the first deploy of
+  each test web app and a second deploy of one of them, and those deploys
+  succeeded. The test apps were later removed through the service's
+  teardown; whether each of its database statements succeeded was not
+  recorded. The item's own checks, the database's
+  owner before and after publishing, a connection refused before
+  `ALLOW_CONNECTIONS true`, the two reads the size cap makes, a fenced
+  statement refused with a lower token, and the settings the login can
+  override, were not recorded one by one, so the box stays open. The
+  overnight ruling of 2026-12-07 under the owner's delegation accepted
+  the item on this record; the owner confirms it. ADR 0035's fence, its
+  sealed databases and the change of owner stay unproven on Aurora until
+  the item's own checks run.
+- Item 5, passed. From a test app on the verification deployment, HTTPS
+  out, a public DNS lookup, an AWS API call, a connection to the other
+  test app's function and to its database, and `CREATE EXTENSION dblink`
+  all failed ([#340](https://github.com/yuric/leverage/pull/340)).
+- Item 6, passed. The credential check held on the verification
+  deployment (#340); its per-call results are not recorded here.
+- Item 7, passed. Every placement guard refused its case through an
+  explicit deny of the organization policies. The real calls ran as an
+  administrator role of the apps account, not as the stand-in hosting
+  role. Real calls were refused for
+  a function with no VPC, with another security group, a function URL on
+  an app, an invoke grant to another principal and passing another role,
+  and a change that removed an app's VPC was refused too. "Another
+  subnet" could not be tried for real, since the apps account has only
+  the two apps subnets and an unknown subnet fails Lambda's own
+  validation before the guard is read, so it was shown with the IAM
+  policy simulator, which evaluates the organization policies, as the
+  real hosting roles: refused for a create and for an update, as were
+  every other case of the item. A description-only update of an app's
+  configuration was allowed, as intended, which also shows that Lambda
+  supplies the VPC condition keys on an update that does not name the
+  VPC.
+- Items 5 to 7 were ticked by the overnight ruling of 2026-12-07 under
+  the owner's delegation, on these results; the owner confirms it. The
+  operator's record of the checks holds account and resource identifiers
+  and is not in the repository.
+- Items 8, 10 to 12, 14 and 15: no result of this run is recorded
   here.
 - Items 9, 16 and 17 are waived and item 13 is not pursued, as below.
 
@@ -1884,9 +1943,11 @@ deploy, the verification deployment included.
   [#153](https://github.com/yuric/leverage/pull/153)).
 - That a 15-minute ECR global token can be issued from the push session,
   as ADR 0030 assumes. Deferred to the first deploy.
-- Whether `lambda:SourceFunctionArn` still applies when the app's
-  credentials are used outside AWS (spike measurement 6, checklist item
-  6). An isolation check: a prerequisite of the first customer app.
+- Resolved by the spike, item 6: the app's credentials used outside AWS
+  were refused the calls they must not make, on the verification
+  deployment of 5 December 2026
+  ([results](#results-of-5-december-2026)). Which condition key refused
+  each call, `lambda:SourceFunctionArn` among them, is not recorded.
 - Whether an `OriginReadTimeout` of 45 seconds needs a CloudFront quota
   increase for the origin response timeout; if the service stack fails on
   it, request one. Deferred to the first deploy.
@@ -1902,14 +1963,20 @@ deploy, the verification deployment included.
 - Whether an Inactive app function comes back when other functions share
   its network interface (ADR 0030, Waking and warm invokes). Deferred to
   the first deploy.
-- Whether Lambda sets the VPC condition keys on an
-  `UpdateFunctionConfiguration` without `VpcConfig`, and whether
-  `lambda:SubnetIds` and `lambda:SecurityGroupIds` arrive as lists, which
-  the placement guard's `ForAnyValue` tests assume (spike measurement 7,
-  checklist item 7). A placement check: a prerequisite of the first
-  customer app.
+- Resolved by the spike, item 7: Lambda sets the VPC condition keys on
+  an `UpdateFunctionConfiguration` without `VpcConfig`, since a
+  description-only update was allowed where the guard denies a missing
+  VPC ([results](#results-of-5-december-2026)).
+- Whether `lambda:SubnetIds` and `lambda:SecurityGroupIds` arrive as
+  lists, which the placement guard's `ForAnyValue` tests assume (spike
+  measurement 7, checklist item 7). The policy simulator was fed lists;
+  what Lambda sends was not shown. A placement check: a prerequisite of
+  the first customer app.
 - That trusting the CNAME chain lets apps resolve the cluster endpoint and
-  nothing else (spike measurement 5, checklist item 5). An isolation
+  nothing else (spike measurement 5, checklist item 5). Partly shown by
+  item 5 on 5 December 2026: the test apps reached their own databases,
+  and the one public DNS lookup tried failed. It stays open because no
+  other name was tried, so "nothing else" is not shown. An isolation
   check: a prerequisite of the first customer app.
 - Whether a member account's root user can still close the account; the
   root guard denies only the API actions. Deferred to the first deploy.
@@ -1999,7 +2066,9 @@ lease and no fence, and the code keeps no rule for records it wrote. The
 service stack, the alarms stack and the DNS exist, and the first
 deployment was made from the ADR 0035 release, so no such record exists:
 every app record was written by that release or a later one. Of spike items 1 to
-7, item 1 has a recorded pass
+7, items 1 and 5 to 7 have a recorded pass; item 4 passed only as far
+as its deploys were recorded, item 2 was accepted unpassed
+and item 3 was accepted at about 13 minutes against its 15-minute bound
 ([results](#results-of-5-december-2026)).
 
 The code enforces what it can: every app record carries the store's

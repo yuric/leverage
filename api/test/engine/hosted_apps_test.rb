@@ -2886,6 +2886,24 @@ class HostedAppsTest < ActiveSupport::TestCase
     end
   end
 
+  test "every entry of the launch catalog keeps its id as its short name (HA-28)" do
+    ids = JSON.parse(ImaginariumCatalog::LAUNCH_FILE.read).fetch("entries").map { |entry| entry.fetch("id") }
+    refute_empty ids
+    ids.each do |id|
+      assert_nil H.prefix_problem(id), id
+      assert_equal id, H.catalog_entry(Struct.new(:imaginarium_entry_id, :imaginarium_catalog_version).new(id, 1))["short_name"], id
+    end
+  end
+
+  test "a catalog entry's short name falls back to app when its id would be refused as a new app's name" do
+    entry = ->(id) { H.catalog_entry(Struct.new(:imaginarium_entry_id, :imaginarium_catalog_version).new(id, 3)) }
+    assert_equal({ "id" => "pocket-to-do", "version" => 3, "short_name" => "pocket-to-do" }, entry.call("pocket-to-do"))
+    { "piggy-bank" => "app", "Secure Vault" => "app", "leverage-tools" => "app" }.each do |id, short|
+      assert_equal({ "id" => id, "version" => 3, "short_name" => short }, entry.call(id), id)
+    end
+    assert_nil entry.call(nil)
+  end
+
   test "a failed or silent rename opens Live app change failed naming the rename, and the card offers it again (FR-205)" do
     at(:done)
     with_renames do

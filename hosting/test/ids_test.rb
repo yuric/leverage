@@ -46,9 +46,8 @@ class IdsTest < Minitest::Test
     end
   end
 
-  # The name check (HA-28): lower case, then 0, 1, 3 and 5 read as o, l, e
-  # and s, then hyphens and the other digits dropped; a name holding a
-  # blocked word anywhere is refused.
+  # The name check (HA-28): a name holding a blocked word anywhere, read as
+  # a person reads it, is refused.
   def test_the_name_check
     %w[my-paypa1-login lever-age leverage ageoflever login signin verify account secure wallet bank paypal apple google
        microsoft amazon stripe my-bank-app LOGIN g00gle paypa1 s3cure 5tripe sign-in wal1et ama-z0n bank4].each do |name|
@@ -67,11 +66,43 @@ class IdsTest < Minitest::Test
     end
   end
 
-  # A rename's four drawn characters never complete a blocked word: that
-  # draw is drawn again. A new app's name is drawn as before.
-  def test_only_a_renames_draw_that_completes_a_blocked_word_is_drawn_again
+  # The four drawn characters of a new or a renamed app's name never
+  # complete a blocked word when asked to check (check_words: true): that
+  # draw is drawn again.
+  def test_a_checked_draw_that_completes_a_blocked_word_is_drawn_again
     # l, 2, 3, 4 would read "paypa-l234": paypal.
-    assert_equal "paypa-aaaa", Hosting::Ids.app_name("paypa", Draws.new([11, 28, 29, 30, 0, 0, 0, 0]), rename: true)
+    assert_equal "paypa-aaaa", Hosting::Ids.app_name("paypa", Draws.new([11, 28, 29, 30, 0, 0, 0, 0]), check_words: true)
     assert_equal "paypa-l234", Hosting::Ids.app_name("paypa", Draws.new([11, 28, 29, 30]))
+    # "app" then l, e, 2, 3 reads "apple".
+    assert_equal "app-aaaa", Hosting::Ids.app_name(nil, Draws.new([11, 4, 28, 29, 0, 0, 0, 0]), check_words: true)
+  end
+
+  def test_the_error_when_no_draw_is_free_or_allowed
+    error = assert_raises(ArgumentError) do
+      Hosting::Ids.app_name("paypa", Draws.new([11, 0, 0, 0] * Hosting::Ids::NAME_ATTEMPTS), check_words: true)
+    end
+    assert_equal "no free or allowed name drawn", error.message
+  end
+
+  # api/db/imaginarium_catalog.json is not in this container's build
+  # context, so its entry ids are copied here. Each one's short name, as the
+  # API derives it (HostedApps.catalog_entry), must pass a new app's check.
+  CATALOG_ENTRY_IDS = %w[
+      storybook-pet-portrait neon-synthwave-poster tiny-clay-world field-guide-plate
+      glass-portfolio loud-launch-page party-rsvp-site link-in-bio-page
+      pocket-to-do habit-streaks budget-jars recipe-box
+      pet-runner word-garden trivia-night-host menu-bar-pet
+      downloads-tidy-up photo-renamer receipt-sorter weekly-folder-digest
+      birthday-time-capsule inside-joke-crossword bedtime-story-book our-story-timeline
+      flashcard-coach playable-explainer math-quest typing-trainer
+      meal-planner chore-wheel plant-care-tracker trip-planner-map
+  ].freeze
+
+  def test_every_catalog_entry_makes_an_acceptable_short_name
+    CATALOG_ENTRY_IDS.each do |id|
+      short = id.downcase.gsub(/[^a-z0-9-]+/, "-")[0, 42].gsub(/\A-+|-+\z/, "")
+      assert Hosting::Ids.rename_prefix?(short), id
+      assert_equal({ "short_name" => short }, Hosting::Check.new_short_name({ "short_name" => short }), id)
+    end
   end
 end

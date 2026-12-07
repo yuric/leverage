@@ -2800,5 +2800,31 @@ class OwnRolesTest(unittest.TestCase):
             self.assertIn(f"iam::*:role/{role}'", passing)
 
 
+class AsyncEventsDroppedAlarmsTest(unittest.TestCase):
+    """The deploy and teardown workers are invoked asynchronously and retry
+    twice. An event dropped after three failed attempts is already counted by
+    the -errors alarms; only AsyncEventsDropped shows an event that expired or
+    was throttled before it ran, which raises no Errors (D110)."""
+
+    def setUp(self):
+        self.alarm_blocks = block_text((HERE / "alarms.yaml").read_text(), "AWS::CloudWatch::Alarm")
+
+    def test_dropped_async_events_of_the_deploy_and_teardown_workers_alarm(self):
+        for function in ("deploy", "teardown"):
+            with self.subTest(function=function):
+                [alarm] = [a for a in self.alarm_blocks
+                           if "MetricName: AsyncEventsDropped" in a
+                           and f"Value: leverage-hosting-{function}}}" in a]
+                self.assertIn(f"AlarmName: leverage-hosting-{function}-async-events-dropped", alarm)
+                self.assertIn("Namespace: AWS/Lambda", alarm)
+                self.assertIn("Statistic: Sum", alarm)
+                self.assertIn("Period: 300", alarm)
+                self.assertIn("EvaluationPeriods: 1\n", alarm)
+                self.assertIn("Threshold: 1\n", alarm)
+                self.assertIn("ComparisonOperator: GreaterThanOrEqualToThreshold", alarm)
+                self.assertIn("TreatMissingData: notBreaching", alarm)
+                self.assertIn("AlarmActions: [!Ref Topic]", alarm)
+
+
 if __name__ == "__main__":
     unittest.main()

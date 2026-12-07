@@ -172,6 +172,9 @@ class AdminBillingHistoryTest < ActionDispatch::IntegrationTest
     sub = subscription_object(created: 1.day.ago, payment_method: nil)
     sub[:customer][:invoice_settings][:default_payment_method] = card_method
     stub_stripe(:get, "/subscriptions/sub_test_1", sub)
+    # The subscription has no card of its own, so it takes the Customer's
+    # default (FR-019).
+    stub_stripe(:post, "/subscriptions/sub_test_1", sub.merge(default_payment_method: card_method))
     Billing::Sync.apply!(Stripe::Subscription.construct_from(sub))
     old_method = "pm_old"
     payload = JSON.parse(event_payload("customer.updated", { id: "cus_test_1", object: "customer",

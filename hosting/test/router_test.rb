@@ -76,6 +76,264 @@ class RouterTest < Minitest::Test
     assert_empty @seen
   end
 
+  # The hosting service's own events reach a web app as POST /events, so
+  # no visitor's request may reach that path. The router forwards only a
+  # path with one spelling (Router::ALLOWED_PATH) and answers the events
+  # path itself.
+  #
+  # Each row: a path the router forwards, and the path the app is then
+  # sent for it, recorded from the adapter's own path handling, not
+  # guessed. The two must be the same.
+  ADAPTER_PATHS = {
+    "/" => "/", "/a/" => "/a/", "/a.b/c..d/.e" => "/a.b/c..d/.e", "/.well-known/x" => "/.well-known/x",
+    "/~user" => "/~user", "/events/x" => "/events/x", "/events-log" => "/events-log", "/api/events" => "/api/events",
+    "/a_b/..." => "/a_b/...",
+    "/_next/static/chunks/pages/posts/%5Bid%5D-abc.js" => "/_next/static/chunks/pages/posts/%5Bid%5D-abc.js",
+    "/files/My%20Doc.pdf" => "/files/My%20Doc.pdf", "/u/@name" => "/u/@name", "/a+b" => "/a+b",
+    "/caf%C3%A9" => "/caf%C3%A9", "/a:b,c=d!e$f&g'h(i)j*k" => "/a:b,c=d!e$f&g'h(i)j*k",
+    "/100%25/%7Bx%7D%7C%5E%60%22%3C%3E" => "/100%25/%7Bx%7D%7C%5E%60%22%3C%3E", "/%e2%82%ac%FF" => "/%e2%82%ac%FF"
+  }.freeze
+
+  # A visit whose path is given whole: World#request splits a path at "?".
+  def visit_path(method, host, path, **options)
+    request = @w.request(method, "/", options[:body], token: nil, cookies: options.fetch(:cookies, []),
+                                                      headers: { "x-leverage-origin" => @w.origin_header, "x-leverage-host" => host }
+                                                        .merge(options.fetch(:headers, {})))
+    request.path = path
+    @w.router.call(request)
+  end
+
+  # Every row reaches a shared and a private web app with the path as
+  # given, which is the path the app is sent.
+  def test_the_router_forwards_a_path_as_the_app_is_sent_it
+    cookie = pair(sign_in("owner"))
+    [true, false].each do |shared|
+      share(shared)
+      @w.time += 61
+      ADAPTER_PATHS.each do |path, adapter_path|
+        @seen.clear
+        response = visit_path("POST", @host, path, headers: { "content-type" => "text/plain", "sec-fetch-site" => "same-origin" },
+                                                   cookies: [cookie], body: '{"leverage":"migrate"}')
+        assert_equal 200, response.status, "#{path.inspect} shared=#{shared}"
+        assert_equal path, adapter_path, path.inspect
+        assert_equal [path], @seen.map { |event| event["rawPath"] }, path.inspect
+      end
+    end
+  end
+
+  def test_a_visitor_never_reaches_the_events_path_of_a_shared_app
+    share(true)
+    @w.time += 61
+    %w[/events].each do |path|
+      response = @w.visit("POST", @host, path, headers: { "content-type" => "text/plain" }, body: '{"leverage":"migrate"}')
+      assert_equal 404, response.status, path
+      assert_includes response.body, "No app here", path
+    end
+    %w[GET HEAD PUT DELETE OPTIONS].each do |method|
+      assert_equal 404, @w.visit(method, @host, "/events", headers: PAGE).status, method
+    end
+    assert_empty @seen
+    assert_equal 200, @w.visit("POST", @host, "/events-log", body: "{}").status, "only the events path itself"
+    assert_equal 200, @w.visit("POST", @host, "/api/events", body: "{}").status
+    assert_equal 200, @w.visit("POST", @host, "/events/x", body: "{}").status
+    assert_equal 200, @w.visit("POST", @host, "/eventsjson", body: "{}").status
+  end
+
+  def test_a_visitor_never_reaches_the_events_path_of_a_private_app
+    cookie = pair(sign_in("owner"))
+    %w[/events].each do |path|
+      response = @w.visit("POST", @host, path, headers: { "content-type" => "text/plain", "sec-fetch-site" => "same-origin" },
+                                               cookies: [cookie], body: '{"leverage":"migrate"}')
+      assert_equal 404, response.status, path
+    end
+    assert_equal 404, @w.visit("POST", @host, "/events", body: '{"leverage":"migrate"}').status, "without a cookie too"
+    assert_equal 404, @w.visit("GET", @host, "/events", headers: PAGE).status, "not sent to the gate"
+    assert_empty @seen
+  end
+
+  # Paths the router refuses for every app it serves, before it looks the
+  # app up (Router::ALLOWED_PATH, REFUSED_ESCAPE, DOT_OR_EMPTY_SEGMENT).
+  REFUSED_PATHS = [
+    "/.", "/./a", "/a/..", "/a/../b", "/a/.", "//a", "/a//b", "//", "/%2e/a", "/a/%2E%2e/b", "/a%2eb", "/a%2Fb",
+    "/a%2fb", "/a%5Cb", "/a%5cb", "/a\\b", "/a\tb", "/a\nb", "/a\rb", "/a\x00b", "/a\x7fb", "/a\n", "/a b",
+    "/café", "/caf\xC3".b, "/%7Euser", "/%7e", "/%41", "/%61", "/%5A", "/%7a", "/%30", "/%39", "/%2D", "/%2d",
+    "/%5F", "/%5f", "/a%00", "/a%09", "/a%0A", "/a%0d", "/a%1F", "/a%7F", "/a%7f", "/a%", "/a%2", "/a%zz", "/a%2g",
+    "/a%g2", "/a%%20", "/a%20%", "/%", "/a;b", "/a%20;", "/a?b", "/a#b", "/a\"b", "/a<b", "/a>b", "/a|b", "/a{b}",
+    "/a[b]", "/a^b", "/a`b", "a", "a/b", "./a", "../a", "", " /a", "\\a", "http://x/a", "*", "%2Fa", "@a"
+  ].freeze
+
+  def test_a_path_outside_the_allowed_characters_is_refused_before_the_app_is_looked_up
+    share(true)
+    @w.time += 61
+    read = store_reads
+    REFUSED_PATHS.each do |path|
+      response = visit_path("GET", @host, path, headers: PAGE)
+      assert_equal [400, "no-store"], [response.status, response.headers["cache-control"]], path.inspect
+      assert_includes response.body, "Bad request", path.inspect
+    end
+    REFUSED_PATHS.each do |path|
+      assert_equal 400, visit_path("POST", @host, path, headers: { "content-type" => "text/plain" }, body: '{"leverage":"migrate"}').status,
+                   path.inspect
+    end
+    assert_equal 400, visit_path("GET", "nothing-here-0000.apps.example", "/a/../b", headers: PAGE).status
+    assert_equal 400, visit_path("GET", @host, nil, headers: PAGE).status, "no path at all"
+    assert_empty @seen
+    assert_empty read, "a refused path never reads the name table"
+    assert_equal 200, @w.visit("GET", @host, "/", headers: PAGE).status
+    assert_equal [@app["name"]], read.uniq, "an allowed path does"
+  end
+
+  def test_a_private_app_refuses_the_same_paths_before_the_gate
+    read = store_reads
+    cookie = pair(sign_in("owner"))
+    read.clear
+    REFUSED_PATHS.each do |path|
+      assert_equal 400, visit_path("GET", @host, path, headers: PAGE).status, path.inspect
+      response = visit_path("POST", @host, path, headers: { "content-type" => "text/plain", "sec-fetch-site" => "same-origin" },
+                                                 cookies: [cookie], body: '{"leverage":"migrate"}')
+      assert_equal 400, response.status, path.inspect
+    end
+    assert_empty read
+    assert_empty @seen
+  end
+
+  def test_a_static_site_refuses_the_same_paths_without_reading_a_file
+    host = static_site_host("index.html" => "home", "a b.html" => "space", "café.html" => "accent", "a;b.html" => "semi")
+    read = store_reads
+    asked = []
+    @w.sites.define_singleton_method(:size) { |key| asked << key; nil }
+    (REFUSED_PATHS + ["/a b.html", "/café.html", "/a;b.html", "/a%3b.htm%6c"]).each do |path|
+      assert_equal 400, visit_path("GET", host, path, headers: PAGE).status, path.inspect
+    end
+    assert_empty read
+    assert_empty asked
+  end
+
+  def test_ordinary_paths_and_the_gate_pass_the_path_check
+    cookie = pair(sign_in("owner"))
+    paths = ["/", "/a/", "/a.b/c..d/.e", "/...", "/.well-known/x", "/~user", "/a_b-c/D9.tar.gz", "/_next/static/x.js", "/a/b/c/",
+             "/a%20b", "/caf%C3%A9", "/a+b", "/u/@name", "/_next/static/chunks/pages/posts/%5Bid%5D-abc.js"]
+    paths.each do |path|
+      assert_equal 200, @w.visit("GET", @host, path, headers: PAGE, cookies: [cookie]).status, path
+    end
+    assert_equal paths, @seen.map { |event| event["rawPath"] }, "forwarded as given"
+    assert_equal 200, @w.visit("GET", @host, "/search?q=a%20b&x=%2F..%2F;", headers: PAGE, cookies: [cookie]).status
+    assert_equal ["/search", "q=a%20b&x=%2F..%2F;"], @seen.last.values_at("rawPath", "rawQueryString"), "the query string is not the path"
+  end
+
+  # A static site has no adapter and no events path: its own events page
+  # is served.
+  def test_a_static_site_serves_its_own_events_page
+    host = static_site_host("events/index.html" => "our events", "events.html" => "flat", "events" => "bare")
+    assert_equal [200, "our events"], [@w.visit("GET", host, "/events/").status, @w.visit("GET", host, "/events/").body]
+    assert_equal "flat", @w.visit("GET", host, "/events.html").body
+    assert_equal "bare", @w.visit("GET", host, "/events").body
+  end
+
+  # A sibling app is same-site with every other app, so the gate cookie,
+  # SameSite=Lax, rides along on its requests. A private app takes a write
+  # only from its own origin, or from a client that names no origin.
+  def test_a_sibling_app_cannot_write_into_a_private_app_with_the_gate_cookie
+    cookie = pair(sign_in("owner"))
+    sibling = "https://evil-ab12.apps.example"
+    %w[same-site cross-site none].each do |site|
+      %w[POST PUT PATCH DELETE].each do |method|
+        response = @w.visit(method, @host, "/api/items/1", headers: { "sec-fetch-site" => site, "origin" => sibling },
+                                                           cookies: [cookie], body: "x=1")
+        assert_equal 403, response.status, "#{method} #{site}"
+      end
+    end
+    assert_empty @seen
+    response = @w.visit("POST", @host, "/api/items/1", headers: { "sec-fetch-site" => "same-origin", "origin" => "https://#{@host}" },
+                                                       cookies: [cookie], body: "x=1")
+    assert_equal [200, "hello"], [response.status, response.body]
+    assert_equal "POST", @seen.sole.dig("requestContext", "http", "method")
+  end
+
+  # Without Sec-Fetch-Site (an older browser), Origin decides; a request
+  # with neither is a client other than a browser and passes.
+  def test_without_sec_fetch_site_the_origin_decides
+    cookie = pair(sign_in("owner"))
+    ["https://evil-ab12.apps.example", "null", "http://#{@host}", "https://#{@host}.evil.example"].each do |origin|
+      assert_equal 403, @w.visit("POST", @host, "/api/items", headers: { "origin" => origin }, cookies: [cookie], body: "{}").status, origin
+    end
+    assert_empty @seen
+    assert_equal 200, @w.visit("POST", @host, "/api/items", headers: { "origin" => "https://#{@host}" }, cookies: [cookie], body: "{}").status
+    assert_equal 200, @w.visit("POST", @host, "/api/items", cookies: [cookie], body: "{}").status, "neither header"
+    assert_equal 2, @seen.size
+  end
+
+  # Sec-Fetch-Site decides alone when the browser sends it: without an
+  # Origin, and against an Origin that names the app itself.
+  def test_sec_fetch_site_decides_whatever_the_origin_says
+    cookie = pair(sign_in("owner"))
+    own = "https://#{@host}"
+    ["same-site", "cross-site", "none", "Same-Site", "CROSS-SITE", " cross-site ", "None", "", " ", "same-origin, cross-site",
+     "same-originx"].each do |site|
+      [{}, { "origin" => own }].each do |origin|
+        response = @w.visit("POST", @host, "/api/items", headers: { "sec-fetch-site" => site }.merge(origin), cookies: [cookie], body: "{}")
+        assert_equal 403, response.status, "#{site.inspect} #{origin}"
+        assert_includes response.body, "only from its own pages"
+      end
+    end
+    assert_empty @seen
+    ["same-origin", "Same-Origin", "SAME-ORIGIN", " same-origin ", "\tsame-origin"].each do |site|
+      [{}, { "origin" => own }, { "origin" => "https://evil-ab12.apps.example" }].each do |origin|
+        response = @w.visit("POST", @host, "/api/items", headers: { "sec-fetch-site" => site }.merge(origin), cookies: [cookie], body: "{}")
+        assert_equal 200, response.status, "#{site.inspect} #{origin}"
+      end
+    end
+    assert_equal 15, @seen.size
+  end
+
+  # The Origin, read without Sec-Fetch-Site, is compared whole, whatever
+  # its case or the space around it.
+  def test_the_origin_is_compared_whole_in_any_case
+    cookie = pair(sign_in("owner"))
+    [" https://#{@host} ", "HTTPS://#{@host.upcase}", "https://#{@host}"].each do |origin|
+      assert_equal 200, @w.visit("POST", @host, "/api/items", headers: { "origin" => origin }, cookies: [cookie], body: "{}").status, origin
+    end
+    ["", " ", "https://#{@host}/", "https://#{@host}:444", "https://x.#{@host}", "HTTPS://EVIL-AB12.APPS.EXAMPLE",
+     "https://#{@host} https://evil-ab12.apps.example"].each do |origin|
+      assert_equal 403, @w.visit("PATCH", @host, "/api/items", headers: { "origin" => origin }, cookies: [cookie], body: "{}").status, origin.inspect
+    end
+    assert_equal 3, @seen.size
+  end
+
+  # The refusal comes before the gate: without a cookie it is 403, not 401.
+  def test_a_foreign_write_without_a_cookie_is_refused_before_the_gate
+    response = @w.visit("POST", @host, "/api/items", headers: { "sec-fetch-site" => "cross-site" }, body: "{}")
+    assert_equal 403, response.status
+    assert_equal 401, @w.visit("POST", @host, "/api/items", headers: { "sec-fetch-site" => "same-origin" }, body: "{}").status
+    assert_empty @seen
+  end
+
+  # Reads still come from anywhere, so a link from another site opens the
+  # app, and the gate's own redirect back from the account service works.
+  def test_cross_site_reads_and_the_gate_exchange_still_work
+    @w.accounts.codes["c"] = { "account_id" => World::ACCOUNT, "host" => @host, "role" => "owner" }
+    exchange = @w.visit("GET", @host, "/.leverage/gate?code=c&return=%2F",
+                        headers: PAGE.merge("sec-fetch-site" => "same-site", "origin" => "https://accounts.example.test"))
+    assert_equal [302, "/"], [exchange.status, exchange.headers["location"]]
+    cookie = pair(exchange.cookies.sole)
+    %w[same-site cross-site].each do |site|
+      headers = PAGE.merge("sec-fetch-site" => site, "origin" => "https://evil-ab12.apps.example")
+      assert_equal 200, @w.visit("GET", @host, "/", headers: headers, cookies: [cookie]).status, site
+      assert_equal 200, @w.visit("HEAD", @host, "/", headers: headers, cookies: [cookie]).status, site
+      assert_equal 200, @w.visit("OPTIONS", @host, "/api/items", headers: headers, cookies: [cookie]).status, site
+    end
+  end
+
+  # A shared app has no gate cookie to borrow: what a sibling's request
+  # carries is the app's own cookies, which the app guards as any site
+  # must, and a shared app may serve other sites on purpose.
+  def test_a_shared_app_takes_writes_from_other_origins
+    share(true)
+    @w.time += 61
+    response = @w.visit("POST", @host, "/api/items", headers: { "sec-fetch-site" => "cross-site", "origin" => "https://other.example" }, body: "{}")
+    assert_equal 200, response.status
+  end
+
   def test_gate_codes_must_be_valid_for_this_host_and_owner_or_admin
     @w.accounts.codes["c1"] = { "account_id" => World::OTHER_ACCOUNT, "host" => @host, "role" => "owner" }
     assert_equal 403, @w.visit("GET", @host, "/.leverage/gate?code=c1&return=/").status
@@ -313,7 +571,7 @@ class RouterTest < Minitest::Test
     planted = @w.visit("GET", host, "/planted.bin")
     assert_equal [502, nil], [planted.status, planted.headers["location"]], "a file over the cap is never served or linked"
     assert_equal 404, @w.visit("GET", host, "/missing.html").status
-    assert_equal 404, @w.visit("GET", host, "/%2e%2e/secret").status
+    assert_equal 400, @w.visit("GET", host, "/%2e%2e/secret").status
     assert_equal 405, @w.visit("POST", host, "/").status
   end
 
@@ -323,23 +581,62 @@ class RouterTest < Minitest::Test
     asked = []
     sites = @w.sites
     sites.define_singleton_method(:size) { |key| asked << key; nil }
-    %w[/.git/config /.env /a/.DS_Store /.well-known/x /%2eenv /a/%2e%2e/b].each do |path|
+    %w[/.git/config /.env /a/.DS_Store /.well-known/x /a/.hidden /...].each do |path|
       assert_equal 404, @w.visit("GET", host, path).status, path
     end
     assert_empty asked
   end
 
-  # Only %XX is decoded: a plus stays a plus; a bad escape or UTF-8 is 404.
-  def test_static_paths_decode_percent_escapes_only
-    host = static_site_host("a+b.html" => "plus", "a b.html" => "space", "café.html" => "accent")
+  # An escape the router takes is decoded once, to find the file: a plus
+  # stays a plus, and bytes that are not UTF-8 name no file.
+  def test_static_paths_decode_the_escapes_the_router_takes
+    host = static_site_host("a+b.html" => "plus", "a b.html" => "space", "café.html" => "accent", "a_b-c.d~e.html" => "plain",
+                            "docs/index.html" => "docs", "100%.html" => "percent", "[id].js" => "chunk", "a;b.html" => "semi",
+                            "My Docs/Résumé (1).pdf" => "nested")
+    assert_equal "plain", @w.visit("GET", host, "/a_b-c.d~e.html").body
+    assert_equal "docs", @w.visit("GET", host, "/docs/").body
+    assert_equal 404, @w.visit("GET", host, "/docs").status
     assert_equal "accent", @w.visit("GET", host, "/caf%C3%A9.html").body
-    assert_equal "accent", @w.visit("GET", host, "/café.html").body
+    assert_equal "accent", @w.visit("GET", host, "/caf%c3%a9.html").body
     assert_equal "plus", @w.visit("GET", host, "/a+b.html").body
     assert_equal "plus", @w.visit("GET", host, "/a%2Bb.html").body
     assert_equal "space", @w.visit("GET", host, "/a%20b.html").body
-    assert_equal 404, @w.visit("GET", host, "/a%zz.html").status
-    assert_equal 404, @w.visit("GET", host, "/a%2.html").status
-    assert_equal 404, @w.visit("GET", host, "/%ff.html").status
+    assert_equal "percent", @w.visit("GET", host, "/100%25.html").body
+    assert_equal "chunk", @w.visit("GET", host, "/%5Bid%5D.js").body
+    assert_equal "semi", @w.visit("GET", host, "/a%3Bb.html").body
+    assert_equal "nested", @w.visit("GET", host, "/My%20Docs/R%C3%A9sum%C3%A9%20(1).pdf").body
+    assert_equal 404, @w.visit("GET", host, "/%ff.html").status, "not UTF-8"
+    assert_equal 404, @w.visit("GET", host, "/caf%C3.html").status, "not UTF-8"
+    assert_equal 404, @w.visit("GET", host, "/a%2520b.html").status, "decoded once"
+    ["/a%zz.html", "/a%2.html", "/a%.html"].each do |path|
+      assert_equal 400, @w.visit("GET", host, path).status, path
+    end
+    ["/café.html", "/a b.html", "/a;b.html"].each do |path|
+      assert_equal 400, visit_path("GET", host, path).status, path
+    end
+  end
+
+  # An escape can never stand for a slash, a dot or a letter of a file's
+  # path: such a path is refused, and one decoded once names no other file.
+  def test_a_static_path_never_decodes_into_another_files_path
+    host = static_site_host("index.html" => "home", "a/b.html" => "inner", ".env" => "secret", "a/.hidden" => "secret",
+                            "A.html" => "letter")
+    assert_equal "inner", @w.visit("GET", host, "/a/b.html").body
+    asked = []
+    sites = @w.sites
+    sites.define_singleton_method(:size) { |key| asked << key; super(key) }
+    ["/a%2Fb.html", "/a%2fb.html", "/a%5Cb.html", "/%2Eenv", "/%2eenv", "/a/%2Ehidden", "/a%2F.hidden", "/%2e%2e/a/b.html",
+     "/a/%2e%2e/a/b.html", "/a/%2e/b.html", "/%41.html", "/A%2Ehtml", "/A.htm%6C", "/a/b.html%00", "/a/b.html%0a"].each do |path|
+      assert_equal 400, @w.visit("GET", host, path).status, path
+    end
+    assert_empty asked, "a refused path asks for no file"
+    ["/a%252Fb.html", "/%252Eenv", "/a/%252e%252e/a/b.html", "/a%25252Fb.html"].each do |path|
+      assert_equal 404, @w.visit("GET", host, path).status, path
+    end
+    assert_equal 4, asked.size
+    assert_empty asked & sites.objects.keys, "an escaped percent sign is not decoded twice"
+    assert(asked.all? { |key| key.include?("%2") }, asked.inspect)
+    ["/.env", "/a/.hidden"].each { |path| assert_equal 404, @w.visit("GET", host, path).status, path }
   end
 
   private
@@ -352,6 +649,13 @@ class RouterTest < Minitest::Test
     Hosting::Deployer.new(@w.deps).run(deploy["deploy_id"])
     @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share", { "action_id" => World::ACTION, "shared" => true })
     "#{grant["app"]["name"]}.apps.example"
+  end
+
+  # The names the router asks the name table for, from now on.
+  def store_reads
+    read = []
+    @w.store.define_singleton_method(:name) { |name| read << name; super(name) }
+    read
   end
 
   def sign_in(role, account_id: World::ACCOUNT)

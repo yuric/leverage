@@ -1,13 +1,34 @@
+require "ipaddr"
+
 module Hosting
-  # A per-address limit on the control API's calls, kept in the function's
-  # memory. Each execution environment counts on its own, so with the
-  # function's reserved concurrency of N an address gets at most N times
-  # the limit (infra/hosted-apps/service.yaml, ControlConcurrency). A
-  # window is fixed: LIMIT calls in each WINDOW seconds.
+  # A per-client limit on the control API's calls, kept in the function's
+  # memory. A client is an IPv4 address, or an IPv6 address's /64, since
+  # one IPv6 client usually holds a whole /64 (client_key). Each execution
+  # environment counts on its own, so with the function's reserved
+  # concurrency of N a client gets at most N times the limit
+  # (infra/hosted-apps/service.yaml, ControlConcurrency). A window is
+  # fixed: LIMIT calls in each WINDOW seconds.
   class RateLimiter
     LIMIT = 60
     WINDOW = 60
     MAX_KEYS = 10_000
+    MALFORMED = "malformed:"
+    MALFORMED_BYTES = 54
+
+    # The key a source address counts under: an IPv4 address as itself, an
+    # IPv4-mapped IPv6 address (::ffff:a.b.c.d) as its IPv4 address, and
+    # any other IPv6 address as its /64. Anything else, which Lambda's
+    # sourceIp should never be, counts under its own text, cut short and
+    # marked so it can never share an address's budget.
+    def self.client_key(address)
+      text = address.to_s
+      raise IPAddr::InvalidAddressError if text.match?(%r{[/%]})
+      ip = IPAddr.new(text)
+      ip = ip.native if ip.ipv4_mapped?
+      ip.ipv6? ? "#{ip.mask(64)}/64" : ip.to_s
+    rescue IPAddr::Error, ArgumentError
+      MALFORMED + text.b.byteslice(0, MALFORMED_BYTES)
+    end
 
     def initialize(limit: LIMIT, window: WINDOW, max_keys: MAX_KEYS)
       @limit = limit
@@ -16,8 +37,8 @@ module Hosting
       @counts = {}
     end
 
-    # The seconds until the window ends when the address is over its limit,
-    # or nil when the call may go on.
+    # The seconds until the window ends when the key (client_key) is over
+    # its limit, or nil when the call may go on.
     def wait_for(key, now)
       slot = now.to_i / @window
       count = @counts[key]
@@ -32,7 +53,7 @@ module Hosting
 
     private
 
-    # Old windows go first; past MAX_KEYS the least recently seen address
+    # Old windows go first; past MAX_KEYS the least recently seen key
     # goes, so memory stays bounded whatever the addresses.
     def prune(slot)
       return if @counts.length <= @max_keys
