@@ -3733,7 +3733,9 @@ skeleton's pull request description, as rule AR-004 asks.
     and the runner passes them only to builds. The runner, not the build,
     commits after a build, through a temporary git folder of its own and
     plumbing commands only, so no hook, monitor, filter, diff or signing
-    program of the repository runs. All of it sits behind a server switch, off by
+    program of the repository runs, and then rewrites the repository's
+    index to the new commit. It commits only a work folder that is a
+    repository's top level. All of it sits behind a server switch, off by
     default, that the app cannot set. A listed command can still push with
     the owner's credentials wherever the tool's sandbox does not stop the
     network, as on Claude Code. Nothing is built until the owner accepts
