@@ -2,10 +2,11 @@ module Hosting
   # The control API the Mac helper calls with a hosting token the account
   # service minted from the owner's hosted session (hosting-api.md, "Mac
   # calls"; FR-177, FR-187, HA-8, HA-18, HA-23). Its function URL is public,
-  # so each address is limited, a token's signature is checked before the
-  # account service is asked, a signed token the account service called
-  # invalid is remembered for a minute, and the receipt public keys are
-  # read from KMS once per execution environment.
+  # so each client (an IPv4 address, or an IPv6 address's /64) is limited,
+  # a token's signature is checked before the account service is asked, a
+  # signed token the account service called invalid is remembered for a
+  # minute, and the receipt public keys are read from KMS once per
+  # execution environment.
   class ControlApi
     GRANT_SECONDS = 15 * 60
     NAME_ATTEMPTS = 8
@@ -30,7 +31,7 @@ module Hosting
     end
 
     def call(request)
-      wait = @limiter.wait_for(request.source_ip.to_s, @deps.now)
+      wait = @limiter.wait_for(RateLimiter.client_key(request.source_ip), @deps.now)
       raise Error.new(429, "rate_limited", headers: { "retry-after" => wait.to_s }) if wait
       response = route(request)
       response.headers["cache-control"] = "no-store"
@@ -197,13 +198,18 @@ module Hosting
     # HA-18: a new app holds a place from its first grant. The limit is
     # read from the account service; the place, the name (written only if
     # absent and never given out again, HA-26), the task's binding and the
-    # app are one write (Store#create_app). Returns the app, with "new"
-    # true when this call made it.
+    # app are one write (Store#create_app), which also counts the name
+    # toward the account's new names for the day (HA-30). The name starts
+    # with a listed catalog short name or "app" (CatalogNames), and a name
+    # found taken is drawn again with one more character. Returns the app,
+    # with "new" true when this call made it.
     def new_app!(account_id, workspace_id, task_id, action_id, entry, manifest)
+      Check.new_short_name(entry)
+      short_name = CatalogNames.short_name(entry)
       limit = @deps.accounts.live_apps_limit(account_id)
       app_id = Ids.app_id(@deps.random)
-      NAME_ATTEMPTS.times do
-        name = Ids.app_name(entry && entry["short_name"], @deps.random)
+      NAME_ATTEMPTS.times do |taken|
+        name = Ids.app_name(short_name, @deps.random, check_words: true, length: Ids::SUFFIX_LENGTH + taken)
         app = {
           "app_id" => app_id, "account_id" => account_id, "name" => name,
           "workspace_id" => workspace_id, "task_id" => task_id, "action_id" => action_id,
@@ -219,10 +225,11 @@ module Hosting
         existing = @store.app_for_task(account_id, workspace_id, task_id)
         return existing.merge("new" => false) if existing
         raise Error.new(403, "app_limit_reached") if outcome == :limit
+        raise Error.new(403, "name_limit_reached") if outcome == :name_limit
         refuse_web_app! if outcome == :web_places_full
         uncounted! if outcome == :uncounted
       end
-      raise Error.new(500, "internal", "no free name")
+      raise Error.new(503, "unavailable", "every name drawn for the app was taken", headers: { "retry-after" => BUSY_RETRY })
     end
 
     def web_app_places

@@ -96,10 +96,13 @@ never `401 session_invalid`.
 
 The control API's function URL is public, with no CloudFront in front of
 it. Its reserved concurrency caps the calls it runs at once, and each
-execution environment answers an address at most 60 calls a minute,
+execution environment answers a client at most 60 calls a minute,
 before anything else, so a flood of bad bearers costs no account service
 calls; the 61st call is refused `429 rate_limited` with `Retry-After`, the
-seconds to the minute's end.
+seconds to the minute's end. A client is an IPv4 address, or the /64
+prefix of an IPv6 address, so that one IPv6 client cannot escape the limit
+by moving through the addresses of its /64; an IPv4-mapped IPv6 address
+(`::ffff:a.b.c.d`) counts as its IPv4 address.
 
 The hosting service accepts up to two public keys at once, so the account
 service's signing key can be rotated without a gap: the new key's public
@@ -228,9 +231,17 @@ Request:
 ```
 
 - `catalog_entry` may be null. `short_name` matches
-  `^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$`; the app's name is it, a
-  hyphen and four random characters of `[a-z0-9]` (HA-26), or `app` and
-  the four characters when `catalog_entry` is null. It is never one of
+  `^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$`; when the grant makes a new
+  app it also follows a rename prefix's rule (see "The name check"), or
+  the grant is refused `400 invalid_request`. The app's name is it, a
+  hyphen and four random characters of `[a-z0-9]` (HA-26), or more as
+  below, or `app` and those characters when `catalog_entry` is null or
+  `short_name` is not
+  on the hosting service's list of catalog short names
+  (`hosting/lib/hosting/catalog_names.rb`, HA-30). A drawn name that is
+  already taken is drawn again with one more character, at most 8 times
+  and never past 63 characters, so the suffix is 4 to 11 characters. It
+  is never one of
   HA-26's reserved names. `id` is at most 128
   characters and `version` a positive integer; the admin page shows both.
 - `manifest.stack` is `web_app` or `static_site`. For `web_app`, `port` is
@@ -265,8 +276,13 @@ Response `201 Created`:
 - The helper logs in to `registry` with `credentials` (`docker login
   --password-stdin`), tags the approved image as
   `<repository>@sha256:<image_digest>` or with any tag, and pushes it. The
-  credentials come from a 15-minute role session allowed to push only to
-  `repository`, and expire at `expires_at`. They are a secret: the helper
+  credentials are an ECR registry token made from a 15-minute role
+  session allowed to push only to `repository`. The token lasts 12 hours.
+  `expires_at` is the grant's own expiry, the time by which [Start a
+  deploy](#start-a-deploy) must be called, not the token's. An image no
+  deploy may still bring live is deleted by the hosting service
+  ([Image store](../../infra/hosted-apps/README.md#image-store)). The
+  credentials are a secret: the helper
   keeps them in memory, never in a log, an event or a file other than
   Docker's own credential store for the push.
 - The grant binds `image_digest`, `action_id`, `task_id`, `workspace_id`,
@@ -303,7 +319,11 @@ stop holds, for a new app and for a redeploy of an app already there
 alike, with no app made and no place taken (HA-13, HA-21); `403
 app_limit_reached` when the task has
 no app yet and the account's apps holding a place already reach its live
-apps limit (HA-18); `403 web_app_places_full` when the task has no app
+apps limit (HA-18); `403 name_limit_reached` when the task has no app
+yet and the account already made 50 new app names that UTC day, with no
+app made and no name or place taken (HA-30); `503 unavailable` with
+`Retry-After: 1` when every drawn name was taken; `403
+web_app_places_full` when the task has no app
 yet, the manifest's stack is `web_app` and every web app place is taken,
 with no app made and no place taken (a redeploy of an app already there
 takes no new place); `503 unavailable` with `Retry-After: 1` when other
@@ -410,7 +430,7 @@ reports to the server at least every 30 seconds.
 
   | Step | What it does | Live app card step |
   | --- | --- | --- |
-  | `image` | Checks the repository holds the grant's digest | Upload to Leverage |
+  | `image` | Checks the repository holds the grant's digest, at most 1 GiB by its compressed size in ECR (HA-29) | Upload to Leverage |
   | `database` | Makes or hardens the database and login (`web_app` with a database only); each statement waits up to 60 seconds for a paused cluster to resume, as every Data API statement of the hosting service does (the deploy worker, a removal or teardown, the hourly figures) except the minute's database guard | Start the database |
   | `function` | Makes or updates the function and publishes a new version beside the live one (`web_app`), or unpacks the site's files (`static_site`) | Start the database |
   | `migrate` | Sends the new version the migrate event (`web_app` with a database only) | Check it answers |
@@ -426,7 +446,7 @@ reports to the server at least every 30 seconds.
   | Failure code | Meaning | Report deploy failed cause |
   | --- | --- | --- |
   | `image_not_found` | The repository has no image with the digest | `push_failed` |
-  | `image_invalid` | The image is not a `linux/arm64` image Lambda accepts, or a static site's image has no `/site/` folder or is over a [static site's caps](#static-site-caps) | `push_failed` |
+  | `image_invalid` | The image is over 1 GiB by its compressed size in ECR, or not a `linux/arm64` image Lambda accepts, or a static site's image has no `/site/` folder or is over a [static site's caps](#static-site-caps) | `push_failed` |
   | `database_failed` | The database or login could not be made | `hosting_unreachable` |
   | `function_failed` | The function or its version could not be made, or the version would not run this deploy's image (below) | `hosting_unreachable` |
   | `migration_failed` | The migrate event's answer was not the app's [migrated answer](#events-the-hosting-service-sends-an-app) | `health_check_failed` |
@@ -781,22 +801,45 @@ account_locked` and `403 account_deleted` for the account's state, also
 when it changes while the rename runs.
 
 The hosting service logs `app_renamed` with the app, the old and new
-names and who renamed it.
+names and who renamed it, and with `"allow_brand": true` when an admin
+allowed a brand.
 
 ### The name check
 
-A rename's prefix holds no blocked word (HA-28). A new app's
-`short_name`, from Leverage's own catalog, is not checked (the check
-limited to renames by the managing orchestrator, 2026-12-05). The name is read in lower case; `0`, `1`, `3` and `5`
-are read as `o`, `l`, `e` and `s`, before the hyphens and the other
-digits are dropped, so `paypa1` reads `paypal` and `lever-age` reads
-`leverage`. A name that then holds any of these words anywhere is
-refused: `leverage`, `ageoflever`, `login`, `signin`, `verify`,
-`account`, `secure`, `wallet`, `bank`, `paypal`, `apple`, `google`,
-`microsoft`, `amazon` and `stripe`, and the prefix is refused
-`400 invalid_name`. The four characters drawn after it never complete a
-blocked word: such a draw is drawn again. A full brand check is the
-owner's decision.
+A rename's prefix holds no blocked word (HA-28), and neither does a new
+app's name. When a push grant would make a new app (the task has none),
+`catalog_entry.short_name` follows a rename prefix's rule: no two hyphens
+together and no blocked word. A grant that fails is refused
+`400 invalid_request`, before any app, name or repository is made. A
+grant for a task whose app exists is not refused for its `short_name`,
+and a null `catalog_entry` makes the name `app` and four characters.
+
+The name is read in lower case, with `1`, `i` and `l` read as one letter,
+in the name and in the blocked words alike, and the hyphens dropped. The
+digits are read two ways, and a match in either refuses the name: `0`,
+`3`, `4`, `5`, `7` and `8` as `o`, `e`, `a`, `s`, `t` and `b`, or only
+`0`, `3` and `5` as letters; the other digits are dropped. `rn` reads as
+`m` and `vv` as `w`: each blocked word is searched for in every spelling
+these allow. A name is refused when:
+
+- read whole, it holds `leverage` or `ageoflever` anywhere, so
+  `lever-age` is refused;
+- a part between its hyphens, read the same way, is `login`, `signin`,
+  `verify`, `account`, `secure`, `wallet` or `bank`, so `my-bank` is
+  refused and `bankside-cafe`, `blog-index`, `secured-notes` and
+  `sign-in` are not;
+- a part starts with `paypal`, `apple`, `google`, `microsoft`, `amazon`
+  or `stripe`, so `apple-pie-recipes` is refused and `pineapple-shop` is
+  not, unless an admin's rename allows a brand (`allow_brand`).
+
+A rename's prefix is refused `400 invalid_name`. The characters drawn
+after the prefix (four, or up to eleven for a new app, HA-30), for a new
+app and for a rename, never make the
+whole name refused (with a brand the admin allowed): such a draw is
+drawn again. The API, the Mac app and this service hold the same rule,
+and [`api/contract/app_names.json`](../../api/contract/app_names.json)
+holds the word lists and the cases all three are tested against. A full
+brand check is the owner's decision.
 
 ### Remove app
 
@@ -1380,7 +1423,7 @@ worker sends it again, with the same `rename_id`, while the app is busy or
 the service could not answer (FR-206).
 
 ```json
-{ "prefix": "birthday-sam", "rename_id": "6b1f0e2a-3c4d-4e5f-8a9b-0c1d2e3f4a5b" }
+{ "prefix": "birthday-sam", "rename_id": "6b1f0e2a-3c4d-4e5f-8a9b-0c1d2e3f4a5b", "allow_brand": false }
 ```
 
 `rename_id` is the account service's ID of this rename, a UUID in lower
@@ -1388,6 +1431,11 @@ case: the app keeps every rename's ID with the name it gave, and a call
 with one of them, the last or an earlier one, answers the app as it is,
 so a repeated submission never draws a second name. The same ID with
 another prefix is no retry and is refused `409 rename_mismatch`.
+`allow_brand`, optional, `true` or `false` (absent is `false`): `true`
+when the admin allows a part of the prefix to start with a brand
+([The name check](#the-name-check)); the account service sends it only
+when it is `true`. Anything else is refused `400 invalid_request`. The
+owner's rename takes no such field.
 
 Response `200 OK`:
 `{"app_id": "...", "name": "birthday-sam-4x7m", "address": "https://birthday-sam-4x7m.apps.example", "previous_name": "pocket-to-do-7k2q"}`.
@@ -1847,6 +1895,7 @@ ending in `/`.
 | 403 | `account_locked` | The account is disabled (HA-23) |
 | 403 | `account_deleted` | The account is being torn down or was (HA-24) |
 | 403 | `app_limit_reached` | A new app over the account's live apps limit (HA-18) |
+| 403 | `name_limit_reached` | A new app over the account's new app names for the UTC day (HA-30) |
 | 403 | `web_app_places_full` | A new web app while every web app place the Lambda quota leaves is taken |
 | 403 | `budget_reached` | A push grant or a new deploy while the budget's stop holds, at the apps account's cost bar (HA-13, HA-21) |
 | 404 | `not_found` | No such grant, deploy, app or account for this caller |
@@ -1864,7 +1913,7 @@ ending in `/`.
 | 409 | `rename_limit_reached` | A rename of an app renamed 20 times (HA-28) |
 | 409 | `rename_mismatch` | A rename's `rename_sequence` or `rename_id` that the app already applied with another prefix (HA-28) |
 | 413 | `too_large` | The request body is over 16 KiB |
-| 429 | `rate_limited` | Too many calls from this address; retry after `Retry-After` seconds |
+| 429 | `rate_limited` | Too many calls from this address (the control API counts an IPv6 address by its /64); retry after `Retry-After` seconds |
 | 500 | `internal` | An error in the hosting service; the message is hidden |
 | 502 | `account_service_unavailable` | The account service could not be asked |
 | 503 | `unavailable` | The hosting service cannot serve now; retry after `Retry-After` seconds |

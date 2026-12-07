@@ -35,6 +35,14 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
       plan: "plus", status: "active", current_period_end: Time.utc(2027, 1, 15, 10, 30, 0) }.merge(attributes))
   end
 
+  # Stripe answers the next portal session with this error and status.
+  def portal_refusal(error, status)
+    WebMock.reset!
+    stub_stripe(:get, "/billing_portal/configurations", { object: "list", has_more: false, data: [{ id: "bpc_test",
+      object: "billing_portal.configuration", active: true, features: { customer_update: { enabled: false } } }] })
+    stub_stripe(:post, "/billing_portal/sessions", { error: error }, status: status)
+  end
+
   test "checkout opens a monthly subscription session for each plan with automatic tax and an idempotency key" do
     StripeStub::PRICES.each_key do |plan|
       CheckoutAttempt.delete_all
@@ -230,6 +238,115 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     assert_requested request, times: 3
   end
 
+  test "a portal flow Stripe refuses answers 422 portal_flow_unavailable, not that Stripe could not be reached" do
+    subscribe
+    refusal = { error: { type: "invalid_request_error",
+      message: "The subscription update feature in the portal configuration is disabled." } }
+    stub_stripe(:post, "/billing_portal/sessions", refusal, status: 400)
+
+    json_post "/subscription/portal", { flow: "subscription_update" }
+    assert_response :unprocessable_entity
+    assert_equal "portal_flow_unavailable", response.parsed_body.fetch("code")
+    assert_equal "That billing portal page is not available. Open the billing portal without it.", response.parsed_body.fetch("error")
+    assert_nil response.parsed_body["portal"]
+  end
+
+  test "a refusal that is not a flow refusal still answers 502" do
+    subscribe
+    invalid = { error: { type: "invalid_request_error", message: "The flow is switched off." } }
+    missing = { error: { type: "invalid_request_error", code: "resource_missing", param: "customer", message: "No such customer" } }
+    cases = [
+      ["no flow refused with a 400", nil, invalid, 400],
+      ["payment_method_update refused with a 400", "payment_method_update", invalid, 400],
+      ["a 404 resource_missing at a flow", "subscription_cancel", missing, 404],
+      ["a bad configuration param at a flow", "subscription_cancel",
+        { error: { type: "invalid_request_error", param: "configuration", message: "Invalid configuration" } }, 400]
+    ]
+    cases.each do |label, flow, body, status|
+      WebMock.reset!
+      stub_stripe(:get, "/billing_portal/configurations", { object: "list", has_more: false, data: [{ id: "bpc_test",
+        object: "billing_portal.configuration", active: true, features: { customer_update: { enabled: false } } }] })
+      stub_stripe(:post, "/billing_portal/sessions", body, status: status)
+      json_post "/subscription/portal", flow ? { flow: flow } : {}
+      assert_response :bad_gateway, label
+      assert_equal({ "error" => "Stripe could not be reached. Try again." }, response.parsed_body, label)
+    end
+  end
+
+  test "a subscription flow Stripe refuses with a 400 at the flow, or at no parameter, answers 422" do
+    subscribe
+    [
+      ["subscription_cancel with no param", "subscription_cancel", nil],
+      ["subscription_cancel at the flow's own param", "subscription_cancel", "flow_data[subscription_cancel][subscription]"],
+      ["subscription_update at the flow type", "subscription_update", "flow_data[type]"]
+    ].each do |label, flow, param|
+      portal_refusal({ type: "invalid_request_error", param: param, message: "This flow is disabled." }.compact, 400)
+      json_post "/subscription/portal", { flow: flow }
+      assert_response :unprocessable_entity, label
+      assert_equal "portal_flow_unavailable", response.parsed_body.fetch("code"), label
+    end
+  end
+
+  # Each case fails one condition of a flow refusal and meets the others.
+  test "a subscription flow's error that is not a 400 at the flow still answers 502" do
+    subscribe
+    [
+      ["a 404 resource_missing with no param", { code: "resource_missing" }, 404],
+      ["a 404 with no code and no param", {}, 404],
+      ["a 400 resource_missing with no param", { code: "resource_missing" }, 400],
+      ["a 400 at customer with no code", { param: "customer" }, 400],
+      ["a 400 at return_url", { param: "return_url" }, 400]
+    ].each do |label, detail, status|
+      %w[subscription_update subscription_cancel].each do |flow|
+        portal_refusal({ type: "invalid_request_error", message: "Refused." }.merge(detail), status)
+        json_post "/subscription/portal", { flow: flow }
+        assert_response :bad_gateway, "#{label}, #{flow}"
+        assert_equal({ "error" => "Stripe could not be reached. Try again." }, response.parsed_body, "#{label}, #{flow}")
+      end
+    end
+  end
+
+  # Only the session's own call can be a flow refusal.
+  test "a 400 with no param from the configuration read at a subscription flow answers 502" do
+    subscribe
+    %w[subscription_update subscription_cancel].each do |flow|
+      WebMock.reset!
+      stub_stripe(:get, "/billing_portal/configurations", { error: { type: "invalid_request_error", message: "Refused." } }, status: 400)
+      session = stub_stripe(:post, "/billing_portal/sessions", { url: "https://billing.stripe.test/session" })
+      json_post "/subscription/portal", { flow: flow }
+      assert_response :bad_gateway, flow
+      assert_equal({ "error" => "Stripe could not be reached. Try again." }, response.parsed_body, flow)
+      assert_not_requested session
+    end
+  end
+
+  test "a portal configuration that cannot be read during the grant check answers 502" do
+    term_end = 1.week.from_now
+    subscribe(grant_funded_plan: "starter", grant_ends_at: term_end, current_period_end: term_end)
+    saved = ENV["STRIPE_PORTAL_CONFIGURATION"]
+    ENV["STRIPE_PORTAL_CONFIGURATION"] = "bpc_missing"
+    stub_stripe(:get, "/billing_portal/configurations/bpc_missing",
+      { error: { type: "invalid_request_error", code: "resource_missing", param: "id", message: "No such configuration" } }, status: 404)
+    json_post "/subscription/portal", { flow: "subscription_update" }
+    assert_response :bad_gateway
+    assert_equal({ "error" => "Stripe could not be reached. Try again." }, response.parsed_body)
+  ensure
+    saved.nil? ? ENV.delete("STRIPE_PORTAL_CONFIGURATION") : ENV["STRIPE_PORTAL_CONFIGURATION"] = saved
+  end
+
+  test "a portal call that Stripe cannot answer, or rate-limits, still answers 502" do
+    subscribe
+    [[{ error: { type: "api_error", message: "Try later" } }, 500], [{ error: { type: "rate_limit", message: "Slow down" } }, 429]].each do |body, status|
+      WebMock.reset!
+      stub_stripe(:get, "/billing_portal/configurations", { object: "list", has_more: false, data: [{ id: "bpc_test",
+        object: "billing_portal.configuration", active: true, features: { customer_update: { enabled: false } } }] })
+      stub_stripe(:post, "/billing_portal/sessions", body, status: status)
+      json_post "/subscription/portal", { flow: "payment_method_update" }
+      assert_response :bad_gateway
+      assert_equal({ "error" => "Stripe could not be reached. Try again." }, response.parsed_body)
+    end
+  end
+
   # The account's email is the Customer's (FR-022), and Stripe tells the
   # service of no email change made in the portal. A configuration that
   # allows one is warned of once per process; the portal still opens, so
@@ -312,6 +429,9 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
 
     row.update!(failed_invoice_id: "in_test_1", failed_amount_cents: 2000, failed_currency: "usd", first_failed_at: Time.utc(2026, 12, 15, 8, 0, 0),
       payment_due_by: Time.utc(2026, 12, 29, 8, 0, 0))
+    # The payment due has the read ask Stripe again; the invoice is still open.
+    stub_subscription_list
+    stub_stripe(:get, "/invoices/in_test_1", invoice_object)
     get "/subscription", headers: auth
     assert_equal({ "status" => "payment_due", "payment_due" => { "plan" => "plus", "invoice_id" => "in_test_1", "amount_cents" => 2000,
       "currency" => "usd", "declined_on" => "2026-12-15T08:00:00Z", "pay_by" => "2026-12-29T08:00:00Z", "period_ends_on" => "2027-01-15T10:30:00Z" } },

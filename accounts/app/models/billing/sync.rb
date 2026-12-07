@@ -52,11 +52,21 @@ module Billing
       # the read; without it a first read finds the owner. Raises Stale
       # after READS such reads.
       #
-      # Locks while Stripe answers: a webhook delivery holds none on its
-      # first read, and on a read again the account's row lock its write
-      # took, which its transaction keeps. Checkout's open and cancel hold
-      # the account's row lock on every read. Account deletion's Checkout
-      # close holds none.
+      # Locks while Stripe answers: this takes none for a read. A read
+      # holds the account's row lock only when the caller's open
+      # transaction already holds it, and the write's lock (apply!) is
+      # released with the write unless the caller has a transaction open,
+      # so only then does a read again hold it. The callers are not all
+      # listed here; these show the rule. A webhook delivery runs in one
+      # transaction: its first read holds none, except that
+      # customer.updated holds the lock when customer_email! took it to
+      # set the Customer's email back (with the emails equal it takes
+      # none), and a read again holds the lock its write took. Checkout's
+      # open and cancel, and Changes (reconcile_expiry, also from
+      # Portal.open, and confirm), call under the account's row lock, so
+      # every read holds it. Reread, the subscription read's refresh, the
+      # admin Plans page and account deletion's Checkout close call with
+      # no transaction, so no read holds one.
       def subscription!(subscription_id, customer: nil, binding: nil, event: nil, signup: nil, client: Billing.client)
         if !binding && !customer
           known = Subscription.current_environment.find_by(stripe_subscription_id: subscription_id)
@@ -122,15 +132,21 @@ module Billing
       # clears it. The invoice is read again under the account's row lock
       # and that read decides, so a failure read before a payment that
       # another delivery already recorded never marks the payment due.
-      def invoice!(invoice_id, failed_at: nil, event: nil)
+      #
+      # With settled_only (Reread), only an invoice that reads paid, void
+      # or uncollectible is recorded. Those states are final in Stripe, so
+      # the first read decides as well as one under the lock would, and no
+      # lock is held while Stripe answers.
+      def invoice!(invoice_id, failed_at: nil, event: nil, settled_only: false)
         invoice = Billing.client.v1.invoices.retrieve(invoice_id)
         subscription_id = id_of(invoice.parent&.subscription_details&.subscription)
         binding = binding_for(invoice.customer)
         return unless subscription_id && binding
+        return if settled_only && !SETTLED_INVOICE.include?(invoice.status)
 
         return unless subscription!(subscription_id, binding: binding)
         binding.user.with_lock do
-          invoice = Billing.client.v1.invoices.retrieve(invoice_id)
+          invoice = Billing.client.v1.invoices.retrieve(invoice_id) unless settled_only
           next unless id_of(invoice.customer) == binding.customer_id &&
             id_of(invoice.parent&.subscription_details&.subscription) == subscription_id
 
@@ -204,6 +220,7 @@ module Billing
 
         binding = binding_for(object.id)
         return unless binding
+        return if object[:email] == binding.user.email_address
 
         user = binding.user
         user.with_lock do

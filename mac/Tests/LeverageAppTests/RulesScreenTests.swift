@@ -49,11 +49,9 @@ struct RulesScreenTests {
         bitmap.size = view.bounds.size
         view.cacheDisplay(in: view.bounds, to: bitmap)
 
-        let request = VNRecognizeTextRequest()
-        request.recognitionLanguages = ["en-US"]
-        try VNImageRequestHandler(cgImage: try #require(bitmap.cgImage)).perform([request])
+        let observations = try RecognizedText.observations(in: try #require(bitmap.cgImage))
         let listText = headings.union(model.lines.map(\.name))
-        let text = try #require(request.results)
+        let text = try #require(observations)
             .sorted { $0.boundingBox.midY > $1.boundingBox.midY }
             .compactMap { $0.topCandidates(1).first?.string }
         try #require(text.contains("Rules"), "Rendered text: \(text)")

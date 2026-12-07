@@ -795,6 +795,71 @@ class AdaptersTest < Minitest::Test
     assert_equal "IMMUTABLE", create[:params][:image_tag_mutability]
   end
 
+  # The hourly figures' read of a repository: each image's digest and
+  # compressed size, 1,000 to a call, over every page; nil when there is no
+  # repository.
+  def test_a_repositorys_images_are_read_over_every_page
+    ecr = Aws::ECR::Client.new(stub_responses: true, region: "us-east-1")
+    ecr.stub_responses(:describe_images, repository_pages)
+    registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: nil, account_id: "123456789012", region: "us-east-1",
+                                                  push_role_arn: "arn", ecr_for_credentials: nil)
+    images = [{ digest: "a" * 64, size_bytes: 100 }, { digest: "b" * 64, size_bytes: 250 }, { digest: "c" * 64, size_bytes: nil }]
+    assert_equal({ images: images, complete: true }, registry.repository_images("aaaaaaaaaaaa"))
+    asked = ecr.api_requests.map { |r| r[:params] }
+    assert_equal ["apps/aaaaaaaaaaaa"] * 2, asked.map { |p| p[:repository_name] }
+    assert_equal [nil, "more"], asked.map { |p| p[:next_token] }
+    assert_equal [1000, 1000], asked.map { |p| p[:max_results] }
+
+    ecr.stub_responses(:describe_images, "RepositoryNotFoundException")
+    assert_nil registry.repository_images("aaaaaaaaaaaa")
+  end
+
+  # The caller is asked before each page after the first; once it says no,
+  # no further page is asked for and the answer says it is a part.
+  def test_a_repository_read_stops_when_its_caller_says_so
+    ecr = Aws::ECR::Client.new(stub_responses: true, region: "us-east-1")
+    ecr.stub_responses(:describe_images, repository_pages)
+    registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: nil, account_id: "123456789012", region: "us-east-1",
+                                                  push_role_arn: "arn", ecr_for_credentials: nil)
+    asked = 0
+    read = registry.repository_images("aaaaaaaaaaaa", more: lambda {
+      asked += 1
+      false
+    })
+    assert_equal [false, ["a" * 64, "b" * 64]], [read[:complete], read[:images].map { |image| image[:digest] }]
+    assert_equal [1, 1], [asked, ecr.api_requests.length]
+
+    asked = 0
+    ecr.stub_responses(:describe_images, repository_pages.last)
+    assert registry.repository_images("aaaaaaaaaaaa", more: -> { asked += 1 })[:complete]
+    assert_equal 0, asked, "a repository of one page asks nothing"
+  end
+
+  private def repository_pages
+    [{ image_details: [{ image_digest: "sha256:#{"a" * 64}", image_size_in_bytes: 100 },
+                       { image_digest: "sha256:#{"b" * 64}", image_size_in_bytes: 250 }], next_token: "more" },
+     { image_details: [{ image_digest: "sha256:#{"c" * 64}" }] }]
+  end
+
+  # BatchDeleteImage reports an image it did not delete in its reply: the
+  # code is returned, except for an image that was already gone.
+  def test_an_image_the_registry_did_not_delete_is_reported
+    ecr = Aws::ECR::Client.new(stub_responses: true, region: "us-east-1")
+    registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: nil, account_id: "123456789012", region: "us-east-1",
+                                                  push_role_arn: "arn", ecr_for_credentials: nil)
+    digest = "a" * 64
+    ecr.stub_responses(:batch_delete_image, { image_ids: [{ image_digest: "sha256:#{digest}" }], failures: [] })
+    assert_nil registry.delete_image("aaaaaaaaaaaa", digest)
+    assert_equal({ repository_name: "apps/aaaaaaaaaaaa", image_ids: [{ image_digest: "sha256:#{digest}" }] }, ecr.api_requests.last[:params])
+    failure = { image_id: { image_digest: "sha256:#{digest}" }, failure_reason: "made-up reason" }
+    ecr.stub_responses(:batch_delete_image, { failures: [failure.merge(failure_code: "ImageReferencedByManifestList")] })
+    assert_equal "ImageReferencedByManifestList", registry.delete_image("aaaaaaaaaaaa", digest)
+    ecr.stub_responses(:batch_delete_image, { failures: [failure.merge(failure_code: "ImageNotFound")] })
+    assert_nil registry.delete_image("aaaaaaaaaaaa", digest)
+    ecr.stub_responses(:batch_delete_image, "RepositoryNotFoundException")
+    assert_nil registry.delete_image("aaaaaaaaaaaa", digest)
+  end
+
   def test_push_credentials_are_a_session_scoped_to_one_repository
     sts = Aws::STS::Client.new(stub_responses: true, region: "us-east-1")
     sts.stub_responses(:assume_role, { credentials: { access_key_id: "ASIAEXAMPLE", secret_access_key: "made-up",
@@ -806,7 +871,10 @@ class AdaptersTest < Minitest::Test
                                                   push_role_arn: "arn:aws:iam::123456789012:role/leverage-hosting-push",
                                                   ecr_for_credentials: ->(_session) { ecr })
     credentials = registry.push_credentials("aaaaaaaaaaaa", 900)
-    assert_equal ["AWS", "made-up-token", Time.utc(2026, 12, 1, 10, 15)], credentials.values_at(:username, :password, :expires_at)
+    # The registry token's own expiry, here 12 hours after it is made, the
+    # validity AWS documents for an ECR authorization token: it keeps
+    # working after the role session it was made with has ended.
+    assert_equal ["AWS", "made-up-token", Time.utc(2026, 12, 1, 22)], credentials.values_at(:username, :password, :expires_at)
     assume = sts.api_requests.last[:params]
     assert_equal 900, assume[:duration_seconds]
     policy = JSON.parse(assume[:policy])

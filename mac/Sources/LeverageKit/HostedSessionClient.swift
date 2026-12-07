@@ -11,10 +11,14 @@ public enum HostedSessionError: Error, Equatable, Sendable {
     /// Account deletion refused the password entered for it.
     case passwordRejected
     /// Account deletion refused while Stripe still bills the account's
-    /// subscription: the owner cancels it first.
-    case subscriptionRunning
-    /// Account deletion refused because Stripe could not expire an open
-    /// checkout; nothing changed and the owner can try again.
+    /// subscription: the owner cancels it first. `message` is the account
+    /// service's own refusal, which says how to reach Stripe's billing
+    /// portal (FR-086), or nil when the reply has none.
+    case subscriptionRunning(message: String?)
+    /// Account deletion refused because Stripe could not be read or an open
+    /// checkout could not be expired; nothing changed and the owner can try
+    /// again. The app shows its own line: the service's text may speak of
+    /// its billing setup, which product copy never names.
     case billingUnavailable
     /// Account deletion refused because the account is the last verified,
     /// unlocked admin (FR-100): another account must be made admin first.
@@ -151,7 +155,7 @@ public struct HostedSessionClient: Sendable {
     }
 
     private struct AccountProblem: Decodable {
-        let error: String
+        let error: String?
         let code: String?
     }
 
@@ -164,6 +168,15 @@ public struct HostedSessionClient: Sendable {
     /// The account service's own JSON error text, if the reply is one.
     private static func problem(in http: HTTPURLResponse, data: Data) -> String? {
         accountProblem(in: http, data: data)?.error
+    }
+
+    /// A deletion refusal's own text for the owner, or nil when the reply
+    /// carries none, so the app shows its own line instead.
+    private static func refusal(_ problem: AccountProblem?) -> String? {
+        guard let text = problem?.error?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            return nil
+        }
+        return text
     }
 
     private static func isBase64URL(_ byte: UInt8) -> Bool {
@@ -226,10 +239,9 @@ public struct HostedSessionClient: Sendable {
             }
             throw HostedSessionError.passwordRejected
         case 409 where url == deletionEndpoint:
-            guard Self.accountProblem(in: http, data: data)?.code == "subscription_running" else {
-                throw HostedSessionError.invalidResponse
-            }
-            throw HostedSessionError.subscriptionRunning
+            let problem = Self.accountProblem(in: http, data: data)
+            guard problem?.code == "subscription_running" else { throw HostedSessionError.invalidResponse }
+            throw HostedSessionError.subscriptionRunning(message: Self.refusal(problem))
         case 503 where url == deletionEndpoint
             && Self.accountProblem(in: http, data: data)?.code == "billing_unavailable":
             throw HostedSessionError.billingUnavailable

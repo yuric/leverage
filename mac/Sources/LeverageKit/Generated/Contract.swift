@@ -1743,7 +1743,8 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 allowsBestEffortIsolation: true,
                 hasImageTool: true,
                 tool: HarnessTool(name: "agy", accountFolderVariable: Evidenced(nil, .help), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://antigravity.google/cli/install.sh")!, allowedHosts: ["antigravity.google"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
-                keyHiddenFromCommands: nil)
+                keyHiddenFromCommands: nil,
+                subagents: SubagentFacts(usageRead: Evidenced(.unknown, .unverified), usageReadVersion: nil, off: Evidenced(.noneKnown, .unverified), offVersion: nil))
         case .claudeCode: return HarnessDescriptor(
                 harness: .claudeCode,
                 displayName: "Claude Code",
@@ -1757,7 +1758,8 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 allowsBestEffortIsolation: true,
                 hasImageTool: false,
                 tool: HarnessTool(name: "claude", accountFolderVariable: Evidenced("CLAUDE_CONFIG_DIR", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["auth", "status"], reading: .jsonField("loggedIn")), .probe), signIn: Evidenced(SignIn(arguments: ["auth", "login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://claude.ai/install.sh")!, allowedHosts: ["claude.ai", "downloads.claude.ai"]), .documented), environment: Evidenced(["USER"], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
-                keyHiddenFromCommands: nil)
+                keyHiddenFromCommands: nil,
+                subagents: SubagentFacts(usageRead: Evidenced(.unknown, .unverified), usageReadVersion: nil, off: Evidenced(.noneKnown, .unverified), offVersion: nil))
         case .codex: return HarnessDescriptor(
                 harness: .codex,
                 displayName: "Codex",
@@ -1771,7 +1773,8 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 allowsBestEffortIsolation: true,
                 hasImageTool: true,
                 tool: HarnessTool(name: "codex", accountFolderVariable: Evidenced("CODEX_HOME", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["login", "status"], reading: .signedOutText("Not logged in")), .probe), signIn: Evidenced(SignIn(arguments: ["login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/sh"), url: URL(string: "https://chatgpt.com/codex/install.sh")!, allowedHosts: ["chatgpt.com", "releases.openai.com"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
-                keyHiddenFromCommands: nil)
+                keyHiddenFromCommands: nil,
+                subagents: SubagentFacts(usageRead: Evidenced(.unknown, .unverified), usageReadVersion: nil, off: Evidenced(.noneKnown, .unverified), offVersion: nil))
         case .grok: return HarnessDescriptor(
                 harness: .grok,
                 displayName: "Grok Build",
@@ -1785,7 +1788,8 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 allowsBestEffortIsolation: true,
                 hasImageTool: false,
                 tool: HarnessTool(name: "grok", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")), .probe), signIn: Evidenced(SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(nil, .unverified), environment: Evidenced([], .unverified), extraSearchFolders: Evidenced([".grok/bin"], .unverified), keyVariable: nil),
-                keyHiddenFromCommands: nil)
+                keyHiddenFromCommands: nil,
+                subagents: SubagentFacts(usageRead: Evidenced(.no, .unverified), usageReadVersion: nil, off: Evidenced(.noneKnown, .unverified), offVersion: nil))
         case .opencode: return HarnessDescriptor(
                 harness: .opencode,
                 displayName: "OpenCode",
@@ -1799,7 +1803,8 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 allowsBestEffortIsolation: true,
                 hasImageTool: false,
                 tool: HarnessTool(name: "opencode", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .unverified), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .unverified), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .no, readsFromTerminal: .no), .documented), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://opencode.ai/v2/install")!, allowedHosts: ["opencode.ai", "registry.npmjs.org"]), .documented), environment: Evidenced(["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_CONTENT", "OPENCODE_DB", "OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_AUTOUPDATE"], .unverified), extraSearchFolders: Evidenced([".opencode/bin"], .unverified), keyVariable: Evidenced("LEVERAGE_OPENCODE_API_KEY", .unverified)),
-                keyHiddenFromCommands: Evidenced(false, .unverified))
+                keyHiddenFromCommands: Evidenced(false, .unverified),
+                subagents: SubagentFacts(usageRead: Evidenced(.unknown, .unverified), usageReadVersion: nil, off: Evidenced(.buildAgentDenyRule, .documented), offVersion: "2.4.3"))
         }
     }
 }
@@ -1946,12 +1951,14 @@ public struct HarnessDescriptor: Equatable, Sendable {
     /// For a harness that runs tokens: whether the commands it runs are kept
     /// from reading the key (FR-069, ADR 0024 item 9); nil for one that runs none.
     public let keyHiddenFromCommands: Evidenced<Bool>?
+    /// What the runner knows of the tool's subagents (FR-221, ADR 0046 item 3).
+    public let subagents: SubagentFacts
 
     public init(
         harness: Harness, displayName: String, runtime: HarnessRuntime, acceptedLogins: [Provider],
         acceptedTokenWireFamilies: [WireFamily], canReview: Bool, canAct: Bool, canRunCommands: Bool,
         canDisableFileAndShellTools: Bool = false, allowsBestEffortIsolation: Bool = false, hasImageTool: Bool = false, tool: HarnessTool?,
-        keyHiddenFromCommands: Evidenced<Bool>? = nil
+        keyHiddenFromCommands: Evidenced<Bool>? = nil, subagents: SubagentFacts = .unknown
     ) {
         self.harness = harness
         self.displayName = displayName
@@ -1966,6 +1973,7 @@ public struct HarnessDescriptor: Equatable, Sendable {
         self.hasImageTool = hasImageTool
         self.tool = tool
         self.keyHiddenFromCommands = keyHiddenFromCommands
+        self.subagents = subagents
     }
 
     /// How the reference runner isolates a mention reply or a recommendation
@@ -1974,6 +1982,48 @@ public struct HarnessDescriptor: Equatable, Sendable {
         if canDisableFileAndShellTools { return .verified }
         return allowsBestEffortIsolation ? .bestEffort : .none
     }
+}
+
+/// Whether the runner's usage reading includes every subagent's usage
+/// (`subagent_usage_read`, FR-221).
+public enum SubagentUsageRead: String, Equatable, Sendable {
+    case yes = "true"
+    case no = "false"
+    case unknown
+}
+
+/// The way the runner turns a tool's subagents off (`subagent_off`, FR-221).
+public enum SubagentOffWay: String, Equatable, Sendable {
+    /// No way is known.
+    case noneKnown = "none"
+    /// A deny rule for the `subagent` action in the build agent's inline
+    /// configuration (opencode).
+    case buildAgentDenyRule = "build_agent_deny_rule"
+}
+
+/// A harness's two subagent facts (FR-221, ADR 0046 item 3), each with its
+/// evidence and the tool version it was checked or read on, nil when it was
+/// never checked.
+public struct SubagentFacts: Equatable, Sendable {
+    public let usageRead: Evidenced<SubagentUsageRead>
+    public let usageReadVersion: String?
+    public let off: Evidenced<SubagentOffWay>
+    public let offVersion: String?
+
+    public init(
+        usageRead: Evidenced<SubagentUsageRead>, usageReadVersion: String?, off: Evidenced<SubagentOffWay>,
+        offVersion: String?
+    ) {
+        self.usageRead = usageRead
+        self.usageReadVersion = usageReadVersion
+        self.off = off
+        self.offVersion = offVersion
+    }
+
+    /// Nothing known: no reading of subagents' usage and no way to turn them off.
+    public static let unknown = SubagentFacts(
+        usageRead: Evidenced(.unknown, .unverified), usageReadVersion: nil, off: Evidenced(.noneKnown, .unverified),
+        offVersion: nil)
 }
 
 /// How a mention reply or a recommendation run is isolated (FR-131).

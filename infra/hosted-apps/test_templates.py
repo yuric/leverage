@@ -944,6 +944,17 @@ class FailureAlarmsTest(unittest.TestCase):
         "database_close_failed": "counted by test_a_failed_database_close_is_counted_from_both_jobs",
         "budget_stop": "not a failure; leverage-hosting-budget-stopped alarms on the stop",
         "edge_reconciled": "not a failure: the hourly repair's changes",
+        "image_store_size": "not a failure: the hourly figures' sum of the apps' image repositories, which "
+                            "leverage-hosting-image-store-size reads as a size (ImageStoreSizeTest)",
+        "image_store_read_failed": "the figures run raises after every other app, the mends and the sweep "
+                                   "(jobs.rb, image_store), so the figures function's Errors alarm counts it",
+        "image_delete_refused": "the registry answered that it did not delete an image (images.rb, delete_unused): "
+                                "the image stays, the hourly pass hands it over again, and "
+                                "leverage-hosting-image-store-size watches the sum",
+        "image_prune_not_started": "the figures run raises at its end in the same way (jobs.rb, prune_images), "
+                                   "so the figures function's Errors alarm counts it",
+        "images_pruned": "not a failure: a teardown worker deleted images nothing may still bring live "
+                         "(images.rb, prune)",
         "database_guard": "not a failure: the minute guard's path, whether it runs (jobs.rb, guard_path)",
         "database_wake": "not a failure: the daily wake's seconds to an answer (jobs.rb, wake_database); a wake "
                          "that never answered raises, which leverage-hosting-wake-database-errors counts",
@@ -1017,6 +1028,9 @@ class FailureAlarmsTest(unittest.TestCase):
         "database_lease_unreleased": "not a failure: the release of an app's database lease failed after its "
                                      "operation finished; the lease lapses on its own after DatabaseLease::SECONDS "
                                      "(ADR 0035, database_lease.rb)",
+        "database_timeouts_failed": "the minute guard's reset of the app logins' timeouts did not finish; "
+                                    "the guard's passes still end idle sessions and long statements, and "
+                                    "the next run the guard acts in resets the timeouts again (jobs.rb, database_guard)",
         "deploy_route_withdrawn": "not a failure: a Waive withdrew the route of a deploy with no earlier version it "
                                   "may put back (HA-11, remover.rb, restore_previous!)",
     }
@@ -2360,8 +2374,9 @@ class SweepTest(unittest.TestCase):
         teardown = "\n".join(resource_block(service, "Teardown"))
         self.assertIn("FunctionName: leverage-hosting-teardown", teardown)
         self.assertNotIn("TEARDOWN_FUNCTION_NAME", teardown)
-        roles = "\n".join(resource_block((HERE / "roles.yaml").read_text(), "DeployRole"))
-        self.assertIn("role/leverage-hosting-deploy", teardown)
+        roles = "\n".join(resource_block((HERE / "roles.yaml").read_text(), "TeardownRole") or [])
+        self.assertIn("role/leverage-hosting-teardown", teardown)
+        self.assertNotIn("lambda:InvokeFunction", roles)
         self.assertNotIn(":function:leverage-hosting-teardown", roles)
         remover = (HERE.parent.parent / "hosting" / "lib" / "hosting" / "remover.rb").read_text()
         removal = remover[remover.index("    def run_deploy_removal("):remover.index("    # Waits until no site unpacker")]
@@ -2561,6 +2576,7 @@ class DynamoPermissionsTest(unittest.TestCase):
 
     def role_actions(self, role):
         block = resource_block((HERE / "roles.yaml").read_text(), role)
+        self.assertIsNotNone(block, f"roles.yaml has no {role}")
         return set(re.findall(r"dynamodb:\w+", "\n".join(block)))
 
     def test_the_control_function_may_do_what_its_calls_do(self):
@@ -2570,14 +2586,72 @@ class DynamoPermissionsTest(unittest.TestCase):
         self.assertIn("dynamodb:ConditionCheckItem", used)
         self.assertEqual(set(), used - self.role_actions("HostingRole"))
 
-    def test_the_deploy_and_teardown_functions_may_do_what_their_calls_do(self):
+    def test_the_deploy_function_may_do_what_its_calls_do(self):
         files = ["deployer.rb", "remover.rb", "images.rb", "edge_sites.rb", "site_unpacker.rb"]
         used = self.used([(self.LIB / file).read_text() for file in files])
         self.assertEqual(set(), used - self.role_actions("DeployRole"))
 
-    def test_the_jobs_and_admin_functions_may_do_what_their_calls_do(self):
+    def test_the_jobs_function_may_do_what_its_calls_do(self):
         used = self.used([path.read_text() for path in self.LIB.glob("*.rb") if path.name != "store.rb"])
         self.assertEqual(set(), used - self.role_actions("JobsRole"))
+
+    def test_the_admin_function_may_do_what_its_calls_do(self):
+        """What AdminApi calls: its own routes, Renaming (an admin's
+        rename), Remover#start (take down) and Teardown#mark (an account's
+        teardown, with the progress it answers). Nothing else of the
+        library runs in it."""
+        remover = self.methods((self.LIB / "remover.rb").read_text())
+        texts = [(self.LIB / "admin_api.rb").read_text(), (self.LIB / "renaming.rb").read_text(),
+                 remover["start"], remover["restart_due?"], remover["mark"], remover["progress"], remover["apps_left"]]
+        used = self.used(texts)
+        self.assertIn("dynamodb:ConditionCheckItem", used)
+        actions = self.role_actions("AdminRole")
+        self.assertEqual(set(), used - actions)
+        # The adapter never batches (aws/dynamo.rb): nothing asks for these.
+        self.assertEqual(set(), actions & {"dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"})
+
+    # What the teardown function runs (handlers.rb, teardown_worker): every
+    # Remover method but the ones that start a removal for a caller (the
+    # control API's, the admin API's and the sweep's), Teardown but its
+    # mark, and what Deployer#repair reaches, with the lease and database
+    # code a removal drops a database through.
+    NOT_THE_TEARDOWN_WORKERS = ["start", "restart_due?", "remove_deploy", "decide_waive", "keeps_answering?",
+                                "fail_unfinished!", "start_deploy_removal", "mark"]
+
+    def teardown_texts(self):
+        # methods() reads the file without its comment lines, so the
+        # excluded bodies are cut from the same text, and each must be there.
+        remover_file = (self.LIB / "remover.rb").read_text()
+        remover_text = "\n".join(line for line in remover_file.split("\n") if not line.lstrip().startswith("#"))
+        remover = self.methods(remover_file)
+        for name in self.NOT_THE_TEARDOWN_WORKERS:
+            self.assertIn(remover[name], remover_text, f"remover.rb, {name}: not in the text it is cut from")
+            remover_text = remover_text.replace(remover[name], "")
+        deployer = self.methods((self.LIB / "deployer.rb").read_text())
+        # A call is a bare name, self.class.name or Deployer.name.
+        call = lambda other: rf"(?:(?<![\w.\"])|(?<=self\.class\.)|(?<=Deployer\.)){re.escape(other)}(?![\w\"])"
+        reached = set()
+        todo = ["repair"] + re.findall(r"Deployer\.(\w+[!?]?)", remover_text)
+        while todo:
+            name = todo.pop()
+            if name in reached or name not in deployer:
+                continue
+            reached.add(name)
+            body = deployer[name].split("\n", 1)[1]
+            todo.extend(other for other in deployer if other != name and other not in reached and re.search(call(other), body))
+        # The calls the trace must follow, which a bare-name match misses.
+        for name in ("restorable_previous", "retire_wrong_previous", "previous_id", "legacy_previous_id"):
+            self.assertIn(name, reached)
+        return [remover_text] + [deployer[name] for name in sorted(reached)] + [
+            (self.LIB / file).read_text() for file in ("images.rb", "edge_sites.rb", "database_lease.rb", "app_database.rb")]
+
+    def test_the_teardown_function_may_do_what_its_calls_do(self):
+        used = self.used(self.teardown_texts())
+        self.assertIn("dynamodb:DeleteItem", used)
+        actions = self.role_actions("TeardownRole")
+        self.assertEqual(set(), used - actions)
+        # No call of the teardown worker puts an item or batches.
+        self.assertEqual(set(), actions & {"dynamodb:PutItem", "dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"})
 
     def test_the_router_may_do_what_its_calls_do(self):
         used = self.used([(self.LIB / "router.rb").read_text()])
@@ -2623,6 +2697,188 @@ class PushRoleTest(unittest.TestCase):
         self.assertIn("Effect: Allow", trust)
         [uploads] = [s for s in self.push.split("- Effect: ") if "ecr:PutImage" in s]
         self.assertIn("repository/apps/*'", uploads)
+
+
+class ImageStoreSizeTest(unittest.TestCase):
+    """The hourly figures log the sum of the apps' image repositories
+    (jobs.rb, figures) and one alarm fires on it (HA-29)."""
+
+    LIB = HERE.parent.parent / "hosting" / "lib" / "hosting"
+
+    def setUp(self):
+        alarms = (HERE / "alarms.yaml").read_text()
+        self.metric = "\n".join(resource_block(alarms, "ImageStoreSizeMetric") or [])
+        self.alarm = "\n".join(resource_block(alarms, "ImageStoreSize") or [])
+
+    def test_the_figures_line_is_read_as_bytes_from_the_figures_log_group(self):
+        self.assertIn("Type: AWS::Logs::MetricFilter", self.metric)
+        self.assertIn("LogGroupName: /aws/lambda/leverage-hosting-figures", self.metric)
+        self.assertIn("FilterPattern: '{ $.event = \"image_store_size\" }'", self.metric)
+        self.assertIn("MetricName: ImageStoreBytes, MetricValue: '$.bytes', Unit: Bytes", self.metric)
+        jobs = (self.LIB / "jobs.rb").read_text()
+        self.assertRegex(jobs, r'"event" => "image_store_size", "bytes" => \w+')
+
+    def test_one_alarm_fires_on_the_sum_past_300_gb(self):
+        self.assertIn("Type: AWS::CloudWatch::Alarm", self.alarm)
+        for line in ["AlarmName: leverage-hosting-image-store-size", "Namespace: Leverage/Hosting",
+                     "MetricName: ImageStoreBytes", "Statistic: Maximum", "Period: 3600",
+                     "EvaluationPeriods: 2", "DatapointsToAlarm: 2",
+                     "Threshold: 300000000000", "ComparisonOperator: GreaterThanThreshold",
+                     "TreatMissingData: missing", "AlarmActions: [!Ref Topic]", "DependsOn: ImageStoreSizeMetric"]:
+            with self.subTest(line=line):
+                self.assertIn(line, self.alarm)
+
+    def test_the_bounds_the_readme_states_are_the_codes(self):
+        readme = (HERE / "README.md").read_text()
+        deployer = (self.LIB / "deployer.rb").read_text()
+        self.assertIn("MAX_IMAGE_BYTES = 1024**3\n", deployer)
+        self.assertIn("over 1 GiB", readme)
+        # No ECR lifecycle policy: an image count rule could expire the
+        # live image or the one a Waive puts back.
+        for path in self.LIB.rglob("*.rb"):
+            self.assertNotIn("lifecycle_policy", path.read_text(), path.name)
+        self.assertNotIn("PutLifecyclePolicy", readme)
+
+
+class OwnRolesTest(unittest.TestCase):
+    """The admin API and the teardown worker each run as a role of their
+    own (README, Roles of the admin API and the teardown worker), holding
+    what their code calls and no more: the admin API no Data API, no
+    database secret and no invoke of an app; the teardown worker no
+    receipt key. What each calls is read from hosting/lib/hosting
+    (admin_api.rb, remover.rb, aws/*.rb)."""
+
+    def setUp(self):
+        self.roles = (HERE / "roles.yaml").read_text()
+        self.service = (HERE / "service.yaml").read_text()
+
+    def role(self, name):
+        block = resource_block(self.roles, name)
+        self.assertIsNotNone(block, f"roles.yaml has no {name}")
+        # The permissions, not the trust policy that lets Lambda assume it.
+        return "\n".join(block).split("Policies:", 1)[1]
+
+    def function_role(self, function):
+        [role] = re.findall(r"^      Role: .*:role/(leverage-hosting[\w-]*)'$", "\n".join(resource_block(self.service, function)),
+                            re.MULTILINE)
+        return role
+
+    def test_the_admin_function_has_its_own_role(self):
+        self.assertEqual("leverage-hosting-admin", self.function_role("Admin"))
+        self.assertIn("RoleName: leverage-hosting-admin\n", "\n".join(resource_block(self.roles, "AdminRole")))
+        self.assertNotEqual(self.function_role("Admin"), self.function_role("Figures"))
+        self.assertIn("RoleName: leverage-hosting-jobs\n", "\n".join(resource_block(self.roles, "JobsRole")))
+
+    def test_the_admin_role_holds_no_database_and_no_app_rights(self):
+        admin = self.role("AdminRole")
+        for forbidden in ("rds-data:", "secretsmanager:", "function:app-", "kms:", "ecr:", "s3:", "iam:", "sts:",
+                          "cloudwatch:", "logs:StartQuery", "lambda:GetFunction", "lambda:Update", "lambda:Create"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, admin)
+        # Its one invoke: the teardown worker (Remover#start, Teardown#mark).
+        self.assertEqual(["function:leverage-hosting-teardown'"], re.findall(r"function:[\w*-]+'", admin))
+        self.assertEqual(1, admin.count("lambda:InvokeFunction"))
+        self.assertIn("log-group:/aws/lambda/leverage-hosting-admin:log-stream:*", admin)
+        self.assertEqual(1, admin.count("log-group:"))
+
+    def test_the_jobs_role_keeps_the_admin_log_group_for_a_rollback(self):
+        """Two phases: the roles stack goes first and a service rollback to a
+        release from before AdminRole runs the admin function as the jobs
+        role again, which must still log. A follow-up removes it (README)."""
+        self.assertIn("log-group:/aws/lambda/leverage-hosting-admin:log-stream:*", self.role("JobsRole"))
+        self.assertIn("PolicyName: run-the-admin-api-and-jobs\n", "\n".join(resource_block(self.roles, "JobsRole")))
+
+    def test_the_teardown_function_has_its_own_role(self):
+        self.assertEqual("leverage-hosting-teardown", self.function_role("Teardown"))
+        self.assertIn("RoleName: leverage-hosting-teardown\n", "\n".join(resource_block(self.roles, "TeardownRole")))
+        self.assertNotEqual(self.function_role("Teardown"), self.function_role("Deploy"))
+        self.assertEqual("leverage-hosting-deploy", self.function_role("Deploy"))
+        # Kept for a rollback, as the jobs role keeps the admin log group.
+        self.assertIn("log-group:/aws/lambda/leverage-hosting-teardown:log-stream:*", self.role("DeployRole"))
+
+    def test_only_the_deploy_role_may_set_or_read_a_repository_policy(self):
+        """Lambda adds its pull grant to an app's repository during
+        CreateFunction and UpdateFunctionCode, only if the caller may get
+        and set the repository policy, and repositories are made with none.
+        No code calls either action, so no other role holds them."""
+        for template in TEMPLATES:
+            text = template.read_text()
+            for action in ("ecr:GetRepositoryPolicy", "ecr:SetRepositoryPolicy"):
+                with self.subTest(template=template.name, action=action):
+                    self.assertEqual(1 if template.name == "roles.yaml" else 0, text.count(action))
+        self.assertIn("ecr:SetRepositoryPolicy\n", self.role("DeployRole"))
+        self.assertIn("ecr:GetRepositoryPolicy\n", self.role("DeployRole"))
+        self.assertNotRegex(self.roles, r"ecr:\*|ecr:[A-Za-z]*RepositoryPolic[a-z]*\*")
+
+    def test_the_teardown_role_holds_what_a_removal_needs_and_no_signing_key(self):
+        teardown = self.role("TeardownRole")
+        for needed in ("lambda:DeleteFunction", "lambda:GetFunction\n", "lambda:ListVersionsByFunction", "ecr:BatchDeleteImage",
+                       "ecr:DeleteRepository", "rds-data:ExecuteStatement", "s3:DeleteObject", "s3:ListBucket",
+                       "dynamodb:Scan", "log-group:/aws/lambda/leverage-hosting-teardown:log-stream:*"):
+            with self.subTest(needed=needed):
+                self.assertIn(needed, teardown)
+        for forbidden in ("kms:", "iam:", "sts:", "lambda:Create", "lambda:Update", "lambda:Publish", "lambda:InvokeFunction",
+                          "lambda:PutFunctionConcurrency", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",
+                          "ec2:", "s3:PutObject"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, teardown)
+
+    def test_only_the_deploy_role_signs_receipts(self):
+        signs = "\n".join(resource_block(self.roles, "DeploySignsReceipts"))
+        self.assertRegex(signs, r"Roles: \[!Ref DeployRole\]")
+        # The function that takes apps down runs as no role that signs.
+        self.assertNotEqual("leverage-hosting-deploy", self.function_role("Teardown"))
+        self.assertNotEqual("leverage-hosting-deploy", self.function_role("Admin"))
+        self.assertNotIn("TeardownRole", signs)
+        self.assertNotIn("AdminRole", signs)
+        self.assertEqual(1, self.roles.count("kms:Sign"))
+        key = (HERE / "receipt-key.yaml").read_text()
+        for role in ("leverage-hosting-teardown", "leverage-hosting-admin", "leverage-hosting-jobs"):
+            self.assertNotIn(role, key)
+        # The key policy denies every signer but the deploy role and allows
+        # only it, so any other role, the teardown worker's included, is
+        # refused whatever its own policy says.
+        [deny] = [b for b in key.split("- Sid: ") if b.startswith("OnlyTheDeployRoleSigns")]
+        self.assertIn("ArnNotEquals: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-deploy'}", deny)
+        allows = [b for b in key.split("- Sid: ") if "kms:Sign" in b and "Effect: Allow" in b]
+        self.assertEqual(1, len(allows))
+        self.assertIn("role/leverage-hosting-deploy'}", allows[0])
+
+    def test_the_new_roles_write_the_edge_and_pass_no_role(self):
+        edge = "\n".join(resource_block(self.roles, "EdgeWrites"))
+        for role in ("HostingRole", "JobsRole", "DeployRole", "AdminRole", "TeardownRole"):
+            self.assertRegex(edge, rf"Roles: \[[^\]]*!Ref {role}[,\]]")
+        organization = (HERE / "organization.yaml").read_text()
+        [passing] = [b for b in organization.split("- Sid: ") if b.startswith("HostingRolesPassOnlyTheAppRole")]
+        for role in ("leverage-hosting", "leverage-hosting-jobs", "leverage-hosting-deploy", "leverage-hosting-site-unpack",
+                     "leverage-hosting-admin", "leverage-hosting-teardown"):
+            self.assertIn(f"iam::*:role/{role}'", passing)
+
+
+class AsyncEventsDroppedAlarmsTest(unittest.TestCase):
+    """The deploy and teardown workers are invoked asynchronously and retry
+    twice. An event dropped after three failed attempts is already counted by
+    the -errors alarms; only AsyncEventsDropped shows an event that expired or
+    was throttled before it ran, which raises no Errors (D110)."""
+
+    def setUp(self):
+        self.alarm_blocks = block_text((HERE / "alarms.yaml").read_text(), "AWS::CloudWatch::Alarm")
+
+    def test_dropped_async_events_of_the_deploy_and_teardown_workers_alarm(self):
+        for function in ("deploy", "teardown"):
+            with self.subTest(function=function):
+                [alarm] = [a for a in self.alarm_blocks
+                           if "MetricName: AsyncEventsDropped" in a
+                           and f"Value: leverage-hosting-{function}}}" in a]
+                self.assertIn(f"AlarmName: leverage-hosting-{function}-async-events-dropped", alarm)
+                self.assertIn("Namespace: AWS/Lambda", alarm)
+                self.assertIn("Statistic: Sum", alarm)
+                self.assertIn("Period: 300", alarm)
+                self.assertIn("EvaluationPeriods: 1\n", alarm)
+                self.assertIn("Threshold: 1\n", alarm)
+                self.assertIn("ComparisonOperator: GreaterThanOrEqualToThreshold", alarm)
+                self.assertIn("TreatMissingData: notBreaching", alarm)
+                self.assertIn("AlarmActions: [!Ref Topic]", alarm)
 
 
 if __name__ == "__main__":
