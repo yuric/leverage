@@ -1719,6 +1719,21 @@ Linux; see `.github/workflows/ci.yml`.
 No move to a server the owner controls is planned; this section changes
 if one is.
 
+### The Wait tag switch
+
+Proposed, not built: Wait tags (FR-222, in
+[#421](https://github.com/yuric/leverage/pull/421)) would have a switch of
+their own in the API, `LEVERAGE_WAIT_TAGS_ENABLED`, off unless it is
+`true`. The app cannot set it. While it is off the task page reports that
+Wait tags are not offered, so the Mac shows no Wait kind, and the API
+refuses a new Wait tag, or a change to Wait, with `invalid_state`. Turning
+it off releases no task: Wait tags already open keep their tasks waiting
+until they resolve or the owner resolves or removes them. A source build
+turns it on in `.env`, which `compose.yaml` passes to the API. The public
+app's native workspace (`scripts/runtime-prototype/native/runtime.rb`)
+starts the API with an environment of its own that never sets it, so Wait
+tags stay off in every public build until a release sets it.
+
 ## Verifying a deployment
 
 For the app: the health line at the foot of the window's left pane says
