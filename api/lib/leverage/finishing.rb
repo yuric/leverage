@@ -8,18 +8,11 @@ module Leverage
 
     def settle(ctx, task, by:)
       return unless task.state == "finishing" && Actions.approvals_complete?(task)
+      return complete(ctx, task) if Actions.all_resolved?(task)
+      # Only Deploy a live app is left: it is the helper's, the task waits
+      # for its receipt (FR-177, FR-179), and the builder's part is done.
+      return finish_builder_part(ctx, task) unless Actions.first_approved_open(task)
 
-      unless Actions.first_approved_open(task)
-        # Deploy a live app is the helper's: the task waits for its receipt
-        # (FR-177, FR-179), and the builder's part is done.
-        return finish_builder_part(ctx, task) if HostedApps.open_deploy(task)
-
-        Leases.end_lease(ctx, task)
-        task.update!(state: "done", holder_seat_id: nil, resume_pending_since: nil)
-        done = ctx.emit("task.done", task: task, payload: {})
-        Questions.withdraw_jobs(ctx, task)
-        return done
-      end
       seat = builder(task)
       return lose_builder(ctx, task, cause: by) unless seat&.enabled && seat.removed_at.nil?
 
@@ -28,6 +21,22 @@ module Leverage
       task.reload
       grant_lease(ctx, task, seat, paused: Holds.pausing?(task))
       place_lease(ctx, task, seat, cause: by)
+    end
+
+    # Completes a task (ADR 0015): its lease ends, it is Done with no holder
+    # and no resume pending, task.done is written (which resolves the
+    # Blocked tags naming it, TaskTags.on_done) and its question jobs are
+    # withdrawn. Every path to Done calls this: settle, Report action
+    # done and Record deploy receipt for the last open action, and Review
+    # passes with no outward action. Context#emit refuses task.done
+    # anywhere else (test/engine/one_completion_test.rb). Returns the
+    # task.done Event.
+    def complete(ctx, task)
+      Leases.end_lease(ctx, task)
+      task.update!(state: "done", holder_seat_id: nil, resume_pending_since: nil)
+      done = ctx.completing_task { ctx.emit("task.done", task: task, payload: {}) }
+      Questions.withdraw_jobs(ctx, task)
+      done
     end
 
     # FR-179: when no action waits for a decision and only Deploy a live
