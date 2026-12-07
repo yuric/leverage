@@ -2070,7 +2070,8 @@ so a service rollback to a release from before this change, which runs
 those functions as the old roles again, still logs. A follow-up change
 removes both once no such release is a rollback target. The jobs role's
 inline policy keeps its name, `run-the-admin-api-and-jobs`: renaming it
-would delete and put the policy, a window with no rights.
+may delete the old policy and put the new one, a window with no rights (not
+checked against CloudFormation).
 
 The service control policy `HostingRolesPassOnlyTheAppRole` lists both new
 roles, so neither can pass any role. The receipt key stacks are unchanged:

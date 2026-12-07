@@ -216,11 +216,19 @@ teardown_rule="$glob"'
   [.[].Statement | arr[] | select(.Effect == "Allow")] as $s
   | ($s | length) > 0
   and all($s[]; has("NotAction") or has("NotResource") | not)
-  and all($s[]; (.Action | arr | any(hit("kms:Sign") or hit("kms:GetPublicKey") or hit("kms:Decrypt")
+  and all($s[]; (.Action | arr | any(ascii_downcase | startswith("kms:"))) | not)
+  and all($s[]; (.Action | arr | any(hit("kms:Sign") or hit("kms:Verify") or hit("kms:GetPublicKey") or hit("kms:Decrypt")
         or hit("lambda:InvokeFunction") or hit("lambda:InvokeAsync") or hit("lambda:InvokeFunctionUrl")
         or hit("iam:PassRole"))) | not)'
 check 'teardown role: no kms action, no invoke, no iam:PassRole' \
   "$teardown_rule" "$(role_documents leverage-hosting-teardown)"
+# Both roles carry exactly one managed policy, the edge writes (EdgeWrites),
+# the account's own as for the control role.
+for role in leverage-hosting-admin leverage-hosting-teardown; do
+  check "$role: only the managed policy leverage-hosting-edge-writes" \
+    ". | length == 1 and .[0].PolicyArn == \"$edge_arn\"" \
+    "$("${aws_cmd[@]}" iam list-attached-role-policies --role-name "$role" --query AttachedPolicies)"
+done
 # Each function runs as the role made for it (service.yaml): a role of its
 # own is no use if the function still runs as another.
 for pair in leverage-hosting-admin:leverage-hosting-admin leverage-hosting-teardown:leverage-hosting-teardown; do

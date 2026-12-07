@@ -167,6 +167,10 @@ HEALTHY = {
     f"iam get-policy {EDGE_ARN}": "v1",
     f"iam get-policy-version {EDGE_ARN} v1": EDGE_DOCUMENT,
     # roles.yaml's AdminRole and TeardownRole, in the shape the checks read.
+    "iam list-attached-role-policies leverage-hosting-admin": [
+        {"PolicyName": "leverage-hosting-edge-writes", "PolicyArn": EDGE_ARN}],
+    "iam list-attached-role-policies leverage-hosting-teardown": [
+        {"PolicyName": "leverage-hosting-edge-writes", "PolicyArn": EDGE_ARN}],
     "iam list-role-policies leverage-hosting-admin": ["admin"],
     "iam get-role-policy leverage-hosting-admin admin": {"Version": "2012-10-17", "Statement": [
         {"Effect": "Allow", "Action": ["dynamodb:GetItem"], "Resource": ["arn:aws:dynamodb:us-east-1:111111111111:table/x"]},
@@ -455,7 +459,7 @@ class CheckGuardrailsTest(unittest.TestCase):
         self.assertIn(self.ADMIN, result.stderr)
 
     def test_the_teardown_role_may_not_sign_invoke_or_pass_a_role(self):
-        for action in ("kms:Sign", "kms:*", "kms:Sig*", "lambda:InvokeFunction", "lambda:Invoke*", "iam:PassRole",
+        for action in ("kms:Sign", "kms:*", "kms:Sig*", "kms:Verify", "KMS:ReEncrypt", "lambda:InvokeFunction", "lambda:Invoke*", "iam:PassRole",
                        "iam:Pass*", "*"):
             with self.subTest(action):
                 result = self.with_statement("teardown", "teardown", {"Effect": "Allow", "Action": action, "Resource": "*"})
@@ -463,6 +467,19 @@ class CheckGuardrailsTest(unittest.TestCase):
                 self.assertIn(self.TEARDOWN, result.stderr)
         result = self.with_statement("teardown", "teardown", {"Effect": "Allow", "NotAction": "kms:*", "Resource": "*"})
         self.assertEqual(1, result.returncode, result.stdout)
+
+    def test_the_admin_and_teardown_roles_hold_only_the_edge_writes_policy(self):
+        other = {"PolicyName": "AdministratorAccess", "PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"}
+        edge = HEALTHY["iam list-attached-role-policies leverage-hosting-admin"][0]
+        foreign = dict(edge, PolicyArn=f"arn:aws:iam::999999999999:policy/leverage-hosting-edge-writes")
+        for role in ("admin", "teardown"):
+            for name, attached in (("an extra policy", [edge, other]), ("none", []), ("another", [other]),
+                                   ("another account's", [foreign])):
+                with self.subTest(role=role, case=name):
+                    result = self.run_script({f"iam list-attached-role-policies leverage-hosting-{role}": attached})
+                    self.assertEqual(1, result.returncode, result.stdout)
+                    self.assertIn(f"FAIL  leverage-hosting-{role}: only the managed policy leverage-hosting-edge-writes",
+                                  result.stderr)
 
     def test_each_function_must_run_as_its_own_role(self):
         for function in ("admin", "teardown"):

@@ -2605,20 +2605,29 @@ class DynamoPermissionsTest(unittest.TestCase):
                                 "fail_unfinished!", "start_deploy_removal", "mark"]
 
     def teardown_texts(self):
-        remover_text = (self.LIB / "remover.rb").read_text()
-        remover = self.methods(remover_text)
+        # methods() reads the file without its comment lines, so the
+        # excluded bodies are cut from the same text, and each must be there.
+        remover_file = (self.LIB / "remover.rb").read_text()
+        remover_text = "\n".join(line for line in remover_file.split("\n") if not line.lstrip().startswith("#"))
+        remover = self.methods(remover_file)
         for name in self.NOT_THE_TEARDOWN_WORKERS:
+            self.assertIn(remover[name], remover_text, f"remover.rb, {name}: not in the text it is cut from")
             remover_text = remover_text.replace(remover[name], "")
         deployer = self.methods((self.LIB / "deployer.rb").read_text())
-        reached, todo = set(), ["repair"]
+        # A call is a bare name, self.class.name or Deployer.name.
+        call = lambda other: rf"(?:(?<![\w.\"])|(?<=self\.class\.)|(?<=Deployer\.)){re.escape(other)}(?![\w\"])"
+        reached = set()
+        todo = ["repair"] + re.findall(r"Deployer\.(\w+[!?]?)", remover_text)
         while todo:
             name = todo.pop()
-            if name in reached:
+            if name in reached or name not in deployer:
                 continue
             reached.add(name)
             body = deployer[name].split("\n", 1)[1]
-            todo.extend(other for other in deployer if other != name and other not in reached and
-                        re.search(rf"(?<![\w.\"]){re.escape(other)}(?![\w\"])", body))
+            todo.extend(other for other in deployer if other != name and other not in reached and re.search(call(other), body))
+        # The calls the trace must follow, which a bare-name match misses.
+        for name in ("restorable_previous", "retire_wrong_previous", "previous_id", "legacy_previous_id"):
+            self.assertIn(name, reached)
         return [remover_text] + [deployer[name] for name in sorted(reached)] + [
             (self.LIB / file).read_text() for file in ("images.rb", "edge_sites.rb", "database_lease.rb", "app_database.rb")]
 

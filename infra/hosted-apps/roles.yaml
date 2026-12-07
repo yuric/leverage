@@ -217,8 +217,9 @@ Resources:
             Condition:
               StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
       Policies:
-        # The name is historical (the admin API once ran here too); renaming it
-        # would delete and put the policy, a window with no rights at all.
+        # The name is historical (the admin API once ran here too). Renaming
+        # it may delete the old policy and put the new one, a window with no
+        # rights at all; this has not been checked against CloudFormation.
         - PolicyName: run-the-admin-api-and-jobs
           PolicyDocument:
             Version: '2012-10-17'
