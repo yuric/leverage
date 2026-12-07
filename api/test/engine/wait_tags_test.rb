@@ -215,7 +215,8 @@ class WaitTagsTest < ActiveSupport::TestCase
       resolved.payload["resolution_source"] ]
     assert_equal [ "resolved", 2 ], tag.reload.values_at(:state, :revision)
     assert_equal waiting, Leverage::Eligibility.next_task(@builder)
-    assert_empty Leverage::LogAudit.call(Workspace.find(scenario.workspace_id), after_seq: 0)
+    assert Leverage::LogAudit::Directing.automatic_resolution?(resolved, events, { waiting.id => "ready" }),
+      "the audit takes a Wait tag's Done resolution as automatic"
   end
 
   test "cancelling a named task opens one Needs you item on each waiting task and keeps the tag open" do
