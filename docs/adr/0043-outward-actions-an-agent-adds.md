@@ -61,13 +61,16 @@ reference or an evidence link, and it has no hook at the start of an action.
    the approval instruction or its eval suite.
 4. **Authorship travels with the action.** Each action records whether a
    seat or the owner wrote it, and which seat. The owner's Edit contract
-   makes it the owner's only when it changes that action's kind,
-   description or condition; actions are matched by identity, not
-   position, so an unrelated edit keeps the mark. An action sent with no
-   id is matched to an unmatched existing action with the same kind,
+   makes it the owner's only when it changes that action's kind or
+   description; changing or removing its condition keeps the mark, so the
+   action still waits for the owner alone. Actions are matched by
+   identity, not position, so an unrelated edit keeps the mark: inputs
+   with an id are matched first, and an unknown id, an id sent twice or
+   an id of another task's action is refused `invalid`. Then an input with
+   no id is matched to an unmatched existing action with the same kind,
    description and condition, so a client that omits ids keeps the mark
-   too, and the planner's draft sends each action back with its id and
-   condition.
+   too. The contract form and the planner's draft send each action back
+   with its id and condition.
 5. **The adder does not review, while the switch is on.** Beyond past
    holders, the seat that added the task, and the seat that added or held
    the task it was added from, are excluded at `review.assign`. The task
@@ -109,7 +112,10 @@ reference or an evidence link, and it has no hook at the start of an action.
 ## Consequences
 
 - The registry's `seat_permissions` list, `SeatPermissions`, `ActionInput`
-  (a `condition`), `CreateTaskRequest` (an `actions` field), the
+  (an optional `condition`, and an optional `id` that names an existing
+  action of the task in Complete or Edit contract; an agent's Add task
+  that sends an `id` is refused `invalid`), `CreateTaskRequest` (an
+  `actions` field), the
   `start_action` request (evidence) and the `action.started` payload
   change, with the generated Swift copy. The planner's draft result
   sends each action's id and condition, and the recommendation job skips
