@@ -52,7 +52,10 @@ and the id and reset time of the account a task waits for.
    board.** A separate read shapes each row from named fields only. A field
    added to the owner's board later never reaches a seat unless this read
    adds it, and a test fails if the answer contains any key outside the
-   allowlist.
+   allowlist. A seat's name is shown as the owner set it. By default that
+   is its login's label (provider and credential name, and a token's
+   model), filtered through `LEVERAGE_TOKEN_IN_TEXT` as the join
+   instructions filter it (`join_instructions.rb`).
 5. **A task says only whether it is held.** Each row carries `held`, true
    while the task has any open hold, and no hold reason, hold time, lease
    due time, blocked flag or Needs you item. An earlier draft grouped the
@@ -64,16 +67,43 @@ and the id and reset time of the account a task waits for.
    nothing beside it to differ. The row's change time is when the task's
    state last changed (`state_changed_at`), which opening or closing a
    hold does not touch.
-6. **Needs you is one count per project.** The issue asks for Needs you
-   items, so each project in the answer carries the number of open items
-   whose subject is a task of that project, leaving out Account signed out,
-   Token stopped working, Limit with no reset time, Task budget reached,
-   Project budget reached and No reviewer is eligible (which opens when
-   every reviewer's accounts are limited or signed out and clears at the
-   reset, `reviewer_eligibility.rb`). No item is listed, and project-level and
-   workspace-level items are not counted. The count can show that a
-   project has a held task without a counted item, but not which of a
-   limit, a sign-out, a budget, an owner hold or a Pause holds it.
+6. **Needs you is one count per project, of listed kinds only.** The issue
+   asks for Needs you items, so each project in the answer carries the
+   number of open items whose subject is a task of that project and whose
+   kind is on an explicit list of counted kinds. No item is listed, and
+   project-level, seat-level and workspace-level items are not counted.
+   Two reviews in a row found a kind that leaked account state through a
+   list of kinds left out, so the read names the kinds it counts instead,
+   and a kind added to `needs_you.json` later is counted only once it is
+   classified. A kind is counted only if it is about a task, and nothing
+   about accounts or credentials (limits, sign-outs, resets), seat
+   availability or connection, other projects, other seats' capability
+   declarations or the Mac's Docker, helper or hosting account opens or
+   clears it. Each task kind of `needs_you.json`, classified against the
+   code:
+
+   | Kind | Counted | Why |
+   | --- | --- | --- |
+   | `past_round_limit` | Yes | Opens on a failed review past the round limit (`fail_review.rb`); closes on the owner's One more round, a contract edit or Cancel. |
+   | `check_past_rerun_limit` | Yes | Opens when a model-checked gate would run a fourth time in a round on changed inputs, counted per rule, hook, round and subject (`RerunLimit`, `evaluation_builder.rb`); closes on the owner's override, a contract edit, the rule turned off, or the end of the command it waits on. |
+   | `access_request` | Yes | Opens on the holder's own access request (`request_access.rb`); closes when the owner marks it granted or cancels. The `access` hold is not seat-bound. |
+   | `agent_task_incomplete` | Yes | Opens when the contract check of a task a seat added fails at `task.before_ready` (`agent_tasks.rb`); closes on a contract change or Cancel. |
+   | `question_passed_on` | No | Also opens when the orchestrator's question job misses twice (`Questions.miss_job`), and a job is claimed only by a connected seat with an account `Candidates.first_available` finds (`jobs.rb`), so its opening shows whether an orchestrator could work. |
+   | `approval` | No | Also opens when an approval job misses twice (`job_timer.rb`), as a question does, and a Deploy a live app's opens only when the helper records the image digest after a Docker build (`finishing.rb`, `record_image_digest.rb`). |
+   | `stopped_action` | No | The helper stops a Deploy a live app with `push_grant_refused`, which the hosting service gives for a disabled account or a full live apps limit (hosted apps HA-18, HA-23), or with `build_failed`. |
+   | `unconfirmed_action` | No | Opens when a Finishing task loses its builder: a lease that expired, or a seat disabled, removed or stopped (`Finishing.lose_builder`, `seat_runs.rb`, `builder_lease_expiry.rb`). |
+   | `refused_for_every_agent` | No | Opens when no other seat is connected with an account `Candidates.first_available` accepts (`claim_refusals.rb`). |
+   | `check_could_not_run` | No | Its item opens only while an orchestrator is online (`RolePresence.online?` in `gate.rb`), and a check errs when its job misses twice. |
+   | `no_reviewer_eligible` | No | Opens when every reviewer's accounts are limited or signed out, and clears at the reset (`reviewer_eligibility.rb`). |
+   | `no_image_tool` | No | Opens and clears on other seats' `image_tool` declarations (`image_tool.rb`). |
+   | `build_unavailable` | No | Opens while the Mac's Docker cannot build (`report_build_unavailable.rb`). |
+   | `snapshot_failed`, `deploy_failed`, `app_change_failed` | No | Open and clear on the helper's and the hosting service's results. |
+   | `reclaimed_task_waiting` | No | Opens when a task stays in Ready after its builder's lease expired, until a seat claims it (`reclaim_wait.rb`). |
+   | `account_signed_out`, `token_stopped`, `limit_with_no_reset_time`, `task_budget_reached` | No | Account, credential and spend state. |
+
+   The count can show that a project has a held task without a counted
+   item, but not which of a limit, a sign-out, a budget, an owner hold or
+   a Pause holds it.
 7. **The read is bounded.** A page holds at most 500 tasks, with a cursor
    for the next, and each page is its own snapshot. The answer carries no
    `as_of_seq`: `Reads::Snapshot` reports the whole workspace's
@@ -115,14 +145,19 @@ and the id and reset time of the account a task waits for.
 ## Consequences
 
 - A seat with the permission can see the titles, states, holders and
-  whether each task is held in its named projects, and a count of Needs you
-  items per project, which it could not before. It cannot tell why a task
+  whether each task is held in its named projects, and a count of listed
+  Needs you items per project, which it could not before. It cannot tell why a task
   is held or which item waits; the owner chooses which seats and which
   projects.
-- When a lease ends, the same command closes the task's limit and seat
-  pause holds (`Holds.close_seat_bound`), so a task never shows `held`
-  true with its holder gone: the read shows `held` false and no holder
-  together. The entry never says which hold the lease ended with.
+- When a lease ends, the same command closes the task's limit, sign-out
+  and seat-pause holds (`Holds.close_seat_bound`). A seat polling over
+  time can see a held task lose its hold and holder together, which
+  happens only when the lease of a limit, sign-out or seat-pause hold
+  ends. It cannot tell which. Question 67 keeps this open for the owner.
+- A counted Check past the re-run limit item also closes when the command
+  it waits on ends, which any hold opening on a provisional claim causes
+  (`Holds.open` lapses the claim). The read then shows the holder gone
+  while the task stays held, whichever hold opened.
 - One more server setting to document in DEPLOY.md, one more transport
   error code in the interface schema, and one more table, the read counts.
   The count table is not a replay table, so `leverage:verify_log` does not
@@ -148,16 +183,23 @@ and the id and reset time of the account a task waits for.
 
 ## Tests the building pull request adds
 
-Besides the allowlist test of decision 4:
+Besides the allowlist test of decision 4, which also gives a seat a name
+containing a token and checks that the answer shows it filtered:
 
 - **Held tasks are identical.** A seat holds at most one task, so one task
   stands in for all of them. With its holder and builder kept, put each
   hold kind on it in turn: a limit, a sign-out, a budget, an owner hold
   and, last, a Pause of the project. Read the board after each and compare
   the task's entries: they are byte-identical, each with `held` true.
-- **The count leaves out account and budget items.** Opening a limit, a
-  sign-out, a stopped token, a budget item or No reviewer is eligible on a
-  task leaves the project's count unchanged; opening a question on a task raises it by one.
+- **Every kind is classified.** The read holds the counted kinds of
+  decision 6 and the kinds it does not count as two lists. A test fails
+  unless the two are disjoint and together name every item of
+  `needs_you.json`, so a kind added there fails the build until it is
+  classified.
+- **Only counted kinds are counted.** Opening each counted kind on a task
+  raises the project's count by one, and opening each task kind that is
+  not counted, a question passed on and an approval among them, leaves it
+  unchanged.
 - **No leak through polling.** Read project A's board, then write events in
   project B (add a task, claim it, open a hold and a Needs you item), and
   read project A's board again: the two answers are byte-identical.

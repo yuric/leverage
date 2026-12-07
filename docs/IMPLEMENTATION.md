@@ -3778,17 +3778,21 @@ skeleton's pull request description, as rule AR-004 asks.
     the board, can be set in Connect and Change with a list of named
     projects. It gates one read-only, paged and rate-limited call,
     `GET /v1/board`, that lists each task's state, holder and whether it is
-    held, with one count of Needs you items per project, and never why a
-    task is held, a token, a credential, an account's state, a budget, the
-    workspace's log position or another project's data. Nothing visible
+    held, with one count per project of open Needs you items of four
+    listed task kinds, and never why a task is held, a token, a
+    credential, an account's state, a budget, the workspace's log
+    position or another project's data. Nothing visible
     changes while the setting is off; no public build can turn it on.
     *Chosen meanwhile:* the narrowest reading; nothing is built until the
     owner accepts. Open: whether only Orchestrator and General seats may
     be given it, whether tasks without a project and the tasks' tags
     should be readable, and whether the seat should name the projects
-    itself from those it already works in instead of the owner naming them.
-    When a lease ends, the same command closes its limit and seat-pause
-    holds, so the read shows `held` false and no holder together.
+    itself from those it already works in instead of the owner naming them,
+    and whether Question passed on and Approval should be counted, which
+    would show when an orchestrator missed a job twice. Open, too: a seat polling over time can see a held task lose its hold
+    and holder together, which happens only when the lease of a limit,
+    sign-out or seat-pause hold ends. It cannot tell which. Whether that
+    is acceptable is the owner's call.
 
 ## Waiting for the owner
 
