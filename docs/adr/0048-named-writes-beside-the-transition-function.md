@@ -2,8 +2,9 @@
 
 Status: Proposed
 
-Proposed on 7 December 2026, in a delegated run. Its decision is routed
-to the orchestrator's decision pass of 7 December 2026, not to the owner.
+Proposed on 7 December 2026, in a delegated run. It waits for the owner. An
+overnight ruling by the orchestrator under the owner's delegation
+comes first; the owner confirms it.
 Once accepted, it amends decision 1 of
 [ADR 0011](0011-gating-reads-and-the-transition-function-writes.md), whose
 words "no controller or read writes" become the rule below, and the same
