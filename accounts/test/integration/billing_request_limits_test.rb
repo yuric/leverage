@@ -33,15 +33,28 @@ class BillingRequestLimitsTest < ActionDispatch::IntegrationTest
 
   def forget_stripe_requests = WebMock::RequestRegistry.instance.reset!
 
+  def capture_log
+    io = StringIO.new
+    logger = ActiveSupport::Logger.new(io, level: :info)
+    Rails.logger.broadcast_to(logger)
+    yield
+    io.string
+  ensure
+    Rails.logger.stop_broadcasting_to(logger)
+  end
+
   test "receipts are refused once the account used its allowance, before Stripe is asked" do
+    travel_to Time.utc(2026, 12, 7, 12, 0, 0)
     60.times do
       get "/subscription/receipts", headers: auth
       assert_response :ok
     end
-    get "/subscription/receipts", headers: auth
+    travel 10.minutes
+    log = capture_log { get "/subscription/receipts", headers: auth }
     assert_response :too_many_requests
-    assert_equal RequestLimit::WINDOW.to_i.to_s, response.headers["Retry-After"]
+    assert_equal "300", response.headers["Retry-After"]
     assert_requested @invoices, times: 60
+    assert_equal ["Billing request refused by its rate limit (billing/stripe)"], log.lines.grep(/rate limit/).map(&:strip)
 
     other = User.create!(email_address: "other@example.test", password: "example secure passphrase", verified_at: Time.current)
     get "/subscription/receipts", headers: auth(UserSession.issue(other, "native"))
@@ -74,9 +87,26 @@ class BillingRequestLimitsTest < ActionDispatch::IntegrationTest
     assert_response :too_many_requests
     json_post "/subscription/cancel"
     assert_response :too_many_requests
+    json_post "/subscription/confirm", { token: "any" }
+    assert_response :too_many_requests
     assert response.headers["Retry-After"].to_i.positive?
     assert_not_requested :any, /api\.stripe\.com/
     assert_equal "open", attempt.reload.status
+  end
+
+  test "a billing call added later is limited unless it is metered elsewhere" do
+    SubscriptionsController.define_method(:probe) { render json: {} }
+    with_routing do |routes|
+      routes.draw { get "/subscription/probe", to: "subscriptions#probe" }
+      60.times do
+        get "/subscription/probe", headers: auth
+        assert_response :ok
+      end
+      get "/subscription/probe", headers: auth
+      assert_response :too_many_requests
+    end
+  ensure
+    SubscriptionsController.send(:remove_method, :probe)
   end
 
   test "a state read is limited only when it reaches Stripe" do

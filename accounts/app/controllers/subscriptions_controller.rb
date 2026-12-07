@@ -3,25 +3,34 @@
 # account alone. Stripe page URLs go into the response and nowhere else.
 class SubscriptionsController < ActionController::API
   REVIEW_LIMIT = 30
-  # Requests of one account that reach Stripe, per RequestLimit::WINDOW, so
-  # one owner's loop cannot spend the service's Stripe rate limit. Each
-  # call in STRIPE_CALLS counts before it runs (a review counts against
-  # REVIEW_LIMIT instead, and a confirmation needs a review). The state
-  # read and the Checkout poll count against READ_LIMIT, and only when they
-  # would reach Stripe: the app reads the state each time it comes to the
-  # front and every 5 minutes, and polls an open Checkout every 3 seconds.
+  # Requests of one account that may reach Stripe, per RequestLimit::WINDOW,
+  # so one owner's loop cannot spend the service's Stripe rate limit. Every
+  # call counts against STRIPE_LIMIT before it runs, a new one included,
+  # except those in METERED_ELSEWHERE: a review counts against REVIEW_LIMIT,
+  # and the state read and the Checkout poll count against READ_LIMIT only
+  # when they would reach Stripe, since the app reads the state each time
+  # it comes to the front and every 5 minutes, and polls an open Checkout
+  # every 3 seconds. A confirmation counts too: a Stripe failure leaves its
+  # review usable, so one review could otherwise be confirmed again and again.
   STRIPE_LIMIT = 60
   READ_LIMIT = 120
-  STRIPE_CALLS = %i[receipts create_checkout destroy_checkout cancel_checkout_attempt create_portal change_plan cancel].freeze
+  METERED_ELSEWHERE = %i[show checkout review].freeze
   CUSTOMER_OPERATIONS = %w[change switch resume cancel return_to_paid].freeze
 
-  class Limited < StandardError; end
+  class Limited < StandardError
+    attr_reader :scope
+
+    def initialize(scope)
+      @scope = scope
+      super("#{scope} limit reached")
+    end
+  end
 
   before_action { response.set_header("Cache-Control", "no-store") }
   before_action :authenticate
   before_action :require_billing, except: :show
   before_action :require_purchase_allowed, only: %i[create_checkout change_plan review confirm]
-  before_action -> { limit!("billing/stripe", STRIPE_LIMIT) }, only: STRIPE_CALLS
+  before_action -> { limit!("billing/stripe", STRIPE_LIMIT) }, except: METERED_ELSEWHERE
 
   rescue_from Stripe::StripeError do |error|
     Rails.logger.warn("Stripe call failed (#{error.class.name}, request #{error.request_id || 'none'})")
@@ -29,9 +38,11 @@ class SubscriptionsController < ActionController::API
   end
 
   # The app shows a 429 as a call that failed, and keeps what it shows.
-  rescue_from Limited do
-    response.set_header("Retry-After", RequestLimit::WINDOW.to_i.to_s)
-    problem("Too many billing requests. Try again in 15 minutes.", :too_many_requests)
+  # The log names the limit only, not the account or the address.
+  rescue_from Limited do |error|
+    Rails.logger.warn("Billing request refused by its rate limit (#{error.scope})")
+    response.set_header("Retry-After", RequestLimit.retry_after(error.scope, @user.id).to_s)
+    problem("Too many billing requests. Try again later.", :too_many_requests)
   end
 
   # Another Checkout call of the same owner got in first. The app shows
@@ -268,7 +279,7 @@ class SubscriptionsController < ActionController::API
   end
 
   def limit!(scope, maximum)
-    raise Limited unless RequestLimit.allowed?(scope, @user.id, maximum)
+    raise Limited, scope unless RequestLimit.allowed?(scope, @user.id, maximum)
   end
 
   # Once per request: a read that syncs and previews is one read.
