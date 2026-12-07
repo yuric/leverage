@@ -475,3 +475,53 @@ extension ChangeAgentModelTests {
         }
     }
 }
+
+extension ChangeAgentModelTests {
+    private func boardSeat(_ boardRead: BoardReadPermission?) -> Seat {
+        Seat(id: UUID(), name: "Builder One", provider: .claude, role: .builder,
+             credentialID: Fixtures.loginID, boardRead: boardRead)
+    }
+
+    @Test("Change shows no board read and sends no board_read key while the server does not offer it")
+    func boardReadNotOffered() async {
+        let owner = owner()
+        let model = ChangeAgentModel(
+            api: owner, seat: boardSeat(BoardReadPermission(on: true, projectIDs: [UUID()])), credentials: [claudeLogin],
+            onChanged: {})
+        await model.load()
+        #expect(!model.boardReadOffered && model.boardProjects.isEmpty)
+        #expect(Fixtures.calls(owner, .listProjects).isEmpty)
+        model.name = "Renamed"
+        await model.save()
+        #expect(body(owner) == ["name": .string("Renamed")])
+    }
+
+    @Test("Change prefills the board read and sends the whole set only when it changed")
+    func boardReadChanged() async {
+        let owner = owner()
+        let invoices = Project(id: UUID(), name: "Invoices", goal: "", briefVersion: 0)
+        let notes = Project(id: UUID(), name: "Notes", goal: "", briefVersion: 0)
+        owner.script { $0.listProjects = { ProjectsList(projects: [invoices, notes]) } }
+        let stored = BoardReadPermission(on: true, projectIDs: [invoices.id])
+        let model = ChangeAgentModel(
+            api: owner, seat: boardSeat(stored), credentials: [claudeLogin], onChanged: {}, boardReadOffered: true)
+        await model.load()
+        #expect(model.boardProjects.map(\.name) == ["Invoices", "Notes"])
+        #expect(model.boardRead == stored)
+        #expect(model.request == nil)
+        model.boardRead.projectIDs.append(notes.id)
+        await model.save()
+        #expect(body(owner) == ["board_read": .object([
+            "on": .bool(true),
+            "project_ids": .array([.string(invoices.id.uuidString.lowercased()), .string(notes.id.uuidString.lowercased())]),
+        ])])
+    }
+
+    @Test("Change prefills an absent board read as off with no projects")
+    func boardReadAbsentOnSeat() {
+        let model = ChangeAgentModel(
+            api: owner(), seat: boardSeat(nil), credentials: [claudeLogin], onChanged: {}, boardReadOffered: true)
+        #expect(model.boardRead == BoardReadPermission(on: false, projectIDs: []))
+        #expect(model.request == nil)
+    }
+}

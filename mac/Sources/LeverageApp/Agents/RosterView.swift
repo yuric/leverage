@@ -42,6 +42,7 @@ struct RosterView: View {
             }
         }) {
             ConnectAgentSheet(
+                boardReadOffered: model.boardReadOffered,
                 connected: {},
                 finish: { isConnecting = false },
                 addLogin: {

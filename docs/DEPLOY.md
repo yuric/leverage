@@ -223,6 +223,20 @@ helper's rename `404`, which the card shows as a failed rename. The
 card's read of a renamed app (`read_app_name`) is not behind the switch,
 since an admin's rename can change an app's address while it is off.
 
+Reading the board (FR-213 to FR-215, proposed in
+[ADR 0044](adr/0044-a-project-scoped-board-read-for-seats.md)) has a
+switch of its own in the API: `LEVERAGE_BOARD_READ_ENABLED`, off unless
+it is `true`. While it is off, `GET /v1/board` is refused `forbidden` for
+every seat, Connect and Change refuse Read the board with `invalid_state`,
+the roster carries no `board_read_offered` and no seat's `board_read`, so
+the Mac shows no Read the board control, and the join instructions do not
+list the call. Turning it off later keeps each seat's permission and
+projects. A source build turns it on in `.env`, which `compose.yaml`
+passes to the API; the public app's native workspace never sets it. The
+read keeps its rate-limit count in the `board_read_counts` table, which is not
+replayed, and which the daily backup carries with the rest of the
+database.
+
 Subagents inside a seat's build or review run (FR-219, FR-220) have a switch
 of their own in the API: `LEVERAGE_SUBAGENTS_ENABLED`, off unless it is
 exactly `true` in the API's environment. No owner command, screen or agent

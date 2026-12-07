@@ -181,7 +181,7 @@ class OpenapiTest < Minitest::Test
 
   def test_only_the_workspace_lock_is_both_a_transport_error_and_a_registered_refusal
     codes = schemas.fetch("TransportError").dig("properties", "error", "properties", "code", "enum")
-    assert_equal %w[malformed unauthenticated device_session_expired not_found key_reused invalid account_mismatch workspace_locked local_password_required local_password_rate_limited service_unavailable], codes
+    assert_equal %w[malformed unauthenticated device_session_expired not_found key_reused invalid account_mismatch workspace_locked local_password_required local_password_rate_limited board_read_limit service_unavailable], codes
     assert_equal %w[workspace_locked], codes & registry.fetch("refusals").map { |refusal| refusal.fetch("code") }
     operations.each do |path, method, op|
       responses = op.fetch("responses")

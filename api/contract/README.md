@@ -1395,3 +1395,31 @@ does (PRD Rules for steps, rule 7; FR-157).
   for a task added to Ideas, all of it for an idea never promoted, none
   for a task added straight to Backlog. A reader that finds it absent
   counts idea steps as Time in Ideas. No other shape changed.
+
+## What Read the board adds
+
+Read the board (FR-213 to FR-215, ADR 0044, proposed), built behind the
+API's `LEVERAGE_BOARD_READ_ENABLED`, off unless `true`.
+
+- `registry.json`: the agent operation `get_project_board`,
+  `GET /v1/board`, caller `any` (the server checks the permission);
+  `get_board` already names the owner's board. `roles.json` lists it for
+  every role. The permission is kept out of `seat_permissions`, so
+  `SeatPermissions` is unchanged.
+- `openapi.json` marks the operation `x-leverage-gated` with its setting.
+  The generator writes a gated operation to `GatedAgentTools.swift`, not
+  `AgentTools.swift`, and `JoinInstructions` carries `gated_operations`
+  only while the setting is on. The MCP server reads that field from the
+  agent's own `get_join` result, makes no call of its own for it, and
+  sends `notifications/tools/list_changed` when it changes, so its
+  catalog is unchanged while the setting is off. `x-leverage-gated` marks
+  a whole agent operation; it does not mark single fields of an
+  operation that a setting adds.
+- `openapi.json`: `BoardRead`, `BoardReadProject`, `BoardReadTask`,
+  `BoardReadSeat` and `BoardReadPermission`; an optional `board_read` on
+  `Seat`, `ConnectSeatRequest` and `ChangeSeatRequest`, and an optional
+  `board_read_offered` on `SeatsList`, present only while the setting is
+  on; the transport error `board_read_limit` (429, with `Retry-After`).
+- No payload changes: `seat.connected` and `seat.changed` keep their
+  empty version 1, so the log does not record the permission or its
+  projects (question 67 records why).
