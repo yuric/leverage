@@ -10,18 +10,34 @@ struct MCPServer: Sendable {
     private let stdio: StdioTransport
     private let caller: ToolCaller
     private let catalog: ToolCatalog
+    private let role: SeatRole?
+    private let gatedOperations: (@Sendable () async -> Set<String>)?
     private let log: Log
     private let token: String
 
+    /// `gatedOperations` reads the join instructions' `gated_operations`;
+    /// without it, or when it names none, the tools are `catalog`'s alone.
     init(
         input: FileHandle, output: FileHandle, caller: ToolCaller, catalog: ToolCatalog,
-        log: Log, token: String
+        log: Log, token: String, role: SeatRole? = nil,
+        gatedOperations: (@Sendable () async -> Set<String>)? = nil
     ) {
         stdio = StdioTransport(input: input, output: output)
         self.caller = caller
         self.catalog = catalog
+        self.role = role
+        self.gatedOperations = gatedOperations
         self.log = log
         self.token = token
+    }
+
+    /// The tools now: the catalog's, and a gated tool only while the join
+    /// instructions name it (FR-215), read again for each list and for a
+    /// call of a gated tool, so a setting turned on or off shows at once.
+    private func currentCatalog() async -> ToolCatalog {
+        guard let gatedOperations, ToolCatalog.hasGatedTools(for: role) else { return catalog }
+        let named = await gatedOperations()
+        return named.isEmpty ? catalog : ToolCatalog(role: role, gatedOperations: named)
     }
 
     func run() async throws {
@@ -69,9 +85,11 @@ struct MCPServer: Sendable {
         case "ping":
             return JSONRPC.result([:], id: id)
         case "tools/list":
-            return JSONRPC.result(["tools": catalog.tools.map(\.wireValue)], id: id)
+            return JSONRPC.result(["tools": await currentCatalog().tools.map(\.wireValue)], id: id)
         case "tools/call":
-            guard let name = params?["name"] as? String, let tool = catalog.tool(named: name),
+            let name = params?["name"] as? String
+            let tools = name.map(ToolCatalog.isGated) == true ? await currentCatalog() : catalog
+            guard let name, let tool = tools.tool(named: name),
                   let arguments = Self.arguments(params?["arguments"]) else {
                 await caller.recordActivity()
                 return JSONRPC.error(.invalidParams, id: id)

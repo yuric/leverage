@@ -12,12 +12,18 @@ let log = Log(component: "mcp")
 LeftoverURLCache.remove()
 do {
     let configuration = try MCPConfiguration(environment: ProcessInfo.processInfo.environment)
-    let http = MCPHTTPClient(transport: HTTPTransport(
-        baseURL: configuration.apiBaseURL, token: configuration.seatToken))
+    let transport = HTTPTransport(baseURL: configuration.apiBaseURL, token: configuration.seatToken)
+    let http = MCPHTTPClient(transport: transport)
+    // One try, so that an API out of reach never holds up the tool list;
+    // a gated tool is then left out, as while its setting is off.
+    let joinOnce = AgentClient(transport: transport.retryingTransientRequests(.none))
     let server = MCPServer(
         input: .standardInput, output: .standardOutput,
         caller: ToolCaller(transport: http.send), catalog: ToolCatalog(role: configuration.role),
-        log: log, token: configuration.seatToken
+        log: log, token: configuration.seatToken, role: configuration.role,
+        gatedOperations: {
+            Set((try? await joinOnce.join(connection: .mcp))?.gatedOperations ?? [])
+        }
     )
     try await server.run()
 } catch let error as MCPConfiguration.Invalid {

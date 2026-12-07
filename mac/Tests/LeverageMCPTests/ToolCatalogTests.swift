@@ -6,9 +6,9 @@ import Testing
 struct ToolCatalogTests {
     @Test func catalogMatchesGeneratedAgentToolsAndAddsControlArguments() throws {
         let catalog = ToolCatalog()
-        #expect(catalog.tools.count == 42)
+        #expect(catalog.tools.count == 41)
         #expect(catalog.tools.map(\.name) == AgentTools.all.map(\.id))
-        #expect(Set(catalog.tools.map(\.name)).count == 42)
+        #expect(Set(catalog.tools.map(\.name)).count == 41)
         for tool in catalog.tools {
             #expect(tool.name.range(of: "^[a-z_]{1,64}$", options: .regularExpression) != nil)
             #expect(tool.inputSchema["type"] == .string("object"))
@@ -42,7 +42,7 @@ struct ToolCatalogTests {
         let catalog = ToolCatalog(role: role)
         let names = AgentTools.all.filter { $0.roles.contains(role) }.map(\.id)
         #expect(catalog.tools.map(\.name) == names)
-        if role == .builder { #expect(names.count == 34) }
+        if role == .builder { #expect(names.count == 33) }
         #expect((catalog.tool(named: "add_comment") != nil) == [.builder, .reviewer, .general].contains(role))
         #expect(catalog.capabilities == [.mention, .proposeSolutions])
         for name in ["get_chat", "start_mention", "get_mention", "reply_to_mention", "report_mention_cost", "fail_mention"] {
@@ -51,5 +51,27 @@ struct ToolCatalogTests {
         for tool in AgentTools.all {
             #expect((catalog.tool(named: tool.id) != nil) == names.contains(tool.id))
         }
+    }
+
+    /// FR-215 behind LEVERAGE_BOARD_READ_ENABLED: while the join
+    /// instructions name no gated operation, every role's catalog is the
+    /// one it was, without Read the board.
+    @Test(arguments: [nil] + SeatRole.allCases.map(Optional.some))
+    func gatedToolIsListedOnlyWhenTheJoinInstructionsNameIt(role: SeatRole?) throws {
+        #expect(GatedAgentTools.all.map(\.id) == ["get_project_board"])
+        #expect(!AgentTools.all.contains { $0.id == "get_project_board" })
+        let off = ToolCatalog(role: role, gatedOperations: [])
+        #expect(off.tools.map(\.name) == ToolCatalog(role: role).tools.map(\.name))
+        #expect(off.tool(named: "get_project_board") == nil)
+        #expect(ToolCatalog(role: role, gatedOperations: ["some_other_operation"]).tools.count == off.tools.count)
+
+        let on = ToolCatalog(role: role, gatedOperations: ["get_project_board"])
+        #expect(on.tools.map(\.name) == off.tools.map(\.name) + ["get_project_board"])
+        let board = try #require(on.tool(named: "get_project_board"))
+        #expect(board.operation.method == .get)
+        #expect(board.inputSchema["properties"]?["project_id"] != nil)
+        #expect(board.inputSchema["properties"]?["cursor"] != nil)
+        #expect(ToolCatalog.hasGatedTools(for: role))
+        #expect(ToolCatalog.isGated("get_project_board") && !ToolCatalog.isGated("get_chat"))
     }
 }

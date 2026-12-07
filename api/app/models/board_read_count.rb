@@ -3,7 +3,10 @@
 # database, keyed by seat, as earlier-password attempts are, so it holds
 # across API processes and restarts. Not a replay table: it is the only row
 # the board read writes, and Reads::ProjectBoard counts through record!
-# here, since no file under lib/leverage/reads/ writes.
+# here, since no file under lib/leverage/reads/ writes. Each read deletes
+# its seat's rows older than the window before it counts, so a seat keeps
+# at most PER_WINDOW rows and the sweep need not prune them; seats are
+# never deleted.
 class BoardReadCount < ApplicationRecord
   PER_WINDOW = 30
   WINDOW_SECONDS = 60

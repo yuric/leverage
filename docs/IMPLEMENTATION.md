@@ -3812,9 +3812,14 @@ skeleton's pull request description, as rule AR-004 asks.
     `get_project_board`, because `get_board` names the owner's board; the
     join instructions give the projects' ids, not their names; and task
     titles are filtered for token-shaped text as seat names are. The MCP
-    tool catalog, which is generated from the interface schema, lists
-    `get_project_board` for every role, as FR-215 says, also while the
-    switch is off, when a call is refused `forbidden`.
+    server lists `get_project_board` for every role, as FR-215 says, only
+    while `GET /v1/join` names it in `gated_operations`, which it does only
+    while the switch is on, so the MCP tool catalog is unchanged while it
+    is off; to learn this, the MCP server reads the join instructions once
+    for each tool list. The MCP join instructions tell an agent at the rate
+    limit to wait 60 seconds, since the MCP tool result does not carry
+    `Retry-After`. The count's rows are pruned by the seat's next read, at
+    most 30 per seat, not by the sweep.
 
 ## Waiting for the owner
 

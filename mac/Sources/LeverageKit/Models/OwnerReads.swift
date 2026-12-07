@@ -545,6 +545,10 @@ public struct JoinInstructions: Codable, Equatable, Sendable {
     public let permissions: SeatPermissions
     /// The provider's models for a Prompt seat. Nil for a seat the app runs.
     public let models: [Model]?
+    /// The gated agent operations (`GatedAgentTools`) whose server setting
+    /// is on, for the MCP server to add to its tools. Nil, and absent from
+    /// the encoded value, while every such setting is off (FR-215).
+    public let gatedOperations: [String]?
 
     public struct Model: Codable, Equatable, Sendable {
         public let id: String
@@ -558,17 +562,19 @@ public struct JoinInstructions: Codable, Equatable, Sendable {
 
     public init(
         text: String, role: SeatRole, connection: LandingPromptConnection,
-        permissions: SeatPermissions = .init(), models: [Model]? = nil
+        permissions: SeatPermissions = .init(), models: [Model]? = nil, gatedOperations: [String]? = nil
     ) {
         self.text = text
         self.role = role
         self.connection = connection
         self.permissions = permissions
         self.models = models
+        self.gatedOperations = gatedOperations
     }
 
     enum CodingKeys: String, CodingKey {
         case text, role, connection, permissions, models
+        case gatedOperations = "gated_operations"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -578,6 +584,7 @@ public struct JoinInstructions: Codable, Equatable, Sendable {
         try container.encode(connection, forKey: .connection)
         try container.encode(permissions, forKey: .permissions)
         try container.encode(models, forKey: .models)
+        try container.encodeIfPresent(gatedOperations, forKey: .gatedOperations)
     }
 }
 

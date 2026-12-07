@@ -16,11 +16,16 @@ struct ToolCatalog: Sendable {
     let tools: [ToolDefinition]
     let capabilities: [SeatCapability] = [.mention, .proposeSolutions]
 
-    init(role: SeatRole? = nil) {
+    /// The role's tools. A gated tool (`GatedAgentTools`, an operation
+    /// behind a server setting that is off by default) is added only when
+    /// `gatedOperations`, read from the join instructions, names it, so the
+    /// catalog is unchanged while the setting is off (FR-215).
+    init(role: SeatRole? = nil, gatedOperations: Set<String> = []) {
+        let entries = Self.all + Self.gated.filter { gatedOperations.contains($0.definition.name) }
         if let role {
-            tools = Self.all.filter { $0.roles.contains(role) }.map(\.definition)
+            tools = entries.filter { $0.roles.contains(role) }.map(\.definition)
         } else {
-            tools = Self.all.map(\.definition)
+            tools = entries.map(\.definition)
         }
     }
 
@@ -28,7 +33,21 @@ struct ToolCatalog: Sendable {
         tools.first { $0.name == name }
     }
 
-    private static let all: [(definition: ToolDefinition, roles: [SeatRole])] = AgentTools.all.map { tool in
+    /// Whether the join instructions could add a tool for this role.
+    static func hasGatedTools(for role: SeatRole?) -> Bool {
+        gated.contains { entry in role.map { entry.roles.contains($0) } ?? true }
+    }
+
+    /// Whether `name` is a gated tool, which is looked up again in the
+    /// join instructions before a call.
+    static func isGated(_ name: String) -> Bool {
+        gated.contains { $0.definition.name == name }
+    }
+
+    private static let all = AgentTools.all.map(entry)
+    private static let gated = GatedAgentTools.all.map(entry)
+
+    private static func entry(_ tool: AgentTool) -> (definition: ToolDefinition, roles: [SeatRole]) {
         // These documents are checked by the generator and contain only
         // contracts compiled into this binary.
         let operation = ContractOperation(rawValue: tool.id)!

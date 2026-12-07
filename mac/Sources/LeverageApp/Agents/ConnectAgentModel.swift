@@ -129,8 +129,8 @@ final class ConnectAgentModel {
     /// Whether the session this screen was opened in is still the app's;
     /// nothing is sent once it is not.
     @ObservationIgnored private let sessionIsCurrent: @MainActor () -> Bool
-    /// Whether the roster read says the server offers the board read (FR-213).
-    @ObservationIgnored private let boardReadOffer: @MainActor () async -> Bool
+    /// The roster read's `board_read_offered`, passed in by the presenter (FR-213).
+    @ObservationIgnored private let offersBoardRead: Bool
     @ObservationIgnored private var sent: (request: ConnectSeatRequest, key: IdempotencyKey)?
     @ObservationIgnored private let generalTestedProviders: [Provider]
     @ObservationIgnored private var finished = false
@@ -149,9 +149,9 @@ final class ConnectAgentModel {
         binding: SolutionBinding? = nil,
         planCheck: @escaping @MainActor () async -> PlanEntitlements? = { .unlimited },
         sessionIsCurrent: @escaping @MainActor () -> Bool = { true },
-        boardReadOffer: @escaping @MainActor () async -> Bool = { false }
+        boardReadOffered offered: Bool = false
     ) {
-        self.boardReadOffer = boardReadOffer
+        offersBoardRead = offered
         self.api = api
         self.tables = tables
         self.planCheck = planCheck
@@ -307,10 +307,10 @@ final class ConnectAgentModel {
         await loadBoardRead()
     }
 
-    /// The board read control shows only when the roster read offers it; a
+    /// The board read control shows only when the roster read offered it; a
     /// read that fails leaves it off.
     private func loadBoardRead() async {
-        guard await boardReadOffer(), !finished, !Task.isCancelled else { return }
+        guard offersBoardRead, !finished, !Task.isCancelled else { return }
         let projects = (try? await api.listProjects().projects) ?? []
         guard !finished, !Task.isCancelled else { return }
         boardProjects = projects

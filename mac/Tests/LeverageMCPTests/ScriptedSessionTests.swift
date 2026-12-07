@@ -31,7 +31,7 @@ struct ScriptedSessionTests {
             #expect(response["id"] as? Int == 20)
             let result = try #require(response["result"] as? [String: Any])
             let tools = try #require(result["tools"] as? [[String: Any]])
-            #expect(tools.count == 42)
+            #expect(tools.count == 41)
             let next = try #require(tools.first { $0["name"] as? String == "get_next" })
             let schema = try #require(next["inputSchema"] as? [String: Any])
             #expect(schema["type"] as? String == "object")
@@ -51,6 +51,40 @@ struct ScriptedSessionTests {
         #expect(requests.map(\.operation) == [.declareCapabilities, .getNext])
         #expect(requests.first?.body == ["capabilities": .array([.string("mention"), .string("propose_solutions")])])
         #expect(requests.map(\.wait) == [nil, 0])
+    }
+
+    @Test("Read the board is listed and callable only while the join instructions name it (FR-215)")
+    func gatedToolFollowsTheJoinInstructions() async throws {
+        let named = Named()
+        let board = ToolResponse(status: 200, body: .object([
+            "projects": .array([]), "tasks": .array([]), "next_cursor": .null
+        ]))
+        let offRequests = RecordingTransport()
+        try await withSession(transport: offRequests.send, role: .general, gatedOperations: { await named.value }) { client in
+            _ = try client.initialize()
+            // Off: the list is the catalog it was, and a call is unknown.
+            try client.send(request("tools/list", id: 20))
+            let offReply = try #require(try client.receive() as? [String: Any])
+            let off = try #require((offReply["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+            #expect(off.compactMap { $0["name"] as? String } == AgentTools.all.filter { $0.roles.contains(.general) }.map(\.id))
+            try client.send(request("tools/call", id: 21, params: ["name": "get_project_board", "arguments": [:]]))
+            let refused = try #require(try client.receive() as? [String: Any])
+            #expect((refused["error"] as? [String: Any])?["code"] as? Int == -32602)
+        }
+        #expect(await offRequests.requests.isEmpty)
+        await named.set(["get_project_board"])
+        let requests = RecordingTransport([completed(), board])
+        try await withSession(transport: requests.send, role: .general, gatedOperations: { await named.value }) { client in
+            _ = try client.initialize()
+            try client.send(request("tools/list", id: 22))
+            let onReply = try #require(try client.receive() as? [String: Any])
+            let on = try #require((onReply["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+            #expect(on.compactMap { $0["name"] as? String }.last == "get_project_board")
+            #expect(on.count == AgentTools.all.filter { $0.roles.contains(.general) }.count + 1)
+            let body = try toolBody(client.call(name: "get_project_board", arguments: [:]))
+            #expect(body["tasks"] == .array([]))
+        }
+        #expect(await requests.requests.map(\.operation) == [.declareCapabilities, .getProjectBoard])
     }
 
     @Test("Two seat sessions read the same owner chat and answer independent attempts")
@@ -216,6 +250,7 @@ struct ScriptedSessionTests {
         caller: ToolCaller? = nil,
         token: String = "fixture-seat-value",
         role: SeatRole? = nil,
+        gatedOperations: (@Sendable () async -> Set<String>)? = nil,
         _ check: (ScriptedMCPClient) throws -> Void
     ) async throws {
         let input = Pipe()
@@ -230,7 +265,7 @@ struct ScriptedSessionTests {
                 caller: caller ?? ToolCaller(transport: transport),
                 catalog: ToolCatalog(role: role),
                 log: Log(component: "mcp", write: { _ in }),
-                token: token
+                token: token, role: role, gatedOperations: gatedOperations
             )
             try await server.run()
         }
@@ -267,5 +302,14 @@ private actor ScriptedSessionAPI {
         }
         if request.operation == .declareCapabilities { return completed() }
         return ToolResponse(status: 200, body: .object(["kind": .string("none")]))
+    }
+}
+
+/// What a test's join instructions name in `gated_operations`.
+private actor Named {
+    private(set) var value: Set<String> = []
+
+    func set(_ operations: Set<String>) {
+        value = operations
     }
 }

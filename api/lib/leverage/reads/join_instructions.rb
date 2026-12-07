@@ -63,7 +63,20 @@ module Leverage
           board_projects: seat.board_project_ids)
         source = Rails.root.join("config", template).read
         text = ERB.new(source, trim_mode: "-").result(page.get_binding)
-        { role: role, connection: connection, permissions: permissions, models: models, text: "#{text.strip}\n" }
+        answer = { role: role, connection: connection, permissions: permissions, models: models, text: "#{text.strip}\n" }
+        gated = gated_operations(seat)
+        gated.empty? ? answer : answer.merge(gated_operations: gated)
+      end
+
+      # The agent operations behind a server setting (`x-leverage-gated` in
+      # the interface schema), each with the check of its setting. While a
+      # setting is off its operation is absent from `gated_operations`, so
+      # the MCP server's tools are unchanged; the field is absent while
+      # every setting is off.
+      GATES = { "get_project_board" => -> { ProjectBoard.enabled? } }.freeze
+
+      def gated_operations(seat)
+        Roles::DEFINITIONS.fetch(seat.role).fetch("operations").select { |operation| GATES[operation]&.call }
       end
 
       def allowed_operations(seat)

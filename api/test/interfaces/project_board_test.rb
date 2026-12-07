@@ -85,7 +85,31 @@ class ProjectBoardTest < CommittingTestCase
       text = response.parsed_body.fetch("text")
       refute_match(/board/i, text)
       refute_includes text, @project.id
+      # The MCP server adds a gated tool only when this field names it, so
+      # its catalog is unchanged while the setting is off.
+      assert_equal %w[connection models permissions role text], response.parsed_body.keys.sort
     end
+  end
+
+  test "while the setting is on the join instructions of every role name the gated call in gated_operations" do
+    setting("true")
+    Leverage::Roles::DEFINITIONS.each_key do |role|
+      seat = scenario.seat(role: role)
+      call("get_join", token: scenario.token_for(seat), query: { "connection" => "mcp" })
+      assert_response :ok
+      assert_response_matches_contract
+      assert_equal [ "get_project_board" ], response.parsed_body.fetch("gated_operations"), role
+    end
+  end
+
+  test "the join instructions gate exactly the operations the interface schema marks x-leverage-gated" do
+    marked = Leverage::Contract.openapi.fetch("paths").values.flat_map(&:values)
+      .select { |operation| operation.is_a?(Hash) && operation.key?("x-leverage-gated") }
+      .map { |operation| operation.fetch("operationId") }
+    assert_equal marked.sort, Leverage::Reads::JoinInstructions::GATES.keys.sort
+    gate_enum = Leverage::Contract.openapi.dig("components", "schemas", "JoinInstructions", "properties",
+      "gated_operations", "items", "enum")
+    assert_equal marked.sort, gate_enum.sort
   end
 
   test "while the setting is off Connect and Change refuse Read the board with invalid_state and change nothing" do
@@ -373,6 +397,42 @@ class ProjectBoardTest < CommittingTestCase
     call("delete_project_content", token: scenario.owner_token, ids: { "id" => @project.id }, key: new_key)
     assert_response :ok
     assert_equal [ @other.id ], @reader.reload.board_project_ids
+  end
+
+  test "a task whose content was deleted in a listed project stays off the board and out of its count" do
+    setting("true")
+    kept = scenario.task(project: @project)
+    deleted = scenario.task(state: "done", project: @project)
+    open_item(deleted, "past_round_limit")
+    call("delete_task_content", token: scenario.owner_token, ids: { "id" => deleted.id }, key: new_key)
+    assert_response :ok, response.body
+    assert deleted.reload.content_deleted_at
+    body = assert_page
+    assert_equal [ kept.id ], body.fetch("tasks").map { |row| row.fetch("task_id") }
+    assert_equal 0, count_of(body)
+  end
+
+  test "a project whose content was deleted reads as absent even while it is still on a seat's list" do
+    setting("true")
+    scenario.task(project: @project)
+    open_item(scenario.task(project: @project), "access_request")
+    # Deletion takes a project off every list; this checks the read's own
+    # guard should a list still name one.
+    @project.update_columns(content_deleted_at: Time.current)
+    assert_equal({ "projects" => [], "tasks" => [], "next_cursor" => nil }, assert_page)
+  end
+
+  test "a task of another workspace that names a listed project is not on the board" do
+    setting("true")
+    mine = scenario.task(project: @project)
+    elsewhere = Scenario.new
+    stray = elsewhere.task(project: elsewhere.project(name: "Elsewhere"))
+    stray.update_columns(project_id: @project.id)
+    InboxItem.create!(workspace_id: elsewhere.workspace_id, kind: "past_round_limit", about_kind: "task",
+      about_id: stray.id, choices: [], facts: {}, opened_at: Time.current)
+    body = assert_page
+    assert_equal [ mine.id ], body.fetch("tasks").map { |row| row.fetch("task_id") }
+    assert_equal 0, count_of(body)
   end
 
   test "the replay passes with count rows present" do

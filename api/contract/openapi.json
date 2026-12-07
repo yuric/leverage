@@ -8888,6 +8888,7 @@
         "x-leverage-command": [
           "read"
         ],
+        "x-leverage-gated": "LEVERAGE_BOARD_READ_ENABLED",
         "parameters": [
           {
             "name": "project_id",
@@ -26642,6 +26643,18 @@
             ],
             "items": {
               "$ref": "#/components/schemas/CatalogModel"
+            }
+          },
+          "gated_operations": {
+            "type": "array",
+            "description": "Present only while a server setting that gates an agent operation (`x-leverage-gated`) is on: the gated operations the seat's role lists, which an MCP server adds to its tools. Absent while every such setting is off.",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "get_project_board"
+              ]
             }
           }
         },

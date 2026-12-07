@@ -6,6 +6,9 @@ import SwiftUI
 /// `ScreenContext` is in the environment.
 struct ConnectAgentSheet: View {
     var binding: SolutionBinding? = nil
+    /// The roster read's `board_read_offered` (FR-213); off where no roster
+    /// was read, as from Needs you.
+    var boardReadOffered = false
     let connected: @MainActor () -> Void
     let finish: @MainActor () -> Void
     let addLogin: @MainActor () -> Void
@@ -20,7 +23,7 @@ struct ConnectAgentSheet: View {
                 preferredName: SetupChecklistHelp.preferredAgentName(context.setup), binding: binding,
                 planCheck: { [subscription = context.subscription] in await subscription.entitlementsForCount() },
                 sessionIsCurrent: { [subscription = context.subscription] in subscription.isCurrent },
-                boardReadOffer: { [owner = context.owner] in (try? await owner.seats().boardReadOffered) ?? false })
+                boardReadOffered: boardReadOffered)
         }
         ConnectAgentForm(
             model: model,

@@ -29,6 +29,7 @@ HOOKS = ROOT / "api" / "contract" / "hooks.json"
 READERS = ROOT / "api" / "contract" / "readers.json"
 OUTPUT = ROOT / "mac" / "Sources" / "LeverageKit" / "Generated" / "Contract.swift"
 AGENT_TOOLS = OUTPUT.with_name("AgentTools.swift")
+GATED_AGENT_TOOLS = OUTPUT.with_name("GatedAgentTools.swift")
 MODEL_CATALOG = OUTPUT.with_name("ModelCatalog.swift")
 MODELS = ROOT / "api" / "contract" / "models.json"
 PROVIDERS = ROOT / "api" / "contract" / "providers"
@@ -80,6 +81,8 @@ def run_catalog(models, *arguments, catalog_text=None):
             output_path.write_text(OUTPUT.read_text(encoding="utf-8"), encoding="utf-8")
             output_path.with_name("AgentTools.swift").write_text(AGENT_TOOLS.read_text(encoding="utf-8"),
                                                                   encoding="utf-8")
+            output_path.with_name("GatedAgentTools.swift").write_text(
+                GATED_AGENT_TOOLS.read_text(encoding="utf-8"), encoding="utf-8")
             catalog_path.write_text(catalog_text, encoding="utf-8")
         result = subprocess.run(
             [sys.executable, "-I", str(SCRIPT), "--models", str(models_path),
@@ -179,18 +182,35 @@ def check_token_catalog(cases, models, swift):
                 code == 1 and "grok_api" in out and "wire famil" in out, out)
 
 
-def check_agent_tools(cases, registry, openapi):
-    tools_text = AGENT_TOOLS.read_text(encoding="utf-8") if AGENT_TOOLS.exists() else ""
+def tool_declarations(path):
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
     quoted = r'("(?:[^"\\]|\\.)*")'
-    rows = re.findall(
+    return re.findall(
         rf"^        \.init\(id: {quoted}, method: \.(get|post), path: {quoted}, "
         rf"summary: {quoted}, inputSchema: {quoted}, roles: \[([^\]]*)\]\),$",
-        tools_text, re.MULTILINE)
-    operations = [op for op in registry["operations"] if op["tag"] == "agent"]
-    cases.check("AgentTools.swift has all 41 agent operations in registry order "
+        text, re.MULTILINE)
+
+
+def is_gated(openapi, op):
+    return "x-leverage-gated" in openapi["paths"][op["path"]][op["method"].lower()]
+
+
+def check_agent_tools(cases, registry, openapi):
+    plain_rows = tool_declarations(AGENT_TOOLS)
+    gated_rows = tool_declarations(GATED_AGENT_TOOLS)
+    agent = [op for op in registry["operations"] if op["tag"] == "agent"]
+    plain = [op["operation_id"] for op in agent if not is_gated(openapi, op)]
+    gated = [op["operation_id"] for op in agent if is_gated(openapi, op)]
+    cases.check("AgentTools.swift has all 41 ungated agent operations in registry order "
                 "(including add_comment, FR-047, and the run transcript operations, FR-201)",
-                [json.loads(row[0]) for row in rows] == [op["operation_id"] for op in operations]
-                and len(rows) == 41, f"found {len(rows)} tool declarations")
+                [json.loads(row[0]) for row in plain_rows] == plain
+                and len(plain_rows) == 41, f"found {len(plain_rows)} tool declarations")
+    cases.check("GatedAgentTools.swift has exactly the agent operations marked x-leverage-gated "
+                "(get_project_board, FR-215), and AgentTools.swift none of them",
+                [json.loads(row[0]) for row in gated_rows] == gated == ["get_project_board"],
+                f"found {[json.loads(row[0]) for row in gated_rows]}")
+    rows = plain_rows + gated_rows
+    operations = agent
     roles = load(ROLES)["roles"]
     for raw_id, method, raw_path, raw_summary, raw_schema, role_list in rows:
         tool_id = json.loads(raw_id)
@@ -308,7 +328,7 @@ def run_descriptors(change=None, *arguments):
             change(providers, harnesses, schemas)
         output = root / "out" / "Contract.swift"
         output.parent.mkdir()
-        for name in ("Contract.swift", "AgentTools.swift", "ModelCatalog.swift"):
+        for name in ("Contract.swift", "AgentTools.swift", "GatedAgentTools.swift", "ModelCatalog.swift"):
             shutil.copy(OUTPUT.with_name(name), output.with_name(name))
         shutil.copy(STAND_INS, output.with_name("providers.json"))
         result = subprocess.run(

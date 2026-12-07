@@ -1398,9 +1398,15 @@ API's `LEVERAGE_BOARD_READ_ENABLED`, off unless `true`.
 - `registry.json`: the agent operation `get_project_board`,
   `GET /v1/board`, caller `any` (the server checks the permission);
   `get_board` already names the owner's board. `roles.json` lists it for
-  every role, so the generated MCP tool catalog does too. The permission
-  is kept out of `seat_permissions`, so `SeatPermissions` is unchanged.
-- `openapi.json`: `BoardReadCount`, `BoardReadProject`, `BoardReadTask`,
+  every role. The permission is kept out of `seat_permissions`, so
+  `SeatPermissions` is unchanged.
+- `openapi.json` marks the operation `x-leverage-gated` with its setting.
+  The generator writes a gated operation to `GatedAgentTools.swift`, not
+  `AgentTools.swift`, and `JoinInstructions` carries `gated_operations`
+  only while the setting is on; the MCP server lists the tool only when
+  that field names it, so its catalog is unchanged while the setting is
+  off.
+- `openapi.json`: `BoardRead`, `BoardReadProject`, `BoardReadTask`,
   `BoardReadSeat` and `BoardReadPermission`; an optional `board_read` on
   `Seat`, `ConnectSeatRequest` and `ChangeSeatRequest`, and an optional
   `board_read_offered` on `SeatsList`, present only while the setting is

@@ -914,7 +914,7 @@ extension ConnectAgentModelTests {
 
     /// `offered` stands for the roster read's `board_read_offered`, which the sheet passes in.
     private func boardModel(_ owner: FakeOwnerAPI, offered: Bool) -> ConnectAgentModel {
-        ConnectAgentModel(api: owner, copy: { _ in }, onConnected: {}, boardReadOffer: { offered })
+        ConnectAgentModel(api: owner, copy: { _ in }, onConnected: {}, boardReadOffered: offered)
     }
 
     @Test("Connect shows no board read and sends no board_read key while the server does not offer it")
