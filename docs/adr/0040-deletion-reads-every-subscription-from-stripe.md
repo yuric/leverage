@@ -4,7 +4,9 @@ Status: Proposed
 
 Proposed on 6 December 2026 in pull request
 [#405](https://github.com/yuric/leverage/pull/405), in a delegated run. It
-waits for the owner. Once accepted, it supersedes the sentence "That is the
+waits for the owner. An overnight ruling by the orchestrator under the
+owner's delegation accepted it with changes ([Ruling](#ruling)); the owner
+confirms it. Once accepted, it supersedes the sentence "That is the
 only Stripe call deletion makes" in "Deleting an account that has a Stripe
 Customer" of [ADR 0023](0023-the-subscription-service.md). It also adds
 refusals to the ones that ADR gives: a live Customer binding while the
@@ -93,8 +95,40 @@ permission for it.
   deletion of an account with a Customer is refused.
 - `STRIPE_ACCOUNT_ID` must be set on the account service's stack before a
   Customer that Stripe no longer finds can stop refusing deletion.
+- Deletion never cancels a subscription. While Stripe would still bill
+  one, the deletion is refused, and the owner cancels it first.
+- An open Checkout attempt whose session Stripe twice answers as
+  `resource_missing` is set aside as a completed one is (decision 6): the
+  Customer's subscriptions are listed, and the attempt becomes `missing`
+  unless one would still bill. Before, it refused every deletion with no
+  end.
+- The service's refusal says how to reach Stripe's billing portal, and
+  the Mac shows that text, keeping its own line for a refusal with none.
+- The restricted-key recipe of the account service's runbook includes
+  Accounts Read.
 - A browser session on the deletion refusal page can now open Stripe's
   billing portal through `POST /account_deletion/portal`. The route needs
   a valid CSRF token (a per-form token or the session's token) and opens
   only the signed-in owner's own portal. Before, only the Mac's native
   bearer could open it.
+
+## Known limits
+
+- Nothing reads Stripe again between the subscription list and the
+  delete. The list is made with no lock held, and the delete runs under
+  the account's row lock without another Stripe call, so a subscription
+  that starts in Stripe in between, outside a Checkout of this service,
+  is not seen. A Checkout of this service cannot open in that window:
+  Checkout takes the same row lock.
+- `Sync.still_billed?` answers false for a status it does not know. It
+  counts `incomplete`, `active`, `trialing`, `past_due`, `unpaid` and
+  `paused`; a status Stripe adds later would let the deletion go.
+
+## Ruling
+
+On 7 December 2026 the orchestrator ruled overnight, under the owner's
+delegation: accept with changes. The changes are the open Checkout's way
+out, the Mac showing the service's refusal, Accounts Read in the
+runbook's key recipe and the known limits above. The rule stays: refuse
+while billed, never cancel. The ADR stays Proposed until the owner
+confirms.

@@ -73,7 +73,8 @@ struct HostedAccountDeletionTests {
         let (account, _) = try access(answer: .init(status: 409,
             json: #"{"error":"Your Leverage subscription is still running.","code":"subscription_running"}"#))
         let lease = try #require(localStore.token.value)
-        await #expect(throws: HostedSessionError.subscriptionRunning) {
+        await #expect(throws: HostedSessionError.subscriptionRunning(
+            message: "Your Leverage subscription is still running.")) {
             try await account.deleteAccount(password: "made-up")
         }
         #expect(accountStore.token.value == "made-up-account-session")
@@ -100,11 +101,39 @@ struct HostedAccountDeletionTests {
         let (account, _) = try access(answer: .init(status: 503,
             json: #"{"error":"Leverage couldn't close your open Stripe checkout.","code":"billing_unavailable"}"#))
         let lease = try #require(localStore.token.value)
-        await #expect(throws: HostedSessionError.billingUnavailable) {
+        await #expect(throws: HostedSessionError.billingUnavailable(
+            message: "Leverage couldn't close your open Stripe checkout.")) {
             try await account.deleteAccount(password: "made-up")
         }
         #expect(accountStore.token.value == "made-up-account-session")
         #expect(localStore.token.value == lease)
+    }
+
+    // FR-086: the service's refusal says how to reach Stripe's billing
+    // portal, so the Mac shows the service's own words, whole.
+    @Test("a refusal carries the service's own message, whole, for the sheet to show", arguments: [
+        (409, "subscription_running"), (503, "billing_unavailable"),
+    ])
+    func serviceMessage(status: Int, code: String) async throws {
+        let message = "Made-up refusal. If Stripe bills a subscription that Subscription doesn't show, cancel it in "
+            + "Stripe's billing portal: on the web, sign in to your Leverage account, choose Delete account, "
+            + "and open the portal from this message there."
+        let body = String(decoding: try JSONEncoder().encode(["error": message, "code": code]), as: UTF8.self)
+        let (account, _) = try access(answer: .init(status: status, json: body))
+        let expected: HostedSessionError = status == 409
+            ? .subscriptionRunning(message: message) : .billingUnavailable(message: message)
+        await #expect(throws: expected) { try await account.deleteAccount(password: "made-up") }
+    }
+
+    @Test("a refusal whose body has no message, or a blank one, leaves the app's own line", arguments: [
+        (409, #"{"code":"subscription_running"}"#), (409, #"{"error":"  ","code":"subscription_running"}"#),
+        (503, #"{"code":"billing_unavailable"}"#), (503, #"{"error":"","code":"billing_unavailable"}"#),
+    ])
+    func noServiceMessage(status: Int, json: String) async throws {
+        let (account, _) = try access(answer: .init(status: status, json: json))
+        let expected: HostedSessionError = status == 409
+            ? .subscriptionRunning(message: nil) : .billingUnavailable(message: nil)
+        await #expect(throws: expected) { try await account.deleteAccount(password: "made-up") }
     }
 
     @Test("a 503 without that code is an outage")

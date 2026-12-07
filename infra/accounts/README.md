@@ -280,7 +280,10 @@ and never put a live key in a test.
    calls update the subscription. Enable invoice previews, invoice and
    invoice-item updates, credit notes and refunds. Allow reads of Prices,
    payment methods, invoice payments, payment intents, charges and disputes.
-   Verify these permissions with a test-mode change and revocation. Before
+   Also allow Accounts Read: while `STRIPE_ACCOUNT_ID` is set, account
+   deletion reads the key's account (`GET /v1/account`), and a key without
+   that permission is answered 403, so every deletion of an account with a
+   Stripe Customer is refused. Verify these permissions with a test-mode change and revocation. Before
    enabling live billing, confirm the credit note on the paid test invoice
    and the successful refund to its original payment method.
 3. Add a webhook endpoint at `https://accounts.ageoflever.com/stripe/webhook`

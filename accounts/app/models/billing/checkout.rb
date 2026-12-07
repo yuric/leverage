@@ -35,8 +35,8 @@ module Billing
     # which CheckoutRequest.place! keeps, and its upper bound.
     SESSION_LIFETIME = 24.hours
 
-    # How many resource_missing answers make a completed attempt's session
-    # gone (settle_completion), and the subscription statuses that have
+    # How many resource_missing answers make an attempt's session gone
+    # (settle_completion, close_open), and the subscription statuses that have
     # ended for good.
     MISSING_READS = 2
     ENDED = %w[canceled incomplete_expired].freeze
@@ -128,7 +128,7 @@ module Billing
 
         attempt = CheckoutAttempt.open_for(user)
         if attempt
-          close_attempt(attempt)
+          close_open(attempt)
           return if attempt.status == "open"
         end
 
@@ -492,6 +492,22 @@ module Billing
         attempt.user.with_lock do
           CheckoutAttempt.where(id: attempt.id, status: "complete").update_all(status: "missing", updated_at: Time.current)
         end
+      end
+
+      # Closes the open attempt for account deletion. A session Stripe twice
+      # answers as resource_missing can be neither expired nor read, and
+      # would refuse every deletion: it is set aside as a completed one is
+      # (settle_completion), refused while Stripe would still bill any of
+      # the Customer's subscriptions and otherwise marked missing.
+      def close_open(attempt)
+        session = read_session(attempt)
+        return close_attempt(attempt, session) if session
+
+        record_running(attempt)
+        attempt.user.with_lock do
+          CheckoutAttempt.where(id: attempt.id, status: "open").update_all(status: "missing", updated_at: Time.current)
+        end
+        attempt.reload
       end
 
       def read_session(attempt)
