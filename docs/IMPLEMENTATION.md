@@ -3765,6 +3765,27 @@ skeleton's pull request description, as rule AR-004 asks.
     and Delete may be added; whether a rule, not the builder, should check
     a condition. Nothing is built until the owner accepts.
 
+    *Built behind the switch* on 2026-12-07 in the pull request of branch
+    `feat/agent-outward-actions-59`, with ADR 0043 still Proposed and
+    FR-210 to FR-212 still proposed; the switch stays off. Choices made
+    there as the narrowest safe reading: the permission is the seat column
+    `may_add_actions`, sent and read as `may_add_actions` beside
+    `permissions` rather than in the registry's `seat_permissions` list,
+    so that every seat read and request shape is unchanged while the switch
+    is off; the builder's evidence of a condition is kept on the action
+    (`start_evidence`), not in `action.started`, whose payload holds no
+    free text and stays at version 1; actions are matched by identity only
+    while the switch is on or the task has an agent's action or a
+    condition, and by position, as before, otherwise; the contract form
+    sends an action's id only when it has a condition or an agent's mark;
+    the switch's state is read in the roster read
+    (`agent_actions_enabled`); while the switch is off an agent's Add task
+    that names actions is refused 422 `invalid`, as the request schema
+    refused it before the field existed, where FR-210 names `forbidden`,
+    so that the refusal agents already see does not change. Not built: the reference runner's Finishing
+    flow sends no evidence, so an app-run builder's start of an action with
+    a condition is refused `invalid` and the action does not start.
+
 <!-- markdownlint-disable-next-line MD029 -->
 67. **A read-only board for a seat the owner allows (issue #59, item N6).**
     An orchestrating seat reads only the task its job names, so it cannot

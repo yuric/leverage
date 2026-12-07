@@ -223,6 +223,21 @@ helper's rename `404`, which the card shows as a failed rename. The
 card's read of a renamed app (`read_app_name`) is not behind the switch,
 since an admin's rename can change an app's address while it is off.
 
+Outward actions an agent adds (FR-210 to FR-212, proposed in
+[ADR 0043](adr/0043-outward-actions-an-agent-adds.md)) have a switch of
+their own in the API: `LEVERAGE_AGENT_ACTIONS_ENABLED`, off unless it is
+exactly `true`. No command, workspace setting or file the Mac app writes
+sets it, and neither `compose.yaml` nor the native workspace's
+`runtime.rb` passes it, so it is off in every build until an operator
+sets it in the API's own environment by hand. While it is off an agent's
+Add task that names actions, a new or changed action condition and
+turning Add outward actions on are refused `invalid`, and the roster read
+carries no `agent_actions_enabled`, so the Mac shows none of its
+controls. Turning it off later keeps what was added
+in force: an agent's action still waits for the owner's own approval, and
+a condition is still shown and needs the builder's evidence at Start
+action.
+
 Share's change sequence sets a deploy order. The helper sends each Share's
 `share_sequence` to Set share
 ([hosting-api.md](hosted-apps/hosting-api.md#set-share)). A hosting

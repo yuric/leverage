@@ -26,6 +26,8 @@ module Leverage
         def refusals(ctx)
           return deploy_refusals(ctx) if HostedApps.deploy?(@action)
           return [ "forbidden" ] if @helper
+          # FR-212: no seat decides an action an agent added.
+          return [ "forbidden" ] if AgentActions.agent_added?(@action) && ctx.request.caller_kind != "owner"
 
           if @action.state == "requested" && ctx.request.caller_kind == "seat"
             @approval_check = Actions.approval_job_check(ctx, @action)

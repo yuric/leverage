@@ -117,7 +117,7 @@ module Leverage
         Action.where(task_id: task.id).order(:position, :id).map do |action|
           Shapes.action(action).merge(position: action.position,
             approved_at: (Shapes.time(approved[action.id]&.at) if action.approved_by_kind),
-            stopped_by_rule_check_id: stopped[action.id])
+            stopped_by_rule_check_id: stopped[action.id]).merge(AgentActions.read_fields(action).symbolize_keys)
         end
       end
 

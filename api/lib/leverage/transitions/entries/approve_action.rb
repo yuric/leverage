@@ -27,6 +27,8 @@ module Leverage
             codes << "forbidden" if ctx.request.caller_kind != "owner"
             codes << HostedApps.unbound_refusal(ctx, @action)
           end
+          # FR-212: only the owner approves an action an agent added.
+          codes << "forbidden" if AgentActions.agent_added?(@action) && ctx.request.caller_kind != "owner"
           codes.compact
         end
 

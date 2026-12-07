@@ -35,6 +35,11 @@ You may not hand tasks in, so you are not offered tasks. A task you held when th
 <% if may_create? -%>
 You may create tasks with `create_task`.
 <% end -%>
+<% if may_add_actions? -%>
+You may add outward actions to the tasks you create: send `actions` with `create_task`, each Publish or Send with a description and, if it must wait for something, a `condition`. The owner alone approves each one, after the review passes.
+<% elsif agent_actions? -%>
+You may not add outward actions to the tasks you create.
+<% end -%>
 <% if turned_off? -%>
 The owner has turned this agent off: you are offered no new work, you may not add tasks, and a job result you send is refused `forbidden`. Keep polling.
 <% end -%>
@@ -160,7 +165,7 @@ If the call answers 202, the task already exists. Read the outcome with `get_com
 <% if builds? -%>
 - `resume`: a hold on your task has ended. Continue the task.
 - `answer`: when `answer_kind` is `access`, read the saved response using `GET /v1/tasks/{id}/access/{rid}` with `task_id` as the task ID and the offered ID as the request ID, even while the task waits. When `answer_kind` is `question` or absent, read the answer with `get_question` while you hold the task.
-- `action`: read and acknowledge the task briefing. Carry out only approved outward actions in contract order. Call `start_action` before each action, wait for Leverage to accept the start, and call `report_action_done` after you carry it out.
+- `action`: read and acknowledge the task briefing. Carry out only approved outward actions in contract order. Call `start_action` before each action, wait for Leverage to accept the start, and call `report_action_done` after you carry it out.<% if agent_actions? %> If the action has a `condition`, check it just before you start: send what shows it holds as `evidence` (an `https` link or a note) with `start_action`. If it does not hold, do not start; check again while you heartbeat, or ask a blocking question that names the condition.<% end %>
 - `rework`: read and acknowledge the briefing again, and fix what it names.
 <% end -%>
 - `mention`: read and answer the offered mention in its own attempt.

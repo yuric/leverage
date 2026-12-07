@@ -23,7 +23,7 @@ module Leverage
         Costs.report(ctx, task: task, subject: job, tokens: tokens, spend: spend)
         contract = answer.slice("title", "details", "criteria")
         contract["details"] = task.details if contract["details"].blank?
-        stored = { "actions" => Actions.for_task(task).map { |action| action.attributes.slice("kind", "description") },
+        stored = { "actions" => Actions.for_task(task).map { |action| action.attributes.slice("id", "kind", "description", "condition").compact },
                    "work_reference" => task.work_reference, "minimum_strength_rank" => task.minimum_strength_rank,
                    "budget_cap" => task.budget_cap&.to_f }
         Transitions.run_as(ctx, "complete_contract", requester: seat, key: ctx.request.key,

@@ -1389,3 +1389,30 @@ does (PRD Rules for steps, rule 7; FR-157).
   for a task added to Ideas, all of it for an idea never promoted, none
   for a task added straight to Backlog. A reader that finds it absent
   counts idea steps as Time in Ideas. No other shape changed.
+
+## What outward actions an agent adds added
+
+Outward actions an agent adds (PRD FR-210 to FR-212, proposed;
+[ADR 0043](../../docs/adr/0043-outward-actions-an-agent-adds.md),
+Proposed) are built behind the API's `LEVERAGE_AGENT_ACTIONS_ENABLED`
+switch, off unless it is exactly `true`. Every field below is optional,
+and none is read or written while the switch is off for a task or seat
+that has none.
+
+- `openapi.json`: `ActionInput` gains `id`, naming an existing action of
+  the task in Complete or Edit contract, and `condition`, up to 500
+  characters. `CreateTaskRequest` gains `actions`. `Action` gains
+  `condition`, `added_by_seat_id` and `start_evidence`. `Seat`,
+  `ConnectSeatRequest` and `ChangeSeatRequest` gain `may_add_actions`, a
+  seat column beside `permissions`, so the registry's `seat_permissions`
+  list and `SeatPermissions` are unchanged. `SeatsList` gains
+  `agent_actions_enabled`, present only while the switch is on.
+  `start_action` takes `StartActionRequest`, whose `evidence` an action
+  with a condition requires.
+- No payload changed: `action.started` stays at version 1, and the
+  builder's evidence stays on the action row, since a payload holds no
+  free text. Who added an action is the actor of the
+  `task.contract_changed` that lists it in `added_action_ids`.
+- `structure.sql`: `seats.may_add_actions`, `actions.added_by_seat_id`,
+  `actions.condition`, `actions.start_evidence` and
+  `tasks.added_from_task_id`.

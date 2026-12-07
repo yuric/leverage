@@ -18,7 +18,10 @@ module Leverage
             restart_pending = SeatRestarts.pending(seat, at, needs_owner: needs_owner.include?(seat.id))
             Shapes.seat(seat, present: present, restart_pending: restart_pending)
           end
-          { seats: shaped, as_of_seq: as_of_seq }
+          read = { seats: shaped, as_of_seq: as_of_seq }
+          # FR-210: the app offers Add outward actions only while this says so.
+          read[:agent_actions_enabled] = true if AgentActions.enabled?
+          read
         end
       end
     end

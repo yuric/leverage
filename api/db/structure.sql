@@ -119,7 +119,12 @@ CREATE TABLE public.actions (
     image_digest text,
     grant_id text,
     app_address text,
+    added_by_seat_id uuid,
+    condition text,
+    start_evidence jsonb,
     CONSTRAINT actions_app_address_is_https CHECK (((app_address IS NULL) OR (app_address ~ '^https://'::text))),
+    CONSTRAINT actions_condition_length CHECK (((condition IS NULL) OR ((char_length(condition) >= 1) AND (char_length(condition) <= 500)))),
+    CONSTRAINT actions_deploy_is_the_owners CHECK (((kind <> 'deploy'::text) OR ((condition IS NULL) AND (added_by_seat_id IS NULL)))),
     CONSTRAINT actions_hosted_fields_only_on_a_deploy CHECK (((kind = 'deploy'::text) OR ((image_digest IS NULL) AND (grant_id IS NULL) AND (app_address IS NULL)))),
     CONSTRAINT actions_image_digest_is_sha256 CHECK (((image_digest IS NULL) OR (image_digest ~ '^[0-9a-f]{64}$'::text)))
 );
@@ -868,7 +873,8 @@ CREATE TABLE public.seats (
     run_restart_attempts integer DEFAULT 0 NOT NULL,
     run_restart_due_at timestamp with time zone,
     run_restart_request_id uuid,
-    run_started_at timestamp with time zone
+    run_started_at timestamp with time zone,
+    may_add_actions boolean DEFAULT false NOT NULL
 );
 
 
@@ -1075,6 +1081,7 @@ CREATE TABLE public.tasks (
     imaginarium_catalog_version integer,
     delegate_seat_id uuid,
     state_changed_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    added_from_task_id uuid,
     CONSTRAINT tasks_imaginarium_source CHECK ((((imaginarium_entry_id IS NULL) AND (imaginarium_catalog_version IS NULL)) OR ((imaginarium_entry_id IS NOT NULL) AND (imaginarium_catalog_version IS NOT NULL) AND (imaginarium_catalog_version > 0))))
 );
 
@@ -3860,6 +3867,7 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261207092238'),
 ('20261204120000'),
 ('20261203120000'),
 ('20261203010000'),
