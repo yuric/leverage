@@ -3692,14 +3692,30 @@ skeleton's pull request description, as rule AR-004 asks.
     **The question for the owner.** Subagents already run today without
     being counted: Claude Code builds, and opencode's `leverage-build`
     agent on a token's key, so a token run may already spend past its
-    per-run ceiling (FR-077). FR-221 turns subagents off for a token run
-    whose usage reading is not shown to include them, and refuses a token
-    run on a harness with no way to turn them off, whatever the switch
-    says. *Recommended and chosen meanwhile:* that fix applies regardless
-    of the switch, because it closes a gap and adds no capability; only
-    the permission waits for the switch. Not chosen: putting the fix
-    behind the switch too, which changes nothing visible but leaves the
-    ceiling open.
+    per-run ceiling (FR-077). FR-221 closes that gap whatever the switch
+    says, and it takes something away. opencode is the only harness that
+    runs API tokens, so once FR-221 is built:
+    1. Token runs lose subagents. opencode's usage reading is not shown to
+       include them, so every token run applies the `subagent` deny rule.
+       A fact that is unknown, or was checked on another opencode version,
+       still applies the named way and runs; a version mismatch alone
+       refuses nothing.
+    2. Token work could be refused. A token run is refused at start only
+       when its harness names no way to turn subagents off and does not
+       read their usage as it arrives. opencode names one, so no token run
+       is refused today; a future harness that runs tokens with neither
+       would be.
+
+    opencode's deny rule is read from its documentation only: the spike
+    did not check it in opencode's source, and no one has run it. FR-221 is
+    not built for opencode until the maintainer's probe (below, under
+    Waiting for the owner) shows the rule stops a subagent on the pinned
+    version. *Recommended and chosen meanwhile:* the fix applies
+    regardless of the switch, with the defaults above. Not chosen: putting
+    the fix behind the switch too, which keeps token runs' subagents but
+    leaves the ceiling open; or refusing a token run whenever a fact is
+    unknown, which would refuse every token run until each fact is checked
+    on the installed opencode version.
 
 ## Waiting for the owner
 
@@ -3734,6 +3750,7 @@ run is also listed here until the owner has read it.
 | [ADR 0041](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md), Proposed | Claude proposed it in [#411](https://github.com/yuric/leverage/pull/411), in a delegated run, at the Master Orchestration Thread's request (tracker item P65). A design for the eight findings the first review of #312 left. Findings 1 to 3 are recorded as practically unreachable while there is one hosted account per workspace and per running process, an invariant guarded where a granted lease is saved by a check that ships with it and logs a mismatch, stopping only debug builds. Its known exception, a declined beta import, leaves a residual of finding 3, which is stated. A late deletion confirmation no longer resets the Sign in form, and a failed payment keeps the invoice id it was given. Its two halves, hosted access and invoice identity, can be accepted separately. Accept one or both, and each is implemented in its own pull request; reject it, and the findings stay as they are on `main`. |
 | [ADR 0046](adr/0046-subagents-run-inside-the-seats-run.md), Proposed | Proposed in [#422](https://github.com/yuric/leverage/pull/422) by the orchestrator under the owner's delegation, with FR-219 to FR-221 ([question 63](#questions-for-the-owner)). Read the ADR and accept, change or decline the requirements. |
 | [ADR 0047](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md), Proposed | Claude proposed it in [#421](https://github.com/yuric/leverage/pull/421), in a delegated run, under the owner's delegation, for item 7 of [#59](https://github.com/yuric/leverage/issues/59), with FR-222 to FR-224. A Wait tag keeps a task from being offered until the task it names is Done, and a cancelled named task opens a Needs you item. Accept it, and phase 2 builds it; reject it, and tasks are released by hand as today. |
+| A real probe of opencode's `subagent` deny rule | A precondition of FR-221 for opencode ([question 63](#questions-for-the-owner)), run by the maintainer once the owner accepts it: on the pinned opencode version, run a token build with the rule in `leverage-build`'s inline configuration and a prompt that asks for a subagent, and record whether a subagent started. The rule is read from opencode's documentation only, not its source; until the probe passes, the runner does not rely on it. |
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |

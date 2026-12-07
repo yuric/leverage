@@ -83,14 +83,19 @@ task it holds wait for a task it adds.
    unknown; true only when every subagent's usage is read, and for a
    harness that runs tokens, read as it arrives) and `subagent_off` (the
    arguments or configuration that turn subagents off, or none). A fact
-   checked on another version counts as unknown (FR-221).
+   checked on another version counts as unknown, and a version mismatch
+   refuses nothing by itself (FR-221).
 4. **The ceiling fix applies whatever the switch says.** A token run on a
-   harness whose `subagent_usage_read` is not true turns subagents off by
-   `subagent_off`; with neither, it is refused at start. This closes the
-   gap in Context and adds no capability. For opencode, `subagent_off` is
+   harness whose `subagent_usage_read` is not true (false or unknown)
+   applies the way `subagent_off` names, even when that fact is unknown,
+   and runs. It is refused at start only when `subagent_off` names no way
+   and `subagent_usage_read` is not true. For opencode, `subagent_off` is
    expected to be a `subagent` deny rule in `leverage-build`'s inline
-   configuration, the way the read-only agent denies actions; that is read
-   in the spike, not run.
+   configuration, the way the read-only agent denies actions. That rule
+   is read from opencode's documentation only: the spike's section 6
+   records the permission actions as docs-only, not checked in source,
+   and it was not run. A real probe of the rule by the maintainer is a
+   precondition: item 4 is not built for opencode until it passes.
 5. **The permission sits behind a server-side switch**, as the owner
    required for every #59 proposal on 2026-12-07:
    `LEVERAGE_SUBAGENTS_ENABLED`, on only when it is exactly `true` in the
@@ -106,14 +111,19 @@ task it holds wait for a task it adds.
 
 ## Consequences
 
-- Until the owner sets the switch, the only change is item 4, which
-  shows nowhere in the app unless a token run is refused for lack of a
-  way to turn subagents off.
+- Until the owner sets the switch, the only change is item 4. It takes
+  subagents away from token runs, and shows in the app only if a token
+  run is refused for lack of a way to turn subagents off.
 - Login builds keep today's gap while the switch is off: their reported
   tokens may leave out subagents' usage. The descriptor records it;
   nothing estimates it.
 - Token runs on opencode lose subagents until a probe shows that their
-  usage arrives as usage lines on the parent's output.
+  usage arrives as usage lines on the parent's output. opencode is the
+  only harness that runs tokens, so this is every token run.
+- A token run is refused only on a harness that names no way to turn
+  subagents off and does not read their usage live; none does today, so
+  no token run is refused. A refusal on every unknown fact would refuse
+  every token run until each fact is checked on the installed version.
 - Adding a harness now means stating these two facts with a tool version,
   which the guide to adding a provider or a harness will name.
 - The issue's second criterion (a parent field, the board link, and a
@@ -123,7 +133,7 @@ task it holds wait for a task it adds.
 
 - **The ceiling fix behind the switch too.** It would keep every visible
   behaviour unchanged, but it leaves a known way past the per-run ceiling
-  open. Question 62 asks the owner, with item 4 as the recommended
+  open. Question 63 asks the owner, with item 4 as the recommended
   default.
 - **Child tasks.** A task names a parent; the parent cannot be submitted
   while a child is open. This needs a parent field, a board link and a new
