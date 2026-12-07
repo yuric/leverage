@@ -99,4 +99,28 @@ struct LogTests {
         #expect(Redaction.redactingTokens(in: line, with: "[x]")
             == "a [x] b [x] c Bearer [x] mail me@example.invalid; sk-learn lvs_ 2 + 2")
     }
+
+    @Test("a workspace grant and a hosting token are removed; look-alikes are not")
+    func grantAndHostingToken() {
+        let grant = "lwg_" + String(repeating: "aB3-_", count: 9).prefix(43)
+        #expect(Redaction.redact("grant \(grant) used") == "grant lwg_[removed] used")
+        #expect(Redaction.redactingTokens(in: "grant \(grant) used", with: "[x]") == "grant [x] used")
+        let hosting = "lht2.eyJhIjoxfQ.c2lnLW1hZGUtdXA_-"
+        #expect(Redaction.redact("token=\(hosting);") == "token=lht2.[removed];")
+        #expect(Redaction.redactingTokens(in: "token=\(hosting);", with: "[x]") == "token=[x];")
+        for same in ["lwg_ alone", "lwg_short", "lht2 is a version", "lht2.onlyonepart", "elht2.a.b", "lht3.a.b"] {
+            #expect(Redaction.redact(same) == same, "\(same)")
+        }
+    }
+
+    // The prefixes api/lib/leverage/tokens.rb PREFIXES defines (seat, helper,
+    // owner) and the workspace grant of api/lib/leverage/hosted_account.rb
+    // (lwg_ + 43). Hard-coded: Swift tests cannot read the Ruby source, so
+    // add a new prefix there to this list and to Redaction.
+    @Test("every token prefix the API defines is removed", arguments: ["lvs_", "lvh_", "lvo_", "lwg_"])
+    func everyApiPrefix(prefix: String) {
+        let token = prefix + String(repeating: "Zz9_-", count: 9).prefix(43)
+        #expect(Redaction.redact("x \(token) y") == "x \(prefix)[removed] y")
+        #expect(Redaction.redactingTokens(in: "x \(token) y", with: "[x]") == "x [x] y")
+    }
 }

@@ -2,7 +2,8 @@ import Foundation
 
 /// What is removed from a line before the Mac side writes it (plan CL-29):
 /// Leverage's tokens, recognised by their prefix (`lvs_` seat, `lvh_`
-/// helper, `lvo_` owner session, IN-18), key-shaped provider tokens (TK-5),
+/// helper, `lvo_` owner session, IN-18; `lwg_` workspace grant; `lht2.`
+/// hosting token), key-shaped provider tokens (TK-5),
 /// the value of a bearer header, email addresses, and any value the caller
 /// names. A tool's raw output is never logged at all.
 public enum Redaction {
@@ -10,7 +11,8 @@ public enum Redaction {
     /// where they are used: NSRegularExpression is not Sendable everywhere
     /// this builds (Linux), and logging is not on a hot path.
     private static let tokenRules: [(pattern: String, template: String)] = [
-        (#"\b(lv[sho]_)[A-Za-z0-9_\-]{8,}"#, "$1[removed]"),
+        (#"\b((?:lv[sho]|lwg)_)[A-Za-z0-9_\-]{8,}"#, "$1[removed]"),
+        (#"\blht2\.[A-Za-z0-9_-]{1,400}\.[A-Za-z0-9_-]{1,100}"#, "lht2.[removed]"),
         (#"(?i)\b(bearer)\s+[^\s"',;]+"#, "$1 [removed]"),
         (#"\b(?:sk-|xai-|AIza)[A-Za-z0-9_-]{16,}"#, "[removed]"),
     ]
