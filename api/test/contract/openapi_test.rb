@@ -298,6 +298,7 @@ class OpenapiTest < Minitest::Test
       [ "Credential", "provider" ] => providers, [ "Credential", "kind" ] => lists["credential_kinds"],
       [ "Credential", "state" ] => lists["credential_states"],
       [ "AddCredentialRequest", "provider" ] => providers, [ "AddCredentialRequest", "kind" ] => lists["credential_kinds"],
+      [ "ConnectAgentRequest", "provider" ] => providers,
       [ "CredentialReading", "state" ] => lists["reading_states"], [ "Figure", "kind" ] => lists["figure_kinds"],
       [ "Figure", "window" ] => lists["limit_windows"], [ "LimitReport", "window" ] => lists["limit_windows"],
       [ "Reset", "kind" ] => lists["reset_kinds"],

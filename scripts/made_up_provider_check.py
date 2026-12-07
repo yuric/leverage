@@ -146,7 +146,7 @@ def step_registry(root):
 
 
 def step_openapi(root):
-    """Recipe step 2: the name in the six provider enums."""
+    """Recipe step 2: the name in the seven provider enums."""
     path = root / "api" / "contract" / "openapi.json"
     document = load(path)
     found = []
@@ -163,8 +163,8 @@ def step_openapi(root):
                 for value in node:
                     walk(value)
     walk(document)
-    if len(found) != 6:
-        raise Failure(f"openapi.json: {len(found)} provider enums, the guide says six")
+    if len(found) != 7:
+        raise Failure(f"openapi.json: {len(found)} provider enums, the guide says seven")
     save(path, document)
 
 
@@ -366,7 +366,7 @@ def check_edits(before, after):
 def data_consistency(root):
     """What the server's contract tests (api/test/contract) hold, restated for
     the two files the Python checks leave alone: every registry provider is
-    in each of the six openapi.json provider enums, and every token provider
+    in each of the seven openapi.json provider enums, and every token provider
     that names wire families has a priced, tool-supporting snapshot."""
     contract = root / "api" / "contract"
     registry = load(contract / "registry.json")["credential_providers"]
