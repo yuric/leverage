@@ -52,6 +52,7 @@ enum NeedsYouCopy: OwnerFacingCopy {
     case agentRestartFailedHeading, agentRestartFailedBody, openAgents
     case reclaimedTaskWaitingHeading, reclaimedTaskWaitingBody, reclaimedTaskWaitingDuration, openTask
     case noImageToolHeading, noImageToolBody, noImageToolBodyNoHarness
+    case waitCancelledHeading, waitCancelledBody, waitCancelledBodyUnknown, removeWait
 
     // An item whose details could not be read.
     case detailsUnavailable
@@ -252,6 +253,14 @@ enum NeedsYouCopy: OwnerFacingCopy {
         case .reclaimedTaskWaitingHeading: "No agent has picked up this task"
         case .reclaimedTaskWaitingBody: "“{task}” returned to Ready. {agent} stopped reporting."
         case .reclaimedTaskWaitingDuration: "It has waited {time}."
+        case .waitCancelledHeading: "Waits for a cancelled task"
+        case .waitCancelledBody:
+            "“{task}” still waits for {cancelled}, which was cancelled. Remove the wait to offer the task to an agent, "
+                + "open it, or cancel it too."
+        case .waitCancelledBodyUnknown:
+            "“{task}” still waits for a cancelled task. Remove the wait to offer the task to an agent, open it, or "
+                + "cancel it too."
+        case .removeWait: "Remove the wait"
         case .noImageToolHeading: "Needs an agent with an image tool"
         case .noImageToolBody:
             "“{task}” makes a picture, and no agent that is on has an image tool. Connect or turn on an agent the app "
@@ -306,7 +315,7 @@ extension NeedsYouCopy {
         case .noReviewerEligible: "Choose how to get this task reviewed."
         case .agentTaskIncomplete: "Finish the task’s contract or ask an agent to draft it."
         case .reclaimedTaskWaiting: closingCondition(kind)
-        case .noImageTool: closingCondition(kind)
+        case .noImageTool, .waitCancelled: closingCondition(kind)
         default: nil
         }
     }
@@ -317,6 +326,7 @@ extension NeedsYouCopy {
         case .noReviewerEligible: "This closes when a connected agent can review this task."
         case .reclaimedTaskWaiting: "This closes when an agent picks up the task, it is returned, or it is cancelled."
         case .noImageTool: "This closes when an agent with an image tool connects or is turned on, or the task is cancelled."
+        case .waitCancelled: "This closes when the wait is removed or changed, or the task is cancelled."
         case .accountSignedOut: "This closes when this account is verified or the task can continue."
         case .tokenStopped: "This closes when the token is verified or removed, or the task can continue."
         case .agentTaskIncomplete: "This closes when the contract changes or the task is cancelled."
