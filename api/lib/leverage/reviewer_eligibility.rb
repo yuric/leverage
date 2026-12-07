@@ -108,9 +108,10 @@ module Leverage
 
       at = cause&.effective_at || ctx.effective_at
       seats = provider || give_back ? reviewers(workspace_id) : []
+      releases = give_back_releases_by_review(workspace_id, waiting.values, give_back)
       (waiting.keys | items.keys).flat_map do |task_id|
         review = waiting[task_id]
-        rule = rule_without_reviewer(review, seats, at, provider, give_back) if review
+        rule = rule_without_reviewer(review, seats, at, provider, give_back, releases: releases[review.id] || {}) if review
         wanted = { "review_id" => review.id, "rule_id" => rule.id } if rule
         item = items[task_id]
         events = []
@@ -128,8 +129,13 @@ module Leverage
     # rule's answer for each provider are read once for the review, so a
     # submit asks no more of the database under the workspace lock with
     # more connected reviewers, even when none may take it (issue #369).
-    def rule_without_reviewer(review, seats, at, provider, give_back)
-      releases = give_back_releases(review, give_back)
+    #
+    # releases: - the seats the give-back rule releases from the review, as
+    # give_back_releases_by_review has them for all the waiting reviews,
+    # or nil to read them for this one: the reading before the bulk one,
+    # kept as the oracle the tests compare the bulk one to.
+    def rule_without_reviewer(review, seats, at, provider, give_back, releases: nil)
+      releases ||= give_back_releases(review, give_back)
       released, others = seats.partition { |seat| releases.key?(seat.id) }
       facts = Eligibility::ReviewFacts.new(review)
       eligible = ->(seat) { Eligibility.may_review?(seat, review, at: at, check_give_back: false, facts: facts) }
@@ -148,6 +154,24 @@ module Leverage
       return {} unless Rules::Scope.covers?(give_back.version, task)
 
       Rules::Checkers::GiveBackExclusion.releases(task, review_id: review.id)
+    end
+
+    # give_back_releases for each of the reviews, as two reads for all of
+    # them: their tasks, and the releases of those the rule covers. Returns
+    # a Hash of each review id to its seat id => event id Hash; a review
+    # the rule does not cover, or that has none, has no entry. Read once,
+    # not per waiting review, under the workspace lock.
+    def give_back_releases_by_review(workspace_id, reviews, give_back)
+      return {} if !give_back || reviews.empty?
+
+      tasks = Task.where(workspace_id: workspace_id, id: reviews.map(&:task_id)).index_by(&:id)
+      version = give_back.version
+      actions = Rules::Scope.contract_actions(workspace_id, tasks.keys) if version.scope_kind == "action_kinds"
+      covered = reviews.select do |review|
+        task = tasks.fetch(review.task_id)
+        Rules::Scope.covers?(version, task, contract_actions: actions && (actions[task.id] || []))
+      end
+      Rules::Checkers::GiveBackExclusion.releases_by_review(workspace_id, covered.map(&:id))
     end
 
     # The review of its current round each task In review waits on, by
@@ -209,6 +233,6 @@ module Leverage
       Contract.needs_you.fetch("items").find { |entry| entry.fetch("item") == ITEM }
     end
 
-    private_class_method :rule_without_reviewer, :give_back_releases, :waiting_reviews, :open_items, :reviewers, :open_item, :resolve_item, :as, :choice, :needs_you
+    private_class_method :rule_without_reviewer, :give_back_releases, :give_back_releases_by_review, :waiting_reviews, :open_items, :reviewers, :open_item, :resolve_item, :as, :choice, :needs_you
   end
 end

@@ -8,18 +8,11 @@ module Leverage
 
     def settle(ctx, task, by:)
       return unless task.state == "finishing" && Actions.approvals_complete?(task)
+      return complete(ctx, task) if Actions.all_resolved?(task)
+      # Only Deploy a live app is left: it is the helper's, the task waits
+      # for its receipt (FR-177, FR-179), and the builder's part is done.
+      return finish_builder_part(ctx, task) unless Actions.first_approved_open(task)
 
-      unless Actions.first_approved_open(task)
-        # Deploy a live app is the helper's: the task waits for its receipt
-        # (FR-177, FR-179), and the builder's part is done.
-        return finish_builder_part(ctx, task) if HostedApps.open_deploy(task)
-
-        Leases.end_lease(ctx, task)
-        task.update!(state: "done", holder_seat_id: nil, resume_pending_since: nil)
-        done = ctx.emit("task.done", task: task, payload: {})
-        Questions.withdraw_jobs(ctx, task)
-        return done
-      end
       seat = builder(task)
       return lose_builder(ctx, task, cause: by) unless seat&.enabled && seat.removed_at.nil?
 
@@ -28,6 +21,22 @@ module Leverage
       task.reload
       grant_lease(ctx, task, seat, paused: Holds.pausing?(task))
       place_lease(ctx, task, seat, cause: by)
+    end
+
+    # Completes a task (ADR 0015): its lease ends, it is Done with no holder
+    # and no resume pending, task.done is written (which resolves the
+    # Blocked tags naming it, TaskTags.on_done) and its question jobs are
+    # withdrawn. Every path to Done calls this: settle, Report action
+    # done and Record deploy receipt for the last open action, and Review
+    # passes with no outward action. Context#emit refuses task.done
+    # anywhere else (test/engine/one_completion_test.rb). Returns the
+    # task.done Event.
+    def complete(ctx, task)
+      Leases.end_lease(ctx, task)
+      task.update!(state: "done", holder_seat_id: nil, resume_pending_since: nil)
+      done = ctx.completing_task { ctx.emit("task.done", task: task, payload: {}) }
+      Questions.withdraw_jobs(ctx, task)
+      done
     end
 
     # FR-179: when no action waits for a decision and only Deploy a live
@@ -59,9 +68,17 @@ module Leverage
       return unless ctx.workspace
 
       candidates = waiting_tasks(Task.where(workspace_id: ctx.workspace.id))
+      return if candidates.empty?
+
+      # Whether each builder is free (builder_free? for an action lease)
+      # from reads of all the builders at once: while they are busy every
+      # waiting task is asked about after every command (finding SP-2).
+      seats = builders(candidates)
+      facts = Eligibility::BuilderFacts.new(ctx.workspace.id, seats.values, candidates, at: ctx.at)
       grants = 0
       candidates.each do |task|
-        next unless builder_free?(task, lease: :action, at: ctx.at)
+        seat = seats[task.builder_seat_id]
+        next unless facts.free?(seat, task)
 
         entry = Transitions::Entries::GrantActionLease.new
         release = ctx.events.reverse.find do |event|
@@ -71,7 +88,8 @@ module Leverage
         as_app(ctx, "grant_action_lease", { "id" => task.id }, key: ctx.request.key, cause_id: release&.id) do
           entry.load(ctx)
           if entry.refusals(ctx).empty?
-            entry.perform(ctx)
+            # A builder holds one task: its later waiting tasks wait.
+            facts.held!(seat) if entry.perform(ctx)
             grants += 1
           end
         end
@@ -184,12 +202,23 @@ module Leverage
       ctx.as_requester(request, cause_id: cause_id) { yield }
     end
 
+    # The waiting tasks in grant order (ADR 0015): by the effective time of
+    # the completing approval or waiver, then the task id.
     def waiting_tasks(scope)
-      waiting_scope(scope).map do |task|
-        approval = Event.where(workspace_id: task.workspace_id, task_id: task.id, round: task.round,
-          type: %w[action.approved action.waived]).order(:seq).last
-        [ approval&.effective_at || task.updated_at, task.id, task ]
-      end.sort_by { |at, id, _task| [ at, id ] }.map(&:last)
+      tasks = waiting_scope(scope).to_a
+      approved = last_approvals(tasks)
+      tasks.sort_by { |task| [ approved[task.id] || task.updated_at, task.id ] }
+    end
+
+    # The effective time of each task's last action.approved or
+    # action.waived of its current round, read for all of them at once.
+    def last_approvals(tasks)
+      return {} if tasks.empty?
+
+      Event.joins("JOIN tasks ON tasks.id = events.task_id AND tasks.round = events.round")
+        .where(workspace_id: tasks.first.workspace_id, task_id: tasks.map(&:id), type: %w[action.approved action.waived])
+        .order("events.task_id", "events.seq DESC")
+        .pluck(Arel.sql("DISTINCT ON (events.task_id) events.task_id"), "events.effective_at").to_h
     end
 
     def waiting_scope(scope)
@@ -204,8 +233,16 @@ module Leverage
       Seat.find_by(workspace_id: task.workspace_id, id: task.builder_seat_id, role: Roles.roles_acting_as("builder")) if task.builder_seat_id
     end
 
+    # The builder seats of tasks, by id: what builder reads for each task.
+    def builders(tasks)
+      ids = tasks.filter_map(&:builder_seat_id).uniq
+      return {} if ids.empty?
+
+      Seat.where(workspace_id: tasks.first.workspace_id, id: ids, role: Roles.roles_acting_as("builder")).index_by(&:id)
+    end
+
     def builder_task(action) = Task.find_by!(id: action.task_id, workspace_id: action.workspace_id)
 
-    private_class_method :builder, :builder_task, :waiting_tasks, :grant_lease
+    private_class_method :builder, :builders, :builder_task, :waiting_tasks, :last_approvals, :grant_lease
   end
 end

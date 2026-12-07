@@ -94,6 +94,11 @@ struct AccountMenu: View {
         .frame(width: 24, height: 24)
     }
 
+    /// What choosing Subscription does: the Subscription page opens (FR-002). The menu and its test both run this.
+    static func openSubscription(on navigator: Navigator) {
+        navigator.show(.subscription)
+    }
+
     private func showMenu() {
         if context.ownerEmail == nil {
             Task { await context.loadOwnerIdentity() }
@@ -101,7 +106,7 @@ struct AccountMenu: View {
         Self.perform(
             anchor.showMenu(
                 title: context.ownerEmail ?? ShellCopy.account.text, planLine: context.subscription.menuLine),
-            openSubscription: { [navigator = context.navigator] in navigator.show(.subscription) },
+            openSubscription: { [navigator = context.navigator] in Self.openSubscription(on: navigator) },
             openSettings: { openSettings() }, signOut: signOut)
     }
 

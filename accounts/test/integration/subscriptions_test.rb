@@ -73,6 +73,19 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "checkout limits the methods to card and Link with allowed_payment_method_types, which the pinned API version accepts" do
+    stub_stripe(:post, "/customers", customer_object)
+    stub_stripe(:post, "/checkout/sessions", checkout_object("cs_test_1"))
+
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :created
+    assert_requested(:post, "#{StripeStub::API}/checkout/sessions") do |request|
+      form = stripe_form(request)
+      form["allowed_payment_method_types"] == { "0" => "card", "1" => "link" } &&
+        !form.key?("payment_method_types") && !form.key?("payment_method_configuration")
+    end
+  end
+
   test "choosing the same plan twice reopens the open session instead of creating another" do
     stub_checkout_creation
     json_post "/subscription/checkout", { plan: "plus" }
@@ -192,7 +205,7 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     request = stub_stripe(:post, "/billing_portal/sessions", { id: "bps_test_1", url: "https://billing.stripe.com/p/test" })
     json_post "/subscription/portal"
     assert_response :created
-    unsafe_config = { active: true, features: { subscription_update: { enabled: true,
+    unsafe_config = { active: true, features: { customer_update: { enabled: false }, subscription_update: { enabled: true,
       default_allowed_updates: ["price"], proration_behavior: "create_prorations" }, subscription_cancel: { enabled: false } } }
     stub_stripe(:get, "/billing_portal/configurations", { object: "list", data: [unsafe_config], has_more: false })
     [nil, *Billing::Portal::FLOWS].each do |flow|
@@ -215,6 +228,59 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     assert_response :created
     assert_predicate row.reload, :ended?
     assert_requested request, times: 3
+  end
+
+  # The account's email is the Customer's (FR-022), and Stripe tells the
+  # service of no email change made in the portal. A configuration that
+  # allows one is warned of once per process; the portal still opens, so
+  # the owner can always update the payment method.
+  test "a portal configuration that lets the customer change their email is warned of once and still opens" do
+    subscribe
+    Billing::Portal.forget_email_warning
+    request = stub_stripe(:post, "/billing_portal/sessions", { id: "bps_test_1", url: "https://billing.stripe.com/p/test" })
+    email_config = ->(enabled, allowed) { { id: "bpc_test", object: "billing_portal.configuration", active: true, features: {
+      customer_update: { enabled: enabled, allowed_updates: allowed }, subscription_update: { enabled: false },
+      subscription_cancel: { enabled: true, mode: "at_period_end" } } } }
+    io = StringIO.new
+    logger = ActiveSupport::Logger.new(io)
+    Rails.logger.broadcast_to(logger)
+    begin
+      # Email off, or customer updates off altogether: no warning.
+      stub_stripe(:get, "/billing_portal/configurations", { object: "list", has_more: false, data: [email_config.(true, %w[address])] })
+      json_post "/subscription/portal"
+      assert_response :created
+      stub_stripe(:get, "/billing_portal/configurations", { object: "list", has_more: false, data: [email_config.(false, %w[email])] })
+      json_post "/subscription/portal"
+      assert_response :created
+      assert_not_includes io.string, Billing::Portal::EMAIL_UPDATES_WARNING
+
+      stub_stripe(:get, "/billing_portal/configurations", { object: "list", has_more: false,
+        data: [email_config.(true, %w[name email address phone])] })
+      [nil, *Billing::Portal::FLOWS].each do |flow|
+        json_post "/subscription/portal", { flow: flow }
+        assert_response :created
+        assert_equal "https://billing.stripe.com/p/test", response.parsed_body.dig("portal", "url")
+      end
+      assert_equal 1, io.string.scan(Billing::Portal::EMAIL_UPDATES_WARNING).size
+
+      # A configuration the service names, read by its id, that does not
+      # say opens too, and the process has already warned.
+      @saved_environment["STRIPE_PORTAL_CONFIGURATION"] = ENV["STRIPE_PORTAL_CONFIGURATION"]
+      ENV["STRIPE_PORTAL_CONFIGURATION"] = "bpc_named"
+      named = stub_stripe(:get, "/billing_portal/configurations/bpc_named", { id: "bpc_named",
+        object: "billing_portal.configuration", active: true, features: {} })
+      json_post "/subscription/portal"
+      assert_response :created
+      assert_requested named, times: 1
+      assert_equal 1, io.string.scan(Billing::Portal::EMAIL_UPDATES_WARNING).size
+
+      # The warning names the setting to turn off.
+      assert_match(/email updates/, Billing::Portal::EMAIL_UPDATES_WARNING)
+      assert_requested request, times: 7
+    ensure
+      Rails.logger.stop_broadcasting_to(logger)
+      Billing::Portal.forget_email_warning
+    end
   end
 
   test "the portal needs a bound customer, and a subscription for its subscription flows" do
@@ -246,6 +312,9 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
 
     row.update!(failed_invoice_id: "in_test_1", failed_amount_cents: 2000, failed_currency: "usd", first_failed_at: Time.utc(2026, 12, 15, 8, 0, 0),
       payment_due_by: Time.utc(2026, 12, 29, 8, 0, 0))
+    # The payment due has the read ask Stripe again; the invoice is still open.
+    stub_subscription_list
+    stub_stripe(:get, "/invoices/in_test_1", invoice_object)
     get "/subscription", headers: auth
     assert_equal({ "status" => "payment_due", "payment_due" => { "plan" => "plus", "invoice_id" => "in_test_1", "amount_cents" => 2000,
       "currency" => "usd", "declined_on" => "2026-12-15T08:00:00Z", "pay_by" => "2026-12-29T08:00:00Z", "period_ends_on" => "2027-01-15T10:30:00Z" } },

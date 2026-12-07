@@ -166,6 +166,21 @@ HEALTHY = {
          "PolicyArn": EDGE_ARN}],
     f"iam get-policy {EDGE_ARN}": "v1",
     f"iam get-policy-version {EDGE_ARN} v1": EDGE_DOCUMENT,
+    # roles.yaml's AdminRole and TeardownRole, in the shape the checks read.
+    "iam list-attached-role-policies leverage-hosting-admin": [
+        {"PolicyName": "leverage-hosting-edge-writes", "PolicyArn": EDGE_ARN}],
+    "iam list-attached-role-policies leverage-hosting-teardown": [
+        {"PolicyName": "leverage-hosting-edge-writes", "PolicyArn": EDGE_ARN}],
+    "iam list-role-policies leverage-hosting-admin": ["admin"],
+    "iam get-role-policy leverage-hosting-admin admin": {"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Action": ["dynamodb:GetItem"], "Resource": ["arn:aws:dynamodb:us-east-1:111111111111:table/x"]},
+        {"Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": INVOKE_ARNS[1]}]},
+    "iam list-role-policies leverage-hosting-teardown": ["teardown"],
+    "iam get-role-policy leverage-hosting-teardown teardown": {"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Action": ["lambda:DeleteFunction", "rds-data:ExecuteStatement"],
+         "Resource": [f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:app-*"]}]},
+    "lambda get-function-configuration leverage-hosting-admin": f"arn:aws:iam::{ACCOUNT}:role/leverage-hosting-admin",
+    "lambda get-function-configuration leverage-hosting-teardown": f"arn:aws:iam::{ACCOUNT}:role/leverage-hosting-teardown",
     "iam list-role-policies leverage-hosting-site-unpack": ["unpack"],
     "iam get-role-policy leverage-hosting-site-unpack unpack": UNPACK_DOCUMENT,
     "cloudformation list-exports": [{"Name": "LeverageHostingReceiptKey1Arn", "Value": KEY_ARN}],
@@ -275,7 +290,8 @@ class CheckGuardrailsTest(unittest.TestCase):
     # A failed listing is never an empty one: whichever call fails, the
     # script stops without "Every guardrail holds."
     def test_a_failed_listing_of_inline_policies_fails_the_script(self):
-        for role in ("leverage-hosting", "leverage-hosting-site-unpack", "leverage-hosting-app"):
+        for role in ("leverage-hosting", "leverage-hosting-site-unpack", "leverage-hosting-app",
+                     "leverage-hosting-admin", "leverage-hosting-teardown"):
             with self.subTest(role=role):
                 result = self.run_script({f"iam list-role-policies {role}": FAILS})
                 self.assertNotEqual(0, result.returncode, result.stdout)
@@ -411,6 +427,69 @@ class CheckGuardrailsTest(unittest.TestCase):
                 self.assertEqual(1, result.returncode, result.stdout)
                 self.assertIn(self.CONTROL, result.stderr)
 
+    ADMIN = "FAIL  admin role: no Data API, no database secret, invoke only of the teardown worker"
+    TEARDOWN = "FAIL  teardown role: no kms action, no invoke, no iam:PassRole"
+
+    def with_statement(self, role, policy, statement):
+        key = f"iam get-role-policy leverage-hosting-{role} {policy}"
+        document = copy.deepcopy(HEALTHY[key])
+        document["Statement"].append(statement)
+        return self.run_script({key: document})
+
+    def test_the_admin_role_may_not_use_the_data_api_read_a_secret_or_invoke_an_app(self):
+        app = f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:app-x"
+        for statement in ({"Effect": "Allow", "Action": "rds-data:ExecuteStatement", "Resource": "*"},
+                          {"Effect": "Allow", "Action": "rds*", "Resource": "*"},
+                          {"Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": "*"},
+                          {"Effect": "Allow", "Action": "secretsmanager:*", "Resource": "*"},
+                          {"Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": app},
+                          {"Effect": "Allow", "Action": "lambda:Invoke*", "Resource": "*"},
+                          {"Effect": "Allow", "Action": "*", "Resource": "*"},
+                          {"Effect": "Allow", "NotAction": "s3:*", "Resource": "*"}):
+            with self.subTest(statement):
+                result = self.with_statement("admin", "admin", statement)
+                self.assertEqual(1, result.returncode, result.stdout)
+                self.assertIn(self.ADMIN, result.stderr)
+
+    def test_the_admin_role_must_keep_its_invoke_of_the_teardown_worker(self):
+        document = {"Version": "2012-10-17", "Statement": [
+            {"Effect": "Allow", "Action": "dynamodb:GetItem", "Resource": "*"}]}
+        result = self.run_script({"iam get-role-policy leverage-hosting-admin admin": document})
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertIn(self.ADMIN, result.stderr)
+
+    def test_the_teardown_role_may_not_sign_invoke_or_pass_a_role(self):
+        for action in ("kms:Sign", "kms:*", "kms:Sig*", "kms:Verify", "KMS:ReEncrypt", "lambda:InvokeFunction", "lambda:Invoke*", "iam:PassRole",
+                       "iam:Pass*", "*"):
+            with self.subTest(action):
+                result = self.with_statement("teardown", "teardown", {"Effect": "Allow", "Action": action, "Resource": "*"})
+                self.assertEqual(1, result.returncode, result.stdout)
+                self.assertIn(self.TEARDOWN, result.stderr)
+        result = self.with_statement("teardown", "teardown", {"Effect": "Allow", "NotAction": "kms:*", "Resource": "*"})
+        self.assertEqual(1, result.returncode, result.stdout)
+
+    def test_the_admin_and_teardown_roles_hold_only_the_edge_writes_policy(self):
+        other = {"PolicyName": "AdministratorAccess", "PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"}
+        edge = HEALTHY["iam list-attached-role-policies leverage-hosting-admin"][0]
+        foreign = dict(edge, PolicyArn=f"arn:aws:iam::999999999999:policy/leverage-hosting-edge-writes")
+        for role in ("admin", "teardown"):
+            for name, attached in (("an extra policy", [edge, other]), ("none", []), ("another", [other]),
+                                   ("another account's", [foreign])):
+                with self.subTest(role=role, case=name):
+                    result = self.run_script({f"iam list-attached-role-policies leverage-hosting-{role}": attached})
+                    self.assertEqual(1, result.returncode, result.stdout)
+                    self.assertIn(f"FAIL  leverage-hosting-{role}: only the managed policy leverage-hosting-edge-writes",
+                                  result.stderr)
+
+    def test_each_function_must_run_as_its_own_role(self):
+        for function in ("admin", "teardown"):
+            for role in ("jobs", "deploy"):
+                with self.subTest(function=function, role=role):
+                    result = self.run_script({f"lambda get-function-configuration leverage-hosting-{function}":
+                                              f"arn:aws:iam::{ACCOUNT}:role/leverage-hosting-{role}"})
+                    self.assertEqual(1, result.returncode, result.stdout)
+                    self.assertIn(f"FAIL  leverage-hosting-{function}: runs as role leverage-hosting-{function}", result.stderr)
+
     def test_the_site_unpacker_holds_exactly_the_template_s_permissions(self):
         key = "iam get-role-policy leverage-hosting-site-unpack unpack"
 
@@ -476,7 +555,7 @@ class CheckGuardrailsTest(unittest.TestCase):
     def test_the_edge_writes_policy_is_attached_to_the_control_role(self):
         roles = (HERE / "roles.yaml").read_text()
         self.assertIn("      ManagedPolicyName: leverage-hosting-edge-writes\n", roles)
-        self.assertIn("      Roles: [!Ref HostingRole, !Ref JobsRole, !Ref DeployRole]\n", roles)
+        self.assertIn("      Roles: [!Ref HostingRole, !Ref AdminRole, !Ref JobsRole, !Ref DeployRole, !Ref TeardownRole]\n", roles)
         self.assertIn("  HostingRole:\n    Type: AWS::IAM::Role\n    Properties:\n      RoleName: leverage-hosting\n", roles)
 
     def test_the_template_default_is_the_owners_bar(self):

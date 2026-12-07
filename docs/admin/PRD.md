@@ -172,6 +172,15 @@ which own the app records and offer the account service an admin API
 4. A plan change shows the price first, and Stripe's test mode shows the
    subscription on the new price. Ending at period end and revoking now
    have separate confirmations (AD-11).
+   (Proven in the Stripe sandbox, not in production:
+   [P18](../subscription/sandbox-acceptance.md#p18-admin-page-subscription-plan-change-plan-price-change),
+   a plan change quoted before its confirmation and the subscription then
+   on the new Price in Stripe, and
+   [P29](../subscription/sandbox-acceptance.md#p29-admin-plan-change-and-no-plan),
+   ending at period end through its own review, both of 2026-12-05.
+   Revoking now was not run in the sandbox. The sandbox evidence was
+   accepted by an overnight ruling of 2026-12-07 under the owner's
+   delegation; the owner confirms it.)
 5. A locked account cannot sign in and Unlock restores it; Delete stays
    disabled until the email is typed exactly (AD-12, AD-13).
    (Proven: `accounts/test/integration/admin_accounts_test.rb` "lock requires

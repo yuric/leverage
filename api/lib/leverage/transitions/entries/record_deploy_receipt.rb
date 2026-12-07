@@ -25,7 +25,8 @@ module Leverage
         def refusals(ctx)
           @guard = HostedApps.receipt_guard(@action, @task, @receipt, at: ctx.at)
           guards = [ @guard ]
-          guards << (Actions.last_open?(@action) ? "last_open_action" : "not_last_open_action") if @guard == "receipt_valid"
+          @last = Actions.last_open?(@action)
+          guards << (@last ? "last_open_action" : "not_last_open_action") if @guard == "receipt_valid"
           [ HostedApps.helper_refusal(ctx), state_refusal(@task.state, guards) ].compact
         end
 
@@ -33,17 +34,11 @@ module Leverage
           @result = nil
           return invalid(ctx) unless @guard == "receipt_valid"
 
-          last = @row.fetch("to") == "done"
           HostedApps.unfinished(@task, HostedApps::DEPLOY_APP, action: @action).each { |request| HostedApps.finish(ctx, request) }
           Actions.report_done(ctx, @action, command: "record_deploy_receipt", fields: { app_address: @receipt["address"] })
           held = HostedApps.open_hold(@task, "deploy_failed")
           Holds.close(ctx, hold: held, task: @task) if held
-          return unless last
-
-          Leases.end_lease(ctx, @task)
-          @task.update!(state: "done", holder_seat_id: nil, resume_pending_since: nil)
-          ctx.emit("task.done", task: @task, payload: {})
-          Questions.withdraw_jobs(ctx, @task)
+          Finishing.complete(ctx, @task) if @last
         end
 
         private

@@ -4,7 +4,9 @@ Status: Proposed
 
 Proposed on 5 December 2026 in pull request
 [#400](https://github.com/yuric/leverage/pull/400), in a delegated run. It
-waits for the owner. Once accepted, it supersedes the bullet "The seed" in
+waits for the owner. An overnight ruling by the orchestrator under the
+owner's delegation, to accept it as written, comes first; the owner confirms
+it. Once accepted, it supersedes the bullet "The seed" in
 the Decision of [ADR 0037](0037-subscription-plans-in-an-admin-edited-table.md),
 and nothing else in that ADR.
 

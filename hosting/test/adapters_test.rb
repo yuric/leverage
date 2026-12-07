@@ -643,6 +643,20 @@ class AdaptersTest < Minitest::Test
     assert_raises(Hosting::Busy) { dynamo.put(:records, { "pk" => "APP#a", "sk" => "APP" }) }
   end
 
+  # A connect error after the cluster has answered "resuming", with time
+  # left, goes round the loop again; it does not end the wait as "still
+  # resuming".
+  def test_a_connect_error_while_resuming_goes_round_again_if_time_is_left
+    data, client, now = timed_data_api([[0, :resuming], [0, :resuming, 2], [0, :ok]])
+    assert_equal [[1]], data.execute("SELECT 1")
+    assert_equal 3, client.sent.length
+    assert_equal 11.0, now.call
+
+    data, client, = timed_data_api([[0, :resuming], [0, :resuming, 2]])
+    assert_raises(Aws::RDSDataService::Errors::DatabaseResumingException) { data.execute("SELECT 1") }
+    assert_operator client.sent.length, :>, 2, "it tried until the wait was over"
+  end
+
   # A networking error of the first request, which has the default
   # client's own timeouts, is the caller's as before.
   def test_a_networking_error_of_the_first_request_is_raised_as_it_is

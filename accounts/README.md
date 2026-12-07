@@ -40,7 +40,7 @@ the deployment's secret store.
 | `STRIPE_SECRET_KEY` | Web and settlement worker. Stripe API key of one environment: a sandbox key (`sk_test_`, `rk_test_`) or, after go-live, a live key. A live key switches the service to live mode. |
 | `STRIPE_WEBHOOK_SECRET` | Web process only. Signing secret of that environment's webhook endpoint (`whsec_`). |
 | `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PLUS`, `STRIPE_PRICE_PRO` | Read only when the three plans are created, as the Price id of each: by the migration that creates the `plans` table on a database that existed before it, or, on a database with no plan, by `bin/rails accounts:seed_plans` (the release job `infra/accounts/run-job.sh migrate` runs it after `db:migrate`) or `db/seeds.rb` (which `bin/rails db:prepare` runs). Neither changes a database that has plans. Set all three, each to a different Price: the seed warns about one that is missing and refuses a Price given twice. After that, an admin sets each plan's Price on the admin page's Plans. Not secret. |
-| `STRIPE_PORTAL_CONFIGURATION` | Optional customer portal configuration id. Stripe's default configuration is used without it. |
+| `STRIPE_PORTAL_CONFIGURATION` | Optional customer portal configuration id. Stripe's default configuration is used without it. Each portal session reads it; one that lets customers change their email, or does not say, still opens, and the process logs one warning naming the setting. |
 | `STRIPE_ACCOUNT_ID` | Web process only. The id (`acct_…`) of the Stripe account `STRIPE_SECRET_KEY` belongs to. When set, account deletion relies on a list of the Customer's subscriptions, and on Stripe's answer that it holds no Customer, only while `GET /v1/account` names this account (a match is kept ten minutes per process); another account or a failed read refuses the deletion, to be tried again. The key must be able to read its account: a secret key, or a restricted key with the Accounts Read permission. Otherwise every deletion of an account with a Stripe Customer refuses while this is set. Unset, a list is trusted and a missing Customer refuses. Not secret. |
 | `BILLING_PURCHASE_ACCOUNTS` | Who may start a purchase (Checkout or a plan change from the app). Unset or empty: every account. `none`: no account. A comma-separated list of account UUIDs: only those. Any other value lets no account, with one log line at start. See [Purchase gate](#purchase-gate). |
 | `HOSTING_ADMIN_URL` | Web and worker. The hosting admin API's function URL, `https://<id>.lambda-url.us-east-1.on.aws`. Without it, hosted apps are off. |
@@ -491,7 +491,11 @@ Stripe. What it writes, and under which lock, is in
 [Checkout and subscription state](#checkout-and-subscription-state).
 It handles `checkout.session.completed` and `.expired`,
 `customer.subscription.created`, `.updated` and `.deleted`, `invoice.paid`,
-`invoice.payment_failed` and `customer.updated`. The mail worker prunes
+`invoice.payment_failed` and `customer.updated`. The account's email is
+the Customer's: a `customer.updated` event of a bound Customer whose email
+differs from the account's sets the account's back on the Customer, keyed
+by the event and the address. The account's email never changes from
+Stripe. The mail worker prunes
 event ids, and reviews, after 30 days. A Stripe failure answers 502 to the app and 503 to
 Stripe, which delivers the event again.
 
@@ -511,7 +515,7 @@ A Checkout is a row of `checkout_requests`, and then a row of
 | --- | --- | --- | --- |
 | Requested | A request: the exact parameters of the session, which are the Stripe Customer, the plan and its Price, the account's id and the return page. Its id is in the idempotency key `checkout-request-<id>` and in the session's `metadata.leverage_checkout_request`. | No session, or one whose URL nobody has. | A Checkout call finds no subscription that has not ended, no open attempt and no request. The step commits before Stripe is asked. |
 | Open | An attempt with the session's id and its Price, `open`. The request is removed in the same transaction. | An open session. | A plan choice or Cancel sends the request and learns its session: Stripe's answer, its answer to the same key again, or, after any other answer or none, its list of the Customer's sessions. The deletion's close learns it from the list alone. |
-| Complete | The attempt, `complete`, naming its subscription. | A paid session. | A read of the session says so: a Checkout call, deletion's close, or `checkout.session.completed`. The subscription is written first. An account deletion reads the session of a completed attempt that names no subscription again before it goes on. |
+| Complete | The attempt, `complete`, naming its subscription. | A paid session. | A read of the session says so: a Checkout call, deletion's close, the state read, or `checkout.session.completed`. The subscription is written first. An account deletion reads the session of a completed attempt that names no subscription again before it goes on. |
 | Expired | The attempt, `expired`. | An expired session. | The service's expire call succeeded, with the key `checkout-attempt-<id>-expire`, or a read says so. |
 | Missing | The attempt, `missing`. The Mac is told `complete`. | None under this key. | An account deletion read a completed attempt that names no subscription, Stripe twice answered `resource_missing` for its session, and none of the Customer's subscriptions would still be billed. Those that have not ended are recorded first. |
 | Retired | None. | No session, or one whose URL nobody has. | Stripe's list of the Customer's sessions has none of this request, and one of: Stripe answered the request's key with a refusal (a 400 or 404) or a failure of its own (500 and above); the plan has moved to another Price, so the request is not sent; or an account deletion finds it five minutes after it was made or last claimed. |
@@ -565,6 +569,18 @@ A Checkout is a row of `checkout_requests`, and then a row of
   none, the Price is read from the session's line items and kept. A
   session at a Price the plan has left is expired like one of another
   plan, and the call opens a new one.
+- The state read (`GET /subscription`) asks Stripe again when a webhook
+  may have been missed: the owner has an open attempt or a request, a
+  completed attempt that names no subscription, or a payment due. It
+  reads those attempts' sessions, lists the Customer's subscriptions and
+  reads the failed invoice, and writes through the webhook's own sync,
+  which records a completion and clears a payment due once the invoice
+  is paid, void or uncollectible (`Billing::Reread`). It claims
+  `stripe_customers.stripe_reread_at` with one `UPDATE` first, so each
+  owner is read at most once every 30 seconds across web processes, and
+  holds no lock while Stripe answers. A Stripe failure is logged and the
+  read answers what is stored; Stripe's delivery of the event again stays
+  the backstop.
 - Complete and expired are final in Stripe and exclude each other, so an
   attempt's writes need no counter: each follows a read or a write of
   Stripe that cannot be undone.

@@ -16,6 +16,14 @@
   "best_effort_isolation": true,
   "reply_restricts_tools": true,
   "has_image_tool": false,
+  "subagent_usage_read": {
+    "value": "false",
+    "tool_version": null
+  },
+  "subagent_off": {
+    "way": "none",
+    "tool_version": null
+  },
   "tool": {
     "name": "grok",
     "version_arguments": [
@@ -134,6 +142,16 @@
       "source": "https://github.com/yuric/leverage/blob/14bd5254ff27792259338b0a86a08645eda2cff1/docs/IMPLEMENTATION.md?plain=1#L2526-L2538",
       "evidence": "probe",
       "note": "In one real run on 2026-12-03 the image tool was not run: a headless run cannot ask for approval (IMPLEMENTATION.md question 36)."
+    },
+    "subagent_usage_read": {
+      "source": "https://github.com/yuric/leverage/blob/03a44b9842c612d0cdec274416d70b33faf6a2f5/mac/Sources/LeverageRunner/Harnesses/Grok/GrokTranslation.swift#L59",
+      "evidence": "unverified",
+      "note": "The runner reads no usage from Grok at all, so no subagent's usage is read, on any version. Read in the runner's own code."
+    },
+    "subagent_off": {
+      "source": "https://github.com/yuric/leverage/blob/03a44b9842c612d0cdec274416d70b33faf6a2f5/docs/adr/0046-subagents-run-inside-the-seats-run.md?plain=1#L81-L87",
+      "evidence": "unverified",
+      "note": "No way to turn Grok's subagents off is recorded: none was checked on any version, so a run leaves them as the tool has them."
     }
   }
 }

@@ -323,7 +323,7 @@ Resources:
     Properties:
       FunctionName: leverage-hosting-admin
       Description: The admin API the account service calls with its roles.
-      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-jobs'
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-admin'
       Runtime: !Ref Runtime
       Architectures: [arm64]
       Handler: handlers.Hosting::Handlers.admin
@@ -455,7 +455,7 @@ Resources:
     Properties:
       FunctionName: leverage-hosting-teardown
       Description: Takes an app or an account down, each step safe to repeat.
-      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-deploy'
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-teardown'
       Runtime: !Ref Runtime
       Architectures: [arm64]
       Handler: handlers.Hosting::Handlers.teardown_worker
@@ -748,6 +748,7 @@ Resources:
           try { prefix = await kvs.get(name); } catch (e) { return request; }
           var path = request.uri;
           if (path.charAt(path.length - 1) === '/') path += 'index.html';
+          if (/%(2e|2f|5c)/i.test(path)) return request;
           var parts = path.slice(1).split('/');
           for (var i = 0; i < parts.length; i++) {
             if (parts[i] === '' || parts[i].charAt(0) === '.') return request;

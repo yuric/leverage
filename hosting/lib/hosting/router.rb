@@ -6,12 +6,37 @@ module Hosting
     CACHE_SECONDS = 60
     GET_WAIT = 5
     OTHER_WAIT = 30
+    THROTTLE_RETRIES = 2
     MAX_REQUEST_BODY = 4 * 1024 * 1024
     MAX_STATIC_BODY = 4 * 1024 * 1024
     MAX_RESPONSE_BODY = 6 * 1024 * 1024
     RETRY_AFTER = "5".freeze
     # Headers that are the router's and CloudFront's, never the app's.
     PRIVATE_HEADERS = %w[cookie x-leverage-origin x-leverage-host x-leverage-nonce].freeze
+    # The only paths the router takes, for every app: a leading slash, then
+    # letters, digits, -._~/@:+,=!$&'()* and percent-escapes. Anything else
+    # is refused: a ";", a space, a backslash, a control character, a byte
+    # outside ASCII, a "%" without two hex digits, or no leading slash.
+    ALLOWED_PATH = %r{\A/(?:[A-Za-z0-9\-._~/@:+,=!$&'()*]|%\h\h)*\z}
+    # An escape is refused when the byte it stands for is a letter, a
+    # digit, "-", ".", "_" or "~", which need no escape, a slash, a
+    # backslash, a control character or DEL. So a letter, a dot and a slash
+    # are only ever written as themselves.
+    REFUSED_ESCAPE = %r{[A-Za-z0-9\-._~/\\\x00-\x1f\x7f]}n
+    # A "." or ".." segment or an empty one is refused too. What is left
+    # has one spelling, so the path the router checks is the path the app
+    # is sent (router_test.rb, ADAPTER_PATHS).
+    DOT_OR_EMPTY_SEGMENT = %r{//|/\.\.?(?:/|\z)}
+    # A web app's adapter passes the hosting service's own events (migrate,
+    # warm) to the app as POST /events (Deployer, AWS_LWA_PASS_THROUGH_PATH).
+    # That path is reserved for the hosting service's events, so no
+    # visitor's request reaches it: the router answers it, in any
+    # case, with a trailing slash, or with a suffix after a dot
+    # (/events.json), which some app frameworks route to /events. A static
+    # site has no adapter.
+    EVENTS_PATH = %r{\A/events(?:/?\z|\.)}i
+    # Methods a private app takes from any origin.
+    SAFE_METHODS = %w[GET HEAD OPTIONS].freeze
 
     # The secret is the key of the version the service stack pins; the
     # previous secret, while a change of key is under way, is the key of
@@ -30,6 +55,7 @@ module Hosting
 
     def call(request)
       return page(403, "Not available", "This address cannot be reached this way.") unless from_cloudfront?(request)
+      return page(400, "Bad request", "This address is not valid.") unless well_formed?(request.path)
       host = request_host(request)
       entry = host && lookup(host)
       response = begin
@@ -82,6 +108,14 @@ module Hosting
       @origins.map { |origin| given.bytesize == origin.bytesize && OpenSSL.fixed_length_secure_compare(given, origin) }.any?
     end
 
+    # Matched as bytes, so a path that is not valid UTF-8 is refused, not
+    # an error.
+    def well_formed?(path)
+      path = path.to_s.b
+      ALLOWED_PATH.match?(path) && !DOT_OR_EMPTY_SEGMENT.match?(path) &&
+        path.scan(/%(\h\h)/).none? { |(hex)| REFUSED_ESCAPE.match?(hex.hex.chr) }
+    end
+
     def request_host(request)
       host = (request.header("x-leverage-host") || request.header("host")).to_s.downcase.sub(/:\d+\z/, "")
       suffix = ".#{@deps.config.apps_domain}"
@@ -125,8 +159,25 @@ module Hosting
       if request.path.start_with?("/.leverage/")
         return request.path == Gate::GATE_PATH && request.method == "GET" ? exchange(request, host, entry) : page(404, "No app here", "There is no app at this address.")
       end
-      return nil if entry["shared"] == true || @gate.admits?(request.cookies, host: host, entry: entry, now: @deps.now)
+      return page(404, "No app here", "There is no app at this address.") if entry["kind"] != "static" && EVENTS_PATH.match?(request.path)
+      return nil if entry["shared"] == true
+      return page(403, "Not available", "This app takes changes only from its own pages.") if foreign_write?(request, host)
+      return nil if @gate.admits?(request.cookies, host: host, entry: entry, now: @deps.now)
       gate_required(request, host)
+    end
+
+    # Every app is same-site with every other app, so the gate cookie,
+    # SameSite=Lax, rides along on a sibling app's requests. A private app
+    # takes a request that may change something only from its own origin:
+    # by Sec-Fetch-Site when the browser sends it, else by Origin. A
+    # request with neither comes from a client other than a browser, which
+    # holds the cookie only if its owner gave it.
+    def foreign_write?(request, host)
+      return false if SAFE_METHODS.include?(request.method)
+      site = request.header("sec-fetch-site")
+      return site.to_s.strip.downcase != "same-origin" if site
+      origin = request.header("origin")
+      !origin.nil? && origin.strip.downcase != "https://#{host}"
     end
 
     def gate_required(request, host)
@@ -170,8 +221,7 @@ module Hosting
                              headers: headers, cookies: Gate.strip_request(request.cookies), body: request.body.to_s,
                              source_ip: request.source_ip.to_s, now: @deps.now)
       read = %w[GET HEAD].include?(request.method)
-      result = @deps.functions.invoke(Deployer.function_name(entry["app_id"]), entry["target"], event,
-                                      timeout: read ? GET_WAIT : OTHER_WAIT)
+      result = invoke_app(entry, event, read ? GET_WAIT : OTHER_WAIT)
       return [page(502, "Something went wrong", "The app could not answer."), false] if result[:function_error]
       return [page(502, "Too large", "The app's answer is too large."), false] if result[:payload].to_s.bytesize > MAX_RESPONSE_BODY
       app = AppEvents.response(result[:payload]) or return [page(502, "Something went wrong", "The app could not answer."), false]
@@ -180,6 +230,24 @@ module Hosting
                           body: request.method == "HEAD" ? "" : app[:body]), false]
     rescue InvokeTimeout
       [waiting(request), true]
+    end
+
+    # The SDK sends an invoke once (its retries are off, so a wait is the
+    # wait); a throttle is retried here instead, at most THROTTLE_RETRIES
+    # times after a pause of 100 to 300 ms. A throttled invoke never ran, so
+    # any method is safe to send again. A timeout is never retried: the app
+    # may be running. Worst case, two pauses (0.6 s) and a last invoke of at
+    # most OTHER_WAIT, far inside the function's 35 s.
+    def invoke_app(entry, event, wait)
+      retries = 0
+      begin
+        @deps.functions.invoke(Deployer.function_name(entry["app_id"]), entry["target"], event, timeout: wait)
+      rescue InvokeThrottled
+        raise if retries >= THROTTLE_RETRIES
+        retries += 1
+        @deps.sleeper.call(Deployer.throttle_pause(@deps.random))
+        retry
+      end
     end
 
     # HA-17: a page visit gets "Waking up"; anything else 503 and Retry-After.
@@ -193,7 +261,7 @@ module Hosting
 
     def static(request, entry)
       return Http::Response.new(status: 405, headers: { "allow" => "GET, HEAD" }, body: "") unless %w[GET HEAD].include?(request.method)
-      path = percent_decode(request.path.to_s)
+      path = percent_decode(request.path) or return page(404, "Not found", "There is nothing at this address.")
       path += "index.html" if path.end_with?("/")
       parts = path.delete_prefix("/").split("/", -1)
       # Dot segments (.git, .env, .DS_Store, .., .) are never served.
@@ -208,17 +276,16 @@ module Hosting
       object = @deps.sites.get(key)
       Http::Response.new(status: 200, headers: { "content-type" => object[:content_type], "cache-control" => "no-store" },
                          body: request.method == "HEAD" ? "" : object[:body])
-    rescue ArgumentError
-      page(404, "Not found", "There is nothing at this address.")
     end
 
-    # Only %XX is decoded (a plus stays a plus). A bad escape or bytes that
-    # are not UTF-8 raise ArgumentError, which static answers as 404.
+    # The escapes of a path the router took (well_formed?), decoded once: a
+    # plus stays a plus, and an escaped "%" is not decoded again. No escape
+    # there stands for a slash, a dot or a control character, so the
+    # decoded path has the segments the path had. Nil for bytes that are
+    # not UTF-8, which name no file.
     def percent_decode(path)
-      raise ArgumentError, "bad escape" if path.match?(/%(?!\h\h)/)
       decoded = path.b.gsub(/%(\h\h)/) { Regexp.last_match(1).hex.chr }.force_encoding(Encoding::UTF_8)
-      raise ArgumentError, "bad encoding" unless decoded.valid_encoding?
-      decoded
+      decoded if decoded.valid_encoding?
     end
 
     def page_visit?(request)

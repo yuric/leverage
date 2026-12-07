@@ -81,14 +81,17 @@ module Billing
       # is checked against its Stripe session, including older attempts
       # that predate the public id and are named by their plan and expiry.
       def status(attempt)
-        return attempt.status unless attempt.status == "open" && attempt.stripe_session_id
-        return attempt.status if attempt.expires_at&.future?
+        return attempt.status unless reads_stripe?(attempt)
 
         session = Billing.client.v1.checkout.sessions.retrieve(attempt.stripe_session_id)
         return unless bound?(attempt, session)
 
         verify_customer!(session, StripeCustomer.for(attempt.user))
         session.status
+      end
+
+      def reads_stripe?(attempt)
+        attempt.status == "open" && !attempt.stripe_session_id.nil? && !attempt.expires_at&.future?
       end
 
       # Cancel of one attempt, named by its public id: expires its session

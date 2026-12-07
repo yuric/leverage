@@ -7,6 +7,8 @@ module Hosting
       WAIT_ATTEMPTS = 60
       WAIT_SECONDS = 5
 
+      attr_reader :client_for_timeout
+
       # clients: a Proc returning a client with a given read timeout, so the
       # router's 5- and 30-second waits are the HTTP client's own.
       def initialize(client:, client_for_timeout: nil)
