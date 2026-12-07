@@ -147,6 +147,10 @@ struct RunConfiguration: Sendable, Equatable {
     /// `LEVERAGE_RUN_SPEND_CEILING`; nil when none is set, and then no run
     /// is stopped for its spend (ADR 0024 item 16).
     let spendCeiling: Decimal?
+    /// The tool version the helper read (`LEVERAGE_TOOL_VERSION`), nil when
+    /// it gave none: a harness's subagent facts hold only on the version
+    /// they were checked on (FR-221).
+    let toolVersion: String?
 
     /// `readProviderToken` is called once, and only for a run on an API
     /// token, after everything else is read. A run on a token is refused
@@ -201,6 +205,7 @@ struct RunConfiguration: Sendable, Equatable {
         self.provider = provider
         self.harness = harness
         self.model = model
+        toolVersion = value(EnvironmentKeys.toolVersion)
         effort = value(EnvironmentKeys.effort)
         timeoutSeconds = timeout
         supportFolder = value(EnvironmentKeys.supportDir) ?? "\(home)/Library/Application Support/leverage"

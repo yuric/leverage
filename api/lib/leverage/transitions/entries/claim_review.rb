@@ -68,6 +68,8 @@ module Leverage
             "credential_id" => credential&.id,
             "model" => model
           }
+          # FR-219: present, and true, only while the switch is on.
+          @result["subagents_enabled"] = true if Leverage::Subagents.enabled?
         end
 
         # A review row in the contract's Review shape.

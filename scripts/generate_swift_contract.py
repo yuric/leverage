@@ -684,6 +684,19 @@ def check_key_facts(name, harness):
                       "when tool.key_variable is named (FR-069)")
 
 
+def check_subagent_facts(name, harness):
+    """A harness's two subagent facts (FR-221, ADR 0046 item 3): a usage
+    reading said to include subagents, and a way to turn them off, each name
+    the tool version they were checked or read on."""
+    usage, off = harness["subagent_usage_read"], harness["subagent_off"]
+    if usage["value"] == "true" and usage["tool_version"] is None:
+        raise Problem(f"harnesses/{name}.json: subagent_usage_read true names the tool version it was "
+                      "checked on (FR-221)")
+    if off["way"] != "none" and off["tool_version"] is None:
+        raise Problem(f"harnesses/{name}.json: subagent_off names a way, and the tool version it was read or "
+                      "checked on (FR-221)")
+
+
 def load_descriptors(registry, providers_folder, harnesses_folder, schemas_folder, replies_folder=None):
     """The provider and harness descriptors, checked against the registry
     and the schemas' closed values (FR-059, FR-078)."""
@@ -743,6 +756,7 @@ def load_descriptors(registry, providers_folder, harnesses_folder, schemas_folde
                 raise Problem(f"harnesses/{name}.json: tool.extra_search_folders {folder!r} is not a folder "
                               "inside the home folder (relative, no . or .. part)")
         check_key_facts(name, harness)
+        check_subagent_facts(name, harness)
     for name, descriptor in providers.items():
         spoken = set((descriptor.get("api") or {}).get("wire_families") or [])
         takers = sorted(harness for harness, entry in harnesses.items()
@@ -875,12 +889,14 @@ public struct HarnessDescriptor: Equatable, Sendable {
     /// For a harness that runs tokens: whether the commands it runs are kept
     /// from reading the key (FR-069, ADR 0024 item 9); nil for one that runs none.
     public let keyHiddenFromCommands: Evidenced<Bool>?
+    /// What the runner knows of the tool's subagents (FR-221, ADR 0046 item 3).
+    public let subagents: SubagentFacts
 
     public init(
         harness: Harness, displayName: String, runtime: HarnessRuntime, acceptedLogins: [Provider],
         acceptedTokenWireFamilies: [WireFamily], canReview: Bool, canAct: Bool, canRunCommands: Bool,
         canDisableFileAndShellTools: Bool = false, allowsBestEffortIsolation: Bool = false, hasImageTool: Bool = false, tool: HarnessTool?,
-        keyHiddenFromCommands: Evidenced<Bool>? = nil
+        keyHiddenFromCommands: Evidenced<Bool>? = nil, subagents: SubagentFacts = .unknown
     ) {
         self.harness = harness
         self.displayName = displayName
@@ -895,6 +911,7 @@ public struct HarnessDescriptor: Equatable, Sendable {
         self.hasImageTool = hasImageTool
         self.tool = tool
         self.keyHiddenFromCommands = keyHiddenFromCommands
+        self.subagents = subagents
     }
 
     /// How the reference runner isolates a mention reply or a recommendation
@@ -903,6 +920,48 @@ public struct HarnessDescriptor: Equatable, Sendable {
         if canDisableFileAndShellTools { return .verified }
         return allowsBestEffortIsolation ? .bestEffort : .none
     }
+}
+
+/// Whether the runner's usage reading includes every subagent's usage
+/// (`subagent_usage_read`, FR-221).
+public enum SubagentUsageRead: String, Equatable, Sendable {
+    case yes = "true"
+    case no = "false"
+    case unknown
+}
+
+/// The way the runner turns a tool's subagents off (`subagent_off`, FR-221).
+public enum SubagentOffWay: String, Equatable, Sendable {
+    /// No way is known.
+    case noneKnown = "none"
+    /// A deny rule for the `subagent` action in the build agent's inline
+    /// configuration (opencode).
+    case buildAgentDenyRule = "build_agent_deny_rule"
+}
+
+/// A harness's two subagent facts (FR-221, ADR 0046 item 3), each with its
+/// evidence and the tool version it was checked or read on, nil when it was
+/// never checked.
+public struct SubagentFacts: Equatable, Sendable {
+    public let usageRead: Evidenced<SubagentUsageRead>
+    public let usageReadVersion: String?
+    public let off: Evidenced<SubagentOffWay>
+    public let offVersion: String?
+
+    public init(
+        usageRead: Evidenced<SubagentUsageRead>, usageReadVersion: String?, off: Evidenced<SubagentOffWay>,
+        offVersion: String?
+    ) {
+        self.usageRead = usageRead
+        self.usageReadVersion = usageReadVersion
+        self.off = off
+        self.offVersion = offVersion
+    }
+
+    /// Nothing known: no reading of subagents' usage and no way to turn them off.
+    public static let unknown = SubagentFacts(
+        usageRead: Evidenced(.unknown, .unverified), usageReadVersion: nil, off: Evidenced(.noneKnown, .unverified),
+        offVersion: nil)
 }
 
 /// How a mention reply or a recommendation run is isolated (FR-131).
@@ -1014,7 +1073,8 @@ def harness_swift(descriptor):
               ("hasImageTool", swift_bool(descriptor["has_image_tool"]))]
     tool = descriptor.get("tool")
     if tool is None:
-        return swift_call("HarnessDescriptor", fields + [("tool", "nil"), key_hidden_swift(descriptor)])
+        return swift_call("HarnessDescriptor", fields + [("tool", "nil"), key_hidden_swift(descriptor),
+                                                         subagents_swift(descriptor)])
     status = tool["status"]
     if status["reading"] == "json_field":
         reading = ".jsonField(" + swift_string(status["field"]) + ")"
@@ -1051,7 +1111,26 @@ def harness_swift(descriptor):
          else swift_evidenced(swift_string(tool["key_variable"]), descriptor, "tool.key_variable")),
     ]
     tool_text = "HarnessTool(" + ", ".join(f"{label}: {value}" for label, value in tool_fields) + ")"
-    return swift_call("HarnessDescriptor", fields + [("tool", tool_text), key_hidden_swift(descriptor)])
+    return swift_call("HarnessDescriptor", fields + [("tool", tool_text), key_hidden_swift(descriptor),
+                                                     subagents_swift(descriptor)])
+
+
+SUBAGENT_USAGE_CASES = {"true": "yes", "false": "no", "unknown": "unknown"}
+SUBAGENT_OFF_CASES = {"none": "noneKnown", "build_agent_deny_rule": "buildAgentDenyRule"}
+
+
+def subagents_swift(descriptor):
+    """The two subagent facts (FR-221) as SubagentFacts."""
+    usage, off = descriptor["subagent_usage_read"], descriptor["subagent_off"]
+
+    def version(value):
+        return "nil" if value is None else swift_string(value)
+    text = ("SubagentFacts(usageRead: "
+            + swift_evidenced("." + SUBAGENT_USAGE_CASES[usage["value"]], descriptor, "subagent_usage_read")
+            + ", usageReadVersion: " + version(usage["tool_version"])
+            + ", off: " + swift_evidenced("." + SUBAGENT_OFF_CASES[off["way"]], descriptor, "subagent_off")
+            + ", offVersion: " + version(off["tool_version"]) + ")")
+    return ("subagents", text)
 
 
 def key_hidden_swift(descriptor):

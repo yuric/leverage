@@ -3745,6 +3745,25 @@ skeleton's pull request description, as rule AR-004 asks.
     unknown, which would refuse every token run until each fact is checked
     on the installed opencode version.
 
+    **Built behind the switch** in [#457](https://github.com/yuric/leverage/pull/457), still a proposal: the
+    API's `LEVERAGE_SUBAGENTS_ENABLED`, off unless exactly `true` and never
+    set by the native runtime; the claim's and the review start's
+    `subagents_enabled`, present only while it is on; the join
+    instructions' and the runner's text, only while it is on; and the two
+    facts in every harness descriptor. FR-221 is built but inert: the
+    runner applies a way only once its `subagent_off` evidence is `probe`,
+    and opencode's deny rule stays `documented`, so no run changes until
+    the maintainer's probe passes. The refusal of a token run whose harness
+    names no way is not built, as no token run may be refused before the
+    owner accepts. No harness names any other way, so with the switch on a
+    login run goes ahead as today and only its instructions change; a token
+    run is not told it may start subagents, as its usage reading is not
+    shown to include them. The runner reads the switch only from a claim or
+    review start this runner made, and keeps it while the work stays held
+    (a changed briefing, a pause and its resume). Any run without that
+    result, including a rework after a failed review and any run after the
+    runner restarts, runs as with the switch off.
+
 <!-- markdownlint-disable-next-line MD029 -->
 64. **What a build may run.** Item 5 of
     [#59](https://github.com/yuric/leverage/issues/59) (tracker item N7):
