@@ -443,7 +443,7 @@ struct TokenWorkEndToEndTests {
             let process = try await Subprocess.start(
                 SubprocessRequest(executable: runner.path, arguments: [], environment: environment,
                                   gracePeriod: .seconds(5)),
-                input: Data(("made-up-seat-token-never-sent\n" + token.marker + "\n").utf8))
+                input: Data(("lvs_made_up_seat_token_never_sent\n" + token.marker + "\n").utf8))
             let result = await process.wait()
             #expect(result.termination == .exited(1), "the runner ends as refused before any tool runs")
             let logged = String(decoding: result.standardError, as: UTF8.self)

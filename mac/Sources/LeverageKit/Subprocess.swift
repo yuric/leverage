@@ -123,13 +123,18 @@ public enum Subprocess {
         try RunningSubprocess(request, keepsInputOpen: true)
     }
 
+    /// The longest first line `startSession(_:firstLine:)` writes, in
+    /// bytes without its LF; the helper reads its token line within it.
+    public static let firstLineLimit = 4 * 1024
+
     /// Starts a session whose standard input begins with `firstLine` and its
     /// LF, written before this returns, so no later line can come before
     /// it: how a parent hands a secret to a child without putting it in the
-    /// child's environment or arguments. A line holding CR or LF is refused
-    /// before anything starts; a failed write stops the child.
+    /// child's environment or arguments. A line holding CR or LF, or longer
+    /// than `firstLineLimit`, is refused before anything starts; a failed
+    /// write stops the child.
     public static func startSession(_ request: SubprocessRequest, firstLine: Data) throws -> RunningSubprocess {
-        guard !firstLine.contains(0x0A), !firstLine.contains(0x0D) else {
+        guard firstLine.count <= firstLineLimit, !firstLine.contains(0x0A), !firstLine.contains(0x0D) else {
             throw SubprocessInputError.invalidLine
         }
         let child = try RunningSubprocess(request, keepsInputOpen: true)

@@ -106,6 +106,16 @@ struct RunnerConfigurationTests {
         }
     }
 
+    @Test("a first line that is not a seat token is refused, and never named")
+    func notASeatToken() {
+        for line in ["lvh_madeUpHelperTokenNotASeat", "LVRG-TOKEN-0123456789ab", "made-up-seat-token"] {
+            #expect(throws: RunnerConfigurationError.notSeatToken) {
+                try RunnerConfiguration(environment: environment(), readSeatToken: { line })
+            }
+        }
+        #expect(!RunnerConfigurationError.notSeatToken.description.contains("made-up"))
+    }
+
     @Test("the seat token comes from standard input only: one in the environment is never read")
     func tokenNotFromEnvironment() throws {
         var values = environment()

@@ -250,8 +250,8 @@ struct ProviderTokenChannelTests {
         return runner
     }
 
-    /// What `ps` shows of a running process's startup environment, which
-    /// any process of the same user can read; on Linux, its environ file.
+    /// What `ps -E` shows of a running process's startup environment; on
+    /// Linux, its environ file.
     private static func startupEnvironment(of pid: pid_t) async throws -> String {
         #if canImport(Darwin)
         let result = await (try Subprocess.start(SubprocessRequest(
@@ -264,7 +264,10 @@ struct ProviderTokenChannelTests {
         #endif
     }
 
-    @Test("the runner reads the seat token and then the API token from standard input, never its environment")
+    /// It proves the built runner starts with both tokens given on standard
+    /// input alone, and that `ps` shows neither in that process's startup
+    /// environment; it says nothing of other ways to read a process.
+    @Test("the runner program starts with its seat token and API token on standard input alone")
     func runnerProgramTokensOnStandardInput() async throws {
         let folder = try TemporaryFolder(prefix: "runner-token")
         let tools = try StandIns.copy(into: folder.url)

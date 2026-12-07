@@ -41,7 +41,8 @@ struct LocalChannel: Sendable {
         }
     }
 
-    static let helperTokenLimit = 4 * 1024
+    /// The app writes no longer first line (`Subprocess.firstLineLimit`).
+    static let helperTokenLimit = Subprocess.firstLineLimit
     static let helperTokenTimeout: Duration = .seconds(10)
 
     /// The helper's token: the first line of `fd`, which must be the

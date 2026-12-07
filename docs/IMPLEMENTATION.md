@@ -1136,7 +1136,7 @@ The plan's `[owner-later]` choices are in question 10, not here.
 | --- | --- |
 | PV-1, PV-2 | PV-1: Evidence levels: `probe`, `help`, `documented`, `unverified`. PV-2: The runner's command lines, in [ARCHITECTURE.md](ARCHITECTURE.md#providers-tools). |
 | PV-3, PV-7, PK-2, PK-5, PK-6 | PV-3, PV-7: Where the helper looks for a tool; the stand-in tools. PK-2: The app writes the server folder once and starts the containers. PK-5, PK-6: Plain HTTP on loopback; the first sign-in is in the app. |
-| PK-7, TS-8 | PK-7: A seat's token lives only in its runner's environment. TS-8: Golden traces 09 and 10 run whole; 01 to 08 are listed as not yet runnable, each with its milestone. |
+| PK-7, TS-8 | PK-7: A seat's token reaches only its runner, as the first line of the runner's standard input, never its environment ([ADR 0051](adr/0051-tokens-reach-the-helper-and-runner-on-standard-input.md), Proposed). TS-8: Golden traces 09 and 10 run whole; 01 to 08 are listed as not yet runnable, each with its milestone. |
 | TS-9, TS-10 | One end-to-end script; test 6 is a claim race and a reader tailing by `seq`. |
 
 **Mac app:**
@@ -2166,7 +2166,7 @@ skeleton's pull request description, as rule AR-004 asks.
     | Q-3 | Projects, Activity, deleting content, workspace settings and the MCP server arrive in Questions and approvals. | Now, or no milestone. |
     | Q-4 | API tokens in Add credential arrive in Credentials. | Both kinds now. |
     | Q-5 | Packaging row: helper and runner ship inside the app, which starts containers through Docker Desktop; built on the owner's Mac, not notarized. | A launch agent, or a notarized installer. |
-    | Q-6 | App issues the helper a new token at each start, in its environment only; HTTP on loopback, HTTPS once the server leaves the Mac. | A stored token. |
+    | Q-6 | App issues the helper a new token at each start, on its standard input only ([ADR 0051](adr/0051-tokens-reach-the-helper-and-runner-on-standard-input.md), Proposed); HTTP on loopback, HTTPS once the server leaves the Mac. | A stored token. |
     | Q-7 | Pasted API token reaches the helper over standard input and goes into the Keychain, built with API tokens. | Decide it with that milestone. |
     | Q-8 | Speed row carries the measured 4.7 ms. | Leave the figure a guess. |
     | Q-9 | A builder may read the notes of its task's failed reviews, returned with the briefing outside its hash. | Rework without knowing why the review failed. |
@@ -3846,6 +3846,25 @@ skeleton's pull request description, as rule AR-004 asks.
     and holder together, which happens only when the lease of a limit,
     sign-out or seat-pause hold ends. It cannot tell which. Whether that
     is acceptable is the owner's call.
+71. **Tokens on standard input instead of the environment
+    ([ADR 0051](adr/0051-tokens-reach-the-helper-and-runner-on-standard-input.md)).**
+    Any process of the same user can read another process's startup
+    environment, so a coding tool an app-run seat starts could read every
+    running seat's token and the helper's token. *Chosen:* the app writes
+    the helper's token as the first line of the helper's standard input,
+    and the helper writes a seat's token as the first line of its runner's
+    standard input, with a token run's API token on the second line;
+    neither token is in a process environment. That amends item 3 of
+    ADR 0004 and item 6 of ADR 0006, which stay Accepted, and the "one
+    line" of ADR 0024 item 8. It was an overnight ruling by the
+    orchestrator under the owner's delegation; the owner confirms. Once
+    the owner accepts, the PRD's sentences that the seat token "reaches
+    the run through the process environment" (Credentials, "Two kinds") and that
+    the helper's token is passed "in the helper's process environment"
+    (Open decisions, "How the helper signs in to the server") change to say
+    standard input. Still open: an outside client's `LeverageMCP` takes
+    its seat token from its environment, and a token run's provider key
+    is in opencode's environment.
 
 <!-- markdownlint-disable-next-line MD029 -->
 68. **Writes beside the transition function (ADR 0048).** ADR 0011 and
@@ -3932,6 +3951,7 @@ run is also listed here until the owner has read it.
 | [ADR 0047](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md), Proposed | Claude proposed it in [#421](https://github.com/yuric/leverage/pull/421), in a delegated run, under the owner's delegation, for item 7 of [#59](https://github.com/yuric/leverage/issues/59), with FR-222 to FR-224. A Wait tag keeps a task from being offered until the task it names is Done, and a cancelled named task opens a Needs you item. Accept it, and phase 2 builds it; reject it, and tasks are released by hand as today. |
 | [ADR 0048](adr/0048-named-writes-beside-the-transition-function.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Claude proposed it on 2026-12-07, in a delegated run, from an architecture audit ([question 68](#questions-for-the-owner)). Two writes on a controller's path, the earlier local password wait and the hosted session's lease checkpoint, pass the static "no controller or read writes" test of [ADR 0011](adr/0011-gating-reads-and-the-transition-function-writes.md). Accept it, and the rule names the modules allowed to write beside the transition function and a runtime test holds it; reject it, and the two writes either move into Transitions entries with events or stay as they are, untested. |
 | [ADR 0049](adr/0049-hosted-sessions-expire-and-a-seat-that-connects-on-its-own-keeps-its-token.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Claude proposed it on 2026-12-07, in a delegated run, from the same audit ([question 69](#questions-for-the-owner)). It brings two sentences of [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) in line with FR-053 and the landing prompt: a hosted session expires, and a seat that connects on its own keeps its token in a file or its MCP settings. Accept it, and ADR 0006 is read with it; reject it, and ADR 0006 stays as written while the code differs from it. No code changes either way. |
+| [ADR 0051](adr/0051-tokens-reach-the-helper-and-runner-on-standard-input.md), Proposed | Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms ([question 71](#questions-for-the-owner)). Claude proposed it in a delegated run. The helper's token and a seat's token reach the helper and the runner as the first line of standard input, never in a process environment, amending item 3 of ADR 0004 and item 6 of ADR 0006. Accept it, and ADR 0004 and ADR 0006 note the amendment and the PRD's two sentences change; reject it, and reverting the change brings back the environment. |
 | A real probe of opencode's `subagent` deny rule | A precondition of FR-221 for opencode ([question 63](#questions-for-the-owner)), run by the maintainer once the owner accepts it: on the pinned opencode version, run a token build with the rule in `leverage-build`'s inline configuration and a prompt that asks for a subagent, and record whether a subagent started. It runs on opencode 2.4.3, the descriptor's version; the runner today accepts any opencode 2 or later (`OpenCodeTranslation.swift:167-177`). If a subagent started, `subagent_off` is recorded as none and token runs keep going as today until the owner accepts a reduced ceiling or a refusal. The rule is read from opencode's documentation only, not its source; until the probe passes, the runner does not rely on it. |
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |

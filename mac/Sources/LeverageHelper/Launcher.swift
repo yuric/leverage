@@ -135,8 +135,10 @@ final class Launcher: Sendable {
         }
         let notSignedIn = [HelperCheckResult(check: .signedIn, passed: false, failure: .notSignedIn)]
         var accountFolder: URL?
-        // A token's value, held only until it is written to the runner.
-        var providerToken: String?
+        // A token's line, held only until it is written to the runner, and
+        // zeroed however the start ends.
+        var providerLine: Data?
+        defer { if let count = providerLine?.count { providerLine?.resetBytes(in: 0..<count) } }
         switch kind {
         case .login:
             if entry.accountFolderVariable.value != nil {
@@ -150,12 +152,24 @@ final class Launcher: Sendable {
             guard let value = readProviderToken(credential, provider: provider, request: request) else {
                 return failed(notSignedIn, version: tool.version)
             }
-            providerToken = value
+            // Never a line the runner would read as more than the token.
+            guard let line = try? StandardInputLine.framed(value) else {
+                log.error(
+                    "start_seat request \(request.id.contractString): the API token of credential "
+                        + "\(credential.contractString) is not one line of text")
+                return failed(notSignedIn, version: tool.version)
+            }
+            providerLine = line
         }
 
         // The token first (HD-2): when it is not given, a run of the seat
         // that is alive goes on as it was.
         guard let token = await pickUpSeatToken(request) else { return failed(version: tool.version) }
+        guard var seatLine = try? StandardInputLine.framed(token) else {
+            log.error("the seat token of request \(request.id.contractString) is not one line of text")
+            return failed(version: tool.version)
+        }
+        defer { seatLine.resetBytes(in: 0..<seatLine.count) }
         // A start of a seat that is running hands its run over: the old
         // run's token has just ended, so its release is refused and it
         // gives nothing back (HD-2).
@@ -173,13 +187,8 @@ final class Launcher: Sendable {
                 credentialID: credential)
             // The seat token's line, then a token run's API token's line,
             // on standard input, closed at once (FR-069).
-            var input = Data(token.utf8)
-            input.append(0x0A)
-            if let value = providerToken {
-                input.append(Data(value.utf8))
-                input.append(0x0A)
-                providerToken = nil
-            }
+            var input = seatLine
+            if let line = providerLine { input.append(line) }
             defer { input.resetBytes(in: 0..<input.count) }
             process = try await Subprocess.start(runner, input: input)
         } catch {

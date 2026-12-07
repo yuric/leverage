@@ -47,6 +47,20 @@ public enum StandardInputLine {
         }
     }
 
+    /// `value` and its line feed, for a parent to write: refused when it is
+    /// empty or holds any byte below 0x20 or 0x7F, so a token can never end
+    /// early or add a line the child would read as the next one.
+    public static func framed(_ value: String) throws -> Data {
+        var line = Data(value.utf8)
+        guard !line.isEmpty else { throw Failure.empty }
+        guard !line.contains(where: { $0 < 0x20 || $0 == 0x7F }) else {
+            line.resetBytes(in: 0..<line.count)
+            throw Failure.notText
+        }
+        line.append(0x0A)
+        return line
+    }
+
     /// Reads one line from `fd`: at most `limit` bytes before its line feed,
     /// within `timeout`. Nothing after the line feed is read, so what follows
     /// stays for the next reader. The bytes read are zeroed before return.

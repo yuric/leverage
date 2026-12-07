@@ -241,6 +241,31 @@ struct LauncherTests {
         #expect(await launcher.runningSeats().isEmpty)
     }
 
+    @Test("a seat token that is empty or holds a control character starts no run and is never written")
+    func seatTokenNotOneLineStartsNoRun() async throws {
+        for bad in ["", "lvs_madeUpFirst\nLEVERAGE_INJECTED", "lvs_madeUp\u{7F}Tail"] {
+            let rig = try HelperRig()
+            let log = CapturedLog()
+            rig.api.script {
+                $0.issueSeatToken = { request, key in
+                    .completed(
+                        .shown(SeatTokenPickup(helperRequestID: request, seatID: UUID(), seatToken: bad)),
+                        key: key.value, command: .issueSeatToken)
+                }
+            }
+            let launcher = Launcher(api: rig.api, settings: rig.settings, timings: fastTimings, log: log.log)
+
+            let result = await launcher.start(try startRequest(rig, Seat()))
+
+            #expect(result.outcome == .failed)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(try rig.tools.runnerStarts().isEmpty)
+            #expect(rig.calls(.reportRunStarted).isEmpty)
+            #expect(log.text.contains("is not one line of text"))
+            #expect(bad.isEmpty || !log.text.contains("lvs_madeUp"))
+        }
+    }
+
     @Test("a refused seat-token pickup starts no run")
     func refusedPickupStartsNoRun() async throws {
         let rig = try HelperRig()

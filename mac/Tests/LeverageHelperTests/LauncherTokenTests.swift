@@ -144,6 +144,28 @@ struct LauncherTokenTests {
         #expect(!log.text.contains(Self.marker))
     }
 
+    @Test("an API token that holds a control character fails as a sign-in and starts nothing")
+    func tokenNotOneLineStartsNothing() async throws {
+        let rig = try HelperRig(tokenRunner: true)
+        let log = CapturedLog()
+        let vault = MemoryTokenVault()
+        let seat = Seat()
+        try vault.store(
+            ProviderToken(provider: .claude, value: Self.token + "\nsecond line"), credentialID: seat.credential)
+        let launcher = Launcher(api: rig.api, settings: rig.settings, timings: fastTimings, log: log.log, vault: vault)
+
+        let result = await launcher.start(tokenRequest(seat))
+
+        #expect(result.outcome == .failed)
+        #expect(result.checks == [HelperCheckResult(check: .signedIn, passed: false, failure: .notSignedIn)])
+        // Refused before any seat's token was asked for (HD-2).
+        #expect(rig.calls(.issueSeatToken).isEmpty)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try rig.tools.tokenRunnerStarts().isEmpty)
+        #expect(log.text.contains("is not one line of text"))
+        #expect(!log.text.contains(Self.marker))
+    }
+
     @Test("a token store that cannot be read fails as a sign-in and logs no value")
     func unreadableVault() async throws {
         let rig = try HelperRig(tokenRunner: true)

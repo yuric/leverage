@@ -34,6 +34,8 @@ enum RunnerConfigurationError: Error, Equatable, CustomStringConvertible {
     /// No usable seat token arrived as the first line of standard input.
     /// The reason never holds a byte of what was read.
     case seatToken(StandardInputLine.Failure)
+    /// The first line of standard input is not a seat token (`lvs_`).
+    case notSeatToken
     /// A run on an API token got no usable token on its standard input
     /// (FR-069). The reason never holds a byte of what was read.
     case providerToken(ProviderSecret.ReadFailure)
@@ -76,6 +78,7 @@ enum RunnerConfigurationError: Error, Equatable, CustomStringConvertible {
             failure.description(
                 naming: "seat token", limit: RunnerConfiguration.seatTokenLimit,
                 timeout: RunnerConfiguration.seatTokenTimeout)
+        case .notSeatToken: "the first line on standard input is not a seat token"
         case .providerToken(let failure):
             failure.description(
                 naming: "API token", limit: ProviderSecret.maximumBytes, timeout: ProviderSecret.readTimeout)
@@ -379,6 +382,8 @@ struct RunnerConfiguration: Sendable, CustomStringConvertible, CustomDebugString
     static let seatTokenLimit = 1 << 10
     /// How long the runner waits for the seat token's line at start.
     static let seatTokenTimeout: Duration = .seconds(5)
+    /// Every seat token the server issues starts with it.
+    static let seatTokenPrefix = "lvs_"
 
     let apiBaseURL: URL
     let seatToken: String
@@ -418,6 +423,7 @@ struct RunnerConfiguration: Sendable, CustomStringConvertible, CustomDebugString
         } catch let failure as StandardInputLine.Failure {
             throw RunnerConfigurationError.seatToken(failure)
         }
+        guard token.hasPrefix(Self.seatTokenPrefix) else { throw RunnerConfigurationError.notSeatToken }
         let run = try RunConfiguration(environment: environment, readProviderToken: readProviderToken)
         if role == .reviewer, !run.harness.descriptor.canReview {
             throw RunnerConfigurationError.reviewerNotOffered(run.provider)

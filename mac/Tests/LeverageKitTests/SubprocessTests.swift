@@ -141,6 +141,30 @@ struct SubprocessTests {
         }
     }
 
+    @Test("a first line over 4096 bytes is refused before anything starts; 4096 bytes is taken")
+    func sessionFirstLineLimit() async throws {
+        #expect(Subprocess.firstLineLimit == 4096)
+        #expect(throws: SubprocessInputError.invalidLine) {
+            try Subprocess.startSession(.init(
+                executable: "/bin/cat", arguments: [], environment: [:],
+                timeLimit: Patience.scaled(.seconds(30))), firstLine: Data(repeating: 0x61, count: 4097))
+        }
+        let child = try Subprocess.startSession(.init(
+            executable: "/bin/cat", arguments: [], environment: [:],
+            timeLimit: Patience.scaled(.seconds(30))), firstLine: Data(repeating: 0x61, count: 4096))
+        child.closeInput()
+        #expect(await child.wait().standardOutput.count == 4097)
+    }
+
+    @Test("a secret is framed as one line only when it is text with no control character")
+    func framedSecretLine() throws {
+        #expect(try StandardInputLine.framed("lvs_madeUp") == Data("lvs_madeUp\n".utf8))
+        #expect(throws: StandardInputLine.Failure.empty) { try StandardInputLine.framed("") }
+        for bad in ["a\nb", "a\rb", "tab\there", "del\u{7F}", "nul\u{0}"] {
+            #expect(throws: StandardInputLine.Failure.notText) { try StandardInputLine.framed(bad) }
+        }
+    }
+
     @Test("a refused line leaves the session ready for the next write")
     func sessionRefusesEmbeddedNewlines() async throws {
         let child = try Subprocess.startSession(.init(
