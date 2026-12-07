@@ -947,7 +947,9 @@ class FailureAlarmsTest(unittest.TestCase):
         "image_store_size": "not a failure: the hourly figures' sum of the apps' image repositories, which "
                             "leverage-hosting-image-store-size reads as a size (ImageStoreSizeTest)",
         "image_store_read_failed": "the figures run raises after every other app, the mends and the sweep "
-                                   "(jobs.rb, image_stores), so the figures function's Errors alarm counts it",
+                                   "(jobs.rb, image_store), so the figures function's Errors alarm counts it",
+        "image_prune_not_started": "the figures run raises at its end in the same way (jobs.rb, prune_images), "
+                                   "so the figures function's Errors alarm counts it",
         "images_pruned": "not a failure: a teardown worker deleted images nothing may still bring live "
                          "(images.rb, prune)",
         "database_guard": "not a failure: the minute guard's path, whether it runs (jobs.rb, guard_path)",

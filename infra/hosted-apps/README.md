@@ -1029,38 +1029,64 @@ Apps that are no longer used keep their places; nothing expires them.
 
 Each app's images live in its own ECR repository, `apps/<app id>`. The
 hosting service bounds them itself (HA-29); no ECR lifecycle policy is
-used, because an image count rule cannot spare the live image or the one
-a Waive would put back.
+used, because an image count rule cannot spare the images listed under
+"What is kept".
 
 - A deploy whose image is over 1 GiB by its compressed size in ECR, or
   whose size ECR does not report, fails `image_invalid` at its first
-  step, before any function, database or file is made. The cap bounds
-  the images a deploy runs, not what a push leaves in the repository.
-- The hourly figures, after the edge's and the places' mends and the
-  sweep, read each live or reserved app's repository whole. They record
-  its `repository_size_bytes` beside `image_size_bytes`, the live
-  image's, and hand every other image to a teardown worker, with its
-  digests. The worker deletes each through the check the cleanup and
-  Waive use (`images_pruned`), which keeps the live image, the one a
-  Waive would put back and the newest grant's while it may still go
-  live. That covers a failed deploy's image, an approved image whose
-  grant expired or was superseded before its deploy started, and any
-  other push. Retry deploy takes a new grant and pushes again. The
-  deploy worker itself deletes nothing at the end of a run (the table in
-  `deployer.rb`), and its role may not start a teardown worker. A repository that cannot be read logs `image_store_read_failed`
-  and is skipped; the run fails after every other app, so the figures
-  function's `Errors` alarm fires.
+  step, before any function, database or file is made. The cap applies
+  to the image a deploy runs.
+- The hourly figures read each live or reserved app's repository once,
+  1,000 images to a call. They record `image_size_bytes`, the live
+  image's size, and `repository_size_bytes`, the sum over every image.
+- Every image read that the app is not keeping is handed to a teardown
+  worker by its digest, at most 500 for an app each hour. The worker
+  reads the app again and deletes each through the check the cleanup and
+  a Waive use, and logs `images_pruned` with the number deleted. An app
+  with more than 500 such images takes more than one hour.
 - The figures log the sum over the live and reserved apps as
-  `"event": "image_store_size"` with `bytes` and `repositories`.
+  `"event": "image_store_size"` with `bytes`, `repositories` and
+  `unread`, before the mends and the sweep.
   `leverage-hosting-image-store-size` fires when the sum is over 300 GB
   for two hours running, twice the PRD's 1,000 apps of about 150 MB each.
-  It is the backstop for what a push leaves within the hour. The apps'
-  `repository_size_bytes` in `leverage-hosting-records` show which
-  repository grew.
+  The apps' `repository_size_bytes` in `leverage-hosting-records` show
+  which repository grew.
 
-So a repository normally holds the live image, until a redeploy's
-cleanup the one it replaced, and the newest grant's while it may still go
-live; anything else lasts at most about an hour.
+### What is kept
+
+- The live image.
+- Every image a Waive could put back: the one the live deploy replaced,
+  the one the deploy before it replaced, and so on back, up to a deploy
+  whose replaced version was already deleted. A succeeded deploy's
+  cleanup deletes the version two back, so this is normally one image.
+- The same images while a repair has withdrawn the route and has yet to
+  put the earlier version back, when the app names no live image.
+- The newest grant's image while its deploy runs or may still start.
+
+A deletion is marked first, and only while the app still has the same
+newest grant and the same live or withdrawn deploy as when it was read.
+A grant for a digest being deleted is refused until the deletion ends.
+The deploy worker itself deletes nothing at the end of a failed run
+(the table in `deployer.rb`); the hourly pass does. Retry deploy takes a
+new grant and pushes again.
+
+### When a repository is not read
+
+The reads of all repositories have 240 seconds in one run, and one
+repository is read for at most 10 calls. A repository that is not read
+whole logs `image_store_read_failed` with the app and `error`: the
+error's class, `out_of_time` or `too_large`. Then:
+
+- its `repository_size_bytes` stays as last recorded, and the sum counts
+  that value, or what was read of it when that is more;
+- what was read of it is still handed over for deletion;
+- the other apps, the mends and the sweep go on, and the run fails at
+  its end, so the figures function's `Errors` alarm fires.
+
+Each hour starts from another app, so the same repositories are not the
+ones left unread every time. A hand-over to the teardown worker that
+fails logs `image_prune_not_started` and fails the run at its end in the
+same way; the next hour hands the digests over again.
 
 The registry token a grant hands over is ECR's regional authorization
 token, which lasts 12 hours. The grant's own `expires_at` bounds only

@@ -3977,11 +3977,12 @@ skeleton's pull request description, as rule AR-004 asks.
     ([HA-29](hosted-apps/PRD.md#requirements)).** Neither the hosted-apps
     PRD nor the cost model stated a cap on an app's images. *Chosen
     meanwhile, proposed by the orchestrator under the owner's delegation
-    (2026-12-07):* every hour the hosting service deletes any image no
-    deploy may still bring live, a failed deploy's among them, always
-    keeping the live image, the one a Waive would put back and the
-    newest grant's while it may still go live. A deploy refuses an image
-    over 1 GiB compressed. An operator alarm fires when the live and
+    (2026-12-07):* every hour the hosting service deletes any image
+    nothing may still bring live, a failed deploy's among them, at most
+    500 for an app each hour, always keeping the live image, every image
+    a Waive or a pending repair could put back and the newest grant's
+    while it may still go live. A deploy refuses an image over 1 GiB
+    compressed. An operator alarm fires when the live and
     reserved apps' repositories hold over 300 GB for two hours. No ECR
     lifecycle policy is used, because a count rule could expire the live
     image. The push grant's registry token lasts 12 hours, and ADR 0030

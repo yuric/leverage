@@ -1098,10 +1098,9 @@ Resources:
       AlarmActions: [!Ref Topic]
   # The image store: every image the live and reserved apps' repositories
   # hold, summed by the hourly figures into one image_store_size line
-  # (jobs.rb, image_stores; HA-29). The service deletes, hourly, the
-  # images nothing may still bring live, a failed deploy's among them, but
-  # nothing caps what a push leaves before then, and removing or removed
-  # apps are not summed. This alarm is the backstop: past the threshold, look at
+  # (jobs.rb, image_store; HA-29). The service deletes, hourly, the
+  # images nothing may still bring live, a failed deploy's among them.
+  # Removing and removed apps are not summed. Past the threshold, look at
   # the apps' repository_size_bytes for the repository that grew.
   ImageStoreSizeMetric:
     Type: AWS::Logs::MetricFilter
@@ -1112,8 +1111,10 @@ Resources:
       MetricTransformations:
         - {MetricNamespace: Leverage/Hosting, MetricName: ImageStoreBytes, MetricValue: '$.bytes', Unit: Bytes}
   # 300 GB: twice the PRD's 1,000 apps of about 150 MB each (answer 10).
-  # Two hours over in a row; an hour with no line is left out, and the
-  # figures function's Errors alarm reports a run that failed.
+  # Two hours over in a row. The line is logged before the run's mends,
+  # with a repository that was not read counted as last recorded; an
+  # hour with no line is left out, and the figures function's Errors
+  # alarm reports a run that failed.
   ImageStoreSize:
     Type: AWS::CloudWatch::Alarm
     DependsOn: ImageStoreSizeMetric

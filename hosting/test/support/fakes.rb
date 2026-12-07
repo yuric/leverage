@@ -215,15 +215,30 @@ module Fakes
       image && { size_bytes: image[:size_bytes] }
     end
 
-    # Every image in the app's repository; nil when it has none.
-    # read_failure: raised by the next read of that app's repository.
+    # The app's repository as the adapter answers it: PAGE images to a
+    # page, more asked before each page after the first; nil when the app
+    # has no repository.
+    # read_failures: raised by each read of that app's repository.
+    # reads: the apps whose repositories were read, in order.
+    PAGE = 1000
     attr_accessor :read_failures
 
-    def repository_images(app_id)
+    def reads
+      @reads ||= []
+    end
+
+    def repository_images(app_id, more: -> { true })
+      reads << app_id
       failure = (@read_failures ||= {})[app_id]
       raise failure if failure
       return nil unless @repositories.key?(app_id)
-      @images[app_id].map { |digest, image| { digest: digest, size_bytes: image[:size_bytes] } }
+      all = @images[app_id].map { |digest, image| { digest: digest, size_bytes: image[:size_bytes] } }
+      images = []
+      all.each_slice(PAGE).with_index do |page, index|
+        return { images: images, complete: false } unless index.zero? || more.call
+        images.concat(page)
+      end
+      { images: images, complete: true }
     end
 
     def delete_image(app_id, digest)

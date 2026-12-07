@@ -181,7 +181,10 @@ module Hosting
       limits = cluster&.limits
       sessions = cluster&.session_counts
 
-      apps.each do |app|
+      stores = { read_until: @deps.now + IMAGE_READ_SECONDS, bytes: 0, repositories: 0, unread: [], unstarted: [] }
+      # From another app each hour, so that when the image reads run out
+      # of time it is not always the same repositories that go unread.
+      apps.rotate(apps.empty? ? 0 : (now.to_i / 3600) % apps.length).each do |app|
         next unless %w[live reserved].include?(app["state"])
         app_id = app["app_id"]
         since = (now.utc.to_date - 6).iso8601
@@ -199,20 +202,22 @@ module Hosting
             "last_visit_at" => row["last_visit"] ? Time3339.format(Time.parse("#{row["last_visit"]} UTC")) : app.dig("figures", "last_visit_at")
           }
         end
-        image = app["live_digest"] && @deps.registry.image(app_id, app["live_digest"])
-        set["image_size_bytes"] = image[:size_bytes] if image
+        images = image_store(app, set, stores)
         if sizes&.key?(app_id)
           set["database_size_bytes"] = sizes[app_id]
           database_limit(app, sizes[app_id], limits[app_id], sessions.fetch(app_id, 0))
         end
         unless_busy(app_id, unwritten) { @store.update_app_figures(app_id, set) } unless set.empty?
+        prune_images(app, images, stores)
       end
+      # Before the mends and the sweep, so the alarm on the sum has its
+      # line whatever they meet. unread: the repositories counted as last
+      # recorded.
+      @deps.log.call({ "event" => "image_store_size", "bytes" => stores[:bytes], "repositories" => stores[:repositories],
+                       "unread" => stores[:unread].length })
       reconcile_edge
       counted = reconcile_web_places
       sweep
-      # After the mends and the sweep, so a slow or failing registry read
-      # never holds them up.
-      unread = image_stores(apps, unwritten)
       # Until the count is initialized every new web app is answered 503
       # (ControlApi#uncounted!): the invocation fails, so the provisioning
       # step's check and the figures function's Errors alarm both see it
@@ -222,62 +227,87 @@ module Hosting
       # too, after every other app and the sweep, so its alarm fires; the
       # next hour writes it again.
       raise "the figures of #{unwritten.uniq.join(", ")} kept meeting another write" unless unwritten.empty?
-      # So does a repository that could not be read, after every other app.
-      raise "the image repositories of #{unread.join(", ")} could not be read" unless unread.empty?
+      # So does a repository that was not read whole, and an app whose
+      # images' deletion could not be handed over.
+      raise "#{stores[:unread].length} image repositories were not read: #{stores[:unread].first(10).join(", ")}" unless stores[:unread].empty?
+      return if stores[:unstarted].empty?
+      raise "the image deletions of #{stores[:unstarted].length} apps were not started: #{stores[:unstarted].first(10).join(", ")}"
     end
 
-    # The image stores (HA-29): each live or reserved app's repository is
-    # read whole, its total recorded as repository_size_bytes, and the sum
-    # over those apps logged as one image_store_size line, which a metric
-    # filter and an alarm read (infra/hosted-apps/alarms.yaml,
-    # ImageStoreSize). An app whose repository holds an image other than
-    # the live one, the one a Waive would put back and the newest grant's
-    # is handed to a teardown worker, which deletes what nothing may bring
-    # live (Images.prune); the figures function's role may not delete. A
-    # repository that cannot be read is logged and left out, and the
-    # others go on. Returns the apps left out.
+    # The image stores (HA-29). The seconds after which one run begins no
+    # further read of a repository, counted from its first app and inside
+    # the figures function's 600 (service.yaml), and the most pages it
+    # reads of one repository, 1,000 images each: a repository with more
+    # is not read whole.
+    IMAGE_READ_SECONDS = 240
+    REPOSITORY_PAGES = 10
     # The most digests one teardown worker is handed for an app, well
-    # inside an asynchronous invoke's payload; the next hour hands it the
-    # rest.
+    # inside an asynchronous invoke's payload; the next hour hands it
+    # what is left.
     PRUNE_BATCH = 500
 
-    def image_stores(apps, unwritten)
-      unread = []
-      total = 0
-      repositories = 0
-      apps.each do |app|
-        next unless %w[live reserved].include?(app["state"])
-        app_id = app["app_id"]
-        begin
-          images = @deps.registry.repository_images(app_id)
-          next unless images
-          bytes = images.sum { |image| image[:size_bytes].to_i }
-          total += bytes
-          repositories += 1
-          unless_busy(app_id, unwritten) { @store.update_app_figures(app_id, { "repository_size_bytes" => bytes }) }
-          kept = kept_digests(app)
-          extra = images.map { |image| image[:digest] }.reject { |digest| kept.include?(digest) }.first(PRUNE_BATCH)
-          unless extra.empty?
-            @deps.functions.invoke_async(@deps.config.teardown_function_name, { "prune_images" => app_id, "digests" => extra })
-          end
-        rescue StandardError => e
-          @deps.log.call({ "event" => "image_store_read_failed", "app_id" => app_id, "error" => e.class.name })
-          unread << app_id
-        end
+    # One app's repository, read once for all of this: into set go
+    # image_size_bytes, the live image's size, and repository_size_bytes,
+    # the sum over every image, and the sum is added to the run's total,
+    # which one image_store_size line carries for the alarm on it
+    # (infra/hosted-apps/alarms.yaml, ImageStoreSize).
+    #
+    # A repository that is not read whole (the read failed, the run's
+    # IMAGE_READ_SECONDS were spent, or it has more than REPOSITORY_PAGES
+    # pages) is logged and counted in the total as last recorded, or as
+    # what was read of it when that is more; its recorded size is left as
+    # it was, and the run fails at its end, after every other app.
+    #
+    # Returns the images read, none when the app has no repository or it
+    # was not read at all.
+    def image_store(app, set, stores)
+      app_id = app["app_id"]
+      recorded = app["repository_size_bytes"].to_i
+      return not_read(app_id, recorded, stores, "out_of_time") if @deps.now >= stores[:read_until]
+      pages = 1
+      more = -> { (pages += 1) <= REPOSITORY_PAGES && @deps.now < stores[:read_until] }
+      begin
+        read = @deps.registry.repository_images(app_id, more: more)
+      rescue StandardError => e
+        return not_read(app_id, recorded, stores, e.class.name)
       end
-      @deps.log.call({ "event" => "image_store_size", "bytes" => total, "repositories" => repositories })
-      unread
+      return [] unless read
+      images = read[:images]
+      bytes = images.sum { |image| image[:size_bytes].to_i }
+      live = images.find { |image| image[:digest] == app["live_digest"] }
+      set["image_size_bytes"] = live[:size_bytes] if live && live[:size_bytes]
+      if read[:complete]
+        set["repository_size_bytes"] = bytes
+        stores[:bytes] += bytes
+        stores[:repositories] += 1
+      else
+        not_read(app_id, [recorded, bytes].max, stores, "too_large")
+      end
+      images
     end
 
-    # The digests an app's repository is expected to hold: the live one,
-    # the one a Waive of the live deploy would put back, and the newest
-    # grant's while it may still go live. Images.delete_unused decides;
-    # this only spares a teardown worker the apps with nothing more.
-    def kept_digests(app)
-      live = app["live_deploy_id"] && @store.deploy(app["live_deploy_id"])
-      latest = app["latest_grant_id"] && @store.grant(app["latest_grant_id"])
-      pending = latest && Images.may_go_live?(@deps, latest, latest["image_digest"]) && latest["image_digest"]
-      [app["live_digest"], live && !live["previous_retired"] && live["previous_digest"], pending].select { |digest| digest }
+    def not_read(app_id, bytes, stores, why)
+      @deps.log.call({ "event" => "image_store_read_failed", "app_id" => app_id, "error" => why })
+      stores[:unread] << app_id
+      stores[:bytes] += bytes
+      []
+    end
+
+    # Hands the images read that the app is not holding
+    # (Images.held_digests), PRUNE_BATCH at most, to a teardown worker,
+    # which deletes those nothing may bring live by then (Images.prune);
+    # the figures function's role may not delete. A hand-over that fails
+    # is logged, the other apps go on, and the run fails at its end; the
+    # next hour hands them again.
+    def prune_images(app, images, stores)
+      digests = images.map { |image| image[:digest] } - [app["live_digest"]]
+      return if digests.empty?
+      digests = (digests - Images.held_digests(@deps, app)).first(PRUNE_BATCH)
+      return if digests.empty?
+      @deps.functions.invoke_async(@deps.config.teardown_function_name, { "prune_images" => app["app_id"], "digests" => digests })
+    rescue StandardError => e
+      @deps.log.call({ "event" => "image_prune_not_started", "app_id" => app["app_id"], "error" => e.class.name })
+      stores[:unstarted] << app["app_id"]
     end
 
     # Where the day query begins: midnight of the oldest UTC date no fold

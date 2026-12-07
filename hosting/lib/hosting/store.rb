@@ -1468,16 +1468,19 @@ module Hosting
 
     # Marks the app's digest as being deleted by owner, only while no
     # other deletion holds the mark, the app's newest grant is
-    # latest_grant_id, its live deploy is live_deploy_id (whose rollback
-    # the caller read) and the app is not live on the digest, in one
-    # transaction; ConditionFailed otherwise.
-    def begin_image_delete(app_id, digest, latest_grant_id, owner, live_deploy_id: nil)
+    # latest_grant_id, its live deploy is live_deploy_id, the deploy whose
+    # repair withdrew its route is withdrawn_by (nil for none: the caller
+    # read what either could put back, Images.restorable_digests) and the
+    # app is not live on the digest, in one transaction; ConditionFailed
+    # otherwise.
+    def begin_image_delete(app_id, digest, latest_grant_id, owner, live_deploy_id: nil, withdrawn_by: nil)
       now = @clock.call.to_i
       @kv.update_checked(:records, image_key(app_id, digest),
                          set: { "deleting_until" => now + IMAGE_DELETE_SECONDS, "owner" => owner },
                          condition: { below: { "deleting_until" => now } },
                          checks: [[:records, app_key(app_id), { exists: true, equals: { "latest_grant_id" => latest_grant_id,
-                                                                                         "live_deploy_id" => live_deploy_id },
+                                                                                         "live_deploy_id" => live_deploy_id,
+                                                                                         WITHDRAWN_BY => withdrawn_by },
                                                                 not_in: { "live_digest" => [digest] } }]])
     end
 

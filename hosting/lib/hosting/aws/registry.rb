@@ -49,15 +49,27 @@ module Hosting
         nil
       end
 
-      # Every image in the app's repository, over every page: its digest,
-      # without "sha256:", and its compressed size as ECR reports it; nil
-      # when there is no repository.
-      def repository_images(app_id)
-        @client.describe_images(repository_name: self.class.repository_name(app_id)).each_page.flat_map do |page|
-          page.image_details.map do |detail|
-            { digest: detail.image_digest.to_s.delete_prefix("sha256:"), size_bytes: detail.image_size_in_bytes.to_i }
+      # The most images ECR lists in one page.
+      IMAGES_PAGE = 1000
+
+      # The images in the app's repository, IMAGES_PAGE to a call: each
+      # one's digest, without "sha256:", and its compressed size as ECR
+      # reports it. more: asked before each page after the first; once it
+      # answers false the read stops, and the answer says it is not
+      # complete. nil when there is no repository.
+      def repository_images(app_id, more: -> { true })
+        images = []
+        complete = true
+        first = @client.describe_images(repository_name: self.class.repository_name(app_id), max_results: IMAGES_PAGE)
+        first.each_page do |page|
+          page.image_details.each do |detail|
+            images << { digest: detail.image_digest.to_s.delete_prefix("sha256:"), size_bytes: detail.image_size_in_bytes }
           end
+          next if page.last_page? || more.call
+          complete = false
+          break
         end
+        { images: images, complete: complete }
       rescue ::Aws::ECR::Errors::RepositoryNotFoundException
         nil
       end

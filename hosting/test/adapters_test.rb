@@ -795,25 +795,50 @@ class AdaptersTest < Minitest::Test
     assert_equal "IMMUTABLE", create[:params][:image_tag_mutability]
   end
 
-  # The hourly figures' read of a repository: every image's digest and
-  # compressed size, over every page; nil when there is no repository.
+  # The hourly figures' read of a repository: each image's digest and
+  # compressed size, 1,000 to a call, over every page; nil when there is no
+  # repository.
   def test_a_repositorys_images_are_read_over_every_page
     ecr = Aws::ECR::Client.new(stub_responses: true, region: "us-east-1")
-    ecr.stub_responses(:describe_images, [
-                         { image_details: [{ image_digest: "sha256:#{"a" * 64}", image_size_in_bytes: 100 },
-                                           { image_digest: "sha256:#{"b" * 64}", image_size_in_bytes: 250 }], next_token: "more" },
-                         { image_details: [{ image_digest: "sha256:#{"c" * 64}", image_size_in_bytes: 7 }] }
-                       ])
+    ecr.stub_responses(:describe_images, repository_pages)
     registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: nil, account_id: "123456789012", region: "us-east-1",
                                                   push_role_arn: "arn", ecr_for_credentials: nil)
-    assert_equal [{ digest: "a" * 64, size_bytes: 100 }, { digest: "b" * 64, size_bytes: 250 }, { digest: "c" * 64, size_bytes: 7 }],
-                 registry.repository_images("aaaaaaaaaaaa")
+    images = [{ digest: "a" * 64, size_bytes: 100 }, { digest: "b" * 64, size_bytes: 250 }, { digest: "c" * 64, size_bytes: nil }]
+    assert_equal({ images: images, complete: true }, registry.repository_images("aaaaaaaaaaaa"))
     asked = ecr.api_requests.map { |r| r[:params] }
     assert_equal ["apps/aaaaaaaaaaaa"] * 2, asked.map { |p| p[:repository_name] }
     assert_equal [nil, "more"], asked.map { |p| p[:next_token] }
+    assert_equal [1000, 1000], asked.map { |p| p[:max_results] }
 
     ecr.stub_responses(:describe_images, "RepositoryNotFoundException")
     assert_nil registry.repository_images("aaaaaaaaaaaa")
+  end
+
+  # The caller is asked before each page after the first; once it says no,
+  # no further page is asked for and the answer says it is a part.
+  def test_a_repository_read_stops_when_its_caller_says_so
+    ecr = Aws::ECR::Client.new(stub_responses: true, region: "us-east-1")
+    ecr.stub_responses(:describe_images, repository_pages)
+    registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: nil, account_id: "123456789012", region: "us-east-1",
+                                                  push_role_arn: "arn", ecr_for_credentials: nil)
+    asked = 0
+    read = registry.repository_images("aaaaaaaaaaaa", more: lambda {
+      asked += 1
+      false
+    })
+    assert_equal [false, ["a" * 64, "b" * 64]], [read[:complete], read[:images].map { |image| image[:digest] }]
+    assert_equal [1, 1], [asked, ecr.api_requests.length]
+
+    asked = 0
+    ecr.stub_responses(:describe_images, repository_pages.last)
+    assert registry.repository_images("aaaaaaaaaaaa", more: -> { asked += 1 })[:complete]
+    assert_equal 0, asked, "a repository of one page asks nothing"
+  end
+
+  private def repository_pages
+    [{ image_details: [{ image_digest: "sha256:#{"a" * 64}", image_size_in_bytes: 100 },
+                       { image_digest: "sha256:#{"b" * 64}", image_size_in_bytes: 250 }], next_token: "more" },
+     { image_details: [{ image_digest: "sha256:#{"c" * 64}" }] }]
   end
 
   def test_push_credentials_are_a_session_scoped_to_one_repository
