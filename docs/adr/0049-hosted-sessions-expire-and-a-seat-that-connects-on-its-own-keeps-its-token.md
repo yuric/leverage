@@ -2,9 +2,9 @@
 
 Status: Proposed
 
-Proposed on 7 December 2026, in a delegated run. It waits for the owner
-([question 69](../IMPLEMENTATION.md#questions-for-the-owner)). Once
-accepted, it amends two sentences of
+Proposed on 7 December 2026, in a delegated run. Its decision is routed
+to the orchestrator's decision pass of 7 December 2026, not to the owner.
+Once accepted, it amends two sentences of
 [ADR 0006](0006-owner-sign-in-and-tokens.md): in decision 3, "it has no
 expiry in version 1", and in decision 6, "The helper's token and a seat's
 token are only ever in the environment of the process that uses them,
@@ -62,5 +62,13 @@ seats that connect on their own. Each sentence now says more than holds:
   section agree.
 - Where a seat that connects on its own keeps its token is the agent's to
   keep, as the architecture document already says.
-- ADR 0006 and the PRD disagree until the owner decides which holds.
-  This ADR proposes the PRD's reading, which the code follows.
+- ADR 0006 and the PRD disagree until the orchestrator's decision pass
+  decides which holds. This ADR proposes the PRD's reading, which the
+  code follows.
+- Open, in the same decision routed to the orchestrator: the PRD itself
+  still describes only the Docker server. Its overview says the server
+  "runs in Docker containers", and FR-053 counts "a Docker VM reboot"
+  among the restarts a lease survives, while the public build runs the
+  native workspace with no Docker
+  ([ADR 0032](0032-evaluate-an-app-managed-linux-runtime.md)). This ADR
+  does not change the PRD.

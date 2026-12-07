@@ -2,9 +2,9 @@
 
 Status: Proposed
 
-Proposed on 7 December 2026, in a delegated run. It waits for the owner
-([question 68](../IMPLEMENTATION.md#questions-for-the-owner)). Once
-accepted, it amends decision 1 of
+Proposed on 7 December 2026, in a delegated run. Its decision is routed
+to the orchestrator's decision pass of 7 December 2026, not to the owner.
+Once accepted, it amends decision 1 of
 [ADR 0011](0011-gating-reads-and-the-transition-function-writes.md), whose
 words "no controller or read writes" become the rule below, and the same
 words in "Who writes" under [Data](../ARCHITECTURE.md#data). The rest of
@@ -29,14 +29,17 @@ no event, under the workspace lock:
   (`questions.read_at`) and `Transitions::RecordPoll`
   (`seats.last_polled_at`, `helpers.last_reported_at`,
   `sessions.last_used_at`).
-- It names two others nowhere:
+- Two others are missing from that list and from "Who writes". The
+  first is described nowhere in the document; the second is described
+  only under [Hosted workspace access](../ARCHITECTURE.md#hosted-workspace-access)
+  ("A sweep or request checkpoints"):
   - `V1::Owner::SessionsController#check_binding`
     (`api/app/controllers/v1/owner/sessions_controller.rb`, lines 99 to
     116) calls `HostedAdoptionAttempt.for_proof` and `record_failure!`,
     which delete, update and insert rows of `hosted_adoption_attempts`,
     the wait between wrong earlier local passwords (FR-052).
   - `Tokens.active_hosted_lease?` (`api/lib/leverage/tokens.rb`, lines 85
-    to 111) checkpoints a hosted session's offline budget (FR-053) in its
+    to 112) checkpoints a hosted session's offline budget (FR-053) in its
     `sessions` row (`lease_wall_at`, `lease_boot_id`, `lease_elapsed_us`,
     `lease_remaining_us`, `lease_expired_at`). A request reaches it four
     ways. `Tokens.find` calls it for an owner token in hosted mode
@@ -45,15 +48,17 @@ no event, under the workspace lock:
     renewal in `SessionsController#hosted` (line 70).
     `Tokens.require_workspace!` calls it through `workspace_accessible?`
     (`tokens.rb`, lines 31 to 43), from `ApplicationController` for a seat
-    or the helper (line 155) and from the agent's and the helper's
-    `NextController` (lines 39 and 35). `workspace_accessible?` is also
-    called by `Transitions::MarkRead.helper_request` (`mark_read.rb`, line
-    26) and `Transitions::ReadAccessResponses` (line 12). And
-    `Transitions::RecordPoll.session` calls it directly
-    (`record_poll.rb`, line 31). So a read can write. The calls from
-    inside `Transitions.apply` (`transitions.rb`, lines 172 to 179) and
-    from the sweep (`sweep.rb`, line 59) are not on a controller's path
-    outside it.
+    or the helper (line 155), from the agent's and the helper's
+    `NextController` (lines 39 and 35) and from
+    `Transitions::ReadAccessResponses` (`read_access_responses.rb`, line
+    12). `Transitions::MarkRead.helper_request` calls
+    `workspace_accessible?` itself (`mark_read.rb`, line 26). And
+    `Transitions::RecordPoll.session` calls `active_hosted_lease?`
+    directly (`record_poll.rb`, line 31). So a read can write. The calls
+    from inside `Transitions.apply` (`transitions.rb`, lines 172 to 179,
+    and `SeatRestarts.sweep`, `seat_restarts.rb`, line 19, which only the
+    `agent_restart` entry calls) and from the sweep (`sweep.rb`, line 59)
+    are not on a controller's path outside it.
 
 Neither of the last two should be an event: a retry wait and a lease
 clock are bookkeeping, not workspace changes, and the log would gain a
@@ -98,6 +103,11 @@ write added through a helper method passes unseen.
   but it reads text. To catch the writes above it would have to follow
   calls into model and library methods by name, and it cannot follow a
   method passed as a value or chosen at run time.
+- **A static scan with a file allowlist.** It would scan all of `app/`
+  and `lib/` for writing methods and fail on any file not on a list, as
+  the events test already does for `EventLog`. It loses because many
+  helper files write legitimately inside `Transitions.apply`, so the list
+  would be long and say little.
 - **Keep the words and add the two writes as exceptions in prose.** The
   rule would stay untested, and the next write through a helper method
   would pass the same way.
