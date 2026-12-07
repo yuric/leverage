@@ -3655,15 +3655,21 @@ skeleton's pull request description, as rule AR-004 asks.
     2026-12-07 in [#419](https://github.com/yuric/leverage/pull/419): FR-207 to FR-209 and
     [ADR 0042](adr/0042-agents-manage-agents-inside-the-owners-grant.md),
     Proposed. Nothing is built until the owner accepts them. *Chosen as
-    the narrowest safe reading:* Manage agents is off for every seat until
-    the owner turns it on with its limits; an agent it adds never has
+    the narrowest safe reading:* all of it is behind the server setting
+    `LEVERAGE_AGENT_MANAGEMENT_ENABLED`, off unless the operator sets it,
+    as the owner's condition of 2026-12-07 requires, so nothing the owner
+    sees changes until it is on; Manage agents is off for every seat until
+    the owner turns it on with its limits, which name each role, Reviewer,
+    Orchestrator and General marked as judging, and the providers an
+    agent that connects on its own may name; an agent it adds never has
     Manage agents, a permission the seat lacks or a higher strength rank;
-    a seat acts only on agents it added; an agent's Connect is refused
-    until the app has sent the plan's agents count. Open for the owner:
-    whether an added agent may itself be given Manage agents, whether
-    removing a seat removes the agents it added, whether the cap of 10 is
-    right, and whether each new agent should need the owner's approval
-    instead.
+    a seat acts only on agents it added; no seat reviews, checks, answers
+    or approves work of its own lineage; an agent's Connect is refused
+    until the app has sent the plan's agents count, which the server
+    trusts as the owner's session wrote it. Open for the owner: whether
+    agents may add the judging roles at all, whether removing a seat
+    removes the agents it added, whether the cap of 10 is right, and
+    whether each new agent should need the owner's approval instead.
 
 ## Waiting for the owner
 
