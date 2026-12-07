@@ -255,26 +255,65 @@ class JobsTest < Minitest::Test
                  @w.lines.select { |line| line["event"] == "database_timeouts_failed" }
   end
 
-  # The timeouts statement keeps to the run's budget: it is given what is
-  # left of GUARD_BUDGET, and with too little left it is not sent.
-  def test_setting_the_timeouts_again_keeps_to_the_guards_budget
+  # The timeouts statement is given at most TIMEOUTS_SECONDS, so the
+  # passes after it keep their time.
+  def test_setting_the_timeouts_again_is_given_at_most_its_cap
     @w.metrics.database_state = :awake
     @jobs.database_guard
-    assert_equal [[Hosting::AppDatabase::TIMEOUTS_AGAIN, Hosting::Jobs::GUARD_BUDGET]],
-                 @w.database.timeouts.select { |sql, _| sql == Hosting::AppDatabase::TIMEOUTS_AGAIN }
+    assert_equal 3, Hosting::Jobs::TIMEOUTS_SECONDS
+    assert_equal [[Hosting::AppDatabase::TIMEOUTS_AGAIN, Hosting::Jobs::TIMEOUTS_SECONDS]], timeouts_sent
+  end
+
+  # Late in the run it is given only what is left of GUARD_BUDGET, and with
+  # too little left it is not sent.
+  def test_setting_the_timeouts_again_is_given_only_what_is_left
+    @w.metrics.database_state = :awake
+    with_clock_moved_at("pg_database_size", Hosting::Jobs::GUARD_BUDGET - 2) { @jobs.database_guard }
+    assert_equal [[Hosting::AppDatabase::TIMEOUTS_AGAIN, 2]], timeouts_sent
 
     @w.time += 600
     @w.database.statements.clear
+    with_clock_moved_at("pg_database_size", Hosting::Jobs::GUARD_BUDGET - 1) { @jobs.database_guard }
+    refute_includes @w.database.statements, Hosting::AppDatabase::TIMEOUTS_AGAIN, "no time left for it"
+  end
+
+  # A reset that runs to its timeout is logged, and every pass still runs.
+  def test_a_slow_reset_of_the_timeouts_leaves_every_pass_its_time
+    @w.metrics.database_state = :awake
     world = @w
     database = @w.database
     execute = database.method(:execute)
     database.define_singleton_method(:execute) do |sql, **options|
-      world.time += Hosting::Jobs::GUARD_BUDGET if sql.include?("pg_database_size")
+      if sql == Hosting::AppDatabase::TIMEOUTS_AGAIN
+        world.time += options.fetch(:timeout)
+        raise Timeout::Error, "made-up slow reset"
+      end
       execute.call(sql, **options)
     end
     @jobs.database_guard
     database.define_singleton_method(:execute, execute)
-    refute_includes @w.database.statements, Hosting::AppDatabase::TIMEOUTS_AGAIN, "no time left for it"
+    assert_equal 4, @w.database.statements.grep(/pg_terminate_backend/).length, "four passes in the minute"
+    assert_equal [{ "event" => "database_timeouts_failed", "error" => "Timeout::Error" }],
+                 @w.lines.select { |line| line["event"] == "database_timeouts_failed" }
+  end
+
+  def timeouts_sent
+    @w.database.timeouts.select { |sql, _| sql == Hosting::AppDatabase::TIMEOUTS_AGAIN }
+  end
+
+  # Runs the block with the clock moved on by seconds when a statement
+  # containing marker is sent.
+  def with_clock_moved_at(marker, seconds)
+    world = @w
+    database = @w.database
+    execute = database.method(:execute)
+    database.define_singleton_method(:execute) do |sql, **options|
+      world.time += seconds if sql.include?(marker)
+      execute.call(sql, **options)
+    end
+    yield
+  ensure
+    database.define_singleton_method(:execute, execute)
   end
 
   # Gate 4: a database over the cap is closed by the guard within the

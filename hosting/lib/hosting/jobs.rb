@@ -16,6 +16,11 @@ module Hosting
     GUARD_PASSES = 4
     GUARD_PAUSE = 14
     GUARD_BUDGET = 45
+    # The most the timeouts statement is given (reassert_timeouts): the
+    # four passes 14 seconds apart take 42 of GUARD_BUDGET's 45 seconds,
+    # so a reset that runs to its timeout costs no pass the run's earlier
+    # work left time for.
+    TIMEOUTS_SECONDS = GUARD_BUDGET - (GUARD_PAUSE * (GUARD_PASSES - 1))
     # Every statement the guard sends counts as activity, so a guard that
     # ran whenever the cluster was awake kept it from ever pausing. It
     # touches the database only when an app may have a session there,
@@ -143,10 +148,11 @@ module Hosting
     # Once a run, every app login's two timeouts set again
     # (AppDatabase#reassert_timeouts!). A failure is logged and stops
     # nothing: the later passes still end long statements and idle
-    # sessions, which hold whatever the settings are. It is given what is
-    # left of the run's GUARD_BUDGET, and not sent with too little left.
+    # sessions, which hold whatever the settings are. It is given at most
+    # TIMEOUTS_SECONDS, and never more than is left of the run's
+    # GUARD_BUDGET; with too little left it is not sent.
     def reassert_timeouts(database, started)
-      left = GUARD_BUDGET - (@deps.now - started)
+      left = [TIMEOUTS_SECONDS, GUARD_BUDGET - (@deps.now - started)].min
       return unless AppDatabase.enough_time?(left)
       database.reassert_timeouts!(timeout: left)
     rescue StandardError => e

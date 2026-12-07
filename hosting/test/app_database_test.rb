@@ -120,21 +120,25 @@ class AppDatabaseTest < Minitest::Test
 
   # Once a run, the guard sets both timeouts on every app login again, and
   # removes either one where it was set for the login in one database only,
-  # which would take precedence over the login's own; a login dropped
-  # meanwhile, or a database, is passed over.
+  # which would take precedence over the login's own. Each login is its own
+  # subtransaction that waits at most a second for a lock: a login it
+  # cannot change now (dropped meanwhile, or its row held by another
+  # session) is passed over with a notice, and the others are still set.
   def test_the_guard_sets_every_logins_timeouts_again_in_one_statement
     database.reassert_timeouts!
     assert_equal ["DO $timeouts$ DECLARE app_login name; app_database name; BEGIN " \
+                  "SET LOCAL lock_timeout = '1s'; " \
                   "FOR app_login IN SELECT rolname FROM pg_roles WHERE rolname LIKE 'app\\_%' LOOP BEGIN " \
                   "EXECUTE format('ALTER ROLE %I SET idle_session_timeout = %L', app_login, '60s'); " \
                   "EXECUTE format('ALTER ROLE %I SET statement_timeout = %L', app_login, '25s'); " \
-                  "EXCEPTION WHEN undefined_object THEN NULL; END; END LOOP; " \
+                  "EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'timeouts of % not set: %', app_login, SQLSTATE; END; END LOOP; " \
                   "FOR app_login, app_database IN SELECT r.rolname, d.datname FROM pg_db_role_setting s " \
                   "JOIN pg_roles r ON r.oid = s.setrole JOIN pg_database d ON d.oid = s.setdatabase " \
                   "WHERE r.rolname LIKE 'app\\_%' LOOP BEGIN " \
                   "EXECUTE format('ALTER ROLE %I IN DATABASE %I RESET idle_session_timeout', app_login, app_database); " \
                   "EXECUTE format('ALTER ROLE %I IN DATABASE %I RESET statement_timeout', app_login, app_database); " \
-                  "EXCEPTION WHEN undefined_object OR invalid_catalog_name THEN NULL; END; END LOOP; END $timeouts$"],
+                  "EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'timeouts of % in % not reset: %', app_login, app_database, SQLSTATE; " \
+                  "END; END LOOP; END $timeouts$"],
                  @sql.statements
   end
 

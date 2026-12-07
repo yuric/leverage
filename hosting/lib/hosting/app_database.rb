@@ -59,19 +59,24 @@ module Hosting
     # The two timeouts the guard sets again on every app login, once a
     # run, in one statement (reassert_timeouts!): on the login itself, and
     # removed where either was set for the login in one database only,
-    # which would take precedence over the login's own. A login or a
-    # database dropped meanwhile is passed over.
+    # which would take precedence over the login's own. Each login is a
+    # subtransaction of its own that waits at most a second for a lock, so
+    # a login it cannot change now (dropped meanwhile, or its row held by
+    # another session, such as a deploy's) is passed over with a notice
+    # and the others are still set. The next run tries it again.
     TIMEOUTS = %w[idle_session_timeout statement_timeout].freeze
     TIMEOUTS_AGAIN = (
       "DO $timeouts$ DECLARE app_login name; app_database name; BEGIN " \
+      "SET LOCAL lock_timeout = '1s'; " \
       "FOR app_login IN SELECT rolname FROM pg_roles WHERE rolname LIKE 'app\\_%' LOOP BEGIN " \
       "#{TIMEOUTS.map { |name| "EXECUTE format('ALTER ROLE %I SET #{name} = %L', app_login, '#{SETTINGS.fetch(name)}'); " }.join}" \
-      "EXCEPTION WHEN undefined_object THEN NULL; END; END LOOP; " \
+      "EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'timeouts of % not set: %', app_login, SQLSTATE; END; END LOOP; " \
       "FOR app_login, app_database IN SELECT r.rolname, d.datname FROM pg_db_role_setting s " \
       "JOIN pg_roles r ON r.oid = s.setrole JOIN pg_database d ON d.oid = s.setdatabase " \
       "WHERE r.rolname LIKE 'app\\_%' LOOP BEGIN " \
       "#{TIMEOUTS.map { |name| "EXECUTE format('ALTER ROLE %I IN DATABASE %I RESET #{name}', app_login, app_database); " }.join}" \
-      "EXCEPTION WHEN undefined_object OR invalid_catalog_name THEN NULL; END; END LOOP; END $timeouts$"
+      "EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'timeouts of % in % not reset: %', app_login, app_database, SQLSTATE; " \
+      "END; END LOOP; END $timeouts$"
     ).freeze
     ROLE_OPTIONS = "LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS".freeze
     # ALTER ROLE leaves out NOSUPERUSER and NOREPLICATION: the administrator
@@ -333,8 +338,7 @@ module Hosting
     # Ends any app statement running past the statement timeout, and any
     # app session idle past the idle timeout, each with its margin, in one
     # statement: the login could have turned either timeout off (ADR 0030,
-    # Database). An idle session left open keeps the shared cluster from
-    # pausing. Returns how many sessions were ended.
+    # Database). Returns how many sessions were ended.
     def end_long_statements!
       run("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename LIKE 'app\\_%' " \
           "AND ((state <> 'idle' AND now() - query_start > interval '#{GUARD_SECONDS} seconds') " \

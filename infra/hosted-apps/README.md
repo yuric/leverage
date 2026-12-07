@@ -779,8 +779,10 @@ accepted for launch, and the wait is unchanged.
   and a margin) and sessions idle past 70 seconds (the 60-second idle
   timeout and a margin). Once a run it also sets both timeouts again on
   every app login, and removes either one set for a login in one
-  database only, given what is left of the run's 45 seconds; a failure
-  logs `database_timeouts_failed` and the passes go on. Its first pass also closes any app database over 1 GB, as
+  database only. Each login waits at most a second for a lock and one it
+  cannot change is left for the next run. The statement is given at most
+  3 seconds; a failure logs `database_timeouts_failed` and the passes go
+  on. Its first pass also closes any app database over 1 GB, as
   the hourly figures do: connection limit 0, then the login's sessions
   ended, then read-only and the revoke, best effort. One app's failure is
   logged and the others are still closed.

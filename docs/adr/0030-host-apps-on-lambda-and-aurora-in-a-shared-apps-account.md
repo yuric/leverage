@@ -20,8 +20,8 @@ are accepted for launch. See [the fourth amendment][amendment-risk].
 Correction, 2026-12-07 (overnight ruling by the orchestrator under the
 owner's delegation; owner confirms): under [Database](#database), the
 statement that only the administrator can change the settings on the
-login does not hold. The spike found that a login can change its own
-role's settings. So the hosting service no longer relies on the role's
+login does not hold: PostgreSQL lets a role change its own settings
+with `ALTER ROLE … SET`. So the hosting service no longer relies on the role's
 two timeouts alone. Once a run the database guard sets
 `idle_session_timeout` and `statement_timeout` again on every app login,
 and removes either one where it was set for the login in one database
