@@ -30,6 +30,23 @@ struct MCPHTTPClientTests {
         #expect(urls.map(\.query) == ["attempt=\(attempt)", "before=\(taskID)", nil])
     }
 
+    @Test func getJoinCarriesGatedOperationsOnlyWhenTheServerNamesThem() async throws {
+        let host = "mcp-join-gated-fixture.invalid"
+        let session = StubURLProtocol.session(host: host, answer: .init(status: 200, json: """
+            {"text":"Fixture instructions","role":"general","connection":"mcp",
+             "permissions":{"work":true,"deliver":true,"create":true},"models":null,
+             "gated_operations":["get_project_board"]}
+            """))
+        defer { session.invalidateAndCancel() }
+        let transport = HTTPTransport(
+            baseURL: URL(string: "http://\(host)")!, token: "fixture-not-a-seat-token", session: session)
+
+        let instructions = try await AgentClient(transport: transport).join(connection: .mcp)
+        #expect(instructions.gatedOperations == ["get_project_board"])
+        let answer = try await MCPHTTPClient(transport: transport).send(ToolRequest(operation: .getJoin))
+        #expect(answer.body["gated_operations"] == .array([.string("get_project_board")]))
+    }
+
     @Test func getJoinRequestsMCPInstructions() async throws {
         let host = "mcp-join-fixture.invalid"
         let session = StubURLProtocol.session(host: host, answer: .init(status: 200, json: """

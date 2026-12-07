@@ -72,8 +72,11 @@ class JoinContractTest < Minitest::Test
     # on its own, its provider's model catalog (UX-9, UX-10).
     assert_equal %w[connection models permissions role text], shape.fetch("required").sort
     # FR-210: agent_actions_enabled is present only while the API's agent
-    # actions switch is on, so it is never required.
-    assert_equal %w[agent_actions_enabled connection models permissions role text], shape.fetch("properties").keys.sort
+    # actions switch is on, so it is never required. Read the board
+    # (FR-215, proposed) adds `gated_operations`, optional and present
+    # only while a gated operation's server setting is on.
+    assert_equal %w[agent_actions_enabled connection gated_operations models permissions role text],
+      shape.fetch("properties").keys.sort
     assert_equal true, shape.dig("properties", "agent_actions_enabled", "const")
     assert_equal Leverage::Contract.list("seat_roles"), shape.dig("properties", "role", "enum")
     assert_equal %w[http mcp], shape.dig("properties", "connection", "enum")

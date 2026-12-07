@@ -40,6 +40,9 @@ module Leverage
         erase_inbox_content(ctx, workspace_id: project.workspace_id, about_kind: "project", about_id: project.id)
         Projects.resolve_budget_item(ctx, project, nil)
         Idempotency.forget_project_claims(project)
+        # FR-213 (proposed): the project leaves every seat's Read the board list.
+        Seat.where(workspace_id: project.workspace_id).where("? = ANY(board_project_ids)", project.id)
+          .update_all([ "board_project_ids = array_remove(board_project_ids, ?::uuid)", project.id ])
         ctx.emit("content.deleted", project_id: project.id)
         tasks_in(project).where(content_deleted_at: nil).find_each { |member| delete_task(ctx, member) }
       else

@@ -156,6 +156,18 @@ CREATE TABLE public.backup_runs (
 
 
 --
+-- Name: board_read_counts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.board_read_counts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    seat_id uuid NOT NULL,
+    read_at timestamp with time zone NOT NULL
+);
+
+
+--
 -- Name: brief_entries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -874,6 +886,8 @@ CREATE TABLE public.seats (
     run_restart_due_at timestamp with time zone,
     run_restart_request_id uuid,
     run_started_at timestamp with time zone,
+    may_read_board boolean DEFAULT false NOT NULL,
+    board_project_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
     may_add_actions boolean DEFAULT false NOT NULL
 );
 
@@ -1181,6 +1195,14 @@ ALTER TABLE ONLY public.ar_internal_metadata
 
 ALTER TABLE ONLY public.backup_runs
     ADD CONSTRAINT backup_runs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: board_read_counts board_read_counts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.board_read_counts
+    ADD CONSTRAINT board_read_counts_pkey PRIMARY KEY (id);
 
 
 --
@@ -1639,6 +1661,13 @@ CREATE UNIQUE INDEX index_backup_runs_on_file_name ON public.backup_runs USING b
 --
 
 CREATE INDEX index_backup_runs_on_ran_at ON public.backup_runs USING btree (ran_at);
+
+
+--
+-- Name: index_board_read_counts_on_seat_id_and_read_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_board_read_counts_on_seat_id_and_read_at ON public.board_read_counts USING btree (seat_id, read_at);
 
 
 --
@@ -3517,6 +3546,14 @@ ALTER TABLE ONLY public.access_requests
 
 
 --
+-- Name: board_read_counts fk_rails_b10f820a8c; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.board_read_counts
+    ADD CONSTRAINT fk_rails_b10f820a8c FOREIGN KEY (seat_id) REFERENCES public.seats(id);
+
+
+--
 -- Name: mentions fk_rails_b17045d22b; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3666,6 +3703,14 @@ ALTER TABLE ONLY public.holds
 
 ALTER TABLE ONLY public.chat_messages
     ADD CONSTRAINT fk_rails_d78a6d9c6f FOREIGN KEY (task_id) REFERENCES public.tasks(id);
+
+
+--
+-- Name: board_read_counts fk_rails_d9b470ac11; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.board_read_counts
+    ADD CONSTRAINT fk_rails_d9b470ac11 FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id);
 
 
 --
@@ -3867,7 +3912,8 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
-('20261207092238'),
+('20261207130000'),
+('20261207120000'),
 ('20261204120000'),
 ('20261203120000'),
 ('20261203010000'),

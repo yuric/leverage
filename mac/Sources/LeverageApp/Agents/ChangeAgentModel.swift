@@ -54,6 +54,11 @@ final class ChangeAgentModel {
     /// Whether the roster read said the server's switch is on: only then is
     /// the toggle shown and a change sent (FR-210).
     let offersAddActions: Bool
+    /// The board read, prefilled from the seat; shown only while offered (FR-213).
+    var boardRead: BoardReadPermission
+    let boardReadOffered: Bool
+    /// The workspace's projects, read by `load()` while the board read is offered.
+    private(set) var boardProjects: [Project] = []
 
     private(set) var phase: Phase = .editing
     private(set) var nameLine: String?
@@ -71,10 +76,12 @@ final class ChangeAgentModel {
     init(
         api: any OwnerAPI, seat: Seat, credentials: [ConnectAgentModel.CredentialChoice], holdsTask: Bool = false,
         onChanged: @escaping @MainActor () async -> Void, tables: ProviderTables = .generated,
-        agentActionsEnabled: Bool? = nil
+        agentActionsEnabled: Bool? = nil, boardReadOffered: Bool = false
     ) {
         offersAddActions = agentActionsEnabled == true
         mayAddActions = seat.mayAddActions ?? false
+        self.boardReadOffered = boardReadOffered
+        boardRead = seat.boardRead ?? BoardReadPermission()
         self.api = api
         self.tables = tables
         self.seat = seat
@@ -90,6 +97,12 @@ final class ChangeAgentModel {
         let stored = seat.strengthRank.flatMap(AgentStrength.init(rawValue:)) ?? .standard
         originalStrengthRank = stored.rawValue
         strengthRank = stored.rawValue
+    }
+
+    /// Reads the projects the board read can name; nothing is read unless offered.
+    func load() async {
+        guard boardReadOffered, let list = try? await api.listProjects() else { return }
+        boardProjects = list.projects
     }
 
     var title: String { AgentsCopy.changeTitle.filled(["name": seat.name]) }
@@ -213,7 +226,8 @@ final class ChangeAgentModel {
             credentialID: login,
             enabled: enabled != seat.enabled ? enabled : nil,
             permissions: permissions != seat.permissions ? permissions : nil,
-            mayAddActions: offersAddActions && mayAddActions != (seat.mayAddActions ?? false) ? mayAddActions : nil)
+            mayAddActions: offersAddActions && mayAddActions != (seat.mayAddActions ?? false) ? mayAddActions : nil,
+            boardRead: boardReadOffered && boardRead != (seat.boardRead ?? BoardReadPermission()) ? boardRead : nil)
         return request == ChangeSeatRequest() ? nil : request
     }
 

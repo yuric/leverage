@@ -55,6 +55,74 @@ struct ScriptedSessionTests {
         #expect(requests.map(\.wait) == [nil, 0])
     }
 
+    @Test("Read the board is listed and callable only after the agent's join instructions name it (FR-215)")
+    func gatedToolFollowsTheAgentsJoinInstructions() async throws {
+        let script = JoinScript(joins: [Self.join(gated: nil), Self.join(gated: ["get_project_board"]), Self.join(gated: nil)])
+        let general = AgentTools.all.filter { $0.roles.contains(.general) }.map(\.id)
+        try await withSession(transport: script.reply, role: .general) { client in
+            _ = try client.initialize()
+            #expect(try listedTools(client, id: 20) == general)
+
+            // Join instructions with no gated operation change nothing and
+            // send no notification: the next message is the ping's reply.
+            _ = try client.call(name: "get_join")
+            try client.send(request("ping", id: 21))
+            #expect((try client.receive() as? [String: Any])?["id"] as? Int == 21)
+
+            _ = try client.call(name: "get_join")
+            #expect(try isToolListChanged(client.receive()))
+            #expect(try listedTools(client, id: 22) == general + ["get_project_board"])
+            let body = try toolBody(client.call(name: "get_project_board", arguments: [:]))
+            #expect(body["tasks"] == .array([]))
+
+            _ = try client.call(name: "get_join")
+            #expect(try isToolListChanged(client.receive()))
+            #expect(try listedTools(client, id: 23) == general)
+            try client.send(request("tools/call", id: 24, params: ["name": "get_project_board", "arguments": [:]]))
+            let refused = try #require(try client.receive() as? [String: Any])
+            #expect((refused["error"] as? [String: Any])?["code"] as? Int == -32602)
+        }
+        #expect(await script.requests.map(\.operation)
+            == [.declareCapabilities, .getJoin, .getJoin, .getProjectBoard, .getJoin])
+    }
+
+    @Test("A join that never answers holds up no tool list or ping, which make no call of their own (FR-215)")
+    func toolListMakesNoCallWhileJoinHangs() async throws {
+        let script = JoinScript(hangJoin: true)
+        try await withSession(transport: script.reply, role: .builder) { client in
+            _ = try client.initialize()
+            let started = ContinuousClock.now
+            #expect(try listedTools(client, id: 30) == AgentTools.all.filter { $0.roles.contains(.builder) }.map(\.id))
+            try client.send(request("ping", id: 31))
+            #expect((try client.receive() as? [String: Any])?["id"] as? Int == 31)
+            #expect(ContinuousClock.now - started < .seconds(5))
+        }
+        #expect(await script.requests.isEmpty)
+    }
+
+    private func listedTools(_ client: ScriptedMCPClient, id: Int) throws -> [String] {
+        try client.send(request("tools/list", id: id))
+        let reply = try #require(try client.receive() as? [String: Any])
+        #expect(reply["id"] as? Int == id)
+        let tools = try #require((reply["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+        return tools.compactMap { $0["name"] as? String }
+    }
+
+    private func isToolListChanged(_ message: Any?) -> Bool {
+        let object = message as? [String: Any]
+        return object?["method"] as? String == "notifications/tools/list_changed" && object?["id"] == nil
+    }
+
+    private static func join(gated: [String]?) -> JSONValue {
+        var fields: [String: JSONValue] = [
+            "text": .string("Fixture instructions"), "role": .string("general"), "connection": .string("mcp"),
+            "permissions": .object(["work": .bool(true), "deliver": .bool(true), "create": .bool(true)]),
+            "models": .null,
+        ]
+        if let gated { fields["gated_operations"] = .array(gated.map(JSONValue.string)) }
+        return .object(fields)
+    }
+
     @Test("Two seat sessions read the same owner chat and answer independent attempts")
     func twoSeatsAnswerOneMessage() async throws {
         let message = "00000000-0000-4000-8000-0000000000AA"
@@ -230,6 +298,24 @@ struct ScriptedSessionTests {
         }
     }
 
+    @Test("A join that turns on both the agent actions switch and a gated tool sends one notification (FR-210, FR-215)")
+    func oneNotificationForBothChanges() async throws {
+        guard case .object(var fields) = Self.join(gated: ["get_project_board"]) else { return }
+        fields["agent_actions_enabled"] = .bool(true)
+        let script = JoinScript(joins: [.object(fields)])
+        try await withSession(transport: script.reply, role: .general) { client in
+            _ = try client.initialize()
+            #expect(try createTaskProperties(client, id: 40)["actions"] == nil)
+            _ = try client.call(name: "get_join")
+            #expect(try isToolListChanged(client.receive()))
+            // The next message is the ping's reply: no second notification.
+            try client.send(request("ping", id: 41))
+            #expect((try client.receive() as? [String: Any])?["id"] as? Int == 41)
+            #expect(try createTaskProperties(client, id: 42)["actions"] != nil)
+            #expect(try listedTools(client, id: 43).contains("get_project_board"))
+        }
+    }
+
     private func createTaskProperties(_ client: ScriptedMCPClient, id: Int) throws -> [String: Any] {
         try client.send(["jsonrpc": "2.0", "id": id, "method": "tools/list"])
         let response = try #require(try client.receive() as? [String: Any])
@@ -304,5 +390,33 @@ private actor ScriptedSessionAPI {
         }
         if request.operation == .declareCapabilities { return completed() }
         return ToolResponse(status: 200, body: .object(["kind": .string("none")]))
+    }
+}
+
+/// Answers `get_join` with the next of `joins`, or never while `hangJoin`;
+/// `get_project_board` with an empty board; anything else as completed.
+private actor JoinScript {
+    private var joins: [JSONValue]
+    private let hangJoin: Bool
+    private(set) var requests: [ToolRequest] = []
+
+    init(joins: [JSONValue] = [], hangJoin: Bool = false) {
+        self.joins = joins
+        self.hangJoin = hangJoin
+    }
+
+    func reply(to request: ToolRequest) async throws -> ToolResponse {
+        requests.append(request)
+        switch request.operation {
+        case .getJoin:
+            if hangJoin { try await Task.sleep(for: .seconds(3600)) }
+            return ToolResponse(status: 200, body: joins.removeFirst())
+        case .getProjectBoard:
+            return ToolResponse(status: 200, body: .object([
+                "projects": .array([]), "tasks": .array([]), "next_cursor": .null
+            ]))
+        default:
+            return completed()
+        }
     }
 }

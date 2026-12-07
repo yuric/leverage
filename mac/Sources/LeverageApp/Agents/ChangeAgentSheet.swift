@@ -27,6 +27,7 @@ struct ChangeAgentForm: View {
         .padding(Tokens.Spacing.sheet)
         .frame(width: 460, height: 560)
         .background(Tokens.Palette.sheet)
+        .task { await model.load() }
     }
 
     private var fields: some View {
@@ -85,6 +86,9 @@ struct ChangeAgentForm: View {
             AgentPermissionsFields(
                 permissions: $model.permissions, deliverNote: model.deliverNote,
                 mayAddActions: model.offersAddActions ? $model.mayAddActions : nil)
+            if model.boardReadOffered {
+                AgentBoardReadFields(boardRead: $model.boardRead, projects: model.boardProjects)
+            }
         }
     }
 

@@ -40,6 +40,9 @@ You may add outward actions to the tasks you create: send `actions` with `create
 <% elsif agent_actions? -%>
 You may not add outward actions to the tasks you create.
 <% end -%>
+<% if reads_board? -%>
+You may read the board of these projects with `GET /v1/board`, adding `project_id` to read one of them: <%= board_project_list %>. It shows each task's state, holder and whether it is held, and a count per project of open Needs you items of the kinds it counts. Pass the answer's `next_cursor` as `cursor` to read the next page. You may read it 30 times in any 60 seconds; a `board_read_limit` answer says in `Retry-After` how many seconds to wait.
+<% end -%>
 <% if turned_off? -%>
 The owner has turned this agent off: you are offered no new work, you may not add tasks, and a job result you send is refused `forbidden`. Keep polling.
 <% end -%>

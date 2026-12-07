@@ -50,7 +50,9 @@ class ColumnsTest < Minitest::Test
     # SeatPermissions groups may_work, may_deliver and may_create (UX-10).
     # Presence comes from the last poll. Restart status comes from the
     # seat's restart state and its open Needs you item (FR-050).
-    "Seat" => %w[permissions present restart_pending],
+    # Read the board (FR-213, proposed) groups may_read_board and
+    # board_project_ids, present only while LEVERAGE_BOARD_READ_ENABLED is on.
+    "Seat" => %w[permissions present restart_pending board_read],
     # The short prompt with the token in it, and the connection it names
     # (GA-13). Nothing of it is stored.
     "LandingPromptIssued" => %w[text connection],

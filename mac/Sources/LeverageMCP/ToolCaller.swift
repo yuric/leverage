@@ -90,27 +90,31 @@ actor ToolCaller {
         return result
     }
 
-    /// Whether the API's agent actions switch is on (FR-210), as the seat's
-    /// latest join instructions said. Off until they say it is on, so that
-    /// the tools stay as they were before the switch existed. The session
-    /// makes no call of its own to learn it: the agent reads its join
-    /// instructions first.
+    /// What the seat's latest join instructions said (FR-210, FR-215):
+    /// whether the API's agent actions switch is on, and the gated
+    /// operations (`GatedAgentTools`) named in `gated_operations`. Off and
+    /// empty until they say otherwise, so the tools stay as they were while
+    /// every switch and gating setting is off. The session makes no call of
+    /// its own to learn them: the agent reads its join instructions first.
     private(set) var agentActionsEnabled = false
-    private var agentActionsChanged = false
+    private(set) var gatedOperations: Set<String> = []
+    private var toolListChanged = false
 
-    /// True once after the switch read from the join instructions changes,
-    /// when the tool list should be listed again.
-    func takeAgentActionsChange() -> Bool {
-        defer { agentActionsChanged = false }
-        return agentActionsChanged
+    /// True once after the join instructions change the tools, when the
+    /// server sends one `notifications/tools/list_changed`.
+    func takeToolListChange() -> Bool {
+        defer { toolListChanged = false }
+        return toolListChanged
     }
 
     private func observeJoin(_ result: ToolResult) {
         guard !result.isError, let body = result.response?.body else { return }
         let enabled = body["agent_actions_enabled"] == .bool(true)
-        if enabled != agentActionsEnabled {
+        let named = Set((body["gated_operations"]?.arrayValue ?? []).compactMap(\.stringValue))
+        if enabled != agentActionsEnabled || named != gatedOperations {
             agentActionsEnabled = enabled
-            agentActionsChanged = true
+            gatedOperations = named
+            toolListChanged = true
         }
     }
 

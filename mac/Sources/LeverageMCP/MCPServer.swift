@@ -49,12 +49,21 @@ struct MCPServer: Sendable {
             } else if let reply = await dispatch(value) {
                 try stdio.write(reply)
             }
-            // FR-210: the join instructions said the agent actions switch
-            // changed, so the tools gain or lose its fields.
-            if await caller.takeAgentActionsChange() {
+            // FR-210, FR-215: the agent's join instructions changed the
+            // agent actions switch or the gated operations, so the tools
+            // changed: one notification, however many of them changed.
+            if await caller.takeToolListChange() {
                 try stdio.write(["jsonrpc": "2.0", "method": "notifications/tools/list_changed"] as JSONRPC.Object)
             }
         }
+    }
+
+    /// The tools as the agent's latest join instructions show them: the
+    /// catalog's, and a gated tool only while they name it. No call is made
+    /// to learn this.
+    private func currentCatalog() async -> ToolCatalog {
+        let gated = await caller.gatedOperations
+        return gated.isEmpty ? catalog : catalog.adding(gated: gated)
     }
 
     private func dispatch(_ value: Any) async -> JSONRPC.Object? {
@@ -75,9 +84,11 @@ struct MCPServer: Sendable {
             return JSONRPC.result([:], id: id)
         case "tools/list":
             let agentActions = await caller.agentActionsEnabled
-            return JSONRPC.result(["tools": catalog.tools(agentActions: agentActions).map(\.wireValue)], id: id)
+            return JSONRPC.result(["tools": await currentCatalog().tools(agentActions: agentActions).map(\.wireValue)],
+                                  id: id)
         case "tools/call":
-            guard let name = params?["name"] as? String, let tool = catalog.tool(named: name),
+            guard let name = params?["name"] as? String,
+                  let tool = await currentCatalog().tool(named: name)?.switched(agentActions: caller.agentActionsEnabled),
                   let arguments = Self.arguments(params?["arguments"]) else {
                 await caller.recordActivity()
                 return JSONRPC.error(.invalidParams, id: id)

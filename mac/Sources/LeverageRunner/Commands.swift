@@ -257,7 +257,7 @@ struct FlowContext: Sendable {
                 case .malformed, .invalid, .notFound: self = .notTaken
                 case .keyReused: self = .readRecord
                 case .deviceSessionExpired, .accountMismatch, .workspaceLocked, .localPasswordRateLimited,
-                     .serviceUnavailable, .localPasswordRequired:
+                     .serviceUnavailable, .localPasswordRequired, .boardReadLimit:
                     self = .sendAgain
                 }
             } else if error is URLError {

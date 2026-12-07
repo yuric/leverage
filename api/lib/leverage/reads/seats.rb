@@ -18,10 +18,11 @@ module Leverage
             restart_pending = SeatRestarts.pending(seat, at, needs_owner: needs_owner.include?(seat.id))
             Shapes.seat(seat, present: present, restart_pending: restart_pending)
           end
-          read = { seats: shaped, as_of_seq: as_of_seq }
-          # FR-210: the app offers Add outward actions only while this says so.
-          read[:agent_actions_enabled] = true if AgentActions.enabled?
-          read
+          # FR-213 (proposed): Connect and Change offer Read the board only
+          # while the server setting is on; absent while it is off. FR-210:
+          # the app offers Add outward actions only while the switch is on.
+          { seats: shaped, **(ProjectBoard.enabled? ? { board_read_offered: true } : {}),
+            **(AgentActions.enabled? ? { agent_actions_enabled: true } : {}), as_of_seq: as_of_seq }
         end
       end
     end

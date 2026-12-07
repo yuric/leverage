@@ -1431,9 +1431,9 @@ that has none.
   answers before any join instructions are read. The mark's value names
   the switch (`agent_actions`), so a later switch can reuse it; the API
   reads a mark that names a switch it does not know as off. While the
-  switch is off the API checks request bodies against the document without the marked
-  properties, so a body that names one is refused with the words it was
-  refused with before the switch. `ActionInput.id` and
+  switch is off the API checks request bodies against the document
+  without the marked properties, so a body that names one is refused with
+  the words it was refused with before the switch. `ActionInput.id` and
   `ActionInput.condition` also carry `x-leverage-switch-requests: kept`:
   the API keeps them in its request check, so that the owner's contract
   form can send back an action that kept a mark or a condition from while
@@ -1445,3 +1445,31 @@ that has none.
 - `structure.sql`: `seats.may_add_actions`, `actions.added_by_seat_id`,
   `actions.condition`, `actions.start_evidence` and
   `tasks.added_from_task_id`.
+
+## What Read the board adds
+
+Read the board (FR-213 to FR-215, ADR 0044, proposed), built behind the
+API's `LEVERAGE_BOARD_READ_ENABLED`, off unless `true`.
+
+- `registry.json`: the agent operation `get_project_board`,
+  `GET /v1/board`, caller `any` (the server checks the permission);
+  `get_board` already names the owner's board. `roles.json` lists it for
+  every role. The permission is kept out of `seat_permissions`, so
+  `SeatPermissions` is unchanged.
+- `openapi.json` marks the operation `x-leverage-gated` with its setting.
+  The generator writes a gated operation to `GatedAgentTools.swift`, not
+  `AgentTools.swift`, and `JoinInstructions` carries `gated_operations`
+  only while the setting is on. The MCP server reads that field from the
+  agent's own `get_join` result, makes no call of its own for it, and
+  sends `notifications/tools/list_changed` when it changes, so its
+  catalog is unchanged while the setting is off. `x-leverage-gated` marks
+  a whole agent operation; it does not mark single fields of an
+  operation that a setting adds.
+- `openapi.json`: `BoardRead`, `BoardReadProject`, `BoardReadTask`,
+  `BoardReadSeat` and `BoardReadPermission`; an optional `board_read` on
+  `Seat`, `ConnectSeatRequest` and `ChangeSeatRequest`, and an optional
+  `board_read_offered` on `SeatsList`, present only while the setting is
+  on; the transport error `board_read_limit` (429, with `Retry-After`).
+- No payload changes: `seat.connected` and `seat.changed` keep their
+  empty version 1, so the log does not record the permission or its
+  projects (question 67 records why).

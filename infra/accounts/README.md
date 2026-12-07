@@ -682,6 +682,44 @@ drill also demonstrates that backup data can be used.
    a separate cutover decision and coordination of secret versions, worker
    restart and session revocation.
 
+### Deletions after the restore point
+
+A database restored from a point before an account deletion brings the
+deleted account back. Each completed deletion, by its owner or by an admin,
+writes one line to the service's log, `ACCOUNT_DELETED id=<account ID>
+at=<time> mac=<MAC>`, with no email or other personal data, once its
+transaction commits. The MAC is an HMAC-SHA256 of the ID and the time,
+keyed by a key derived from `SECRET_KEY_BASE` for this purpose alone, so a
+change of `SECRET_KEY_BASE` leaves earlier lines unverifiable. The log group
+keeps the line for 30 days, longer than the 14 days of database backups, so
+it outlives every restore point; a row in the database could not, as the
+restore takes it back with the account.
+
+In a production recovery, right after cutover and before the account
+service takes traffic again, run this from the repository root with the
+authorized operator profile in `AWS_PROFILE`, with the restore point in
+UTC:
+
+```sh
+infra/accounts/run-job.sh reapply-deletions 2026-12-07T10:15:00Z
+```
+
+It reads the lines logged since a minute before the restore point, keeps
+those in the exact deletion line format and reports how many it left out,
+and passes the rest to the `accounts:reapply_deletions` task on the
+deployed web task, in batches that fit ECS's 8 KiB override limit. The task
+applies only lines whose MAC verifies and whose time is not later than its
+own run. It deletes again each account logged as deleted from a minute
+before the restore point on, with its sessions, grants and billing rows,
+and queues its apps' teardown again. It mails no second confirmation. It is
+safe to run again: an account already gone counts as absent. It deletes by
+account ID and keeps any account created at or after the restore point, so
+an account made later with a deleted account's email is never deleted. A
+line that does not verify is skipped and counted, and the other lines of
+its batch are still applied. Each batch's counts are in the web task's log.
+Do not run it during a restore drill: the drill's clone is not the serving
+database.
+
 RDS CA certificates in the image come from the
 [public us-east-1 RDS trust bundle](https://truststore.pki.rds.amazonaws.com/us-east-1/us-east-1-bundle.pem).
 Review the CA bundle and its validity before rotating the RDS server CA.

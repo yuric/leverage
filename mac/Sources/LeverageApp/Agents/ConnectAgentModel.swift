@@ -106,6 +106,12 @@ final class ConnectAgentModel {
     /// Whether the latest roster read said the server's agent actions switch
     /// is on; only then is the toggle shown and the value sent (FR-210).
     private(set) var offersAddActions = false
+    /// The board read the owner chose; sent only while the server offers it (FR-213).
+    var boardRead = BoardReadPermission()
+    /// True while the roster read says the server offers the board read.
+    private(set) var boardReadOffered = false
+    /// The workspace's projects, read only while the board read is offered.
+    private(set) var boardProjects: [Project] = []
 
     private(set) var phase: Phase = .editing
     private(set) var loginRead: LoginRead = .loading
@@ -130,6 +136,8 @@ final class ConnectAgentModel {
     @ObservationIgnored private let sessionIsCurrent: @MainActor () -> Bool
     /// Whether the latest roster read says the server's agent actions switch is on.
     @ObservationIgnored private let agentActionsSwitch: (@MainActor () async -> Bool)?
+    /// The roster read's `board_read_offered`, passed in by the presenter (FR-213).
+    @ObservationIgnored private let offersBoardRead: Bool
     @ObservationIgnored private var sent: (request: ConnectSeatRequest, key: IdempotencyKey)?
     @ObservationIgnored private let generalTestedProviders: [Provider]
     @ObservationIgnored private var finished = false
@@ -148,9 +156,10 @@ final class ConnectAgentModel {
         binding: SolutionBinding? = nil,
         planCheck: @escaping @MainActor () async -> PlanEntitlements? = { .unlimited },
         sessionIsCurrent: @escaping @MainActor () -> Bool = { true },
-        agentActionsSwitch: (@MainActor () async -> Bool)? = nil
+        agentActionsSwitch: (@MainActor () async -> Bool)? = nil, boardReadOffered offered: Bool = false
     ) {
         self.agentActionsSwitch = agentActionsSwitch
+        offersBoardRead = offered
         self.api = api
         self.tables = tables
         self.planCheck = planCheck
@@ -304,6 +313,7 @@ final class ConnectAgentModel {
             loginRead = .failed(ShellCopy.sentence(for: error).text)
         }
         await readAgentActionsSwitch()
+        await loadBoardRead()
     }
 
     /// The roster says whether the server's switch is on. Nothing is read
@@ -314,6 +324,21 @@ final class ConnectAgentModel {
         let enabled = await agentActionsSwitch()
         guard !finished, !Task.isCancelled else { return }
         offersAddActions = enabled
+    }
+
+    /// The board read control shows only when the roster read offered it; a
+    /// read that fails leaves it off.
+    private func loadBoardRead() async {
+        guard offersBoardRead, !finished, !Task.isCancelled else { return }
+        let projects = (try? await api.listProjects().projects) ?? []
+        guard !finished, !Task.isCancelled else { return }
+        boardProjects = projects
+        boardReadOffered = true
+    }
+
+    /// What Connect sends: nothing unless the control is offered and on.
+    private var boardReadToSend: BoardReadPermission? {
+        boardReadOffered && boardRead.on ? boardRead : nil
     }
 
     // MARK: connecting
@@ -327,11 +352,11 @@ final class ConnectAgentModel {
             return ConnectSeatRequest(
                 name: typed, role: role, provider: login.provider, model: modelName, effort: effortText,
                 strengthRank: strengthRank, credentialID: login.id, permissions: permissions,
-                mayAddActions: offersAddActions ? mayAddActions : nil)
+                mayAddActions: offersAddActions ? mayAddActions : nil, boardRead: boardReadToSend)
         case .connectsOnItsOwn:
             return ConnectSeatRequest(
                 name: typed, role: role, provider: provider, strengthRank: strengthRank, permissions: permissions,
-                mayAddActions: offersAddActions ? mayAddActions : nil)
+                mayAddActions: offersAddActions ? mayAddActions : nil, boardRead: boardReadToSend)
         }
     }
 

@@ -26,12 +26,20 @@ struct ToolCatalog: Sendable {
     /// before it existed.
     let tools: [ToolDefinition]
     let capabilities: [SeatCapability] = [.mention, .proposeSolutions]
+    private let role: SeatRole?
 
-    init(role: SeatRole? = nil) {
+    /// The role's tools. A gated tool (`GatedAgentTools`: a whole operation
+    /// behind a server setting that is off by default, marked
+    /// `x-leverage-gated`) is added only when `gatedOperations`, from the
+    /// agent's join instructions, names it, so the catalog is unchanged while
+    /// the setting is off (FR-215).
+    init(role: SeatRole? = nil, gatedOperations: Set<String> = []) {
+        self.role = role
+        let entries = Self.all + Self.gated.filter { gatedOperations.contains($0.definition.name) }
         if let role {
-            tools = Self.all.filter { $0.roles.contains(role) }.map(\.definition)
+            tools = entries.filter { $0.roles.contains(role) }.map(\.definition)
         } else {
-            tools = Self.all.map(\.definition)
+            tools = entries.map(\.definition)
         }
     }
 
@@ -40,15 +48,26 @@ struct ToolCatalog: Sendable {
         tools.map { $0.switched(agentActions: agentActions) }
     }
 
+    /// The same role's catalog with the gated operations the join
+    /// instructions named.
+    func adding(gated operations: Set<String>) -> ToolCatalog {
+        ToolCatalog(role: role, gatedOperations: operations)
+    }
+
     func tool(named name: String) -> ToolDefinition? {
         tools.first { $0.name == name }
     }
 
-    private static let all: [(definition: ToolDefinition, roles: [SeatRole])] = AgentTools.all.map { tool in
+    private static let all = AgentTools.all.map(entry)
+    private static let gated = GatedAgentTools.all.map(entry)
+
+    /// A generated tool as the MCP server lists it, with its schema for the
+    /// agent actions switch on where that differs (FR-210); a gated tool
+    /// gets both too.
+    private static func entry(_ tool: AgentTool) -> (definition: ToolDefinition, roles: [SeatRole]) {
         let operation = ContractOperation(rawValue: tool.id)!
         let schema = inputSchema(tool.inputSchema, for: operation)
         let switched = tool.agentActionsInputSchema.map { inputSchema($0, for: operation) }
-
         let description = operation == .startAction
             ? tool.summary + " Call this tool before carrying out the action."
             : tool.summary

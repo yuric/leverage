@@ -41,6 +41,9 @@ module Leverage
       # - permissions: the whole set is applied together. Turning Deliver
       #   off releases the Working task and ends any provisional claim or
       #   pending submit, while the seat keeps its approved actions (UX-11a).
+      # - board_read (FR-213, proposed): Read the board and its projects,
+      #   the whole set, only while LEVERAGE_BOARD_READ_ENABLED is on;
+      #   refused invalid_state while it is off.
       #
       # A request that changes no field (an empty body, or every field set
       # to what it is) completes with no event and changes nothing.
@@ -76,6 +79,7 @@ module Leverage
 
           causes = [ state_refusal(nil) ]
           causes << Refusal.new(code: Contract.state_machine.fetch("unlisted_pair_refusal")) if role_change_refused?
+          causes << Refusal.new(code: "invalid_state", reason: Reads::ProjectBoard::OFF) if board_read_off?
           causes.compact
         end
 
@@ -180,7 +184,16 @@ module Leverage
           values.merge!(credential_id: @login.id, provider: @login.provider) if @login
           values.merge!(Permissions.columns(@params.fetch("permissions"))) if @params.key?("permissions")
           values[:may_add_actions] = add_actions if @params.key?("may_add_actions")
+          if @params.key?("board_read") && !board_read_off?
+            values.merge!(Permissions.board_read_columns(@seat.workspace_id, @params.fetch("board_read")))
+          end
           values
+        end
+
+        # FR-213 (proposed): while the server setting is off, a change that
+        # names Read the board is refused invalid_state; what was set stays.
+        def board_read_off?
+          @params.key?("board_read") && !Reads::ProjectBoard.enabled?
         end
 
         # FR-210, FR-211: Add outward actions. Left out, it stays as it was;
