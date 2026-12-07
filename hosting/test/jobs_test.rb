@@ -112,12 +112,16 @@ class JobsTest < Minitest::Test
     @w.metrics.database_state = :awake
     started = @w.time
     @jobs.database_guard
-    first, sizes, leftovers, *passes = @w.database.statements
+    first, sizes, leftovers, timeouts, *passes = @w.database.statements
     passes.unshift(first) # the long statements end before anything else
     assert_match(/pg_database_size/, sizes)
     assert_match(/datname LIKE 'making\\_app\\_%' OR datname LIKE 'dropping\\_app\\_%'/, leftovers)
+    assert_equal Hosting::AppDatabase::TIMEOUTS_AGAIN, timeouts, "the timeouts are set again once a run"
     assert_equal 4, passes.length, "four passes in the minute"
-    passes.each { |sql| assert_match(/pg_terminate_backend.*usename LIKE 'app\\_%'.*interval '30 seconds'/, sql) }
+    ending = "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename LIKE 'app\\_%' " \
+             "AND ((state <> 'idle' AND now() - query_start > interval '30 seconds') " \
+             "OR (state = 'idle' AND now() - state_change > interval '70 seconds'))"
+    assert_equal [ending] * 4, passes
     assert_equal 42, @w.time - started, "14 seconds apart, within the function's 55 seconds"
   end
 
@@ -237,6 +241,101 @@ class JobsTest < Minitest::Test
     assert_equal 30, Hosting::AppDatabase::GUARD_SECONDS
     assert_operator Hosting::AppDatabase::GUARD_SECONDS, :>, Hosting::AppDatabase::STATEMENT_SECONDS
     assert_operator Hosting::Jobs::GUARD_PAUSE * (Hosting::Jobs::GUARD_PASSES - 1), :<=, Hosting::Jobs::GUARD_BUDGET
+  end
+
+  # A failure to set the timeouts again is logged and stops nothing: the
+  # later passes still end long statements and idle sessions.
+  def test_a_failure_to_set_the_timeouts_again_leaves_the_passes_running
+    @w.metrics.database_state = :awake
+    @w.database.fail_on = "DO $timeouts$"
+    @jobs.database_guard
+    assert_equal 1, @w.database.statements.count(Hosting::AppDatabase::TIMEOUTS_AGAIN)
+    assert_equal 4, @w.database.statements.grep(/pg_terminate_backend/).length
+    assert_equal [{ "event" => "database_timeouts_failed", "error" => "RuntimeError" }],
+                 @w.lines.select { |line| line["event"] == "database_timeouts_failed" }
+  end
+
+  # The timeouts statement is given at most TIMEOUTS_SECONDS, so the
+  # passes after it keep their time.
+  def test_setting_the_timeouts_again_is_given_at_most_its_cap
+    @w.metrics.database_state = :awake
+    @jobs.database_guard
+    assert_equal 3, Hosting::Jobs::TIMEOUTS_SECONDS
+    assert_equal [[Hosting::AppDatabase::TIMEOUTS_AGAIN, Hosting::Jobs::TIMEOUTS_SECONDS]], timeouts_sent
+  end
+
+  # Late in the run it is given only what is left of GUARD_BUDGET, and with
+  # too little left it is not sent.
+  def test_setting_the_timeouts_again_is_given_only_what_is_left
+    @w.metrics.database_state = :awake
+    with_clock_moved_at("pg_database_size", Hosting::Jobs::GUARD_BUDGET - 2) { @jobs.database_guard }
+    assert_equal [[Hosting::AppDatabase::TIMEOUTS_AGAIN, 2]], timeouts_sent
+
+    @w.time += 600
+    @w.database.statements.clear
+    with_clock_moved_at("pg_database_size", Hosting::Jobs::GUARD_BUDGET - 1) { @jobs.database_guard }
+    refute_includes @w.database.statements, Hosting::AppDatabase::TIMEOUTS_AGAIN, "no time left for it"
+  end
+
+  # A reset that runs to its timeout is logged and stops nothing. With no
+  # time spent before it, the four passes still fit in GUARD_BUDGET.
+  def test_a_reset_at_its_timeout_with_no_earlier_time_spent_keeps_four_passes
+    @w.metrics.database_state = :awake
+    slow_reset { @jobs.database_guard }
+    assert_equal 4, @w.database.statements.grep(/pg_terminate_backend/).length, "four passes in the minute"
+    assert_equal [{ "event" => "database_timeouts_failed", "error" => "Timeout::Error" }],
+                 @w.lines.select { |line| line["event"] == "database_timeouts_failed" }
+  end
+
+  # When the first pass's earlier work took time, a reset at its timeout
+  # costs the run's last pass: three passes, and the run still ends within
+  # GUARD_BUDGET. The next run ends sessions again.
+  def test_a_reset_at_its_timeout_after_earlier_work_costs_the_last_pass
+    @w.metrics.database_state = :awake
+    started = @w.time
+    with_clock_moved_at("pg_database_size", 1) { slow_reset { @jobs.database_guard } }
+    assert_equal [[Hosting::AppDatabase::TIMEOUTS_AGAIN, Hosting::Jobs::TIMEOUTS_SECONDS]], timeouts_sent
+    assert_equal 3, @w.database.statements.grep(/pg_terminate_backend/).length, "the fourth pass is dropped"
+    assert_equal 1 + Hosting::Jobs::TIMEOUTS_SECONDS + (2 * Hosting::Jobs::GUARD_PAUSE), @w.time - started
+    assert_operator @w.time - started, :<=, Hosting::Jobs::GUARD_BUDGET
+  end
+
+  # Runs the block with the timeouts statement taking its whole timeout
+  # and then failing, as a statement cut off at its deadline does.
+  def slow_reset
+    world = @w
+    database = @w.database
+    execute = database.method(:execute)
+    database.define_singleton_method(:execute) do |sql, **options|
+      if sql == Hosting::AppDatabase::TIMEOUTS_AGAIN
+        database.timeouts << [sql, options[:timeout]]
+        world.time += options.fetch(:timeout)
+        raise Timeout::Error, "made-up slow reset"
+      end
+      execute.call(sql, **options)
+    end
+    yield
+  ensure
+    database.define_singleton_method(:execute, execute)
+  end
+
+  def timeouts_sent
+    @w.database.timeouts.select { |sql, _| sql == Hosting::AppDatabase::TIMEOUTS_AGAIN }
+  end
+
+  # Runs the block with the clock moved on by seconds when a statement
+  # containing marker is sent.
+  def with_clock_moved_at(marker, seconds)
+    world = @w
+    database = @w.database
+    execute = database.method(:execute)
+    database.define_singleton_method(:execute) do |sql, **options|
+      world.time += seconds if sql.include?(marker)
+      execute.call(sql, **options)
+    end
+    yield
+  ensure
+    database.define_singleton_method(:execute, execute)
   end
 
   # Gate 4: a database over the cap is closed by the guard within the

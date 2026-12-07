@@ -65,8 +65,12 @@ enum WorkspaceExportMarkdown {
         }
         if !task.actions.isEmpty {
             out.append("\(sub) Outward actions")
-            out.append(task.actions.map { "- \(words($0.kind)): \($0.description) (\(words($0.state)))" }
-                .joined(separator: "\n"))
+            out.append(task.actions.map { action in
+                var lines = ["- \(words(action.kind)): \(action.description) (\(words(action.state)))"]
+                if let address = action.appAddress { lines.append("    - App address: \(address)") }
+                if let grant = action.grantID { lines.append("    - Push grant: \(grant)") }
+                return lines.joined(separator: "\n")
+            }.joined(separator: "\n"))
         }
         if !task.questions.isEmpty {
             out.append("\(sub) Questions and answers")
