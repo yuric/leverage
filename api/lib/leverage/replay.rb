@@ -115,7 +115,8 @@ module Leverage
     def project(workspace_id)
       projection = { bindings: {}, tasks: {}, criteria: {}, reviews: {}, actions: {}, holds: {}, rule_checks: {}, rules: {}, projects: {},
         seats: {}, inbox_items: {}, chat_messages: {}, mentions: {}, mention_attempts: {}, task_tags: {},
-        tag_release_exclusions: {}, task_labels: {}, seat_capabilities: {}, access_responses: {}, comments: Hash.new { |tasks, id| tasks[id] = {} } }
+        tag_release_exclusions: {}, task_labels: {}, seat_capabilities: {}, access_responses: {}, added_seats: {},
+        comments: Hash.new { |tasks, id| tasks[id] = {} } }
       review_criteria = Criterion.where(workspace_id: workspace_id, kind: "review", removed_at: nil).pluck(:task_id, :id)
         .group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
       settled = {}
@@ -200,6 +201,9 @@ module Leverage
         end,
         task_labels: scope.call(TaskLabel).pluck(:task_id, :label_id).index_with { {} },
         seat_capabilities: scope.call(SeatCapability).pluck(:seat_id, :capability).index_with { {} },
+        # FR-208 (proposed): the seat that added a seat is seat.connected's
+        # actor.
+        added_seats: AgentManagement.links? ? rows(scope.call(Seat).where.not(added_by_seat_id: nil), %w[added_by_seat_id]) : {},
         access_responses: rows(scope.call(AccessResponse), %w[read_at]),
         actions: rows(scope.call(Action), ACTION_COLUMNS),
         seats: rows(scope.call(Seat).where("run_restart_attempts > 0"), %w[run_restart_attempts]),
@@ -246,6 +250,8 @@ module Leverage
         }
       when "content.deleted"
         projection[:comments].delete(event.task_id) if event.task_id
+      when "seat.connected"
+        projection[:added_seats][event.subject_id] = { "added_by_seat_id" => event.actor_id } if event.actor_kind == "seat"
       when "seat.run_restart_queued"
         seat = (projection[:seats][event.subject_id] ||= { "run_restart_attempts" => 0 })
         seat["run_restart_attempts"] += 1

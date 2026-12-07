@@ -49,7 +49,12 @@ class ColumnsTest < Minitest::Test
     # SeatPermissions groups may_work, may_deliver and may_create (UX-10).
     # Presence comes from the last poll. Restart status comes from the
     # seat's restart state and its open Needs you item (FR-050).
-    "Seat" => %w[permissions present restart_pending],
+    # The adding seat's name, joined from it while the agent management
+    # switch is on (FR-208, proposed).
+    "Seat" => %w[permissions present restart_pending added_by_name],
+    # Only while the agent management switch is on: the server's switch
+    # itself, read from its environment (FR-207, proposed).
+    "WorkspaceSettings" => %w[agent_management],
     # The short prompt with the token in it, and the connection it names
     # (GA-13). Nothing of it is stored.
     "LandingPromptIssued" => %w[text connection],

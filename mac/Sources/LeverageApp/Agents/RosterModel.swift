@@ -27,6 +27,9 @@ struct RosterRow: Identifiable, Equatable, Sendable {
     let pausedNote: String?
     /// "Not tested for checking tasks." when the eval suites did not cover the seat (GA-11, RV-5).
     let notTestedNote: String?
+    /// "Added by Boss", for an agent a seat added; nil when the owner did or
+    /// the server sends no such field (the agent management switch is off).
+    let addedByLine: String?
 
     init(
         seat: Seat, loginName: String?, doing: String?, waitingFor: String? = nil, now: Date,
@@ -35,6 +38,8 @@ struct RosterRow: Identifiable, Equatable, Sendable {
     ) {
         id = seat.id
         name = seat.name
+        addedByLine = seat.addedBySeatID == nil
+            ? nil : seat.addedByName.map { AgentsCopy.addedBy.filled(["name": $0]) }
         let runsOnApp = seat.credentialID != nil
         let working = seat.enabled && !seat.paused
         let failure: AgentsCopy? = if runsOnApp && seat.runState == .stopped && seat.runStopReason == .error {
@@ -131,9 +136,26 @@ struct RosterRow: Identifiable, Equatable, Sendable {
 
 /// What the confirmation before Remove says.
 struct PendingRemoval: Equatable, Sendable {
+    /// An agent the seat being removed added (FR-208, proposed).
+    struct AddedAgent: Equatable, Sendable {
+        let id: UUID
+        let name: String
+    }
+
     let id: UUID
     let title: String
     let message: String
+    /// The agents this seat added that are not removed. Removing a seat does
+    /// not remove them; the confirmation lists them and offers to remove them
+    /// too. Empty while the server's agent management switch is off, since no
+    /// read then says who added a seat.
+    var addedAgents: [AddedAgent] = []
+
+    /// The list's line under the message, or nil when there is none.
+    var addedLine: String? {
+        addedAgents.isEmpty ? nil
+            : AgentsCopy.removeAddedAgents.filled(["names": addedAgents.map(\.name).joined(separator: ", ")])
+    }
 }
 
 /// Commands shared by the cards and the Change sheet, with the roster read
@@ -174,13 +196,20 @@ final class RosterModel {
     @ObservationIgnored private var keys: [Action: IdempotencyKey] = [:]
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var preparingChange = false
+    @ObservationIgnored private var removalLookup: Task<Void, Never>?
+    /// Reads the server's agent management switch for the Change sheet; off
+    /// where nothing is given.
+    @ObservationIgnored private let agentManagement: @MainActor () async -> Bool
+    @ObservationIgnored private var offersManageAgents = false
 
     init(
         api: any OwnerAPI, noteRead: @escaping @MainActor (Int) -> Void,
         now: @escaping () -> Date = Date.init,
         timing: FollowTiming = .normal, testedProviders: [Provider] = ContractLists.orchestratorTestedProviders,
-        tables: ProviderTables = .generated
+        tables: ProviderTables = .generated,
+        agentManagement: @escaping @MainActor () async -> Bool = { false }
     ) {
+        self.agentManagement = agentManagement
         self.api = api
         self.tables = tables
         self.noteRead = noteRead
@@ -286,7 +315,7 @@ final class RosterModel {
             onChanged: { [weak self] in
                 self?.changing = nil
                 await self?.load()
-            }, tables: tables)
+            }, tables: tables, offersManageAgents: offersManageAgents)
     }
 
     /// The floor only carries full seat details for enabled agents. Read the
@@ -301,6 +330,7 @@ final class RosterModel {
             busy.remove(id)
         }
         await load()
+        if case .loaded = state { offersManageAgents = await agentManagement() }
         switch state {
         case .loaded: beginChange(id)
         case .failed(let copy): failures[id] = copy.text
@@ -324,19 +354,50 @@ final class RosterModel {
         await run(.stop(row.id), working: .stopping, name: row.name)
     }
 
-    /// Remove asks first.
+    /// Remove asks first. The confirmation lists the agents the seat added,
+    /// from the roster read; when the roster has not read this seat yet (Remove
+    /// chosen on the floor first), from a read made for it.
     func askToRemove(_ id: UUID, name: String? = nil) {
         guard let name = name ?? rows.first(where: { $0.id == id })?.name else { return }
         pendingRemoval = PendingRemoval(
-            id: id, title: AgentsCopy.removeTitle.filled(["name": name]), message: AgentsCopy.removeMessage.text)
+            id: id, title: AgentsCopy.removeTitle.filled(["name": name]), message: AgentsCopy.removeMessage.text,
+            addedAgents: addedAgents(of: id, in: Array(seats.values)))
+        removalLookup?.cancel()
+        guard seats[id] == nil else { return }
+        removalLookup = Task { [weak self] in await self?.lookUpAddedAgents(of: id) }
     }
 
-    func cancelRemoval() { pendingRemoval = nil }
+    func cancelRemoval() {
+        removalLookup?.cancel()
+        pendingRemoval = nil
+    }
 
-    func confirmRemoval() async {
+    /// Removes the seat; with `includingAdded`, the agents the confirmation
+    /// listed as well, each by its own Remove. A seat's removal never removes
+    /// them on its own (no cascade).
+    func confirmRemoval(includingAdded: Bool = false) async {
         guard let pending = pendingRemoval else { return }
+        removalLookup?.cancel()
         pendingRemoval = nil
         await run(.remove(pending.id), working: nil)
+        guard includingAdded else { return }
+        for agent in pending.addedAgents {
+            await run(.remove(agent.id), working: nil)
+        }
+    }
+
+    /// The agents not removed whose adder is the seat, by name.
+    private func addedAgents(of id: UUID, in seats: [Seat]) -> [PendingRemoval.AddedAgent] {
+        seats.filter { $0.addedBySeatID == id && $0.removedAt == nil && $0.id != id }
+            .map { PendingRemoval.AddedAgent(id: $0.id, name: $0.name) }
+            .sorted { ($0.name, $0.id.uuidString) < ($1.name, $1.id.uuidString) }
+    }
+
+    private func lookUpAddedAgents(of id: UUID) async {
+        guard let list = try? await api.seats(), !Task.isCancelled else { return }
+        guard var pending = pendingRemoval, pending.id == id else { return }
+        pending.addedAgents = addedAgents(of: id, in: list.seats)
+        pendingRemoval = pending
     }
 
     private func run(_ action: Action, working label: AgentsCopy?, name: String = "") async {

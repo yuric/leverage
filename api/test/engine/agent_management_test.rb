@@ -1,0 +1,470 @@
+require "test_helper"
+require_relative "entries/jobs_support"
+
+# Agents that manage agents (PRD FR-207 to FR-209, proposed; ADR 0042,
+# Proposed), behind LEVERAGE_AGENT_MANAGEMENT_ENABLED. A security boundary:
+# every limit is tested, and that nothing changes while the switch is off.
+# Every value is made up.
+class AgentManagementTest < ActiveSupport::TestCase
+  include JobsSupport
+
+  AM = Leverage::AgentManagement
+  ADDRESS = "http://127.0.0.1:3000".freeze
+
+  setup do
+    use_scenario
+    @login = scenario.credential(provider: "claude")
+    @grant = { "roles" => [ "builder" ], "credential_ids" => [ @login.id ], "providers" => [ "codex" ], "most_at_once" => 2 }
+  end
+
+  def with_switch(value = "true")
+    saved = ENV.fetch(AM::SWITCH, nil)
+    ENV[AM::SWITCH] = value
+    yield
+  ensure
+    ENV[AM::SWITCH] = saved
+  end
+
+  def on(&block) = with_switch("true", &block)
+
+  # A seat with Manage agents, and the plan count sent (unlimited).
+  def manager(role: "general", strength_rank: 2, grant: @grant, **columns)
+    scenario.workspace.update!(plan_agents_count: nil, plan_agents_count_sent_at: scenario.database_now)
+    scenario.seat(role: role, strength_rank: strength_rank, manage_agents: grant, **columns)
+  end
+
+  def agent_body(**fields)
+    { "name" => "Made-up agent #{SecureRandom.hex(2)}", "role" => "builder", "provider" => "codex", "model" => nil,
+      "effort" => nil, "strength_rank" => nil, "credential_id" => nil, "address" => ADDRESS }
+      .merge(fields.transform_keys(&:to_s))
+  end
+
+  def connect(seat, **fields) = seat_command(seat, "connect_seat", agent_body(**fields))
+
+  def added(seat, **fields)
+    outcome = assert_completed(connect(seat, **fields))
+    Seat.find(outcome.result.fetch("seat_id"))
+  end
+
+  # --- the switch ----------------------------------------------------------------
+
+  test "the switch is on only when it is exactly true" do
+    [ nil, "", "1", "TRUE", "yes", "true " ].each do |value|
+      with_switch(value) { assert_not AM.enabled?, value.inspect }
+    end
+    on { assert AM.enabled? }
+  end
+
+  test "while the switch is off the owner cannot give Manage agents, at Connect or at Change" do
+    seat = scenario.seat(role: "builder")
+    with_switch(nil) do
+      assert_raises(T::Invalid) do
+        owner_command("connect_seat", { "name" => "Made-up", "role" => "builder", "provider" => "codex", "model" => nil,
+          "effort" => nil, "strength_rank" => nil, "credential_id" => nil, "manage_agents" => @grant })
+      end
+      assert_raises(T::Invalid) { owner_command("change_seat", { "id" => seat.id, "manage_agents" => @grant }) }
+      assert_completed(owner_command("change_seat", { "id" => seat.id, "manage_agents" => nil }))
+    end
+    assert_nil seat.reload.manage_agents
+  end
+
+  test "Manage agents is off for every seat until the owner turns it on" do
+    on do
+      seat = scenario.seat(role: "general")
+      assert_nil seat.manage_agents
+      assert_refused("forbidden", connect(seat))
+      assert_completed(owner_command("change_seat", { "id" => seat.id, "manage_agents" => @grant }))
+      assert_equal @grant, seat.reload.manage_agents
+    end
+  end
+
+  test "the owner's grant is checked: known credentials, 1 to 10 at once, Builder only" do
+    seat = scenario.seat(role: "general")
+    on do
+      [ @grant.merge("credential_ids" => [ SecureRandom.uuid ]), @grant.merge("most_at_once" => 0),
+        @grant.merge("most_at_once" => 11), @grant.merge("roles" => [ "reviewer" ]),
+        @grant.merge("roles" => [ "general" ]), @grant.merge("roles" => %w[builder orchestrator]) ].each do |grant|
+        assert_raises(T::Invalid) { owner_command("change_seat", { "id" => seat.id, "manage_agents" => grant }) }
+      end
+    end
+  end
+
+  test "while the switch is off a seat that has Manage agents is refused every agent command" do
+    boss = manager
+    agent = on { added(boss) }
+    with_switch(nil) do
+      assert_refused("forbidden", connect(boss))
+      %w[pause_seat resume_seat remove_seat].each do |command|
+        assert_refused("forbidden", seat_command(boss, command, { "id" => agent.id }))
+      end
+      assert_refused("forbidden", seat_command(boss, "change_seat", { "id" => agent.id, "name" => "Renamed" }))
+      assert_refused("forbidden", seat_command(boss, "issue_landing_prompt", { "id" => agent.id, "address" => ADDRESS }))
+    end
+    assert_nil agent.reload.removed_at
+  end
+
+  test "a disabled, paused or removed seat with Manage agents is refused" do
+    on do
+      [ { enabled: false }, { paused: true } ].each do |columns|
+        assert_refused("forbidden", connect(manager(**columns)))
+      end
+      gone = manager
+      scenario.remove(gone)
+      assert_refused("forbidden", connect(gone.reload))
+    end
+  end
+
+  test "while the switch is off reads carry no new field" do
+    seat = scenario.seat(role: "general")
+    with_switch(nil) do
+      shaped = Leverage::Reads::Shapes.seat(seat, present: nil, restart_pending: nil)
+      assert_not shaped.key?(:manage_agents)
+      assert_not shaped.key?(:added_by_seat_id)
+      assert_not shaped.key?(:added_by_name)
+      assert_not Leverage::Reads::WorkspaceSettings.call(scenario.workspace_id).key?(:agent_management)
+    end
+  end
+
+  test "while the switch is off the plan count cannot be sent" do
+    with_switch(nil) do
+      assert_raises(T::Invalid) { owner_command("change_workspace_settings", { "plan_agents_count" => 3 }) }
+    end
+    on do
+      assert_completed(owner_command("change_workspace_settings", { "plan_agents_count" => 3 }))
+      assert_equal 3, scenario.workspace.reload.plan_agents_count
+      assert scenario.workspace.plan_agents_count_sent_at
+    end
+  end
+
+  # --- what an agent may be given ------------------------------------------------
+
+  test "a seat connects an agent that connects on its own, recorded as added by it, with its token once" do
+    boss = manager
+    on do
+      key = new_key
+      body = agent_body
+      outcome = assert_completed(seat_command(boss, "connect_seat", body, key: key))
+      agent = Seat.find(outcome.result.fetch("seat_id"))
+      assert_equal [ boss.id, nil, "builder" ], [ agent.added_by_seat_id, agent.manage_agents, agent.role ]
+      token = outcome.once.fetch("seat_token")
+      assert_match AM::TOKEN, token
+      assert_includes outcome.once.fetch("text"), token
+      assert_equal agent.id, Leverage::Tokens.find(token, kind: :seat).id
+      assert_not_includes Command.find_by!(key: key).attributes.to_json, token
+      assert_not_includes Event.where(workspace_id: scenario.workspace_id).to_a.to_json, token
+      event = Event.find_by!(workspace_id: scenario.workspace_id, type: "seat.connected", subject_id: agent.id)
+      assert_equal [ "seat", boss.id ], [ event.actor_kind, event.actor_id ]
+
+      repeat = assert_completed(seat_command(boss, "connect_seat", body, key: key))
+      assert_nil repeat.once
+      assert_equal 1, Seat.where(added_by_seat_id: boss.id).count
+    end
+  end
+
+  test "a seat connects an agent the app runs on a login its limits name" do
+    boss = manager
+    on do
+      agent = added(boss, credential_id: @login.id, provider: nil)
+      assert_equal [ @login.id, "claude", boss.id ], [ agent.credential_id, agent.provider, agent.added_by_seat_id ]
+      other = scenario.credential(provider: "codex")
+      assert_refused("forbidden", connect(boss, credential_id: other.id, provider: nil))
+    end
+  end
+
+  test "an agent is a builder: never General, a reviewer, a planner or an orchestrator" do
+    boss = manager
+    on do
+      %w[general reviewer planner orchestrator].each do |role|
+        assert_refused("forbidden", connect(boss, role: role))
+      end
+      assert_equal 0, Seat.where(added_by_seat_id: boss.id).count
+    end
+  end
+
+  test "an agent that connects on its own names only a provider the limits name" do
+    boss = manager
+    on { assert_refused("forbidden", connect(boss, provider: "gemini")) }
+  end
+
+  test "an agent never gets Manage agents" do
+    boss = manager
+    on do
+      assert_refused("forbidden", connect(boss, manage_agents: @grant))
+      agent = added(boss)
+      assert_refused("forbidden", seat_command(boss, "change_seat", { "id" => agent.id, "manage_agents" => @grant }))
+      assert_nil agent.reload.manage_agents
+    end
+  end
+
+  test "an agent never gets a permission the seat lacks" do
+    boss = manager(may_deliver: false)
+    on do
+      assert_refused("forbidden", connect(boss))
+      assert_refused("forbidden", connect(boss, permissions: { "work" => true, "deliver" => true, "create" => true }))
+      agent = added(boss, permissions: { "work" => true, "deliver" => false, "create" => true })
+      assert_refused("forbidden", seat_command(boss, "change_seat", { "id" => agent.id,
+        "permissions" => { "work" => true, "deliver" => true, "create" => true } }))
+      assert_not agent.reload.may_deliver
+    end
+  end
+
+  test "an agent never gets a higher strength rank than the seat" do
+    boss = manager(strength_rank: 2)
+    on do
+      assert_refused("forbidden", connect(boss, strength_rank: 3))
+      agent = added(boss, strength_rank: 2)
+      assert_refused("forbidden", seat_command(boss, "change_seat", { "id" => agent.id, "strength_rank" => 3 }))
+      assert_completed(seat_command(boss, "change_seat", { "id" => agent.id, "strength_rank" => 1 }))
+      assert_equal 1, agent.reload.strength_rank
+    end
+  end
+
+  test "a seat never changes its agent's role away from Builder, even with a grant stored otherwise" do
+    boss = manager(grant: @grant.merge("roles" => %w[builder general orchestrator]))
+    on do
+      agent = added(boss)
+      %w[general reviewer planner orchestrator].each do |role|
+        assert_refused("forbidden", seat_command(boss, "change_seat", { "id" => agent.id, "role" => role }))
+        assert_refused("forbidden", connect(boss, role: role))
+      end
+      assert_equal "builder", agent.reload.role
+    end
+  end
+
+  # --- which agents a seat acts on ------------------------------------------------
+
+  test "a seat acts only on agents it added: any other seat, itself included, is not found" do
+    boss = manager
+    rival = manager
+    on do
+      theirs = added(rival)
+      owners = scenario.seat(role: "builder")
+      [ theirs, owners, boss, rival ].each do |seat|
+        %w[pause_seat resume_seat remove_seat].each do |command|
+          assert_raises(T::NotFound) { seat_command(boss, command, { "id" => seat.id }) }
+        end
+        assert_raises(T::NotFound) { seat_command(boss, "change_seat", { "id" => seat.id, "name" => "Renamed" }) }
+        assert_raises(T::NotFound) { seat_command(boss, "issue_landing_prompt", { "id" => seat.id, "address" => ADDRESS }) }
+      end
+      assert_nil theirs.reload.removed_at
+    end
+  end
+
+  test "a seat pauses, resumes, changes, reissues the prompt of and removes its own agent" do
+    boss = manager
+    on do
+      agent = added(boss)
+      assert_completed(seat_command(boss, "pause_seat", { "id" => agent.id }))
+      assert agent.reload.paused
+      assert_completed(seat_command(boss, "resume_seat", { "id" => agent.id }))
+      assert_not agent.reload.paused
+      assert_completed(seat_command(boss, "change_seat", { "id" => agent.id, "name" => "Renamed agent" }))
+      assert_equal "Renamed agent", agent.reload.name
+      prompt = assert_completed(seat_command(boss, "issue_landing_prompt", { "id" => agent.id, "address" => ADDRESS }))
+      assert_match AM::TOKEN, prompt.once.fetch("seat_token")
+      assert_completed(seat_command(boss, "remove_seat", { "id" => agent.id }))
+      assert agent.reload.removed_at
+      assert_raises(T::NotFound) { seat_command(boss, "pause_seat", { "id" => agent.id }) }
+    end
+  end
+
+  test "a seat's own report of its model still runs change_seat as before" do
+    seat = scenario.seat(role: "builder", provider: "codex", model: "", effort: "")
+    on do
+      outcome = seat_command(seat, "change_seat", { "model" => "gpt-6.2-astra", "effort" => nil })
+      assert_not_equal "forbidden", outcome.refusal&.code
+    end
+  end
+
+  # --- the counts ------------------------------------------------------------------
+
+  test "agent_limit at the seat's most at once, agents not removed" do
+    boss = manager
+    on do
+      first = added(boss)
+      added(boss)
+      assert_refused("agent_limit", connect(boss))
+      assert_completed(seat_command(boss, "remove_seat", { "id" => first.id }))
+      Seat.where(added_by_seat_id: boss.id).update_all(created_at: 2.hours.ago)
+      added(boss)
+    end
+  end
+
+  test "agent_limit at the seat's most at once connected in the last 60 minutes, removed ones included" do
+    boss = manager
+    on do
+      2.times { assert_completed(seat_command(boss, "remove_seat", { "id" => added(boss).id })) }
+      assert_refused("agent_limit", connect(boss))
+      Seat.where(added_by_seat_id: boss.id).update_all(created_at: 61.minutes.ago)
+      added(boss)
+    end
+  end
+
+  test "an agent's Connect is refused agent_limit until the app has sent the plan's agents count" do
+    boss = manager
+    scenario.workspace.update!(plan_agents_count: nil, plan_agents_count_sent_at: nil)
+    on do
+      assert_refused("agent_limit", connect(boss))
+      assert_completed(owner_command("change_workspace_settings", { "plan_agents_count" => nil }))
+      added(boss)
+    end
+  end
+
+  test "agent_limit when the roster's seats not removed meet the plan's agents count" do
+    boss = manager
+    on do
+      roster = Seat.where(workspace_id: scenario.workspace_id, removed_at: nil).count
+      assert_completed(owner_command("change_workspace_settings", { "plan_agents_count" => roster }))
+      assert_refused("agent_limit", connect(boss))
+      assert_completed(owner_command("change_workspace_settings", { "plan_agents_count" => roster + 1 }))
+      added(boss)
+    end
+  end
+
+  test "a limit refusal comes before the count" do
+    boss = manager
+    scenario.workspace.update!(plan_agents_count_sent_at: nil)
+    on { assert_refused("forbidden", connect(boss, role: "reviewer")) }
+  end
+
+  # --- added agents only build -------------------------------------------------------
+
+  test "an added agent never reviews, even after the owner makes it General, and takes no job" do
+    boss = manager
+    on do
+      agent = added(boss)
+      agent.update!(role: "general")
+      builder = scenario.seat(role: "builder")
+      task = scenario.task(state: "in_review", builder: builder)
+      review = Review.find_by!(task_id: task.id, verdict: nil)
+      assert_not Leverage::Eligibility.may_claim?(agent, :review)
+      assert_not Leverage::Eligibility.may_review?(agent, review)
+      assert_not Leverage::Jobs.send(:active?, agent)
+      AM::JUDGING_JOBS.each do |kind|
+        assert_not AM.may_take_job?(agent, Job.new(kind: kind, task_id: task.id))
+      end
+      assert_not AM.may_take_job?(agent, Job.new(kind: "contract_draft", task_id: task.id))
+    end
+  end
+
+  test "an added agent's verdict and job result are refused not_eligible" do
+    boss = manager
+    agent = on { added(boss) }
+    agent.update!(role: "general")
+    builder = scenario.seat(role: "builder")
+    task = scenario.task(state: "in_review", builder: builder)
+    review = scenario.review(task, reviewer: agent)
+    seat_command(agent, "acknowledge_review_briefing", { "id" => review.id,
+      "briefing_hash" => Leverage::Briefing.hash_for(task, seat: agent, review: review) })
+    on do
+      written = events_written do
+        assert_refused("not_eligible", seat_command(agent, "pass_review", { "id" => review.id, "verdict" => "passed",
+          "failed_criteria" => [], "notes" => "Holds.", "tokens" => 1, "spend" => 0 }))
+      end
+      assert_includes written.map(&:type), "review.released"
+      assert_nil review.reload.reviewer_seat_id
+      assert_nil review.verdict
+      job = scenario.job(kind: "rule_check", task: task, state: "claimed", seat: agent)
+      assert_refused("not_eligible", submit_result(agent, job, { "result" => "passed", "reason" => "Holds." }))
+      assert_equal "claimed", job.reload.state
+    end
+  end
+
+  test "can_name_seats? is false for an added agent, even after the owner makes it an orchestrator" do
+    boss = manager
+    agent = on { added(boss) }
+    mention = Mention.new(routed_as_orchestrator: true)
+    %w[general orchestrator].each do |role|
+      agent.update!(role: role)
+      [ nil, "true" ].each { |value| with_switch(value) { assert_not Leverage::MentionTargets.can_name_seats?(agent, mention) } }
+    end
+    owners = scenario.seat(role: "orchestrator")
+    assert Leverage::MentionTargets.can_name_seats?(owners, mention)
+  end
+
+  # --- the lineage rule ---------------------------------------------------------------
+
+  test "the lineage is the whole tree under the topmost seat, removed seats included" do
+    boss = manager(grant: @grant.merge("most_at_once" => 3))
+    on do
+      child = added(boss)
+      sibling = added(boss)
+      child.update!(manage_agents: @grant)
+      grandchild = added(child)
+      scenario.remove(sibling)
+      stranger = scenario.seat(role: "builder")
+      [ boss, child, sibling, grandchild ].each do |seat|
+        assert_equal [ boss, child, sibling, grandchild ].map(&:id).sort, AM.lineage_ids(seat).sort
+      end
+      assert_equal [ stranger.id ], AM.lineage_ids(stranger)
+    end
+  end
+
+  test "no seat claims a review of work its lineage built, held, added or drafted" do
+    boss = manager
+    agent = on { added(boss) }
+    reviewer_ok = scenario.seat(role: "reviewer")
+    built = scenario.task(state: "in_review", builder: agent)
+    on do
+      assert_not Leverage::Eligibility.may_review?(boss, Review.find_by!(task_id: built.id, verdict: nil))
+      assert_not_includes Leverage::Eligibility.send(:open_reviews, boss).map(&:task_id), built.id
+      assert Leverage::Eligibility.may_review?(reviewer_ok, Review.find_by!(task_id: built.id, verdict: nil))
+    end
+    # added: a task whose task.created actor is in the lineage.
+    other = Task.create!(workspace_id: scenario.workspace_id, title: "Added by the agent", state: "backlog")
+    scenario.append("task.created", task: other, actor_kind: "seat", actor_id: agent.id,
+      payload: { state: "backlog", added_action_ids: [], imaginarium_entry: nil, added_criterion_ids: [], mention_id: nil })
+    on do
+      assert_not AM.may_judge_task?(boss, other.id)
+      assert AM.may_judge_task?(reviewer_ok, other.id)
+    end
+    # The rule still holds while the switch is off, for seats linked then.
+    with_switch(nil) { assert_not AM.may_judge_task?(boss, built.id) }
+  end
+
+  test "a lineage seat's verdict is refused not_eligible at the result, and the review goes back" do
+    boss = manager
+    agent = on { added(boss) }
+    task = scenario.task(state: "in_review", builder: agent)
+    review = scenario.review(task, reviewer: boss)
+    seat_command(boss, "acknowledge_review_briefing", { "id" => review.id,
+      "briefing_hash" => Leverage::Briefing.hash_for(task, seat: boss, review: review) })
+    on do
+      assert_refused("not_eligible", seat_command(boss, "fail_review", { "id" => review.id, "verdict" => "failed",
+        "failed_criteria" => Criterion.where(task_id: task.id, kind: "build").pluck(:id).first(1), "notes" => "No.",
+        "tokens" => 1, "spend" => 0 }))
+      assert_nil review.reload.reviewer_seat_id
+      assert_equal "in_review", task.reload.state
+    end
+  end
+
+  test "no judging job about a lineage task is claimable, or accepted at the result" do
+    boss = manager
+    agent = on { added(boss) }
+    task = scenario.task(state: "working", builder: agent)
+    queued = scenario.job(kind: "rule_check", task: task)
+    on do
+      assert_not_equal queued.id, Leverage::Jobs.send(:claimable, boss, scenario.database_now)&.id
+      assert_equal queued.id, Leverage::Jobs.send(:claimable, scenario.seat(role: "general"), scenario.database_now)&.id
+      held = scenario.job(kind: "rule_check", task: task, state: "claimed", seat: boss)
+      assert_refused("not_eligible", submit_result(boss, held, { "result" => "passed", "reason" => "Holds." }))
+    end
+  end
+
+  # --- the token in text (FR-209) --------------------------------------------------------
+
+  test "every command the module names is a registry command" do
+    commands = Leverage::Contract.registry.fetch("operations").flat_map { |operation| operation.fetch("commands") }
+    assert_empty AM::TEXT_COMMANDS - commands
+    assert_empty AM::COMMANDS - commands
+  end
+
+  test "while the switch is on, text that holds a token is refused invalid" do
+    builder = scenario.seat(role: "builder")
+    task = scenario.task(state: "working", builder: builder)
+    token = "lvs_#{"a" * 43}"
+    on do
+      assert_raises(T::Invalid) { seat_command(builder, "add_comment", { "id" => task.id, "text" => "here: #{token}" }) }
+    end
+  end
+end

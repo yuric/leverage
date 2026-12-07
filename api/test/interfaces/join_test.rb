@@ -5,6 +5,8 @@ class JoinTest < ActionDispatch::IntegrationTest
   include OpenapiAssertions
 
   ADDRESS = "http://127.0.0.1:41234".freeze
+  MANAGE_AGENTS = %w[connect_agent list_agents change_agent pause_agent resume_agent remove_agent
+                     issue_agent_landing_prompt].freeze
   MCP_FALLBACK = "Ask your user for the path of LeverageMCP, inside the Leverage app.".freeze
   NEXT_KINDS = {
     "builder" => %w[command briefing_changed resume answer action rework mention task none],
@@ -67,7 +69,9 @@ class JoinTest < ActionDispatch::IntegrationTest
         refute response.body.include?(seat.token_hash), "The response contains the token digest"
         refute_match(/<%|%>/, text)
 
-        allowed = entry.fetch("operations")
+        # The calls of a seat with Manage agents are listed only while the
+        # server switch is on and the seat has it (FR-207, proposed).
+        allowed = entry.fetch("operations") - MANAGE_AGENTS
         if connection == "http"
           assert_includes text, seat.name
           assert_includes text, ADDRESS
@@ -103,7 +107,7 @@ class JoinTest < ActionDispatch::IntegrationTest
 
         Leverage::Contract.registry.fetch("operations").select { |operation| operation.fetch("tag") == "agent" }.each do |operation|
           id = operation.fetch("operation_id")
-          refute_includes text, "`#{id}`" unless entry.fetch("operations").include?(id)
+          refute_includes text, "`#{id}`" unless allowed.include?(id)
         end
         assert_role_instructions(text, entry, connection)
       end

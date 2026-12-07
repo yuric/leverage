@@ -26,13 +26,27 @@ module Leverage
       # is stored as "". The strength rank defaults to 1 (AP-24), and all
       # permissions default on (UX-10).
       #
+      # Manage agents (FR-207 to FR-209, proposed): the owner may turn it on
+      # with "manage_agents", its limits, only while the server switch is on
+      # (AgentManagement). A seat with Manage agents runs this command too,
+      # through connect_agent, with itself as actor: the same checks, events
+      # and effects, then its limits as added refusals, and the new seat
+      # records it as the seat that added it. An agent that connects on its
+      # own gets its token and landing prompt in this command's first
+      # answer only (FR-209), as issue_landing_prompt gives them.
+      #
       # Params: "name", "role", "provider", "model", "effort",
-      # "strength_rank", "credential_id", "permissions".
+      # "strength_rank", "credential_id", "permissions", "manage_agents";
+      # from a seat also "connection" and "address".
       class ConnectSeat < Entry
         ROLES = Contract.list("seat_roles").freeze
 
         def load(ctx)
           params = ctx.request.params
+          @manager = AgentManagement.manager(ctx)
+          @manager_refusal = @manager && AgentManagement.call_refusal(@manager)
+          return if @manager_refusal
+
           @name, @role, @provider = params.values_at("name", "role", "provider")
           raise Invalid, "A seat needs a name" unless @name.is_a?(String) && !@name.empty?
           raise Invalid, "A seat's role is one of #{ROLES.join(", ")}" unless ROLES.include?(@role)
@@ -47,19 +61,55 @@ module Leverage
           @model, @effort = params.values_at("model", "effort").map(&:to_s)
           @permissions = params.key?("permissions") ? Permissions.columns(params.fetch("permissions")) : {}
           params["credential_id"] ? load_login(ctx, params["credential_id"]) : load_own
+          load_manage_agents(ctx, params)
         end
 
-        def refusals(_ctx) = [ state_refusal(nil) ].compact
+        def refusals(ctx)
+          return [ @manager_refusal ] if @manager_refusal
+
+          causes = [ state_refusal(nil) ].compact
+          return causes unless @manager
+
+          causes + AgentManagement.limit_refusals(@manager, @manager_fields, own: @credential.nil?) +
+            AgentManagement.connect_refusals(ctx, @manager)
+        end
 
         def perform(ctx)
           seat = Seat.create!(workspace_id: ctx.workspace.id, name: @name, role: @role, provider: @provider,
-            model: @model, effort: @effort, strength_rank: @strength_rank, credential_id: @credential&.id, **@permissions)
+            model: @model, effort: @effort, strength_rank: @strength_rank, credential_id: @credential&.id, **@permissions,
+            # Only when set: a walk on an earlier schema has neither column.
+            **{ manage_agents: @manage_agents, added_by_seat_id: @manager&.id }.compact)
           ctx.emit("seat.connected", subject: seat, payload: {})
           SeatRuns.connected(ctx, seat)
           @result = { "seat_id" => seat.id }
+          issue_prompt(ctx, seat) if @manager && @credential.nil?
         end
 
         private
+
+        # The owner's Manage agents value; or, for a seat's call, every field
+        # the agent would have, which its limits are checked against.
+        def load_manage_agents(ctx, params)
+          unless @manager
+            @manage_agents = AgentManagement.owner_value(ctx, params["manage_agents"])
+            return
+          end
+
+          permissions = @permissions.presence || Permissions::COLUMNS.values.index_with(true)
+          @manager_fields = { role: @role, credential_id: @credential&.id, provider: @provider,
+                              permissions: permissions, strength_rank: @strength_rank,
+                              manage_agents: params["manage_agents"] }
+        end
+
+        # FR-209: the agent's token and landing prompt, in this answer only.
+        def issue_prompt(ctx, seat)
+          connection, address = ctx.request.params.values_at("connection", "address")
+          connection ||= "http"
+          token = Tokens.issue(:seat)
+          seat.update!(token_hash: Tokens.digest(token))
+          @once = { "seat_token" => token, "connection" => connection,
+                    "text" => Reads::LandingPrompt.call(address: address, token: token, connection: connection) }
+        end
 
         def load_login(ctx, credential_id)
           @credential = Credential.find_by(id: credential_id, workspace_id: ctx.workspace.id)

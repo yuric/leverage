@@ -1,7 +1,11 @@
 module Leverage
   # Resolve and account for typed targets under the reply's workspace lock (FR-154).
   class MentionTargets
+    # FR-208 (proposed): an agent a seat added never names seats in a
+    # reply, whatever role the owner later gives it.
     def self.can_name_seats?(seat, mention)
+      return false if AgentManagement.added?(seat)
+
       seat.role == "orchestrator" || seat.role == "general" && mention.routed_as_orchestrator
     end
 
@@ -47,9 +51,10 @@ module Leverage
     private
 
     def orchestrator
-      Seat.where(workspace_id: @seat.workspace_id, enabled: true, removed_at: nil, paused: false, may_work: true,
-        role: Roles.roles_acting_as("orchestrator"),
-        id: SeatCapability.where(workspace_id: @seat.workspace_id, capability: "mention").select(:seat_id))
+      # FR-208 (proposed): never an agent a seat added.
+      AgentManagement.not_added(Seat.where(workspace_id: @seat.workspace_id, enabled: true, removed_at: nil, paused: false,
+        may_work: true, role: Roles.roles_acting_as("orchestrator"),
+        id: SeatCapability.where(workspace_id: @seat.workspace_id, capability: "mention").select(:seat_id)))
         .where.not(id: @seat.id)
         .order(Arel.sql("CASE WHEN role = 'orchestrator' THEN 0 ELSE 1 END, last_polled_at DESC NULLS LAST, id"))
         .select { |seat| Providers.may_reply?(seat) }

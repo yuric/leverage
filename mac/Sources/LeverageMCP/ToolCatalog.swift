@@ -16,12 +16,31 @@ struct ToolCatalog: Sendable {
     let tools: [ToolDefinition]
     let capabilities: [SeatCapability] = [.mention, .proposeSolutions]
 
-    init(role: SeatRole? = nil) {
-        if let role {
-            tools = Self.all.filter { $0.roles.contains(role) }.map(\.definition)
-        } else {
-            tools = Self.all.map(\.definition)
-        }
+    /// The seven calls of Manage agents (FR-208, FR-209, proposed). They are
+    /// listed only for a seat whose join read carries its limits.
+    static let agentManagementTools: Set<ContractOperation> = [
+        .connectAgent, .listAgents, .changeAgent, .pauseAgent, .resumeAgent, .removeAgent,
+        .issueAgentLandingPrompt,
+    ]
+
+    /// The calls a seat that another seat added never lists: it builds, and
+    /// takes no review and no job (FR-208).
+    static let reviewAndJobTools: Set<ContractOperation> = [
+        .claimNextReview, .heartbeatReview, .releaseReview, .getReviewBriefing,
+        .acknowledgeReviewBriefing, .giveVerdict, .claimNextJob, .submitJobResult,
+    ]
+
+    /// `join` is the seat's own join read. Without it, or with neither of its
+    /// agent management fields (the server switch is off), the list is what
+    /// it was before Manage agents.
+    init(role: SeatRole? = nil, join: JoinInstructions? = nil) {
+        let managing = join?.manageAgents != nil
+        let added = join?.addedBySeatID != nil
+        tools = Self.all
+            .filter { role == nil || $0.roles.contains(role!) }
+            .filter { managing || !Self.agentManagementTools.contains($0.definition.operation) }
+            .filter { !added || !Self.reviewAndJobTools.contains($0.definition.operation) }
+            .map(\.definition)
     }
 
     func tool(named name: String) -> ToolDefinition? {

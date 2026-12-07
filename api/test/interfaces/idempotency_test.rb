@@ -30,7 +30,8 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   # The token field of the five answers that carry a token, by operation.
   ONCE = {
     "create_owner" => "session_token", "sign_in_owner" => "session_token", "issue_helper_token" => "helper_token",
-    "issue_landing_prompt" => "seat_token", "issue_seat_token" => "seat_token"
+    "issue_landing_prompt" => "seat_token", "issue_seat_token" => "seat_token",
+    "issue_agent_landing_prompt" => "seat_token", "connect_agent" => "seat_token"
   }.freeze
 
   # Every table a command can write, counted before and after a repeat.
@@ -98,6 +99,12 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     "allow_another_round" => :allow_another_round,
     "connect_seat" => :connect_seat,
     "issue_landing_prompt" => :issue_landing_prompt,
+    "connect_agent" => :connect_agent,
+    "change_agent" => :change_agent,
+    "pause_agent" => :pause_agent,
+    "resume_agent" => :resume_agent,
+    "remove_agent" => :remove_agent,
+    "issue_agent_landing_prompt" => :issue_agent_landing_prompt,
     "start_seat" => :start_seat,
     "stop_seat" => :stop_seat,
     "remove_seat" => :remove_seat,
@@ -208,6 +215,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   teardown do
     Leverage::DeployReceipts.keys = nil
     ENV["LEVERAGE_RENAMES_ENABLED"] = nil
+    ENV.delete(Leverage::AgentManagement::SWITCH)
   end
 
   test "every served operation that changes something has a case, and the one exception is IN-9's" do
@@ -473,7 +481,11 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     field = ONCE[operation]
     return first unless field && first["result"]&.fetch(field, nil)
 
-    once_fields = operation == "issue_landing_prompt" ? [ field, "text" ] : [ field ]
+    # A seat's Connect of an agent answers its seat id alone on a repeat
+    # (FR-209, proposed).
+    return first.merge("result" => first.fetch("result").slice("seat_id")) if operation == "connect_agent"
+
+    once_fields = %w[issue_landing_prompt issue_agent_landing_prompt].include?(operation) ? [ field, "text" ] : [ field ]
     first.merge("result" => first.fetch("result").except(*once_fields).merge("repeated" => true))
   end
 
@@ -811,6 +823,34 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     owner_call(body: { "name" => "Made-up seat #{SecureRandom.hex(3)}", "role" => "builder", "provider" => "codex",
                        "model" => nil, "effort" => nil, "strength_rank" => nil, "credential_id" => nil })
   end
+
+  # --- the cases: a seat with Manage agents (FR-208, FR-209, proposed) ------
+
+  def agent_manager
+    ENV[Leverage::AgentManagement::SWITCH] = "true"
+    @scenario.workspace.update!(plan_agents_count: nil, plan_agents_count_sent_at: Time.current)
+    @agent_manager ||= @scenario.seat(role: "general", strength_rank: 2,
+      manage_agents: { "roles" => [ "builder" ], "credential_ids" => [], "providers" => [ "codex" ], "most_at_once" => 5 })
+  end
+
+  def agent_body = { "name" => "Made-up agent #{SecureRandom.hex(3)}", "role" => "builder", "provider" => "codex" }
+
+  def added_agent(paused: false)
+    manager = agent_manager
+    agent = engine("connect_seat", manager, agent_body.merge("model" => nil, "effort" => nil, "strength_rank" => nil,
+      "credential_id" => nil, "address" => "http://127.0.0.1:3000")).result.fetch("seat_id")
+    engine("pause_seat", manager, { "id" => agent }) if paused
+    agent
+  end
+
+  def manager_call(ids: {}, body: nil) = Call.new(token: @scenario.token_for(agent_manager), ids: ids, body: body)
+
+  def connect_agent = manager_call(body: agent_body)
+  def change_agent = manager_call(ids: { "id" => added_agent }, body: { "name" => "Renamed agent #{SecureRandom.hex(3)}" })
+  def pause_agent = manager_call(ids: { "id" => added_agent })
+  def resume_agent = manager_call(ids: { "id" => added_agent(paused: true) })
+  def remove_agent = manager_call(ids: { "id" => added_agent })
+  def issue_agent_landing_prompt = manager_call(ids: { "id" => added_agent }, body: { "connection" => "http" })
 
   def start_seat
     @scenario.helper

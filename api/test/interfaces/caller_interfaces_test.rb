@@ -16,7 +16,7 @@ class CallerInterfacesTest < ActionDispatch::IntegrationTest
   # the seat roles' (roles.json); public needs no token.
   INTERFACES = {
     "any" => :seat, "builder" => :seat, "holder" => :seat, "reviewer" => :seat, "job_claimer" => :seat, "creator" => :seat,
-    "asking_seat" => :seat, "job_holder" => :seat, "cost_reporter" => :seat, "worker" => :seat,
+    "asking_seat" => :seat, "job_holder" => :seat, "cost_reporter" => :seat, "worker" => :seat, "agent_manager" => :seat,
     "owner" => :owner, "helper" => :helper, "public" => :public
   }.freeze
 

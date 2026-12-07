@@ -19,7 +19,7 @@ enum AgentsCopy: OwnerFacingCopy {
     case stateNotRunning, stateWaitingFor, chipNotRunning, pausedNote
     case pause, resume, change, pausing, resuming, pausedWord
     case changeTitle, changeNote, changeEnabledLabel, turnOffNote, turnOnNote, changeSave, changeSaving
-    case removeTitle, removeMessage, removeConfirm, cancel
+    case removeTitle, removeMessage, removeConfirm, removeAddedAgents, removeWithAdded, cancel
 
     // The live floor.
     case noEnabledAgents, disabledAgents, agentActions, agentAction, effortUnavailable, effortNotReported
@@ -45,6 +45,10 @@ enum AgentsCopy: OwnerFacingCopy {
     case copy
     case landingTitle, landingNote, landingLoading, landingRetry
     case done
+    // Manage agents (FR-207, proposed), shown only while the server's switch is on, and Added by (FR-208).
+    case manageAgentsLabel, manageAgentsNote, manageRolesLabel, manageRolesBuilderOnly, manageCredentialsLabel, manageNoCredentials
+    case manageProvidersLabel, manageProvidersNote, manageMostLabel, manageMostChoose, manageChooseNote
+    case addedBy
 
     var text: String {
         switch self {
@@ -150,6 +154,8 @@ enum AgentsCopy: OwnerFacingCopy {
         case .removeTitle: "Remove {name}?"
         case .removeMessage: "Its token stops working at once, and anything it is working on goes back to waiting."
         case .removeConfirm: "Remove"
+        case .removeAddedAgents: "It added {names}. They stay unless you remove them too."
+        case .removeWithAdded: "Remove it and the agents it added"
         case .cancel: "Cancel"
 
         case .connectTitle: "Connect agent"
@@ -196,6 +202,18 @@ enum AgentsCopy: OwnerFacingCopy {
         case .landingLoading: "Getting the landing prompt…"
         case .landingRetry: "Try again"
         case .done: "Done"
+        case .manageAgentsLabel: "Manage agents"
+        case .manageAgentsNote: "May connect, change, pause, resume and remove agents, within the limits below."
+        case .manageRolesLabel: "Agents it adds"
+        case .manageRolesBuilderOnly: "Builders only. They never review, check, answer or approve."
+        case .manageCredentialsLabel: "Logins and tokens it may put an agent on"
+        case .manageNoCredentials: "No login or token that runs work is added yet."
+        case .manageProvidersLabel: "Tools an agent that connects on its own may name"
+        case .manageProvidersNote: "Pick none and it adds no agent that connects on its own."
+        case .manageMostLabel: "Most agents at once"
+        case .manageMostChoose: "Choose a number"
+        case .manageChooseNote: "Choose the most agents it may have at once."
+        case .addedBy: "Added by {name}"
         }
     }
 

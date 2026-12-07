@@ -223,6 +223,20 @@ helper's rename `404`, which the card shows as a failed rename. The
 card's read of a renamed app (`read_app_name`) is not behind the switch,
 since an admin's rename can change an app's address while it is off.
 
+Agents that manage agents (FR-207 to FR-209, proposed;
+[ADR 0042](adr/0042-agents-manage-agents-inside-the-owners-grant.md),
+Proposed) have a switch of their own in the API:
+`LEVERAGE_AGENT_MANAGEMENT_ENABLED`, off unless it is `true`. While it is
+off no read carries Manage agents, who added a seat, or the plan's agents
+count, so the Mac shows none of them; the owner's Connect and Change
+refuse Manage agents with `invalid`; the seven agent calls under
+`/v1/agents` are refused `forbidden` (the list answers 404); and the join
+instructions offer no agent tool. The judging rules still keep an agent a
+seat added while it was on from reviewing or taking jobs. A source build
+turns it on in `.env`, which `compose.yaml` passes to the API; the public
+app's native workspace never sets it, so it stays off in every public
+build.
+
 Share's change sequence sets a deploy order. The helper sends each Share's
 `share_sequence` to Set share
 ([hosting-api.md](hosted-apps/hosting-api.md#set-share)). A hosting

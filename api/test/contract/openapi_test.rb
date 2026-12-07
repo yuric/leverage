@@ -12,10 +12,13 @@ class OpenapiTest < Minitest::Test
   # issues it (IF-15, IF-16, IF-17). A stored command outcome never does.
   # The landing prompt carries the seat's token in its text, so it is one of
   # them (GA-13); connect_seat issues no token.
-  ONE_TIME_RESPONSES = %w[SeatTokenPickup LandingPromptIssued HelperTokenIssued OwnerSession].freeze
+  # A seat's Connect of an agent that connects on its own also returns its
+  # token, in the first answer only (FR-209, proposed).
+  ONE_TIME_RESPONSES = %w[SeatTokenPickup LandingPromptIssued HelperTokenIssued OwnerSession AgentConnected].freeze
   # The operation that returns each one, and the token property it carries.
   ONE_TIME_OPERATIONS = {
     "issue_seat_token" => %w[SeatTokenPickup seat_token], "issue_landing_prompt" => %w[LandingPromptIssued seat_token],
+    "issue_agent_landing_prompt" => %w[LandingPromptIssued seat_token],
     "issue_helper_token" => %w[HelperTokenIssued helper_token], "sign_in_owner" => %w[OwnerSession session_token],
     "exchange_hosted_session" => %w[OwnerSession session_token], "create_owner" => %w[OwnerSession session_token]
   }.freeze
@@ -414,7 +417,8 @@ class OpenapiTest < Minitest::Test
 
       refs = [ op["responses"].fetch("200") ].map { |response| json_schema(response)["$ref"] }.compact.map { |ref| ref.split("/").last }
       one_time = refs & ONE_TIME_RESPONSES.map { |name| "#{name}Completed" }
-      allowed = %w[issue_seat_token issue_landing_prompt issue_helper_token sign_in_owner create_owner exchange_hosted_session]
+      allowed = %w[issue_seat_token issue_landing_prompt issue_helper_token sign_in_owner create_owner exchange_hosted_session
+                   issue_agent_landing_prompt connect_agent]
       assert_equal allowed.include?(op["operationId"]), !one_time.empty?, op["operationId"]
     end
     # Only the four one-time responses may name a token at all (C17).

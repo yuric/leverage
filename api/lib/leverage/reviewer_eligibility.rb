@@ -166,8 +166,8 @@ module Leverage
     end
 
     def reviewers(workspace_id)
-      Seat.where(workspace_id: workspace_id, role: Roles.roles_acting_as("reviewer"), enabled: true, paused: false, removed_at: nil)
-        .order(:created_at, :id).to_a
+      AgentManagement.not_added(Seat.where(workspace_id: workspace_id, role: Roles.roles_acting_as("reviewer"), enabled: true,
+        paused: false, removed_at: nil)).order(:created_at, :id).to_a
     end
 
     def open_item(ctx, review, rule, cause)

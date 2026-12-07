@@ -1,0 +1,351 @@
+import Foundation
+import LeverageKit
+import LeverageTestSupport
+import Testing
+
+@testable import LeverageApp
+
+private typealias Fixtures = AgentFixtures
+
+/// Manage agents on the Mac (FR-207 to FR-209, proposed), behind the server's
+/// switch: Connect and Change offer it, the roster says who added an agent,
+/// and the plan's agents count goes to the server, only while the settings
+/// read says the switch is on.
+@MainActor
+@Suite("Manage agents")
+struct ManageAgentsAppTests {
+    private let claudeLogin = ConnectAgentModel.CredentialChoice(
+        id: AgentFixtures.loginID, provider: .claude, label: "Claude, Personal")
+    private let stored = ManageAgents(
+        roles: [.builder], credentialIDs: [AgentFixtures.loginID], providers: [.claude], mostAtOnce: 3)
+
+    private func body(_ owner: FakeOwnerAPI, _ operation: ContractOperation) -> [String: JSONValue]? {
+        guard case .object(let fields)? = Fixtures.calls(owner, operation).last?.body else { return nil }
+        return fields
+    }
+
+    // MARK: the draft
+
+    @Test("a new draft is off, with nothing chosen and no number preset")
+    func draftStartsOff() {
+        let draft = ManageAgentsDraft()
+        #expect(!draft.isOn && draft.credentialIDs.isEmpty && draft.providers.isEmpty)
+        #expect(draft.mostAtOnce == nil)
+        #expect(draft.limits == nil)
+        #expect(draft.isComplete)
+        #expect(ManageAgentsDraft.roleChoices == [.builder])
+        #expect(ManageAgentsDraft.providerChoices == [.claude, .codex, .gemini, .grok])
+        #expect(ManageAgentsDraft.mostAtOnceChoices == Array(1...10))
+    }
+
+    @Test("on, it is complete only with a number; it always gives Builder alone; credentials and providers may stay empty")
+    func draftNeedsNumber() {
+        var draft = ManageAgentsDraft()
+        draft.isOn = true
+        #expect(!draft.isComplete && draft.limits == nil)
+        draft.mostAtOnce = 2
+        #expect(draft.isComplete)
+        #expect(draft.limits == ManageAgents(roles: [.builder], credentialIDs: [], providers: [], mostAtOnce: 2))
+        draft.mostAtOnce = 11
+        #expect(!draft.isComplete)
+    }
+
+    @Test("a stored seat's draft matches it; Change keeps, sets or clears against it")
+    func draftChange() {
+        var draft = ManageAgentsDraft(stored)
+        #expect(draft.isOn && draft.matches(stored))
+        #expect(draft.change(from: stored) == .keep)
+        draft.mostAtOnce = 4
+        #expect(draft.change(from: stored) == .set(ManageAgents(
+            roles: [.builder], credentialIDs: [AgentFixtures.loginID], providers: [.claude], mostAtOnce: 4)))
+        draft.isOn = false
+        #expect(draft.change(from: stored) == .clear)
+        #expect(ManageAgentsDraft().change(from: nil) == .keep)
+        var fresh = ManageAgentsDraft()
+        fresh.isOn = true
+        #expect(fresh.change(from: nil) == nil)
+    }
+
+    // MARK: Connect
+
+    private func connectModel(switchOn: Bool) -> (ConnectAgentModel, FakeOwnerAPI) {
+        let owner = Fixtures.owner()
+        owner.script {
+            $0.connectSeat = { _, key in
+                .completed(SeatConnected(seatID: UUID()), key: key.value, command: .connectSeat)
+            }
+        }
+        let model = ConnectAgentModel(
+            api: owner, copy: { _ in }, onConnected: {}, agentManagement: { switchOn })
+        return (model, owner)
+    }
+
+    @Test("with the switch off the form offers nothing and sends no manage_agents, whatever the draft holds")
+    func connectSwitchOff() async {
+        let (model, owner) = connectModel(switchOn: false)
+        await model.load()
+        #expect(!model.offersManageAgents)
+        model.name = "Agent"
+        model.manage.isOn = true
+        #expect(model.canConnect)
+        await model.connect()
+        #expect(body(owner, .connectSeat)?["manage_agents"] == nil)
+    }
+
+    @Test("with no switch given, the form never reads one")
+    func connectDefaultReadsNothing() async {
+        let owner = Fixtures.owner()
+        let model = ConnectAgentModel(api: owner, copy: { _ in }, onConnected: {})
+        await model.load()
+        #expect(!model.offersManageAgents)
+        #expect(Fixtures.calls(owner, .getWorkspaceSettings).isEmpty)
+    }
+
+    @Test("with the switch on, turning Manage agents on blocks Connect until each limit is chosen")
+    func connectSwitchOn() async {
+        let (model, owner) = connectModel(switchOn: true)
+        await model.load()
+        #expect(model.offersManageAgents)
+        #expect(!model.manage.isOn)
+        model.name = "Agent"
+        #expect(model.canConnect)
+        model.manage.isOn = true
+        #expect(!model.canConnect)
+        model.manage.mostAtOnce = 2
+        model.manage.credentialIDs = [AgentFixtures.loginID]
+        model.manage.providers = [.codex, .claude]
+        #expect(model.canConnect)
+        await model.connect()
+        let sent = body(owner, .connectSeat)?["manage_agents"]?.objectValue
+        #expect(sent?["roles"] == .array([.string("builder")]))
+        #expect(sent?["credential_ids"] == .array([.string(AgentFixtures.loginID.contractString)]))
+        #expect(sent?["providers"] == .array([.string("claude"), .string("codex")]))
+        #expect(sent?["most_at_once"] == .number(2))
+    }
+
+    @Test("with the switch on and Manage agents left off, none is sent")
+    func connectLeftOff() async {
+        let (model, owner) = connectModel(switchOn: true)
+        await model.load()
+        model.name = "Agent"
+        await model.connect()
+        #expect(body(owner, .connectSeat)?["manage_agents"] == nil)
+    }
+
+    // MARK: Change
+
+    private func changeModel(
+        seat: Seat, switchOn: Bool = true
+    ) -> (ChangeAgentModel, FakeOwnerAPI) {
+        let owner = FakeOwnerAPI()
+        owner.script { $0.changeSeat = { _, _, key in Fixtures.plain(.changeSeat, key: key) } }
+        let model = ChangeAgentModel(
+            api: owner, seat: seat, credentials: [claudeLogin], onChanged: {}, offersManageAgents: switchOn)
+        return (model, owner)
+    }
+
+    private func seat(managing: ManageAgents?) -> Seat {
+        Seat(
+            id: Fixtures.builderID, name: "Boss", provider: .claude, role: .general, strengthRank: 1,
+            credentialID: Fixtures.loginID, manageAgents: managing)
+    }
+
+    @Test("Change leaves manage_agents out when unchanged, and turning it off sends null")
+    func changeOffAndKeep() async {
+        let (model, owner) = changeModel(seat: seat(managing: stored))
+        #expect(model.manage.matches(stored))
+        #expect(model.request == nil)
+        model.manage.isOn = false
+        await model.save()
+        let sent = body(owner, .changeSeat)
+        #expect(sent == ["manage_agents": .null])
+    }
+
+    @Test("Change turns Manage agents on only with every limit chosen, then sends them")
+    func changeOn() async {
+        let (model, owner) = changeModel(seat: seat(managing: nil))
+        model.manage.isOn = true
+        #expect(!model.canSave)
+        model.manage.mostAtOnce = 5
+        #expect(model.canSave)
+        await model.save()
+        let sent = body(owner, .changeSeat)?["manage_agents"]?.objectValue
+        #expect(sent?["roles"] == .array([.string("builder")]))
+        #expect(sent?["credential_ids"] == .array([]))
+        #expect(sent?["providers"] == .array([]))
+        #expect(sent?["most_at_once"] == .number(5))
+    }
+
+    @Test("with the switch off Change neither shows nor sends Manage agents, though the seat holds limits")
+    func changeSwitchOff() async {
+        let (model, owner) = changeModel(seat: seat(managing: stored), switchOn: false)
+        model.name = "Boss two"
+        model.manage.isOn = false
+        await model.save()
+        #expect(body(owner, .changeSeat) == ["name": .string("Boss two")])
+    }
+
+    // MARK: Added by
+
+    @Test("the row says who added an agent only when the read carries it")
+    func addedBy() {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let plain = Fixtures.seat(Fixtures.ownID, name: "Helper")
+        #expect(RosterRow(seat: plain, loginName: nil, doing: nil, now: now).addedByLine == nil)
+        let added = Seat(
+            id: Fixtures.ownID, name: "Helper", provider: .claude, role: .builder, addedBySeatID: Fixtures.builderID,
+            addedByName: "Boss")
+        #expect(RosterRow(seat: added, loginName: nil, doing: nil, now: now).addedByLine == "Added by Boss")
+        let byOwner = Seat(id: Fixtures.ownID, name: "Helper", provider: .claude, role: .builder, addedByName: "Boss")
+        #expect(RosterRow(seat: byOwner, loginName: nil, doing: nil, now: now).addedByLine == nil)
+    }
+
+    @Test("Remove of a seat that added agents lists them; Remove alone keeps them, the second choice removes them too")
+    func removeListsAddedAgents() async {
+        let added = Seat(
+            id: Fixtures.ownID, name: "Helper agent", provider: .grok, role: .builder,
+            addedBySeatID: Fixtures.builderID, addedByName: "Claude, Personal")
+        let seats = SeatsList(
+            seats: [Fixtures.seat(Fixtures.builderID, name: "Claude, Personal", credential: Fixtures.loginID), added],
+            asOfSeq: 12)
+        for includingAdded in [false, true] {
+            let owner = Fixtures.owner(seats: seats)
+            owner.script { $0.removeSeat = { _, key in Fixtures.plain(.removeSeat, key: key) } }
+            let roster = RosterModel(api: owner, noteRead: { _ in })
+            await roster.load()
+            roster.askToRemove(Fixtures.builderID)
+            #expect(roster.pendingRemoval?.addedAgents == [.init(id: Fixtures.ownID, name: "Helper agent")])
+            #expect(roster.pendingRemoval?.addedLine == "It added Helper agent. They stay unless you remove them too.")
+            await roster.confirmRemoval(includingAdded: includingAdded)
+            let removed = Fixtures.calls(owner, .removeSeat).compactMap { $0.path["id"] }
+            let expected = [Fixtures.builderID] + (includingAdded ? [Fixtures.ownID] : [])
+            #expect(removed == expected.map(\.contractString))
+        }
+        let plain = Fixtures.owner()
+        let roster = RosterModel(api: plain, noteRead: { _ in })
+        await roster.load()
+        roster.askToRemove(Fixtures.builderID)
+        #expect(roster.pendingRemoval?.addedAgents == [] && roster.pendingRemoval?.addedLine == nil)
+    }
+
+    @Test("the Change sheet is built with the switch the roster read, and not without one")
+    func rosterPassesTheSwitch() async {
+        for on in [true, false] {
+            let owner = Fixtures.owner()
+            let roster = RosterModel(api: owner, noteRead: { _ in }, agentManagement: { on })
+            await roster.prepareChange(Fixtures.builderID)
+            #expect(roster.changing?.offersManageAgents == on)
+        }
+    }
+
+    // MARK: the plan's agents count
+
+    nonisolated private static func entitlements(agents: Int?) -> PlanEntitlements {
+        guard let agents else { return .unlimited }
+        return PlanEntitlements(
+            source: .noSubscription,
+            settings: PlanFeatureSettings([.agents: PlanFeatureSetting(enabled: true, limit: agents)]))
+    }
+
+    nonisolated private static func settings(
+        on: Bool, count: Int? = nil, sentAt: Date? = nil
+    ) -> WorkspaceSettings {
+        WorkspaceSettings(
+            leaseLengthSeconds: 900, checkQueueTimeoutSeconds: 60, checkRunTimeoutSeconds: 600, maximumRounds: 3,
+            rerunLimit: 1, agentManagement: on, planAgentsCount: count, planAgentsCountSentAt: sentAt)
+    }
+
+    private func makeManagement(
+        settings read: WorkspaceSettings?, plan: PlanEntitlements?, sendFails: Bool = false
+    ) -> (AgentManagementSwitch, FakeOwnerAPI) {
+        let owner = FakeOwnerAPI()
+        owner.script {
+            $0.workspaceSettings = {
+                guard let read else { throw URLError(.cannotConnectToHost) }
+                return read
+            }
+            $0.changeWorkspaceSettings = { _, key in
+                if sendFails { throw URLError(.cannotConnectToHost) }
+                return .completed(Self.settings(on: true), key: key.value, command: .changeWorkspaceSettings)
+            }
+        }
+        return (AgentManagementSwitch(api: owner, entitlements: { plan }, log: Log(component: "test", write: { _ in })), owner)
+    }
+
+    @Test("with the switch off, or no read, nothing is sent")
+    func nothingWhenOff() async {
+        for read in [Self.settings(on: false), nil] {
+            let (management, owner) = makeManagement(settings: read, plan: Self.entitlements(agents: 3))
+            #expect(await management.read() == false)
+            #expect(Fixtures.calls(owner, .changeWorkspaceSettings).isEmpty)
+        }
+    }
+
+    @Test("with the switch on, the plan's agents count is sent when the server has none")
+    func sendsTheCount() async {
+        let (management, owner) = makeManagement(settings: Self.settings(on: true), plan: Self.entitlements(agents: 3))
+        #expect(await management.read())
+        #expect(body(owner, .changeWorkspaceSettings) == ["plan_agents_count": .number(3)])
+    }
+
+    @Test("a build with no subscription service sends unlimited as null")
+    func sendsUnlimited() async {
+        let (management, owner) = makeManagement(settings: Self.settings(on: true), plan: .unlimited)
+        #expect(await management.read())
+        #expect(body(owner, .changeWorkspaceSettings) == ["plan_agents_count": .null])
+    }
+
+    @Test("while the plan is not known nothing is sent, so the server keeps refusing Connect")
+    func nothingWhileUnknown() async {
+        let (management, owner) = makeManagement(settings: Self.settings(on: true), plan: nil)
+        #expect(await management.read())
+        #expect(Fixtures.calls(owner, .changeWorkspaceSettings).isEmpty)
+        await management.planRead()
+        #expect(Fixtures.calls(owner, .changeWorkspaceSettings).isEmpty)
+    }
+
+    @Test("a count the server already holds is not sent again, and a different one is")
+    func sendsOnlyWhenDifferent() async {
+        let sentAt = Date(timeIntervalSince1970: 1_780_000_000)
+        let same = makeManagement(settings: Self.settings(on: true, count: 3, sentAt: sentAt), plan: Self.entitlements(agents: 3))
+        #expect(await same.0.read())
+        #expect(Fixtures.calls(same.1, .changeWorkspaceSettings).isEmpty)
+        let unlimited = makeManagement(settings: Self.settings(on: true, count: nil, sentAt: sentAt), plan: .unlimited)
+        #expect(await unlimited.0.read())
+        #expect(Fixtures.calls(unlimited.1, .changeWorkspaceSettings).isEmpty)
+        let different = makeManagement(settings: Self.settings(on: true, count: 2, sentAt: sentAt), plan: Self.entitlements(agents: 3))
+        #expect(await different.0.read())
+        #expect(body(different.1, .changeWorkspaceSettings) == ["plan_agents_count": .number(3)])
+    }
+
+    @Test("a failed send is not shown: the switch still reads on")
+    func failedSend() async {
+        let (management, owner) = makeManagement(
+            settings: Self.settings(on: true), plan: Self.entitlements(agents: 3), sendFails: true)
+        #expect(await management.read())
+        #expect(Fixtures.calls(owner, .changeWorkspaceSettings).count == 1)
+    }
+
+    @Test("a plan read reads the settings again only when the count changed")
+    func planReadGate() async {
+        var plan = Self.entitlements(agents: 3)
+        let owner = FakeOwnerAPI()
+        owner.script {
+            $0.workspaceSettings = { Self.settings(on: true, count: 3, sentAt: Date()) }
+            $0.changeWorkspaceSettings = { _, key in
+                .completed(Self.settings(on: true), key: key.value, command: .changeWorkspaceSettings)
+            }
+        }
+        let box = Locked(plan)
+        let management = AgentManagementSwitch(
+            api: owner, entitlements: { box.value }, log: Log(component: "test", write: { _ in }))
+        await management.planRead()
+        await management.planRead()
+        #expect(Fixtures.calls(owner, .getWorkspaceSettings).count == 1)
+        plan = Self.entitlements(agents: 5)
+        box.update { $0 = plan }
+        await management.planRead()
+        #expect(Fixtures.calls(owner, .getWorkspaceSettings).count == 2)
+        #expect(body(owner, .changeWorkspaceSettings) == ["plan_agents_count": .number(5)])
+    }
+}

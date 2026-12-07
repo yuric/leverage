@@ -126,7 +126,8 @@ module Leverage
       task = task_of(job)
       return false if job.kind == SolutionJobs::KIND && !SolutionJobs.current_item(job)
 
-      !task&.content_deleted_at && (job.kind != "question" || (task && !%w[done cancelled].include?(task.state)))
+      !task&.content_deleted_at && (job.kind != "question" || (task && !%w[done cancelled].include?(task.state))) &&
+        AgentManagement.may_take_job?(seat, job)
     end
 
     # A seat can change role while it holds a job. The old job still occupies
@@ -226,7 +227,7 @@ module Leverage
     # that claims a job kind.
     def active?(seat, new_claim: true)
       seat&.enabled && !seat.paused && seat.removed_at.nil? && kinds_for(seat.role).any? &&
-        (!new_claim || Permissions.works?(seat))
+        (!new_claim || Permissions.works?(seat)) && !AgentManagement.added?(seat)
     end
 
     # HD-4: a seat that connects on its own always; a seat the app runs
@@ -253,6 +254,12 @@ module Leverage
       candidates = queued.where.not(task_id: built_by(seat)).where.not(task_id: unavailable_tasks(seat.workspace_id))
         .or(queued.where(task_id: nil)).where.not(kind: "question", task_id: ended_tasks(seat.workspace_id))
         .order(:queued_at, Arel.sql(ACTION_QUEUE_ORDER), Arel.sql(QUEUE_EVENT_ORDER), :id)
+      # FR-208 (proposed): no judging job about a task of the seat's lineage.
+      excluded = AgentManagement.unjudgeable_task_ids(seat)
+      if excluded
+        candidates = candidates.where("NOT (jobs.kind IN (?) AND jobs.task_id IS NOT NULL AND jobs.task_id IN (#{excluded.to_sql}))",
+          AgentManagement::JUDGING_JOBS)
+      end
       eligible = lambda do |job|
         !due?(job, :queue, at) && !own_draft_check?(job, seat) && (job.kind != SolutionJobs::KIND || SolutionJobs.current_item(job))
       end
@@ -276,6 +283,7 @@ module Leverage
     def claimable_proposal?(job, seat, at)
       return false unless job.workspace_id == seat.workspace_id && job.state == "queued" && role_matches?(job, seat)
       return false if due?(job, :queue, at) || own_draft_check?(job, seat)
+      return false unless AgentManagement.may_take_job?(seat, job)
       return true unless job.task_id
 
       !built_by(seat).exists?(task_id: job.task_id) && !unavailable_tasks(seat.workspace_id).exists?(id: job.task_id) &&

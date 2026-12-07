@@ -17,7 +17,8 @@ do {
     let server = MCPServer(
         input: .standardInput, output: .standardOutput,
         caller: ToolCaller(transport: http.send), catalog: ToolCatalog(role: configuration.role),
-        log: log, token: configuration.seatToken
+        log: log, token: configuration.seatToken, role: configuration.role,
+        joinRead: { try? await AgentClient(transport: http.transport.retryingTransientRequests(.none)).join(connection: .mcp) }
     )
     try await server.run()
 } catch let error as MCPConfiguration.Invalid {

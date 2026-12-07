@@ -39,7 +39,7 @@ enum ShellCopy: OwnerFacingCopy {
     case refusalPending, refusalOnHold, refusalBriefingNotAcknowledged, refusalBriefingChanged
     case refusalCriteriaIncomplete, refusalBlockedByRule, refusalCredentialInUse, refusalDuplicateName
     case refusalDependencyCycle, refusalMentionLimit, refusalUnblockFirst
-    case refusalNotEligible, refusalAddTaskLimit
+    case refusalNotEligible, refusalAddTaskLimit, refusalAgentLimit
 
     // One sentence for each transport error.
     case transportAccountMismatch, transportServiceUnavailable
@@ -186,6 +186,7 @@ enum ShellCopy: OwnerFacingCopy {
         case .refusalMentionLimit: "The agent reached the limit on mentions."
         case .refusalUnblockFirst: "Resolve the task’s Blocked tags first."
         case .refusalAddTaskLimit: "The agent reached a limit on adding tasks."
+        case .refusalAgentLimit: "The agent reached a limit on adding agents."
         case .refusalNotEligible: "That agent can't take this task."
 
         case .transportAccountMismatch: SignInCopy.wrongOwner.text
@@ -226,6 +227,7 @@ enum ShellCopy: OwnerFacingCopy {
         case .mentionLimit: .refusalMentionLimit
         case .unblockFirst: .refusalUnblockFirst
         case .addTaskLimit: .refusalAddTaskLimit
+        case .agentLimit: .refusalAgentLimit
         case .workspaceLocked: .workspaceLocked
         }
     }

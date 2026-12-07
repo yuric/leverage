@@ -195,7 +195,15 @@ module Leverage
         "get_task_runs" => "v1/agent/tasks#runs",
         "get_task_run_transcript" => "v1/agent/tasks#transcript",
         "record_transcript" => "v1/agent/tasks#record_transcript",
-        "get_owner_task_run_transcript" => "v1/owner/tasks#transcript"
+        "get_owner_task_run_transcript" => "v1/owner/tasks#transcript",
+        # Agents that manage agents (FR-207 to FR-209, proposed).
+        "connect_agent" => "v1/agent/agents#create",
+        "list_agents" => "v1/agent/agents#index",
+        "change_agent" => "v1/agent/agents#change",
+        "pause_agent" => "v1/agent/agents#pause",
+        "resume_agent" => "v1/agent/agents#resume",
+        "remove_agent" => "v1/agent/agents#remove",
+        "issue_agent_landing_prompt" => "v1/agent/agents#landing_prompt"
       }.freeze
 
       # One served operation as routes.rb draws it: verb is "get" or "post",

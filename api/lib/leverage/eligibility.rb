@@ -42,6 +42,18 @@ module Leverage
         seat.workspace_id == @review.workspace_id && @builders.include?(seat.id)
       end
 
+      # FR-208 (proposed): whether the judging rules let the seat judge the
+      # review's task. While the switch is off, a workspace with no seat
+      # another added is read once per review, so the reviewers' count adds
+      # no statement.
+      def may_judge?(seat)
+        return false if AgentManagement.added?(seat)
+        @linked = AgentManagement.linked_workspace?(@review.workspace_id) if @linked.nil?
+        return true unless @linked || AgentManagement.enabled?
+
+        AgentManagement.may_judge_task?(seat, @review.task_id)
+      end
+
       def provider_allowed?(provider)
         @allowed.fetch(provider) do
           @allowed[provider] = Gating.provider_allowed?(task_id: @review.task_id, provider: provider)
@@ -76,6 +88,8 @@ module Leverage
       return false unless seat && seat.enabled && !seat.paused && seat.removed_at.nil?
       return false unless kind == :review ? Permissions.works?(seat) : Permissions.builds?(seat)
       return false unless Roles.acts_as?(seat.role, kind == :review ? "reviewer" : "builder")
+      # FR-208 (proposed): an agent a seat added only builds.
+      return false if kind == :review && AgentManagement.added?(seat)
       return claim_standing?(seat, task) && momentary?(seat, task, at: at) if task
       return false unless idle_for_claim?(seat, at: at)
 
@@ -250,6 +264,9 @@ module Leverage
       return false unless seat && Roles.acts_as?(seat.role, "reviewer") && seat.enabled && !seat.paused && seat.removed_at.nil?
       return false unless Permissions.works?(seat)
       return false if facts.built_by?(seat)
+      # FR-208 (proposed): an added agent never reviews, and no seat reviews
+      # work of its own lineage.
+      return false unless facts.may_judge?(seat)
       if check_give_back && (rule = Rules::Checkers::GiveBackExclusion.blocking(seat.workspace_id))
         return false if give_back?(seat, Task.find(review.task_id), review: review, rule: rule)
       end
@@ -365,13 +382,16 @@ module Leverage
     # A task with Deploy a live app is offered once its work snapshot is
     # recorded (FR-173).
     def open_reviews(seat)
-      Review.joins("JOIN tasks ON tasks.id = reviews.task_id AND tasks.round = reviews.round")
+      reviews = Review.joins("JOIN tasks ON tasks.id = reviews.task_id AND tasks.round = reviews.round")
         .where(workspace_id: seat.workspace_id, verdict: nil, reviewer_seat_id: nil, tasks: { state: "in_review" })
         .where.not(task_id: open_hold_task_ids(seat.workspace_id))
         .where("reviews.snapshot_hash IS NOT NULL OR NOT EXISTS (SELECT 1 FROM actions WHERE actions.task_id = reviews.task_id " \
                "AND actions.kind = ? AND actions.state NOT IN (?))", HostedApps::DEPLOY, HostedApps::ENDED)
         .where.not(task_id: built_by(seat))
         .order("reviews.created_at", "reviews.id")
+      # FR-208 (proposed): no review of work of the seat's lineage.
+      excluded = AgentManagement.unjudgeable_task_ids(seat)
+      excluded ? reviews.where.not(task_id: excluded) : reviews
     end
 
     # RD-14: the ids of those tasks on which the seat has a failed

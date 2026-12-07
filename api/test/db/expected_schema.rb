@@ -54,7 +54,11 @@ module ExpectedSchema
         "last_seq" => col("bigint", default: "0"),
         # DB-53: the workspace's Imaginarium project, known by its id.
         "imaginarium_project_id" => uuid(null: true),
-        "default_views_seeded_at" => time
+        "default_views_seeded_at" => time,
+        # FR-208 (proposed): the plan's agents count the owner's app sent,
+        # null for unlimited, and when it was sent.
+        "plan_agents_count" => int(null: true),
+        "plan_agents_count_sent_at" => time
       ).merge(STAMPS),
       indexes: [],
       foreign_keys: [ fk("imaginarium_project_id", "projects") ]
@@ -175,10 +179,14 @@ module ExpectedSchema
         # App round 2 (UX-10): the seat's permissions, all on by default.
         "may_work" => bool("true"),
         "may_deliver" => bool("true"),
-        "may_create" => bool("true")
+        "may_create" => bool("true"),
+        # FR-207 to FR-209 (proposed, ADR 0042): Manage agents, off for
+        # every seat, its limits, and the seat that added this one.
+        "manage_agents" => jsonb(null: true),
+        "added_by_seat_id" => uuid(null: true)
       ).merge(STAMPS),
-      indexes: [ idx("workspace_id"), idx("credential_id"), idx("token_hash", unique: true) ],
-      foreign_keys: [ fk("workspace_id", "workspaces"), fk("credential_id", "credentials") ]
+      indexes: [ idx("workspace_id"), idx("credential_id"), idx("token_hash", unique: true), idx("added_by_seat_id") ],
+      foreign_keys: [ fk("workspace_id", "workspaces"), fk("credential_id", "credentials"), fk("added_by_seat_id", "seats") ]
     },
     "helper_requests" => {
       columns: OWNED.merge(

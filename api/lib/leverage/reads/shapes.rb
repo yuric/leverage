@@ -118,7 +118,7 @@ module Leverage
           permissions: Permissions.to_h(seat), paused: seat.paused, last_polled_at: time(seat.last_polled_at), run_state: seat.run_state,
           removed_at: time(seat.removed_at), wanted_running: seat.wanted_running,
           run_credential_id: seat.run_credential_id, run_stop_reason: seat.run_stop_reason,
-          present: present, restart_pending: restart_pending }
+          present: present, restart_pending: restart_pending }.merge(AgentManagement.seat_fields(seat))
       end
 
       def credential(credential)

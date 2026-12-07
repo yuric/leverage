@@ -83,6 +83,9 @@ struct ChangeAgentForm: View {
                 .font(.system(size: Tokens.FontSize.small))
                 .foregroundStyle(Tokens.Palette.text2)
             AgentPermissionsFields(permissions: $model.permissions, deliverNote: model.deliverNote)
+            if model.offersManageAgents {
+                ManageAgentsFields(draft: $model.manage, credentials: model.manageCredentials)
+            }
         }
     }
 

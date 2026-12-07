@@ -156,10 +156,11 @@
     {"code": "credential_in_use", "precedence": 13, "claims_only": false, "owner_only": true},
     {"code": "duplicate_name", "precedence": 14, "claims_only": false, "owner_only": true},
     {"code": "add_task_limit", "precedence": 15, "claims_only": false, "owner_only": false},
-    {"code": "dependency_cycle", "precedence": 16, "claims_only": false, "owner_only": false},
-    {"code": "mention_limit", "precedence": 17, "claims_only": false, "owner_only": false},
+    {"code": "agent_limit", "precedence": 16, "claims_only": false, "owner_only": false},
+    {"code": "dependency_cycle", "precedence": 17, "claims_only": false, "owner_only": false},
+    {"code": "mention_limit", "precedence": 18, "claims_only": false, "owner_only": false},
     {"code": "workspace_locked", "precedence": null, "claims_only": false, "owner_only": false},
-    {"code": "not_eligible", "precedence": null, "claims_only": false, "owner_only": false, "commands": ["claim", "claim_review", "claim_job", "set_delegate", "post_chat_message"]}
+    {"code": "not_eligible", "precedence": null, "claims_only": false, "owner_only": false, "commands": ["claim", "claim_review", "claim_job", "set_delegate", "post_chat_message", "pass_review", "fail_review", "submit_job_result"]}
   ],
   "check_results": ["passed", "failed", "not_applicable", "applied", "error", "withdrawn"],
   "release_reasons": [
@@ -510,6 +511,13 @@
     {"operation_id": "get_access_response", "method": "GET", "path": "/v1/tasks/{id}/access/{rid}", "caller": "asking_seat", "commands": ["read"], "tag": "agent"},
     {"operation_id": "resolve_tag", "method": "POST", "path": "/v1/tasks/{id}/tags/{tid}/resolve", "caller": "holder", "commands": ["resolve_tag"], "tag": "agent"},
     {"operation_id": "downgrade_tag", "method": "POST", "path": "/v1/tasks/{id}/tags/{tid}/downgrade", "caller": "holder", "commands": ["downgrade_tag"], "tag": "agent"},
+    {"operation_id": "connect_agent", "method": "POST", "path": "/v1/agents", "caller": "agent_manager", "commands": ["connect_seat"], "tag": "agent"},
+    {"operation_id": "list_agents", "method": "GET", "path": "/v1/agents", "caller": "agent_manager", "commands": ["read"], "tag": "agent"},
+    {"operation_id": "change_agent", "method": "POST", "path": "/v1/agents/{id}/change", "caller": "agent_manager", "commands": ["change_seat"], "tag": "agent"},
+    {"operation_id": "pause_agent", "method": "POST", "path": "/v1/agents/{id}/pause", "caller": "agent_manager", "commands": ["pause_seat"], "tag": "agent"},
+    {"operation_id": "resume_agent", "method": "POST", "path": "/v1/agents/{id}/resume", "caller": "agent_manager", "commands": ["resume_seat"], "tag": "agent"},
+    {"operation_id": "remove_agent", "method": "POST", "path": "/v1/agents/{id}/remove", "caller": "agent_manager", "commands": ["remove_seat"], "tag": "agent"},
+    {"operation_id": "issue_agent_landing_prompt", "method": "POST", "path": "/v1/agents/{id}/landing-prompt", "caller": "agent_manager", "commands": ["issue_landing_prompt"], "tag": "agent"},
     {"operation_id": "get_agent_floor", "method": "GET", "path": "/v1/owner/floor", "caller": "owner", "commands": ["read"], "tag": "owner"},
     {"operation_id": "search_workspace", "method": "GET", "path": "/v1/owner/search", "caller": "owner", "commands": ["read"], "tag": "owner"},
     {"operation_id": "get_owner_chat", "method": "GET", "path": "/v1/owner/chat", "caller": "owner", "commands": ["read"], "tag": "owner"},
@@ -834,7 +842,7 @@
     "caller_kinds": ["seat", "owner", "helper"],
     "operation_callers": [
       "any", "builder", "holder", "reviewer", "worker", "job_claimer", "job_holder", "cost_reporter", "creator", "asking_seat", "owner",
-      "helper", "public"
+      "helper", "public", "agent_manager"
     ],
     "operation_tags": ["agent", "owner", "helper", "infrastructure"],
     "event_subject_kinds": [

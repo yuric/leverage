@@ -40,25 +40,30 @@ module Leverage
 
         built = builders(tasks)
         credential_ids = built.values.flat_map(&:first).uniq
-        seat_ids = built.values.flat_map(&:last).uniq
+        seat_ids = built.values.flat_map { |entry| entry[1] }.uniq
         providers = Credential.where(id: credential_ids).pluck(:id, :provider).to_h
         removed = credential_ids - providers.keys
         providers = tasks.map(&:workspace_id).uniq
           .reduce({}) { |found, workspace_id| found.merge(removed_providers(workspace_id, removed)) }.merge(providers)
         seats = Seat.where(id: seat_ids).pluck(:id, :provider, :credential_id).to_h { |id, *rest| [ id, rest ] }
+        adders = AgentManagement.adder_providers(built.values.flat_map(&:last).uniq)
         tasks.to_h do |task|
-          task_credentials, task_seats = built.fetch(task.id)
+          task_credentials, task_seats, task_builders = built.fetch(task.id)
           own = task_seats.filter_map do |seat_id|
             provider, credential_id = seats[seat_id]
             provider if credential_id.nil?
           end
-          [ task.id, (task_credentials.filter_map { |id| providers[id] } + own).map { |provider| Providers.group(provider) }.uniq ]
+          # FR-208 (proposed): the provider of the seat that added a past
+          # holder counts as having built the task.
+          added = task_builders.filter_map { |seat_id| adders[seat_id] }
+          [ task.id, (task_credentials.filter_map { |id| providers[id] } + own + added).map { |provider| Providers.group(provider) }.uniq ]
         end
       end
 
       # The credentials that did each task's build work, and the seats given
       # a builder lease on it with no credential named, in log order: a
-      # Hash of task id to [credential ids, seat ids]. A seat that did build
+      # Hash of task id to [credential ids, seat ids, every builder seat id]
+      # (the last for FR-208, proposed). A seat that did build
       # work on a credential is not among the seat ids, whatever lease it
       # holds later: Remove clears a removed seat's credential_id, so the
       # seat row cannot say it had one, and its provider may since have
@@ -96,7 +101,7 @@ module Leverage
           end
         end
         built.to_h do |task_id, (credential_ids, seat_ids)|
-          [ task_id, [ credential_ids.uniq, seat_ids.uniq - credentialed[task_id] ] ]
+          [ task_id, [ credential_ids.uniq, seat_ids.uniq - credentialed[task_id], (seat_ids + credentialed[task_id]).uniq ] ]
         end
       end
 

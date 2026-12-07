@@ -49,6 +49,11 @@ final class ChangeAgentModel {
     var strengthRank: Int
     var enabled: Bool
     var permissions: SeatPermissions
+    /// Manage agents as the seat has it now, to change its limits or turn it off (FR-207).
+    var manage: ManageAgentsDraft
+    /// Whether the server's agent management switch is on; the form offers
+    /// Manage agents, and the request carries it, only then.
+    let offersManageAgents: Bool
 
     private(set) var phase: Phase = .editing
     private(set) var nameLine: String?
@@ -65,8 +70,11 @@ final class ChangeAgentModel {
 
     init(
         api: any OwnerAPI, seat: Seat, credentials: [ConnectAgentModel.CredentialChoice], holdsTask: Bool = false,
-        onChanged: @escaping @MainActor () async -> Void, tables: ProviderTables = .generated
+        onChanged: @escaping @MainActor () async -> Void, tables: ProviderTables = .generated,
+        offersManageAgents: Bool = false
     ) {
+        self.offersManageAgents = offersManageAgents
+        manage = ManageAgentsDraft(seat.manageAgents)
         self.api = api
         self.tables = tables
         self.seat = seat
@@ -142,6 +150,9 @@ final class ChangeAgentModel {
 
     /// The credentials the agent can move to: one whose harness cannot review
     /// (Antigravity's, today) is left out for a Reviewer (CL-8, FR-063).
+    /// The credentials Manage agents may name: the ones that carry out work.
+    var manageCredentials: [ConnectAgentModel.CredentialChoice] { allCredentials }
+
     var credentialChoices: [ConnectAgentModel.CredentialChoice] {
         seat.role == .reviewer ? allCredentials.filter { tables.canReview($0.provider) } : allCredentials
     }
@@ -197,6 +208,11 @@ final class ChangeAgentModel {
         if case .set(let value) = effortSetting, !effortChoices.contains(where: { $0.value == value && $0.enabled }) {
             return nil
         }
+        var manageSetting: Setting<ManageAgents> = .keep
+        if offersManageAgents {
+            guard let change = manage.change(from: seat.manageAgents) else { return nil }
+            manageSetting = change
+        }
         let request = ChangeSeatRequest(
             name: trimmedName != seat.name ? trimmedName : nil,
             model: model,
@@ -204,7 +220,8 @@ final class ChangeAgentModel {
             strengthRank: strengthRank != originalStrengthRank ? .set(strengthRank) : .keep,
             credentialID: login,
             enabled: enabled != seat.enabled ? enabled : nil,
-            permissions: permissions != seat.permissions ? permissions : nil)
+            permissions: permissions != seat.permissions ? permissions : nil,
+            manageAgents: manageSetting)
         return request == ChangeSeatRequest() ? nil : request
     }
 

@@ -868,7 +868,9 @@ CREATE TABLE public.seats (
     run_restart_attempts integer DEFAULT 0 NOT NULL,
     run_restart_due_at timestamp with time zone,
     run_restart_request_id uuid,
-    run_started_at timestamp with time zone
+    run_started_at timestamp with time zone,
+    manage_agents jsonb,
+    added_by_seat_id uuid
 );
 
 
@@ -1132,7 +1134,10 @@ CREATE TABLE public.workspaces (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     imaginarium_project_id uuid,
-    default_views_seeded_at timestamp with time zone
+    default_views_seeded_at timestamp with time zone,
+    plan_agents_count integer,
+    plan_agents_count_sent_at timestamp with time zone,
+    CONSTRAINT workspaces_plan_agents_count CHECK (((plan_agents_count IS NULL) OR (plan_agents_count >= 0)))
 );
 
 
@@ -2377,6 +2382,13 @@ CREATE INDEX index_seat_capabilities_on_workspace_id_and_capability ON public.se
 
 
 --
+-- Name: index_seats_on_added_by_seat_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_seats_on_added_by_seat_id ON public.seats USING btree (added_by_seat_id);
+
+
+--
 -- Name: index_seats_on_credential_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2875,6 +2887,14 @@ ALTER TABLE ONLY public.jobs
 
 ALTER TABLE ONLY public.task_labels
     ADD CONSTRAINT fk_rails_19e22cd2da FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id);
+
+
+--
+-- Name: seats fk_rails_1acc3f023a; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.seats
+    ADD CONSTRAINT fk_rails_1acc3f023a FOREIGN KEY (added_by_seat_id) REFERENCES public.seats(id);
 
 
 --
@@ -3860,6 +3880,7 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261207120420'),
 ('20261204120000'),
 ('20261203120000'),
 ('20261203010000'),

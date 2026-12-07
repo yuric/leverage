@@ -71,7 +71,9 @@ class JoinContractTest < Minitest::Test
     # App round 2 adds the seat's permissions and, for a seat that connects
     # on its own, its provider's model catalog (UX-9, UX-10).
     assert_equal %w[connection models permissions role text], shape.fetch("required").sort
-    assert_equal %w[connection models permissions role text], shape.fetch("properties").keys.sort
+    # Manage agents and who added the seat, only while the agent management
+    # switch is on (FR-207, FR-208, proposed): never required.
+    assert_equal %w[added_by_seat_id connection manage_agents models permissions role text], shape.fetch("properties").keys.sort
     assert_equal Leverage::Contract.list("seat_roles"), shape.dig("properties", "role", "enum")
     assert_equal %w[http mcp], shape.dig("properties", "connection", "enum")
     assert_includes shape.fetch("description"), "never"

@@ -137,6 +137,7 @@ module Leverage
           stored = Idempotency.find(request, at: ctx.at)
           next stored if stored
 
+          AgentManagement.check_text!(request)
           Timers.apply_due(ctx)
           entry = entry_class.new(request.command)
           card_changed = HostedApps.card_refusal(ctx)
@@ -146,6 +147,7 @@ module Leverage
             entry.load(ctx)
             refusal = Precedence.first(refusals(ctx, entry))
             entry.refused(ctx, refusal) if refusal
+            AgentManagement.after_refusal(ctx, entry, refusal) if refusal
             outcome = refusal ? Outcome.refused(refusal) : gated(ctx, entry, timing)
             Finishing.after_command(ctx) unless independent_of_finishing?(entry, ctx)
             AgentTasks.after_command(ctx, outcome)

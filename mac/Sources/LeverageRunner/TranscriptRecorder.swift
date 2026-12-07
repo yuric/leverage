@@ -24,8 +24,13 @@ struct TranscriptRedaction: Sendable, HidesToken {
         var text = text
         if let seatToken { text = text.replacingOccurrences(of: seatToken, with: Self.mark) }
         if let providerToken { text = providerToken.redacting(text, with: Self.mark) }
-        return text
+        // Any Leverage token by its form (FR-209): an added agent's token in a
+        // connect_agent answer never reaches a transcript. The API's
+        // LEVERAGE_TOKEN_IN_TEXT: `lv[sho]_` and 43 of `[A-Za-z0-9_-]`.
+        return text.replacingOccurrences(of: Self.tokenForm, with: Self.mark, options: .regularExpression)
     }
+
+    private static let tokenForm = #"lv[sho]_[A-Za-z0-9_\-]{43}"#
 }
 
 /// The transcript of this runner's run on one task (FR-200), recorded as

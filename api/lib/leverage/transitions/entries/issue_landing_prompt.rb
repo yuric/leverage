@@ -5,11 +5,12 @@ module Leverage
       # The token and rendered prompt exist only in the first answer.
       class IssueLandingPrompt < Entry
         def load(ctx)
-          @seat = Seat.find_by(id: ctx.request.params["id"], workspace_id: ctx.workspace.id, removed_at: nil)
-          raise NotFound, "No such seat" unless @seat
+          # FR-208 (proposed): a seat with Manage agents acts only on its own.
+          @manager_refusal, @seat = AgentManagement.target(ctx)
         end
 
         def refusals(ctx)
+          return [ @manager_refusal ] if @manager_refusal
           return [ state_refusal(nil) ] if @seat.credential_id
 
           guard = landed?(ctx) ? "seat_has_landed" : "seat_has_not_landed"

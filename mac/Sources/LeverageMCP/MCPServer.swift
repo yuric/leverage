@@ -9,17 +9,26 @@ struct MCPServer: Sendable {
 
     private let stdio: StdioTransport
     private let caller: ToolCaller
-    private let catalog: ToolCatalog
+    private let catalogBox: CatalogBox
+    private let role: SeatRole?
+    private let joinRead: (@Sendable () async -> JoinInstructions?)?
     private let log: Log
     private let token: String
+    private var catalog: ToolCatalog { catalogBox.current }
 
+    /// `joinRead` reads the seat's own join instructions when the client lists
+    /// the tools, so that the list can follow Manage agents and Added by
+    /// (FR-208); a read that fails leaves the list as it was. Nil reads nothing.
     init(
         input: FileHandle, output: FileHandle, caller: ToolCaller, catalog: ToolCatalog,
-        log: Log, token: String
+        log: Log, token: String, role: SeatRole? = nil,
+        joinRead: (@Sendable () async -> JoinInstructions?)? = nil
     ) {
         stdio = StdioTransport(input: input, output: output)
         self.caller = caller
-        self.catalog = catalog
+        self.catalogBox = CatalogBox(catalog)
+        self.role = role
+        self.joinRead = joinRead
         self.log = log
         self.token = token
     }
@@ -69,6 +78,7 @@ struct MCPServer: Sendable {
         case "ping":
             return JSONRPC.result([:], id: id)
         case "tools/list":
+            if let joinRead, let join = await joinRead() { catalogBox.current = ToolCatalog(role: role, join: join) }
             return JSONRPC.result(["tools": catalog.tools.map(\.wireValue)], id: id)
         case "tools/call":
             guard let name = params?["name"] as? String, let tool = catalog.tool(named: name),
@@ -111,5 +121,19 @@ struct MCPServer: Sendable {
             return nil
         }
         return try? LeverageJSON.decoder().decode([String: JSONValue].self, from: data)
+    }
+}
+
+/// The tool list one session answers with; replaced when the join read says
+/// more or fewer tools belong to the seat.
+private final class CatalogBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: ToolCatalog
+
+    init(_ catalog: ToolCatalog) { value = catalog }
+
+    var current: ToolCatalog {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
     }
 }

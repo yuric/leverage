@@ -66,7 +66,11 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     "report_model" => :any, "declare_capabilities" => :any,
     "get_command" => :command,
     "start_mention" => :mention, "get_mention" => :mention, "reply_to_mention" => :mention, "report_mention_cost" => :mention,
-    "fail_mention" => :mention
+    "fail_mention" => :mention,
+    # A seat with Manage agents, on agents it added (FR-208, FR-209,
+    # proposed), with the server switch on: any role may be given it.
+    "connect_agent" => :agents, "list_agents" => :agents, "change_agent" => :agents, "pause_agent" => :agents,
+    "resume_agent" => :agents, "remove_agent" => :agents, "issue_agent_landing_prompt" => :agents
   }.freeze
   # The families whose call, on work a seat holds, is refused forbidden
   # when the seat's role does not list it.
@@ -87,6 +91,8 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
   STATE_REFUSED = {}.freeze
 
   Target = Struct.new(:ids, :body, :query, keyword_init: true)
+
+  teardown { ENV.delete(Leverage::AgentManagement::SWITCH) }
 
   test "the matrix has every role of the registry, General included, and every agent operation" do
     assert_equal REGISTRY.fetch("lists").fetch("seat_roles").sort, ROLES.keys.sort
@@ -213,6 +219,7 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     when :job then job_target(holder)
     when :mention then mention_target(operation_id, holder)
     when :command then command_target(holder)
+    when :agents then agents_target(operation_id, holder)
     else any_target(operation_id)
     end
   end
@@ -340,6 +347,27 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     when "fail_mention" then Target.new(ids: { "id" => mention }, body: { "attempt_id" => attempt })
     else Target.new(ids: { "id" => mention }, body: { "attempt_id" => attempt, "tokens" => 0, "spend" => 0 })
     end
+  end
+
+  # The holder given Manage agents while the switch is on, the plan count
+  # sent, and, for a call on an agent, one it added (paused for Resume).
+  def agents_target(operation_id, holder)
+    ENV[Leverage::AgentManagement::SWITCH] = "true"
+    scenario.workspace.update!(plan_agents_count: nil, plan_agents_count_sent_at: Time.current)
+    holder.update!(manage_agents: { "roles" => [ "builder" ], "credential_ids" => [], "providers" => [ "codex" ],
+                                    "most_at_once" => 10 })
+    body = { "name" => "Made-up agent", "role" => "builder", "provider" => "codex" }
+    return Target.new(ids: {}, body: body) if operation_id == "connect_agent"
+    return Target.new(ids: {}) if operation_id == "list_agents"
+
+    agent = engine("connect_seat", holder, body.merge("model" => nil, "effort" => nil, "strength_rank" => nil,
+      "credential_id" => nil, "address" => "http://127.0.0.1:3000")).result.fetch("seat_id")
+    engine("pause_seat", holder, { "id" => agent }) if operation_id == "resume_agent"
+    body = case operation_id
+    when "change_agent" then { "name" => "Renamed agent" }
+    when "issue_agent_landing_prompt" then { "connection" => "http" }
+    end
+    Target.new(ids: { "id" => agent }, body: body)
   end
 
   # A command the holder made, read back by its key.

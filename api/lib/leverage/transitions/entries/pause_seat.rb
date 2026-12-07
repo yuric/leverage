@@ -23,11 +23,13 @@ module Leverage
       # Params: id (the seat).
       class PauseSeat < Entry
         def load(ctx)
-          @seat = Seat.find_by(id: ctx.request.params["id"], workspace_id: ctx.workspace.id, removed_at: nil)
-          raise NotFound, "No such seat" unless @seat
+          # FR-208 (proposed): a seat with Manage agents acts only on its own.
+          @manager_refusal, @seat = AgentManagement.target(ctx)
         end
 
         def refusals(_ctx)
+          return [ @manager_refusal ] if @manager_refusal
+
           causes = [ state_refusal(nil) ]
           causes << Refusal.new(code: Contract.state_machine.fetch("unlisted_pair_refusal")) if @seat.paused
           causes.compact

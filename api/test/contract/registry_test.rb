@@ -40,7 +40,9 @@ class RegistryTest < Minitest::Test
     not_eligible = registry["refusals"].find { |entry| entry["code"] == "not_eligible" }
     refute_nil not_eligible
     refute not_eligible["claims_only"]
-    assert_equal %w[claim claim_review claim_job set_delegate post_chat_message], not_eligible.fetch("commands")
+    # A verdict and a job result too, under the judging rules (FR-208, proposed).
+    assert_equal %w[claim claim_review claim_job set_delegate post_chat_message pass_review fail_review submit_job_result],
+      not_eligible.fetch("commands")
     assert_nil not_eligible["precedence"]
     registry["refusals"].each do |entry|
       assert_equal %w[not_eligible workspace_locked].include?(entry["code"]), entry["precedence"].nil?,

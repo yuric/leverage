@@ -180,13 +180,18 @@ public struct ConnectSeatRequest: Encodable, Equatable, Sendable {
     /// its own.
     public let credentialID: UUID?
     public let permissions: SeatPermissions?
+    /// Manage agents with its limits (FR-207); nil leaves it off and is not
+    /// sent, so a request built without it is what it was.
+    public let manageAgents: ManageAgents?
 
     public var binding: SolutionBinding?
 
     public init(
         name: String, role: SeatRole, provider: Provider? = nil, model: String? = nil, effort: String? = nil,
-        strengthRank: Int? = nil, credentialID: UUID? = nil, permissions: SeatPermissions? = nil
+        strengthRank: Int? = nil, credentialID: UUID? = nil, permissions: SeatPermissions? = nil,
+        manageAgents: ManageAgents? = nil
     ) {
+        self.manageAgents = manageAgents
         self.name = name
         self.role = role
         self.provider = provider
@@ -200,6 +205,7 @@ public struct ConnectSeatRequest: Encodable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case binding
         case name, role, provider, model, effort, permissions
+        case manageAgents = "manage_agents"
         case strengthRank = "strength_rank"
         case credentialID = "credential_id"
     }
@@ -215,6 +221,7 @@ public struct ConnectSeatRequest: Encodable, Equatable, Sendable {
         try container.encode(strengthRank, forKey: .strengthRank)
         try container.encodeID(credentialID, forKey: .credentialID)
         try container.encodeIfPresent(permissions, forKey: .permissions)
+        try container.encodeIfPresent(manageAgents, forKey: .manageAgents)
     }
 }
 
@@ -485,12 +492,17 @@ public struct ChangeSeatRequest: Encodable, Equatable, Sendable {
     public var credentialID: Setting<UUID>
     public var enabled: Bool?
     public var permissions: SeatPermissions?
+    /// Manage agents (FR-207): `.set` gives its limits, `.clear` turns it off,
+    /// `.keep` leaves it as it is and is not sent.
+    public var manageAgents: Setting<ManageAgents>
 
     public init(
         name: String? = nil, role: SeatRole? = nil, model: Setting<String> = .keep,
         effort: Setting<String> = .keep, strengthRank: Setting<Int> = .keep,
-        credentialID: Setting<UUID> = .keep, enabled: Bool? = nil, permissions: SeatPermissions? = nil
+        credentialID: Setting<UUID> = .keep, enabled: Bool? = nil, permissions: SeatPermissions? = nil,
+        manageAgents: Setting<ManageAgents> = .keep
     ) {
+        self.manageAgents = manageAgents
         self.name = name
         self.role = role
         self.model = model
@@ -503,12 +515,14 @@ public struct ChangeSeatRequest: Encodable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case name, role, model, effort, enabled, permissions
+        case manageAgents = "manage_agents"
         case strengthRank = "strength_rank"
         case credentialID = "credential_id"
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try manageAgents.write(to: &container, forKey: .manageAgents)
         try container.encodeIfPresent(name, forKey: .name)
         try container.encodeIfPresent(role, forKey: .role)
         try model.write(to: &container, forKey: .model)

@@ -101,6 +101,11 @@ final class ConnectAgentModel {
     }
     var effort = ""
     var permissions = SeatPermissions()
+    /// Manage agents with its limits, off and with none chosen (FR-207).
+    var manage = ManageAgentsDraft()
+    /// Whether the server's agent management switch is on: only then does the
+    /// form offer Manage agents. Read when the form loads.
+    private(set) var offersManageAgents = false
 
     private(set) var phase: Phase = .editing
     private(set) var loginRead: LoginRead = .loading
@@ -123,6 +128,8 @@ final class ConnectAgentModel {
     /// Whether the session this screen was opened in is still the app's;
     /// nothing is sent once it is not.
     @ObservationIgnored private let sessionIsCurrent: @MainActor () -> Bool
+    /// Reads the server's agent management switch; off where nothing is given.
+    @ObservationIgnored private let agentManagement: @MainActor () async -> Bool
     @ObservationIgnored private var sent: (request: ConnectSeatRequest, key: IdempotencyKey)?
     @ObservationIgnored private let generalTestedProviders: [Provider]
     @ObservationIgnored private var finished = false
@@ -140,8 +147,10 @@ final class ConnectAgentModel {
         preferredLoginID: UUID? = nil, preferredName: String? = nil, tables: ProviderTables = .generated,
         binding: SolutionBinding? = nil,
         planCheck: @escaping @MainActor () async -> PlanEntitlements? = { .unlimited },
-        sessionIsCurrent: @escaping @MainActor () -> Bool = { true }
+        sessionIsCurrent: @escaping @MainActor () -> Bool = { true },
+        agentManagement: @escaping @MainActor () async -> Bool = { false }
     ) {
+        self.agentManagement = agentManagement
         self.api = api
         self.tables = tables
         self.planCheck = planCheck
@@ -248,6 +257,7 @@ final class ConnectAgentModel {
     var canConnect: Bool {
         phase == .editing && !finished && !trimmedName.isEmpty
             && AgentStrength(rawValue: strengthRank) != nil
+            && (!offersManageAgents || manage.isComplete)
             && (mode == .connectsOnItsOwn || (loginRead == .loaded && isModelAvailable))
     }
 
@@ -279,6 +289,9 @@ final class ConnectAgentModel {
     func load() async {
         guard !finished, !Task.isCancelled else { return }
         loginRead = .loading
+        let switchIsOn = await agentManagement()
+        guard !finished, !Task.isCancelled else { return }
+        offersManageAgents = switchIsOn
         do {
             let list = try await api.credentials()
             guard !finished, !Task.isCancelled else { return }
@@ -298,18 +311,24 @@ final class ConnectAgentModel {
 
     // MARK: connecting
 
+    /// The credentials Manage agents may name: the ones that carry out work.
+    var manageCredentials: [CredentialChoice] { allCredentials }
+
     private func makeRequest() -> ConnectSeatRequest? {
         let typed = trimmedName
+        let manageAgents = offersManageAgents ? manage.limits : nil
         let effortText = effortChoices.contains { $0.value == effort } ? effort : ""
         switch mode {
         case .runOnLogin:
             guard let login = selectedCredential else { return nil }
             return ConnectSeatRequest(
                 name: typed, role: role, provider: login.provider, model: modelName, effort: effortText,
-                strengthRank: strengthRank, credentialID: login.id, permissions: permissions)
+                strengthRank: strengthRank, credentialID: login.id, permissions: permissions,
+                manageAgents: manageAgents)
         case .connectsOnItsOwn:
             return ConnectSeatRequest(
-                name: typed, role: role, provider: provider, strengthRank: strengthRank, permissions: permissions)
+                name: typed, role: role, provider: provider, strengthRank: strengthRank, permissions: permissions,
+                manageAgents: manageAgents)
         }
     }
 
