@@ -173,7 +173,8 @@ final class SignInModel {
 
     var failureText: String? {
         if let notice { return notice.text }
-        if case .failed(_, let retryAfter?) = state { SignInCopy.localPasswordWait(seconds: retryAfter) } else { failure?.text }
+        if case .failed(_, let retryAfter?) = state { return SignInCopy.localPasswordWait(seconds: retryAfter) }
+        return failure?.text
     }
 
     private func forgetKey() { pendingKey = nil }

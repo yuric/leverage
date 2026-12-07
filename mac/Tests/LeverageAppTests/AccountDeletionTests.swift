@@ -200,7 +200,7 @@ final class AccountDeletionTests {
         let signingIn = DispatchSemaphore(value: 0)
         let app = await signedIn(deletion: StubURLProtocol.Answer(status: 204, json: "").held(until: hold), then: [
             .init(status: 204, json: ""),
-            StubURLProtocol.Answer(status: 401, json: #"{"error":"Check your email and password."}"#).held(until: signingIn),
+            StubURLProtocol.Answer(status: 401, json: #"{"error":"Check your email and password, and verify your email before signing in."}"#).held(until: signingIn),
         ])
         let deletion = Task { try await app.deleteHostedAccount(password: ShellFixtures.madeUpPassword) }
         #expect(await ShellFixtures.eventually { self.accountRequests.contains { $0.url?.path == "/account_deletion" } })
