@@ -28,11 +28,13 @@ module Leverage
     # Blocked tags naming it, TaskTags.on_done) and its question jobs are
     # withdrawn. Every path to Done calls this: settle, Report action
     # done and Record deploy receipt for the last open action, and Review
-    # passes with no outward action. Returns the task.done Event.
+    # passes with no outward action. Context#emit refuses task.done
+    # anywhere else (test/engine/one_completion_test.rb). Returns the
+    # task.done Event.
     def complete(ctx, task)
       Leases.end_lease(ctx, task)
       task.update!(state: "done", holder_seat_id: nil, resume_pending_since: nil)
-      done = ctx.emit("task.done", task: task, payload: {})
+      done = ctx.completing_task { ctx.emit("task.done", task: task, payload: {}) }
       Questions.withdraw_jobs(ctx, task)
       done
     end
