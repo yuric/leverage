@@ -3,8 +3,8 @@
 Status: Proposed
 
 Proposed on 7 December 2026, in a delegated run. The orchestrator ruled
-on it overnight under the owner's delegation, and the owner confirms. It
-waits for the owner ([question 71](../IMPLEMENTATION.md#questions-for-the-owner)).
+on it overnight under the owner's delegation; the owner has yet to
+confirm it. It waits for the owner ([question 71](../IMPLEMENTATION.md#questions-for-the-owner)).
 
 It amends one item of each of two accepted ADRs, which stay Accepted:
 item 3 of [ADR 0004](0004-one-app-bundle-for-the-first-run.md) ("with the
