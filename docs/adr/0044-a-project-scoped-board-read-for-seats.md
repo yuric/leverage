@@ -85,9 +85,9 @@ and the id and reset time of the account a task waits for.
    | Kind | Counted | Why |
    | --- | --- | --- |
    | `past_round_limit` | Yes | Opens on a failed review past the round limit (`fail_review.rb`); closes on the owner's One more round, a contract edit or Cancel. |
-   | `check_past_rerun_limit` | Yes | Opens when a model-checked gate would run a fourth time in a round on changed inputs, counted per rule, hook, round and subject (`RerunLimit`, `evaluation_builder.rb`); closes on the owner's override, a contract edit, the rule turned off, or the end of the command it waits on. |
    | `access_request` | Yes | Opens on the holder's own access request (`request_access.rb`); closes when the owner marks it granted or cancels. The `access` hold is not seat-bound. |
    | `agent_task_incomplete` | Yes | Opens when the contract check of a task a seat added fails at `task.before_ready` (`agent_tasks.rb`); closes on a contract change or Cancel. |
+   | `check_past_rerun_limit` | No | Closes when its pending command is cancelled, which a reviewer's limit or sign-out with no candidate (`Handoff.cancel_reviewers_pending`), a seat stopped, disabled or removed (`SeatRuns.cancel_pending`) or a lease expiry causes. |
    | `question_passed_on` | No | Also opens when the orchestrator's question job misses twice (`Questions.miss_job`), and a job is claimed only by a connected seat with an account `Candidates.first_available` finds (`jobs.rb`), so its opening shows whether an orchestrator could work. |
    | `approval` | No | Also opens when an approval job misses twice (`job_timer.rb`), as a question does, and a Deploy a live app's opens only when the helper records the image digest after a Docker build (`finishing.rb`, `record_image_digest.rb`). |
    | `stopped_action` | No | The helper stops a Deploy a live app with `push_grant_refused`, which the hosting service gives for a disabled account or a full live apps limit (hosted apps HA-18, HA-23), or with `build_failed`. |
@@ -100,6 +100,7 @@ and the id and reset time of the account a task waits for.
    | `snapshot_failed`, `deploy_failed`, `app_change_failed` | No | Open and clear on the helper's and the hosting service's results. |
    | `reclaimed_task_waiting` | No | Opens when a task stays in Ready after its builder's lease expired, until a seat claims it (`reclaim_wait.rb`). |
    | `account_signed_out`, `token_stopped`, `limit_with_no_reset_time`, `task_budget_reached` | No | Account, credential and spend state. |
+   | `project_budget_reached`, `orchestrator_offline`, `agent_tasks_at_limit`, `agent_restart_failed`, `subscription_payment_failed`, `agent_mentioned_you` | No | Not about a task. |
 
    The count can show that a project has a held task without a counted
    item, but not which of a limit, a sign-out, a budget, an owner hold or
@@ -154,10 +155,6 @@ and the id and reset time of the account a task waits for.
   time can see a held task lose its hold and holder together, which
   happens only when the lease of a limit, sign-out or seat-pause hold
   ends. It cannot tell which. Question 67 keeps this open for the owner.
-- A counted Check past the re-run limit item also closes when the command
-  it waits on ends, which any hold opening on a provisional claim causes
-  (`Holds.open` lapses the claim). The read then shows the holder gone
-  while the task stays held, whichever hold opened.
 - One more server setting to document in DEPLOY.md, one more transport
   error code in the interface schema, and one more table, the read counts.
   The count table is not a replay table, so `leverage:verify_log` does not
