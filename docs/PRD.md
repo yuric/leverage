@@ -1130,63 +1130,77 @@ The owner chose how a token carries out a task: through a command-line harness t
 ### What a build may run: functional requirements
 
 A build's tool is started in its work folder in a mode that lets it edit
-files. Whether it can also run the project's own checks, or commit, is not
-settled. In one maintainer run on 2026-12-05 (Claude Code 2.1.325, the
-runner's build flags) a Claude Code build ran no command and asked for
-access ([#376](https://github.com/yuric/leverage/issues/376)). Codex builds
-in a sandbox that lets it write only inside the work folder. When the work
-folder is a git worktree, the repository's own folders lie outside it, and
-no real Codex build has been run to show whether it can run tests or
-commit. These requirements say what a build may run and how the runner
-passes it to each tool. The design is
+files. Whether it can also run the project's own checks is not settled. In
+one maintainer run on 2026-12-05 (Claude Code 2.1.325, the runner's build
+flags) a Claude Code build ran no command and asked for access
+([#376](https://github.com/yuric/leverage/issues/376)). Codex builds in a
+sandbox that lets it write only inside the work folder, and no real Codex
+build has been run to show whether it can run tests. These requirements
+say what a build may run, how the runner passes it to each tool, and how
+the runner itself commits a build's work. The design is
 [ADR 0045](adr/0045-what-a-build-may-run.md) (Proposed). (Proposed by the
 orchestrator under the owner's delegation, 2026-12-07, for item 5 of
 [#59](https://github.com/yuric/leverage/issues/59).)
 
 | ID | Requirement |
 | --- | --- |
-| FR-216 | Each project has build commands: an ordered list of command lines that a build of the project's tasks may run in its work folder, such as `swift test` or `npm run lint`. The list is empty until the owner sets it. Each entry is a program's bare name, not a path, followed by fixed leading arguments, and a build may add arguments after them. An entry is refused when it holds a shell operator, a redirection, a substitution or a variable (`;`, `&`, `\|`, `<`, `>`, a backquote or `$`), when it is longer than 200 characters, when its program is `gh`, `hub` or `glab`, or when its program is `git` and its first argument is not one of `add`, `commit`, `status`, `diff`, `log` and `show`. So no entry pushes, merges, rebases or reaches a remote. A list of more than 20 entries is refused. Only the owner sets the list, with an owner command on the project that writes an event. No seat, task text, comment, project brief or file in the work folder adds an entry. The briefing lists the project's build commands, and they are part of the briefing hash, like the project brief. A task with no project has no build commands. Build commands are behind a server switch, off by default, that the owner turns on in the server's own configuration, and that no owner command, seat or app control can set. While it is off the server refuses the command that sets the list, the project's read says build commands are not offered so the app shows no control for them, and every briefing carries an empty list, so the runner passes nothing and builds run as they do today. Turning it off again has the same effect at once, and keeps the lists already set. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
-| FR-217 | The runner passes a build's project build commands to its tool, in the way its harness descriptor records with evidence. A build's run on a criterion or a blocker can then run each entry, with added arguments, in its work folder without asking. The runner passes them to no other run: not a review, a rule check, a job, a mention reply, a recommendation, or a run that carries out an outward action. It checks each entry again as FR-216 says before it passes it, and passes none of the list when one fails. It never passes a mode or flag that skips permissions. The tool gains no folder to write outside its work folder except as FR-218 says. Each harness descriptor records, with evidence, whether its tool then runs only the listed commands. Where it does not, the list says what a build must be able to run and is not a limit, and [DEPLOY.md](DEPLOY.md#folders-a-tool-may-change) names that harness. A harness's `can_run_commands` fact names, as its evidence, a run in which a build on that harness ran a project's build command under the runner's flags. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
-| FR-218 | When a project's build commands include `git commit`, a build may commit its work to the git repository of its work folder. The runner then lets the tool write that repository's own folders, the ones `git rev-parse --git-dir` and `git rev-parse --git-common-dir` name for the work folder, which lie outside it when the work folder is a git worktree. It adds no other folder outside the work folder, and never one that [Folders a tool may change](DEPLOY.md#folders-a-tool-may-change) refuses. The runner adds these folders only for a harness whose descriptor shows, with evidence, that its tool runs only the listed commands; on any other harness a build gets no folder for a commit. A build never pushes, merges or otherwise sends its work outside the Mac except through an outward action the owner approves: no entry FR-216 admits does, and the runner passes no credential or remote setting for it. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
+| FR-216 | Each project has build commands: an ordered list of command lines that a build of the project's tasks may run in its work folder, such as `swift test` or `npm run lint`. The list is empty until the owner sets it. An entry is words separated by single spaces, and every character is a letter, a digit, or one of `.`, `_`, `-`, `:`, `=`, `/` and `+`. Anything else is refused, among them quotes, parentheses, commas, `*`, `\`, `$`, `;`, `&`, `\|`, `<`, `>`, a backquote, a tab and a line break. The first word is the program's bare name, not a path, and a build may add arguments after the entry. An entry whose program is a shell, an interpreter or package runner that runs code given on its command line, a program that runs another program (such as `env`, `xargs`, `sudo` or `timeout`), a network tool, or a version control program (`git`, `gh`, `hub`, `glab` among them) is refused; the contract keeps the list of refused programs. An entry longer than 200 characters, or a list of more than 20 entries, is refused. Only the owner sets the list, with an owner command on the project that writes an event. No seat, task text, comment, project brief or file in the work folder adds an entry. The briefing lists the project's build commands, and they are part of the briefing hash, like the project brief. A task with no project has no build commands. Where the owner sets the list, the app says that a listed command runs code the project defines, which a build can change, and that such code can reach the network and push with the owner's own credentials unless the tool's sandbox stops it. Build commands, and the commit of FR-218, are behind a server switch, off by default, that the owner turns on in the server's own configuration, and that no owner command, seat or app control can set. While it is off the server refuses the commands that set the list and the commit setting, the project's read says neither is offered so the app shows no control for them, and every briefing carries an empty list and no commit, so the runner passes nothing, commits nothing, and builds run as they do today. Turning it off again has the same effect at once, and keeps what was set. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
+| FR-217 | The runner passes a build's project build commands to its tool, in the way its harness descriptor records with evidence. A build's run on a criterion or a blocker can then run each entry, with added arguments, in its work folder without asking. The runner passes them to no other run: not a review, a rule check, a job, a mention reply, a recommendation, or a run that carries out an outward action. It checks each entry again as FR-216 says before it passes it, and passes none of the list when one fails. It never passes a mode or flag that skips permissions, and it gives the tool no folder to write outside its work folder. Each harness descriptor records, with evidence, how an entry is written into the tool's rule, with a test of that rendering, whether the tool then runs only the listed commands, and whether its sandbox stops the network. Where the tool is not limited to the list, the list says what a build must be able to run and is not a limit, and [DEPLOY.md](DEPLOY.md#folders-a-tool-may-change) names that harness. No entry names a push, but only where the tool's sandbox stops the network can a listed command not push: elsewhere, as on Claude Code, code a listed command runs can push with the owner's credentials. A harness's `can_run_commands` fact names, as its evidence, a run in which a build on that harness ran a project's build command under the runner's flags. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
+| FR-218 | A project has the setting Commit after each build, off until the owner turns it on. When it is on and the work folder is in a git repository with a branch checked out, the runner, not the build's tool, commits the work after each build's run on a criterion or a blocker that ends with evidence. Before the tool runs, the runner records the repository's folders, the branch and its commit. It commits only when they are unchanged, and only onto that branch; otherwise it commits nothing and says why in the seat's log and the run's transcript. It commits so that nothing the repository or the build controls runs: no hook (`--no-verify`, `core.hooksPath` set to an empty place), no file system monitor, no clean or smudge filter, text conversion or external diff program, and no configuration a file in the work folder includes; and with an environment that holds no git, SSH or credential variable. It never pushes, fetches, merges or moves another branch, and its author and committer are its own, not read from the repository. A build gets no git command and no write access to a git folder outside its work folder. Pushing or merging goes only through an outward action the owner approves. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
 
 ### What a build may run adds to the contract
 
 Proposed by the orchestrator under the owner's delegation, 2026-12-07.
 
-- The owner command that sets a project's build commands, in the owner
-  interface schema, and the event it writes, in the Event types table and
-  the registry, with the project and the whole list.
+- The owner commands that set a project's build commands and its Commit
+  after each build setting, in the owner interface schema, and the events
+  they write, in the Event types table and the registry.
 - A refusal code for an entry or a list that FR-216 refuses, in the
-  registry and the Specific refusals paragraph.
-- The project's build commands in the briefing and its hash.
+  registry and the Specific refusals paragraph, and the list of refused
+  programs.
+- The project's build commands and commit setting in the briefing and its
+  hash.
 - The server switch of FR-216, in the server's configuration only, and
-  whether build commands are offered in the project's read.
-- In each harness descriptor and its schema: how the build commands reach
-  the tool, whether the tool then runs only them, and how the repository's
-  folders of FR-218 reach it, each with a source and its evidence.
+  whether build commands and the commit are offered in the project's read.
+- In each harness descriptor and its schema: how an entry is rendered into
+  the tool's rule, whether the tool then runs only the listed commands,
+  and whether its sandbox stops the network, each with a source and its
+  evidence.
 
 ### Acceptance criteria for what a build may run
 
 - [ ] Tests with stand-in tools show the list passed to a build's run on a
   criterion and to no review, rule check, job, mention reply,
   recommendation or outward action's run. They also show each entry FR-216
-  refuses refused by the server and by the runner, and a seat's attempt to
-  set the list refused.
+  refuses refused by the server and by the runner, among them `env git
+  push`, `sh -c`, `bash`, `xargs`, `ssh`, `curl`, `node -e`, `npx`, `git
+  commit`, `gh`, and entries with a quote, a parenthesis, a comma, `*`,
+  `\` or a line break, such as `npm test) Bash(git push`; and a seat's
+  attempt to set the list refused.
+- [ ] For each harness, a test renders every admitted entry into the
+  tool's rule and shows that the rule admits that entry and nothing wider.
 - [ ] Tests show that with the switch off, its default, the server refuses
-  the command that sets the list, the project's read offers no build
-  commands, the app shows no control for them, and a briefing carries an
-  empty list even for a project that has one; and that no owner command
-  or seat call can turn the switch on.
-- [ ] Tests show that no entry FR-216 admits can push, merge or reach a
-  remote, and that a harness not limited to the list gets no repository
-  folder.
+  the commands that set the list and the commit setting, the project's
+  read offers neither, the app shows no control for them, and a briefing
+  carries an empty list and no commit even for a project that has them;
+  and that no owner command or seat call can turn the switch on.
+- [ ] Tests of the runner's commit show that none of these runs or is
+  followed: a planted `pre-commit`, `commit-msg` or `post-commit` hook (one
+  that pushes among them), `core.hooksPath`, `core.fsmonitor`, a clean or
+  smudge filter, a `textconv` or external diff program, or an
+  `include.path` in the repository's configuration. They also show that
+  nothing is committed when the `.git` file, `core.worktree`, the branch
+  or the repository's folders changed during the run, and that the commit
+  moves only the recorded branch and pushes nothing.
 - [ ] A real-tool check (`scripts/real_harness_facts.sh`) shows a Claude
-  Code builder and a Codex builder each running a project's test command
-  and committing, in a work folder that is a git worktree. Each harness
-  descriptor's `can_run_commands` evidence names that run.
+  Code builder and a Codex builder each running a project's test command,
+  and the runner committing their work, in a work folder that is a git
+  worktree. Each harness descriptor's `can_run_commands` evidence names
+  that run.
 - [ ] [Folders a tool may change](DEPLOY.md#folders-a-tool-may-change)
-  says what a build may run, and names each harness whose tool is not
-  limited to the list.
+  says what a build may run, names each harness whose tool is not limited
+  to the list or whose sandbox does not stop the network, and says how the
+  runner commits.
 
 ### Acceptance criteria for Providers and harnesses
 
