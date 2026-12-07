@@ -49,8 +49,13 @@ deployment publishes the homepage signup links after review and CI pass.
 Complete the public signup checks above, the [public-site acceptance checks](#acceptance-on-the-public-site)
 and the [additional release gates](#additional-release-gates) before the first invitation.
 
-- [ ] Confirm the operator receives alerts for signup throttles, delivery
-  failures, bounces and complaints.
+- [x] Confirm the operator receives alerts for signup throttles, delivery
+  failures, bounces and complaints. On 2026-12-07 the account service's
+  11 alarms read OK and its alert email subscription was confirmed
+  ([Alarms](../infra/accounts/README.md#alarms)); ticked by an overnight
+  ruling under the owner's delegation, which the owner confirms.
+  Invitations stay held until the Hosted apps alert emails are confirmed
+  too ([Budget stop](../infra/hosted-apps/README.md#budget-stop)).
 - [x] On 2026-12-04 the release owner accepted the independent-mailbox
   five-minute missing-verification alert without a live test.
 - [ ] Complete the same-account website and Mac journeys before inviting a
