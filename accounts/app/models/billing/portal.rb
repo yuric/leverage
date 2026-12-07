@@ -7,7 +7,6 @@ module Billing
     FLOWS = %w[payment_method_update subscription_update subscription_cancel].freeze
 
     class UnsafeClassicGrant < StandardError; end
-    class UnsafeCustomerEmail < StandardError; end
 
     # The configuration the portal opens with: the one
     # STRIPE_PORTAL_CONFIGURATION names, else Stripe's default. It is made
@@ -35,14 +34,28 @@ module Billing
       raise UnsafeClassicGrant, "To grant this upgrade on Stripe classic billing, turn off portal prorations for price and quantity changes and immediate cancellation. Then review the upgrade again."
     end
 
-    # The account's email is the Customer's (FR-022). Stripe tells the
-    # service of no email change made in the portal, so the portal must not
-    # offer one. A configuration that does not say is refused as well.
-    def self.verify_customer_email!(config = configuration)
+    EMAIL_UPDATES_WARNING = "The customer portal configuration lets customers change their email, or does not say. " \
+      "Leverage sets the account's email back on the next customer.updated event; turn off email updates " \
+      "in the portal's customer information settings in Stripe to avoid the drift.".freeze
+
+    # The account's email is the Customer's (FR-022), and Stripe tells the
+    # service of no email change made in the portal. A configuration that
+    # allows one, or does not say, is warned of once per process and still
+    # opens: a portal that would not open would also stop the owner
+    # updating the payment method after a failed renewal. The drift is
+    # corrected on the Customer's next customer.updated event
+    # (Sync.customer_email!).
+    def self.warn_of_customer_email(config, logger: Rails.logger)
       updates = config&.[](:features)&.[](:customer_update)
       return if updates && (!updates[:enabled] || !Array(updates[:allowed_updates]).include?("email"))
 
-      raise UnsafeCustomerEmail, "The customer portal configuration lets customers change their email. Turn off email updates in the portal's customer information settings in Stripe."
+      first = @warning_mutex.synchronize { !@email_warned && (@email_warned = true) }
+      logger.warn(EMAIL_UPDATES_WARNING) if first
+    end
+
+    # For tests: warn again on the next portal session.
+    def self.forget_email_warning
+      @warning_mutex.synchronize { @email_warned = false }
     end
 
     # Open the chosen flow under the same account lock as granting and
@@ -65,7 +78,7 @@ module Billing
           params[:flow_data][flow.to_sym] = { subscription: subscription.stripe_subscription_id } unless flow == "payment_method_update"
         end
         config = configuration
-        verify_customer_email!(config)
+        warn_of_customer_email(config)
         verify_classic_grant!(config) if subscription&.ongoing? && subscription.grant_funded_plan
         # A portal session is not a row of the service's own, so each request
         # carries a fresh key; the gem reuses it on its own retries.
@@ -74,10 +87,9 @@ module Billing
       end
     rescue UnsafeClassicGrant
       :grant_portal_unavailable
-    rescue UnsafeCustomerEmail => error
-      # The operator's to fix in Stripe; the owner is told to try later.
-      Rails.logger.error(error.message)
-      :portal_unavailable
     end
+
+    @warning_mutex = Mutex.new
+    @email_warned = false
   end
 end

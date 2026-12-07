@@ -81,7 +81,6 @@ class AccountDeletionsController < ApplicationController
     url = Billing::Portal.open(user, nil)
     return problem(NO_PORTAL, :conflict) if url == :no_customer
     return problem(GRANT_PORTAL, :conflict) if url == :grant_portal_unavailable
-    return problem(PORTAL_FAILED, :service_unavailable) if url == :portal_unavailable
     return problem(PORTAL_FAILED, :bad_gateway) unless url.is_a?(String) && url.start_with?("https://")
 
     @portal_url = url

@@ -66,11 +66,11 @@ flow into a live payment.
 - Bind the owner to the service-issued owner ID and to the Stripe Customer for
   that environment. The service verifies that binding and authorizes every
   billing operation. FR-022 says what identifies the owner to the service and
-  what Stripe receives. The account's email is the Customer's: turn off
-  email updates in every portal configuration, since Stripe reports no
-  change made there; the service refuses a portal that allows them and
-  sets a changed Customer email back on `customer.updated`. For plan
-  selection, the Mac app supplies a stable plan
+  what Stripe receives. The account's email is the Customer's: the service
+  sets a changed Customer email back on `customer.updated`. Turning off
+  email updates in every portal configuration is recommended, since Stripe
+  reports no change made there; the service warns of a configuration that
+  allows them and still opens the portal. For plan selection, the Mac app supplies a stable plan
   key and authenticated owner context. The service resolves the Price and
   controls session creation. Besides the secret key of FR-021, signing
   secrets and Stripe client secrets also stay off the Mac. Email alone is

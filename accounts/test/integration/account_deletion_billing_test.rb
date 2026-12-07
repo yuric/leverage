@@ -1113,8 +1113,11 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     bill_an_older_subscription
     @saved_environment["STRIPE_PORTAL_CONFIGURATION"] = ENV["STRIPE_PORTAL_CONFIGURATION"]
     ENV["STRIPE_PORTAL_CONFIGURATION"] = "bpc_test_deletion"
+    # A configuration that lets the customer change their email still
+    # opens (FR-022): the drift is set back on customer.updated.
     stub_stripe(:get, "/billing_portal/configurations/bpc_test_deletion", { id: "bpc_test_deletion",
-      object: "billing_portal.configuration", active: true, features: { customer_update: { enabled: false, allowed_updates: ["email"] } } })
+      object: "billing_portal.configuration", active: true,
+      features: { customer_update: { enabled: true, allowed_updates: %w[name email address phone] } } })
     stub_stripe(:post, "/billing_portal/sessions", { id: "bps_test_1", object: "billing_portal.session", url: PORTAL_URL })
     submit_form "/session/new", "/session", session: { email_address: EMAIL, password: PASSWORD }
     submit_form "/account_deletion/new", "/account_deletion", account_deletion: { password: PASSWORD, confirmation: "delete" }
@@ -1160,16 +1163,6 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     submit_form "/account_deletion/new", "/account_deletion", account_deletion: { password: PASSWORD, confirmation: "delete" }
     assert_response :conflict
     form = portal_form
-
-    # A portal that would let the owner change the Customer's email does
-    # not open (FR-022).
-    unsafe = stub_stripe(:get, "/billing_portal/configurations", { object: "list", has_more: false, data: [{ id: "bpc_test",
-      object: "billing_portal.configuration", active: true, features: { customer_update: { enabled: true, allowed_updates: ["email"] } } }] })
-    open_portal_from(form)
-    assert_response :service_unavailable
-    assert_select "[role=status]", AccountDeletionsController::PORTAL_FAILED
-    assert_not_requested :post, PORTAL
-    remove_request_stub(unsafe)
 
     stub_stripe(:post, "/billing_portal/sessions", { error: { type: "api_error", message: "made-up outage" } }, status: 500)
     open_portal_from(form)
