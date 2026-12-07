@@ -9,6 +9,9 @@ struct ConnectAgentSheet: View {
     /// The roster read's `board_read_offered` (FR-213); off where no roster
     /// was read, as from Needs you.
     var boardReadOffered = false
+    /// The roster read's `agent_actions_enabled` (FR-210); off where no
+    /// roster was read.
+    var agentActionsEnabled = false
     let connected: @MainActor () -> Void
     let finish: @MainActor () -> Void
     let addLogin: @MainActor () -> Void
@@ -23,7 +26,7 @@ struct ConnectAgentSheet: View {
                 preferredName: SetupChecklistHelp.preferredAgentName(context.setup), binding: binding,
                 planCheck: { [subscription = context.subscription] in await subscription.entitlementsForCount() },
                 sessionIsCurrent: { [subscription = context.subscription] in subscription.isCurrent },
-                agentActionsSwitch: { [owner = context.owner] in (try? await owner.seats())?.agentActionsEnabled == true },
+                agentActionsEnabled: agentActionsEnabled,
                 boardReadOffered: boardReadOffered)
         }
         ConnectAgentForm(

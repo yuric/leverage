@@ -143,6 +143,17 @@ public struct OutwardActionDraft: Equatable, Identifiable, Sendable {
     public var description = ""
     /// The advisory condition (FR-212); empty when there is none.
     public var condition = ""
+    /// The agent that added the existing action this is, with the kind and
+    /// description it had (FR-211); nil for an action the owner wrote.
+    public var agentMark: AgentActionMark?
+
+    /// Whether the edit changed the kind or description of an action an agent
+    /// added: the server then replaces it with an action of the owner's
+    /// (FR-211), which the approval policy may approve.
+    public var losesAgentMark: Bool {
+        guard let agentMark else { return false }
+        return kind != agentMark.kind || description != agentMark.description
+    }
 
     /// The longest condition the server takes.
     public static let conditionLimit = 500
@@ -166,6 +177,20 @@ public struct OutwardActionDraft: Equatable, Identifiable, Sendable {
         return ActionInput(
             kind: kind, description: description, id: actionID,
             condition: trimmed.isEmpty ? nil : String(trimmed.prefix(Self.conditionLimit)))
+    }
+}
+
+/// Who added an existing action, and the kind and description that keep the
+/// mark (FR-211).
+public struct AgentActionMark: Equatable, Sendable {
+    public let seatID: UUID
+    public let kind: ActionKind
+    public let description: String
+
+    public init(seatID: UUID, kind: ActionKind, description: String) {
+        self.seatID = seatID
+        self.kind = kind
+        self.description = description
     }
 }
 

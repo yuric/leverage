@@ -221,6 +221,12 @@ struct ContractActionFields: View {
                         .textFieldStyle(.roundedBorder)
                     Button(AddTaskCopy.removeAction.text) { actions.removeAll { $0.id == action.id } }
                 }
+                if let note = Self.agentNote(action) {
+                    Text(note.text)
+                        .font(.system(size: Tokens.FontSize.small, weight: action.losesAgentMark ? .semibold : .regular))
+                        .foregroundStyle(action.losesAgentMark ? Tokens.Palette.text : Tokens.Palette.text2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if action.kind != .deploy {
                     if editsConditions {
                         TextField(AddTaskCopy.actionConditionPlaceholder.text, text: $action.condition)
@@ -243,5 +249,14 @@ struct ContractActionFields: View {
             }
             Button(AddTaskCopy.addAction.text) { actions.append(OutwardActionDraft()) }
         }
+    }
+
+    /// What the form says under an action an agent added (FR-211, FR-212):
+    /// that only the owner approves it, or, once its kind or description
+    /// changed, that it becomes the owner's. Nothing for any other action, so
+    /// the form is as it was for a task with none.
+    static func agentNote(_ action: OutwardActionDraft) -> AddTaskCopy? {
+        guard action.agentMark != nil else { return nil }
+        return action.losesAgentMark ? .actionBecomesOwners : .actionAddedByAgent
     }
 }

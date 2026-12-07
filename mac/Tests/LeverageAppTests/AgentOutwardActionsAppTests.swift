@@ -30,10 +30,9 @@ struct AgentOutwardActionsAppTests {
         return owner
     }
 
-    private func connectModel(_ owner: FakeOwnerAPI) -> ConnectAgentModel {
-        ConnectAgentModel(
-            api: owner, copy: { _ in }, onConnected: {},
-            agentActionsSwitch: { (try? await owner.seats())?.agentActionsEnabled == true })
+    /// The presenter passes the roster's flag, as RosterView does.
+    private func connectModel(_ owner: FakeOwnerAPI, enabled: Bool?) -> ConnectAgentModel {
+        ConnectAgentModel(api: owner, copy: { _ in }, onConnected: {}, agentActionsEnabled: enabled == true)
     }
 
     private func connectBody(_ owner: FakeOwnerAPI) -> [String: JSONValue] {
@@ -46,7 +45,7 @@ struct AgentOutwardActionsAppTests {
     @Test("Connect offers no toggle and sends no may_add_actions when the roster has no flag", arguments: [nil, false] as [Bool?])
     func connectWithoutFlag(_ flag: Bool?) async {
         let owner = connectOwner(enabled: flag)
-        let model = connectModel(owner)
+        let model = connectModel(owner, enabled: flag)
         await model.load()
         #expect(!model.offersAddActions)
         model.mayAddActions = true
@@ -58,7 +57,7 @@ struct AgentOutwardActionsAppTests {
     @Test("Connect offers the toggle, off by default, and sends its value when the flag is true")
     func connectWithFlag() async {
         let owner = connectOwner(enabled: true)
-        let model = connectModel(owner)
+        let model = connectModel(owner, enabled: true)
         await model.load()
         #expect(model.offersAddActions)
         #expect(!model.mayAddActions)
@@ -67,7 +66,7 @@ struct AgentOutwardActionsAppTests {
         #expect(connectBody(owner)["may_add_actions"] == .bool(false))
 
         let second = connectOwner(enabled: true)
-        let other = connectModel(second)
+        let other = connectModel(second, enabled: true)
         await other.load()
         other.mayAddActions = true
         other.name = "Builder"
@@ -75,12 +74,14 @@ struct AgentOutwardActionsAppTests {
         #expect(connectBody(second)["may_add_actions"] == .bool(true))
     }
 
-    @Test("Connect reads no roster for the toggle where no reader is given")
-    func connectWithoutReader() async {
+    @Test("Connect reads no roster of its own for the toggle, and offers none where the presenter passes no flag",
+          arguments: [false, true])
+    func connectReadsNoRoster(_ passed: Bool) async {
         let owner = connectOwner(enabled: true)
-        let model = ConnectAgentModel(api: owner, copy: { _ in }, onConnected: {})
+        let model = passed
+            ? connectModel(owner, enabled: true) : ConnectAgentModel(api: owner, copy: { _ in }, onConnected: {})
         await model.load()
-        #expect(!model.offersAddActions)
+        #expect(model.offersAddActions == passed)
         #expect(Fixtures.calls(owner, .listSeats).isEmpty)
     }
 
@@ -269,5 +270,34 @@ struct AgentOutwardActionsAppTests {
         ]
         #expect(EditContractModel.identified(drafts, in: [marked, conditioned]).map(\.actionID) == [nil, actionID, nil])
         #expect(EditContractModel.identified(Array(drafts.prefix(1)), in: [marked]).map(\.actionID) == [actionID])
+    }
+
+    @Test("the form marks an action an agent added and says when an edit makes it the owner's, and shows nothing for any other")
+    func formMarksAgentAction() {
+        let marked = Action(
+            id: actionID, taskID: taskID, kind: .publish, description: "Publish", state: .contracted, addedBySeatID: seatID)
+        let conditioned = Action(
+            id: UUID(), taskID: taskID, kind: .send, description: "Send", state: .contracted, condition: "Later")
+        var drafts = EditContractModel.identified(
+            [
+                OutwardActionDraft(kind: .publish, description: "Publish"),
+                OutwardActionDraft(kind: .send, description: "Send", condition: "Later"),
+                OutwardActionDraft(kind: .send, description: "Typed")
+            ], in: [marked, conditioned])
+        #expect(drafts.map { $0.agentMark?.seatID } == [seatID, nil, nil])
+        #expect(drafts.map(ContractActionFields.agentNote) == [.actionAddedByAgent, nil, nil])
+        drafts[0].condition = "CI is green"
+        #expect(ContractActionFields.agentNote(drafts[0]) == .actionAddedByAgent)
+        drafts[0].description = "Publish the post"
+        #expect(drafts[0].losesAgentMark)
+        #expect(ContractActionFields.agentNote(drafts[0]) == .actionBecomesOwners)
+        drafts[0].description = "Publish"
+        drafts[0].kind = .send
+        #expect(ContractActionFields.agentNote(drafts[0]) == .actionBecomesOwners)
+        drafts[0].kind = .publish
+        #expect(!drafts[0].losesAgentMark)
+        for note in [AddTaskCopy.actionAddedByAgent, .actionBecomesOwners] {
+            #expect(note.text.contains("approval policy") && note.text.contains("orchestrator"))
+        }
     }
 }

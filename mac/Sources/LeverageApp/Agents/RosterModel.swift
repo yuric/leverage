@@ -169,7 +169,8 @@ final class RosterModel {
     @ObservationIgnored private let testedProviders: [Provider]
     @ObservationIgnored private let tables: ProviderTables
     @ObservationIgnored private var seats: [UUID: Seat] = [:]
-    @ObservationIgnored private var agentActionsEnabled: Bool?
+    /// The last roster read's `agent_actions_enabled`, which Connect and Change take.
+    @ObservationIgnored private(set) var agentActionsEnabled: Bool?
     /// The last roster read's `board_read_offered`, which Connect and Change take.
     @ObservationIgnored private(set) var boardReadOffered = false
     @ObservationIgnored private var credentials: [ConnectAgentModel.CredentialChoice] = []

@@ -99,7 +99,8 @@ final class EditContractModel {
     /// gets that action's id, so the server keeps its row and who added it
     /// also when the suggestion changed its condition (FR-211): first an
     /// action with the same kind, description and condition, then one an
-    /// agent added with the same kind and description.
+    /// agent added with the same kind and description. An action an agent
+    /// added keeps that mark in the form, which shows it.
     static func identified(_ drafts: [OutwardActionDraft], in actions: [Action]) -> [OutwardActionDraft] {
         let pool = actions.filter { $0.condition != nil || $0.addedBySeatID != nil }
         var taken = Set(drafts.compactMap(\.actionID))
@@ -117,6 +118,9 @@ final class EditContractModel {
             for index in drafts.indices where drafts[index].actionID == nil {
                 guard let found = pool.first(where: { !taken.contains($0.id) && matches($0, drafts[index]) }) else { continue }
                 drafts[index].actionID = found.id
+                drafts[index].agentMark = found.addedBySeatID.map {
+                    AgentActionMark(seatID: $0, kind: found.kind, description: found.description)
+                }
                 taken.insert(found.id)
             }
         }

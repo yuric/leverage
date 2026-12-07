@@ -11,6 +11,7 @@ enum AddTaskCopy: OwnerFacingCopy {
     case projectLabel, noProject, actionsLabel
     case actionKindLabel, actionDescription, actionDescriptionHint, addAction, removeAction
     case actionConditionPlaceholder, actionConditionShown, removeCondition
+    case actionAddedByAgent, actionBecomesOwners
     case actionPublish, actionPay, actionSend, actionDelete, actionDeploy
     case priorityLabel, priorityLow, priorityNormal, priorityHigh
     case workLabel, workPlaceholder, workHint
@@ -56,6 +57,10 @@ enum AddTaskCopy: OwnerFacingCopy {
         case .actionConditionPlaceholder: "Condition (optional)"
         case .actionConditionShown: "Condition: {condition}"
         case .removeCondition: "Remove condition"
+        case .actionAddedByAgent:
+            "An agent added this action, so only you can approve it. Changing its kind or description makes it yours, and the approval policy or an orchestrator may then approve it."
+        case .actionBecomesOwners:
+            "You changed what an agent added: on save this becomes your action, and the approval policy or an orchestrator may then approve it."
         case .actionPublish: "Publish"
         case .actionPay: "Pay"
         case .actionSend: "Send"
