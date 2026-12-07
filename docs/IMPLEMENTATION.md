@@ -4081,11 +4081,26 @@ skeleton's pull request description, as rule AR-004 asks.
     API, the hosting service and the Mac app share the word lists and
     test cases in `api/contract/app_names.json`. A word split by a hyphen,
     such as `sign-in` or `pay-pal`, now passes, as the whole-part rule
-    intends. So does a brand behind a leading `0`, `1`, `3`, `5`, `i` or
-    `l`, which are read as letters (`0paypal`, `1apple`), while a digit
-    that is dropped does not hide one (`2paypal` is refused). Renaming
-    stays off. Open: the owner confirms or reverses it
+    intends. A part's leading digits are read as question 80 says, so a
+    brand at the start of a part is found behind them. Renaming stays
+    off. Open: the owner confirms or reverses it
     ([HA-28](hosted-apps/PRD.md#requirements)).
+
+<!-- markdownlint-disable-next-line MD029 -->
+80. **Which digits the name check reads as dropped
+    ([HA-28](hosted-apps/PRD.md#requirements)).** Question 74 chose how
+    the check reads each digit. *Chosen
+    meanwhile, proposed by the orchestrator under the owner's delegation
+    (2026-12-07):* each digit in a name is read as the letter it
+    resembles (`0`, `1`, `3`, `4`, `5`, `7` and `8` as `o`, `l`, `e`,
+    `a`, `s`, `t` and `b`) or dropped, each one either way whatever the
+    others are read as, and a name refused under any such reading is
+    refused; the other digits are dropped. `2`, `6` and `9` are only
+    dropped, so the letters they are commonly read as are not read. The
+    API, the hosting service and the Mac app read names the same way.
+    Open: the owner confirms the rule or narrows it, and confirms that
+    `2`, `6` and `9` are only dropped or asks to add their letter
+    readings.
 
 <!-- markdownlint-disable-next-line MD029 -->
 76. **The two halves of ADR 0041.**
@@ -4256,6 +4271,10 @@ changes they need are separate pull requests.
   orchestrator under the owner's delegation; owner confirms. Sign-in
   words are refused only as a whole part and brands at the start of a
   part, with an admin's override ([question 79](#questions-for-the-owner)).
+- **Which digits HA-28's name check reads as dropped.** Proposed by the
+  orchestrator under the owner's delegation; owner confirms. Each digit is
+  read as the letter it resembles or dropped
+  ([question 80](#questions-for-the-owner)).
 
 1. **The PRD and ADR 0030.** [Hosted apps](hosted-apps/PRD.md#proposed-answers)
    and [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) were accepted on 2026-12-01 under the owner's

@@ -352,13 +352,14 @@ module Leverage
 
     # HA-28: a prefix of 1 to 42 lowercase letters, digits and single
     # hyphens, starting and ending with a letter or digit, holding no
-    # blocked word as a person reads it: in lower case, with 1, i and l
-    # read as one letter (in the blocked words too), the hyphens dropped,
-    # and the digits read two ways, 0, 3, 4, 5, 7 and 8 as o, e, a, s, t
-    # and b, or only 0, 3 and 5 as letters, the other digits dropped. rn
-    # reads as m and vv as w: each blocked word is searched for in every
-    # spelling these allow. One of LEVERAGE_NAMES is refused anywhere in
-    # the prefix read whole; one of SIGN_IN_WORDS only as a whole part
+    # blocked word as a person reads it: in lower case, with i and l read
+    # as one letter (in the blocked words too), the hyphens dropped, each
+    # 0, 1, 3, 4, 5, 7 and 8 read as the letter it resembles, o, l, e, a,
+    # s, t and b, or dropped, each one either way whatever the others are
+    # read as, and the other digits dropped. rn reads as m and vv as w:
+    # each blocked word is searched for in every spelling these allow. One
+    # of LEVERAGE_NAMES is refused anywhere in the prefix read whole; one
+    # of SIGN_IN_WORDS only as a whole part
     # between hyphens, each part read the same way; one of BRANDS at the
     # start of a part (only an admin, on the admin page, may allow one).
     # The hosting service (hosting/lib/hosting/ids.rb) and the Mac app hold
@@ -369,8 +370,8 @@ module Leverage
     SIGN_IN_WORDS = %w[login signin verify account secure wallet bank].freeze
     BRANDS = %w[paypal apple google microsoft amazon stripe].freeze
     BLOCKED_WORDS = (LEVERAGE_NAMES + SIGN_IN_WORDS + BRANDS).freeze
-    ONE_LIKE = %w[1i ll].freeze
-    DIGIT_READINGS = [ %w[034578 oeastb], %w[035 oes] ].freeze
+    ONE_LIKE = %w[i l].freeze
+    EITHER_DIGITS = %w[0134578 oleastb].freeze
     LETTER_PAIRS = { "m" => %w[m rn], "w" => %w[w vv] }.freeze
 
     def spellings(word)
@@ -379,15 +380,26 @@ module Leverage
       end
     end
 
-    BLOCKED_SPELLINGS = BLOCKED_WORDS.to_h { |word| [ word, spellings(word) ] }.freeze
-
-    def name_reads(text)
-      text = text.delete("-").tr(*ONE_LIKE)
-      DIGIT_READINGS.map { |from, to| text.tr(from, to).delete("0-9") }
+    # A blocked word as a read prefix may hold it: any of its spellings,
+    # each of its letters that a digit of EITHER_DIGITS resembles also
+    # written as that digit, and any of those digits, dropped, before,
+    # between and after its letters.
+    def word_pattern(word)
+      digits, letters = EITHER_DIGITS
+      dropped = "[#{digits}]*"
+      either = letters.chars.zip(digits.chars).to_h { |letter, digit| [ letter, "[#{letter}#{digit}]" ] }
+      spelled = spellings(word).map { |spelling| spelling.chars.map { |char| either.fetch(char, char) }.join(dropped) }
+      "#{dropped}(?:#{spelled.join('|')})#{dropped}"
     end
 
-    def word_spelled(words)
-      words.find { |word| BLOCKED_SPELLINGS[word].any? { |spelling| yield spelling } }
+    BLOCKED_ANYWHERE = BLOCKED_WORDS.to_h { |word| [ word, /#{word_pattern(word)}/ ] }.freeze
+    BLOCKED_PART = BLOCKED_WORDS.to_h { |word| [ word, /\A#{word_pattern(word)}\z/ ] }.freeze
+    BLOCKED_PART_START = BLOCKED_WORDS.to_h { |word| [ word, /\A#{word_pattern(word)}/ ] }.freeze
+
+    # A prefix as a person may read it, its EITHER_DIGITS still to be read
+    # (word_pattern).
+    def name_read(text)
+      text.delete("-").tr(*ONE_LIKE).delete("0-9", "^#{EITHER_DIGITS.first}")
     end
 
     # The check that refuses a prefix, as app_names.json names it ("form",
@@ -395,13 +407,13 @@ module Leverage
     # the prefix is allowed.
     def prefix_refusal_and_word(prefix)
       return [ "form", nil ] unless prefix.is_a?(String) && PREFIX.match?(prefix) && !prefix.include?("--")
-      whole = name_reads(prefix)
-      part_reads = prefix.split("-").flat_map { |part| name_reads(part) }
-      if (word = word_spelled(LEVERAGE_NAMES) { |spelling| whole.any? { |read| read.include?(spelling) } })
+      whole = name_read(prefix)
+      parts = prefix.split("-").map { |part| name_read(part) }
+      if (word = LEVERAGE_NAMES.find { |blocked| BLOCKED_ANYWHERE[blocked].match?(whole) })
         [ "leverage", word ]
-      elsif (word = word_spelled(SIGN_IN_WORDS) { |spelling| part_reads.include?(spelling) })
+      elsif (word = SIGN_IN_WORDS.find { |blocked| parts.any? { |part| BLOCKED_PART[blocked].match?(part) } })
         [ "sign_in", word ]
-      elsif (word = word_spelled(BRANDS) { |spelling| part_reads.any? { |read| read.start_with?(spelling) } })
+      elsif (word = BRANDS.find { |blocked| parts.any? { |part| BLOCKED_PART_START[blocked].match?(part) } })
         [ "brand", word ]
       end
     end
