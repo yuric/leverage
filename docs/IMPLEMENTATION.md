@@ -4051,6 +4051,22 @@ skeleton's pull request description, as rule AR-004 asks.
     and the 300 GB threshold, or sets others.
 
 <!-- markdownlint-disable-next-line MD029 -->
+78. **Bounds on how a new hosted app's name is chosen (HA-30).** How
+    far should the hosting service bound the names it gives new apps?
+    *Chosen meanwhile, by an overnight ruling of the orchestrator under
+    the owner's delegation (2026-12-07):* a new app's name starts with a
+    short name from the hosting service's list of catalog short names,
+    or `app`; each account makes at most 50 new app names a UTC day,
+    refused over that with `403 name_limit_reached`; and a drawn name
+    found taken is drawn again with one more character, up to 8 draws,
+    so the suffix is 4 to 11 characters. Renames are outside both the
+    daily limit and the longer suffix by design, while renaming stays
+    off (`RENAMES_ENABLED`): a rename keeps four characters and is
+    capped at 20 per app (HA-28). The owner confirms that before turning
+    renames on. Open: the owner confirms or changes the limit of 50
+    ([HA-30](hosted-apps/PRD.md#requirements)).
+
+<!-- markdownlint-disable-next-line MD029 -->
 79. **HA-28's name check by whole part (tracker item D51b).** The check
     refused a name holding a blocked word anywhere, read with its hyphens
     dropped, so `blog-index` (b-login-dex), `bankside-cafe` and
@@ -4231,6 +4247,11 @@ changes they need are separate pull requests.
   owner confirms. A new app's catalog short name follows a rename
   prefix's rule, and the rule reads more lookalike letters and digits
   ([question 74](#questions-for-the-owner)).
+- **Bounds on a new app's name (HA-30).** Proposed; overnight ruling by
+  the orchestrator under the owner's delegation; owner confirms. Catalog
+  short names come from a list, each account makes at most 50 new app
+  names a day, and a taken name is drawn again with a longer suffix
+  ([question 78](#questions-for-the-owner)).
 - **HA-28's name check by whole part.** Proposed; overnight ruling by the
   orchestrator under the owner's delegation; owner confirms. Sign-in
   words are refused only as a whole part and brands at the start of a

@@ -2928,12 +2928,18 @@ class HostedAppsTest < ActiveSupport::TestCase
   end
 
   test "a catalog entry's short name falls back to app when its id would be refused as a new app's name" do
-    entry = ->(id) { H.catalog_entry(Struct.new(:imaginarium_entry_id, :imaginarium_catalog_version).new(id, 3)) }
-    assert_equal({ "id" => "pocket-to-do", "version" => 3, "short_name" => "pocket-to-do" }, entry.call("pocket-to-do"))
+    entry = ->(id) { H.catalog_entry(Struct.new(:imaginarium_entry_id, :imaginarium_catalog_version).new(id, 1)) }
+    assert_equal({ "id" => "pocket-to-do", "version" => 1, "short_name" => "pocket-to-do" }, entry.call("pocket-to-do"))
     { "piggy-bank" => "app", "Secure Vault" => "app", "leverage-tools" => "app" }.each do |id, short|
-      assert_equal({ "id" => id, "version" => 3, "short_name" => short }, entry.call(id), id)
+      assert_equal({ "id" => id, "version" => 1, "short_name" => short }, entry.call(id), id)
     end
     assert_nil entry.call(nil)
+  end
+
+  test "a catalog entry's short name is app when its id is not in the task's published revision (HA-30)" do
+    entry = ->(id, version) { H.catalog_entry(Struct.new(:imaginarium_entry_id, :imaginarium_catalog_version).new(id, version)) }
+    assert_equal({ "id" => "my-notes", "version" => 1, "short_name" => "app" }, entry.call("my-notes", 1))
+    assert_equal({ "id" => "pocket-to-do", "version" => 99, "short_name" => "app" }, entry.call("pocket-to-do", 99))
   end
 
   test "a failed or silent rename opens Live app change failed naming the rename, and the card offers it again (FR-205)" do
@@ -3176,6 +3182,26 @@ class HostedAppsTest < ActiveSupport::TestCase
       assert finish(asked, "failed").completed?
     end
     assert_equal "owner", read_names("birthday-sam-4x7m", RENAMED)["renamed_by"]
+  end
+
+  # HA-30: a name's prefix drops 4 to 11 drawn characters, so the read
+  # matches the owner's rename's prefix whatever the suffix's length.
+  test "the prefix of a name drops 4 to 11 drawn characters" do
+    { "birthday-sam-4x7m" => "birthday-sam", "birthday-sam-4x7m9qz" => "birthday-sam", "birthday-sam-4x7m9qzab12" => "birthday-sam",
+      "birthday-sam-4x7m9qzab12c" => "birthday-sam-4x7m9qzab12c", "birthday-sam-4x7" => "birthday-sam-4x7" }.each do |name, prefix|
+      assert_equal prefix, H.prefix_of(name), name
+    end
+  end
+
+  test "a name with a longer suffix, as a new app may have, reads back to its owner's prefix" do
+    at(:done)
+    with_renames do
+      assert rename.completed?
+      asked = request("rename_app")
+      assert step(asked).completed?
+      assert finish(asked, "failed").completed?
+    end
+    assert_equal "owner", read_names("birthday-sam-4x7m9qz", "https://birthday-sam-4x7m9qz.apps.example")["renamed_by"]
   end
 
   test "an owner's rename that landed, lost its answer and was given up once renaming was off reads as the owner's" do

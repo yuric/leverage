@@ -23,8 +23,9 @@ require "test_helper"
 # every blocked word is refused. Whether a given lookalike ("p4ypal") is
 # refused is the rule's business, which app_names.json's cases state.
 class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
-  # The rename prefix's name suffix: the hyphen and four drawn characters.
-  SUFFIX_LITERAL = "/-[a-z0-9]{4}\\z/".freeze
+  # A name's suffix: the hyphen and its drawn characters, four for a
+  # rename and up to eleven for a new app (HA-30).
+  SUFFIX_LITERAL = "/-[a-z0-9]{4,11}\\z/".freeze
   # Letter pairs that read as one letter ("rn" as m, "vv" as w, "cl" as d,
   # "ii" as u), for folds of more than one character.
   PAIRS = %w[rn vv cl ii].freeze
@@ -91,10 +92,34 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
   test "both services read a name's prefix the same way" do
     # The names with a newline tell \z from $ in the suffix pattern.
     names = ["shop-abcd", "my-app-0z9y", "a-b2c3", "shop-abc", "shop-abcde", "shop-ABCD", "abcd", "-abcd", "shop-ab_d", "",
-             "shop-abcd\n", "shop-abcd\nrest", "shop-abcd\n\n", "\nshop-abcd"]
+             "shop-abcd\n", "shop-abcd\nrest", "shop-abcd\n\n", "\nshop-abcd", "shop-abcdefghijk", "shop-abcdefghijkl",
+             "link-in-bio-page-x1y2z3"]
     (names + corpus.grep(String)).each do |name|
       assert_equal @hosting.prefix_of(name), @api.prefix_of(name), "prefix_of differs for #{name.inspect}"
     end
+    # A new app's suffix is 4 to 11 characters (HA-30).
+    { "shop-abcde" => "shop", "shop-abcdefghijk" => "shop", "shop-abcdefghijkl" => "shop-abcdefghijkl",
+      "link-in-bio-page-x1y2z3" => "link-in-bio-page", "shop-abc" => "shop-abc" }.each do |name, prefix|
+      assert_equal prefix, @hosting.prefix_of(name), name
+    end
+  end
+
+  # The hosting service's list of catalog short names (CatalogNames, HA-30)
+  # is the one list; its test image holds only hosting/, so it is checked
+  # here against the launch catalog the API publishes, whose entry ids are
+  # their own short names (HostedApps.catalog_entry). An entry missing from
+  # the list would deploy as "app-…".
+  test "the hosting service lists every launch catalog entry's short name" do
+    catalog = ENV["IMAGINARIUM_CATALOG"].presence
+    unless catalog
+      message = "IMAGINARIUM_CATALOG names the API's launch catalog (compose.test.yaml mounts it)"
+      ENV["CI"].present? ? flunk(message) : skip(message)
+    end
+    listed = load_into_sandbox(File.join(ENV.fetch("HOSTING_LIB"), "hosting/catalog_names.rb"))::Hosting::CatalogNames::SHORT_NAMES
+    ids = JSON.parse(File.read(catalog)).fetch("entries").map { |entry| entry.fetch("id") }
+    shorts = ids.map { |id| id.downcase.gsub(/[^a-z0-9-]+/, "-")[0, 42].gsub(/\A-+|-+\z/, "") }
+    assert_equal ids, shorts, "each launch entry's id is its own short name"
+    assert_equal shorts.sort, listed.sort
   end
 
   # A text tripwire, not a behavioural check: the accounts copies are inline

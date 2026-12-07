@@ -128,25 +128,49 @@ class IdsTest < Minitest::Test
     assert_equal "no free or allowed name drawn", error.message
   end
 
-  # api/db/imaginarium_catalog.json is not in this container's build
-  # context, so its entry ids are copied here. Each one's short name, as the
-  # API derives it (HostedApps.catalog_entry), must pass a new app's check.
-  CATALOG_ENTRY_IDS = %w[
-      storybook-pet-portrait neon-synthwave-poster tiny-clay-world field-guide-plate
-      glass-portfolio loud-launch-page party-rsvp-site link-in-bio-page
-      pocket-to-do habit-streaks budget-jars recipe-box
-      pet-runner word-garden trivia-night-host menu-bar-pet
-      downloads-tidy-up photo-renamer receipt-sorter weekly-folder-digest
-      birthday-time-capsule inside-joke-crossword bedtime-story-book our-story-timeline
-      flashcard-coach playable-explainer math-quest typing-trainer
-      meal-planner chore-wheel plant-care-tracker trip-planner-map
-  ].freeze
-
+  # The hosting service's list of catalog short names (CatalogNames) is the
+  # one list: each entry's short name, as the API derives it from the id
+  # (HostedApps.catalog_entry), must pass a new app's check.
   def test_every_catalog_entry_makes_an_acceptable_short_name
-    CATALOG_ENTRY_IDS.each do |id|
+    assert_equal 32, Hosting::CatalogNames::SHORT_NAMES.size
+    Hosting::CatalogNames::SHORT_NAMES.each do |id|
       short = id.downcase.gsub(/[^a-z0-9-]+/, "-")[0, 42].gsub(/\A-+|-+\z/, "")
       assert Hosting::Ids.rename_prefix?(short), id
       assert_equal({ "short_name" => short }, Hosting::Check.new_short_name({ "short_name" => short }), id)
     end
+  end
+
+  # A longer suffix (length:), as a new app's name takes after names were
+  # found taken; never past the 63 characters of a DNS label.
+  def test_a_longer_suffix_within_a_dns_label
+    assert_equal "notes-aaaaaa", Hosting::Ids.app_name("notes", Draws.new([0] * 6), length: 6)
+    long = "a" * 42
+    name = Hosting::Ids.app_name(long, Draws.new([0] * 63), length: 40)
+    assert_equal "#{long}-#{"a" * Hosting::Ids::MAX_SUFFIX_LENGTH}", name
+    assert_operator name.length, :<=, Hosting::Ids::NAME_LENGTH
+    assert_raises(ArgumentError) { Hosting::Ids.app_name("notes", Draws.new([0] * 4), length: 3) }
+    assert_equal Hosting::Ids::MAX_SUFFIX_LENGTH, Hosting::Ids::SUFFIX_LENGTH + Hosting::ControlApi::NAME_ATTEMPTS - 1
+  end
+
+  # A longer suffix that spells a blocked part is drawn again, as a
+  # four-character one is.
+  def test_a_longer_checked_suffix_that_forms_a_blocked_part_is_drawn_again
+    index = ->(text) { text.chars.map { |c| Hosting::Ids::NAME_SUFFIX.index(c) } }
+    { "wallet" => 6, "secure" => 6, "paypal7" => 7, "account42" => 9 }.each do |word, length|
+      draws = Draws.new(index.call(word) + [0] * length)
+      assert_equal "notes-#{"a" * length}", Hosting::Ids.app_name("notes", draws, check_words: true, length: length), word
+      assert_equal "notes-#{word}", Hosting::Ids.app_name("notes", Draws.new(index.call(word)), length: length), word
+    end
+  end
+
+  # The prefix of a name with 4 to 11 drawn characters; a longer last part
+  # is part of the prefix.
+  def test_the_prefix_of_a_name_with_a_longer_suffix
+    assert_equal "pocket-to-do", Hosting::Ids.prefix_of("pocket-to-do-ab12")
+    assert_equal "pocket-to-do", Hosting::Ids.prefix_of("pocket-to-do-ab12cde")
+    assert_equal "pocket-to-do", Hosting::Ids.prefix_of("pocket-to-do-ab12cdefghi")
+    assert_equal "link-in-bio-page", Hosting::Ids.prefix_of("link-in-bio-page-x1y2")
+    assert_equal "pocket-to-do-ab12cdefghij", Hosting::Ids.prefix_of("pocket-to-do-ab12cdefghij")
+    assert_equal "pocket-to-do-abc", Hosting::Ids.prefix_of("pocket-to-do-abc")
   end
 end

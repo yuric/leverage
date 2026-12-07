@@ -420,8 +420,9 @@ module Leverage
     end
 
     # The prefix of a name the hosting service made: the name without its
-    # hyphen and four drawn characters (Hosting::Ids.prefix_of).
-    def prefix_of(name) = name.sub(/-[a-z0-9]{4}\z/, "")
+    # hyphen and its 4 to 11 drawn characters, four for a rename and up to
+    # eleven for a new app (HA-30, Hosting::Ids.prefix_of).
+    def prefix_of(name) = name.sub(/-[a-z0-9]{4,11}\z/, "")
 
     # An app's address as the helper reports it from the hosting service: a
     # web address with a host only, as the app.renamed payload takes it.
@@ -504,9 +505,12 @@ module Leverage
 
       # The hosting service refuses a new app whose short name a rename's
       # prefix would be refused for (prefix_problem), so such an id is named
-      # "app" instead of failing every deploy.
+      # "app" instead of failing every deploy; so is an id not in the task's
+      # published catalog revision (HA-30).
+      version = task.imaginarium_catalog_version
       short = id.downcase.gsub(/[^a-z0-9-]+/, "-")[0, 42].gsub(/\A-+|-+\z/, "")
-      { "id" => id, "version" => task.imaginarium_catalog_version, "short_name" => (short if short.match?(SHORT_NAME) && prefix_problem(short).nil?) || "app" }
+      known = short.match?(SHORT_NAME) && prefix_problem(short).nil? && ImaginariumCatalog.includes_entry?(version, id)
+      { "id" => id, "version" => version, "short_name" => (short if known) || "app" }
     end
 
     # --- the snapshot -------------------------------------------------------

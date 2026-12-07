@@ -74,6 +74,14 @@ class AdminAppRenameTest < ActionDispatch::IntegrationTest
     assert_match "four random letters and digits", response.body
   end
 
+  # A new app's name may end in up to eleven drawn characters (HA-30): the
+  # prefix is prefilled without them.
+  test "the confirmation is prefilled with the prefix of a name with a longer suffix" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(name: "pocket-to-do-ab12cde", address: "https://pocket-to-do-ab12cde.apps.example"))
+    get "/admin/apps/#{APP_ID}/rename"
+    assert_select "input[name=prefix][value=?]", "pocket-to-do"
+  end
+
   test "Rename is recorded, then sent with its rename ID, and names the new address" do
     stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
     stub_admin(:post, RENAME_PATH, renamed)
@@ -145,6 +153,21 @@ class AdminAppRenameTest < ActionDispatch::IntegrationTest
     travel_to(HostingRename.sole.available_at + 1.second) { assert HostingRename.deliver_next }
     assert_admin_called(:post, RENAME_PATH, times: 1)
     assert_equal %w[done birthday-sam-4x7m], HostingRename.sole.values_at(:state, :outcome)
+  end
+
+  # The prefix read off a name drops 4 to 11 drawn characters (HA-30): a
+  # name with the rename's prefix and a longer suffix records it done, and
+  # a last part past eleven characters is part of the prefix.
+  test "the worker reads a name's prefix past 4 to 11 drawn characters" do
+    { "birthday-sam-ab12cde" => "done", "birthday-sam-abcdefghijkl" => "superseded" }.each do |name, state|
+      HostingRename.delete_all
+      stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
+      stub_request(:post, "#{HostingStub::ADMIN_URL}#{RENAME_PATH}").to_return(status: 503)
+      rename("birthday-sam")
+      stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(name: name, address: "https://#{name}.apps.example"))
+      travel_to(HostingRename.sole.available_at + 1.second) { assert HostingRename.deliver_next }
+      assert_equal [state, name], HostingRename.sole.values_at(:state, :outcome), name
+    end
   end
 
   test "a rename without a rename ID is refused before anything is recorded or sent" do
