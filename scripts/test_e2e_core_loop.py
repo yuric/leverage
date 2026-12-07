@@ -227,11 +227,16 @@ if [ "$1" = test ]; then
     "$FAKE_REPLY_LINE" >"$folder/StandIns/replies/codex/usage-test-only.json"
   if [ -z "${FAKE_NO_STATE:-}" ]; then
     mkdir -p "$folder/StandIns/state"
+    if [ -z "${FAKE_EMPTY_STATE:-}" ] && [ -z "${FAKE_ONLY_NON_REQUEST:-}" ]; then
+      printf '{"argv": ["build"]}\\n' >"$folder/StandIns/state/calls.jsonl"
+    fi
+    if [ -n "${FAKE_ONLY_NON_REQUEST:-}" ]; then
+      printf '{"count": 1}\\n' >"$folder/StandIns/state/counters.json"
+      printf '{"image": "x"}\\n' >"$folder/StandIns/state/docker-images.json"
+    fi
     if [ -n "${FAKE_RECORD_NAME:-}" ]; then
       mkdir -p "$folder/StandIns/state/$(dirname "$FAKE_RECORD_NAME")"
       printf '{"argv": ["%s"]}\\n' "$FAKE_RECORD_VALUE" >"$folder/StandIns/state/$FAKE_RECORD_NAME"
-    elif [ -z "${FAKE_EMPTY_STATE:-}" ]; then
-      printf '{"argv": ["build"]}\\n' >"$folder/StandIns/state/calls.jsonl"
     fi
     if [ -n "${FAKE_SCENARIO_VALUE:-}" ]; then
       mkdir -p "$folder/StandIns/state/provider-api"
@@ -283,7 +288,8 @@ class CredentialsScriptTests(unittest.TestCase):
         # Made up: the shape of a Leverage session token.
         shaped = "lvs_" + "A1b2C3d4" * 2 + "E5f6"
         for record in ("calls.jsonl", "app-server.jsonl", "docker-calls.jsonl", "runner/4242.json",
-                       "docker-images.json", "docker-contexts.json"):
+                       "docker-images.json", "docker-contexts.json", "counters.json", "runner/4242.json.tmp",
+                       "runner/scenario.json", "Scenario.JSON", "provider-api/Scenario.json"):
             with self.subTest(record=record):
                 code, output = self.run_credentials(FAKE_RECORD_NAME=record, FAKE_RECORD_VALUE=shaped)
                 self.assertEqual(code, 1, output)
@@ -294,6 +300,19 @@ class CredentialsScriptTests(unittest.TestCase):
         code, output = self.run_credentials(FAKE_NO_STATE="1")
         self.assertEqual(code, 1, output)
         self.assertIn("state folder is missing", output)
+
+    def test_files_that_are_not_requests_do_not_count_as_a_record(self):
+        code, output = self.run_credentials(FAKE_ONLY_NON_REQUEST="1")
+        self.assertEqual(code, 1, output)
+        self.assertIn("recorded no request to scan", output)
+
+    def test_the_stand_in_api_record_is_scanned_outside_case_two(self):
+        shaped = "lvs_" + "A1b2C3d4" * 2 + "E5f6"
+        code, output = self.run_credentials(FAKE_RECORD_NAME="provider-api/calls.jsonl",
+                                            FAKE_RECORD_VALUE=shaped)
+        self.assertEqual(code, 1, output)
+        self.assertIn("calls.jsonl", output)
+        self.assertNotIn(shaped, output)
 
     def test_a_state_folder_with_no_record_fails_the_case(self):
         code, output = self.run_credentials(FAKE_EMPTY_STATE="1")
@@ -345,7 +364,7 @@ class CredentialsScriptTests(unittest.TestCase):
     def test_clean_stand_in_request_records_pass(self):
         code, output = self.run_credentials(FAKE_RECORD_NAME="docker-calls.jsonl", FAKE_RECORD_VALUE="build")
         self.assertEqual(code, 0, output)
-        self.assertIn("1 stand-in request record(s)", output)
+        self.assertIn("2 stand-in request record(s)", output)
 
 
 class SpeedRunTests(unittest.TestCase):

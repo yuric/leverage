@@ -119,16 +119,19 @@ for test in "${tests[@]}"; do
     scan+=(--provider-api-record "$case_dir/StandIns/state/provider-api/calls.jsonl"
            --token-markers "$case_dir/token-markers.txt")
   fi
-  # Every request the stand-ins recorded: their tools' calls, the app server's,
-  # the docker stand-in's, and every other *.jsonl or *.json under their state
-  # folder (the runner stand-in writes its whole environment to state/runner/).
-  # Two kinds of file are left out. provider-api/calls.jsonl in case 2 is read
-  # on its own by --provider-api-record, which allows exactly the expected
-  # token markers in its credential headers. Files named scenario.json (state/
-  # and provider-api/) are inputs the test writes for the stand-ins, with the
-  # planted test keys and markers they accept (provider_tool.py), not records
-  # of a request. Anything else that matches is scanned. A missing state
-  # folder or no record at all fails the case.
+  # Everything the stand-ins wrote under their state folder is scanned: every
+  # *.jsonl and *.json file (any case of the extension) and any *.tmp leftover
+  # of one. Only request records count toward the case: *.jsonl files (their
+  # tools' calls, the app server's, the docker stand-in's) and the runner
+  # stand-in's environment files in state/runner/. Counters and the docker
+  # stand-in's image and context lists are scanned but are not requests.
+  # Three files are left out. provider-api/calls.jsonl in case 2 is read on its
+  # own by --provider-api-record, which allows exactly the expected token
+  # markers in its credential headers. state/scenario.json and
+  # state/provider-api/scenario.json (only those two paths) are inputs the test
+  # writes for the stand-ins, with the planted test keys and markers they
+  # accept (provider_tool.py), not records of a request. A missing state
+  # folder, or no request record, fails the case.
   state="$case_dir/StandIns/state"
   if [ ! -d "$state" ]; then
     say "$test: the stand-ins' state folder is missing"
@@ -138,8 +141,11 @@ for test in "${tests[@]}"; do
   while IFS= read -r -d '' record; do
     if [ "$n" -eq 2 ] && [ "$record" = "$state/provider-api/calls.jsonl" ]; then continue; fi
     scan+=("$record")
-    records=$((records + 1))
-  done < <(find "$state" -type f \( -name '*.jsonl' -o -name '*.json' \) ! -name scenario.json -print0 | sort -z)
+    case "$record" in
+      "$state"/runner/*.json | *.jsonl | *.JSONL) records=$((records + 1)) ;;
+    esac
+  done < <(find "$state" -type f \( -iname '*.jsonl' -o -iname '*.json' -o -iname '*.jsonl.tmp' -o -iname '*.json.tmp' \) \
+             ! -path "$state/scenario.json" ! -path "$state/provider-api/scenario.json" -print0 | sort -z)
   if [ "$records" -eq 0 ]; then
     say "$test: the stand-ins recorded no request to scan"
     exit 1
