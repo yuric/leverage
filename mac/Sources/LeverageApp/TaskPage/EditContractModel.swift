@@ -38,6 +38,9 @@ final class EditContractModel {
     }
 
     let binding: SolutionBinding?
+    /// Whether the server's agent actions switch is on, from the roster read;
+    /// only then may the form add or change an action's condition (FR-210).
+    private(set) var agentActionsEnabled = false
     private(set) var hasSuggestedContract = false
     let taskID: UUID
     var projectID: UUID? { page.task.projectID }
@@ -79,7 +82,7 @@ final class EditContractModel {
            let data = try? LeverageJSON.encoder().encode(value),
            let suggested = try? LeverageJSON.decoder().decode(CompleteContractRequest.self, from: data) {
             hasSuggestedContract = true
-            filled.actions = suggested.actions.map { OutwardActionDraft(kind: $0.kind, description: $0.description) }
+            filled.actions = suggested.actions.map(OutwardActionDraft.init)
             filled.minimumStrength = suggested.minimumStrengthRank.map(String.init) ?? ""
             filled.spendingLimit = suggested.budgetCap?.formatted(
                 .number.grouping(.never).precision(.fractionLength(0...6)).locale(.current)) ?? ""
@@ -89,6 +92,10 @@ final class EditContractModel {
             filled.fillCriteria(from: suggested.criteria)
         }
         draft = filled
+    }
+
+    func loadAgentActionsSwitch() async {
+        agentActionsEnabled = (try? await api.seats())?.agentActionsEnabled == true
     }
 
     var allowsBlockedTag: Bool { TagDraft.allowsBlocked(page.task.state) }

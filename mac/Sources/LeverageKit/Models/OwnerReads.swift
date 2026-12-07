@@ -377,14 +377,17 @@ public struct Seat: Codable, Equatable, Sendable {
     public let present: Bool?
     /// True for an automatic restart, false when its failure item is open.
     public let restartPending: Bool?
+    /// Add outward actions (FR-211); present only while the server's switch is on.
+    public let mayAddActions: Bool?
 
     public init(
         id: UUID, name: String, provider: Provider, model: String? = nil, effort: String? = nil, role: SeatRole,
         strengthRank: Int? = nil, credentialID: UUID? = nil, enabled: Bool = true, paused: Bool = false,
         lastPolledAt: Date? = nil, runState: SeatRunState? = nil, removedAt: Date? = nil, wantedRunning: Bool = false,
         runCredentialID: UUID? = nil, runStopReason: RunStopReason? = nil, permissions: SeatPermissions = .init(),
-        present: Bool? = nil, restartPending: Bool? = nil
+        present: Bool? = nil, restartPending: Bool? = nil, mayAddActions: Bool? = nil
     ) {
+        self.mayAddActions = mayAddActions
         self.id = id
         self.name = name
         self.provider = provider
@@ -417,6 +420,7 @@ public struct Seat: Codable, Equatable, Sendable {
         case runCredentialID = "run_credential_id"
         case runStopReason = "run_stop_reason"
         case restartPending = "restart_pending"
+        case mayAddActions = "may_add_actions"
     }
 }
 
@@ -424,15 +428,19 @@ public struct Seat: Codable, Equatable, Sendable {
 public struct SeatsList: Codable, Equatable, Sendable {
     public let seats: [Seat]
     public let asOfSeq: Int
+    /// True only while the server's agent actions switch is on (FR-210).
+    public let agentActionsEnabled: Bool?
 
-    public init(seats: [Seat], asOfSeq: Int) {
+    public init(seats: [Seat], asOfSeq: Int, agentActionsEnabled: Bool? = nil) {
         self.seats = seats
         self.asOfSeq = asOfSeq
+        self.agentActionsEnabled = agentActionsEnabled
     }
 
     enum CodingKeys: String, CodingKey {
         case seats
         case asOfSeq = "as_of_seq"
+        case agentActionsEnabled = "agent_actions_enabled"
     }
 }
 

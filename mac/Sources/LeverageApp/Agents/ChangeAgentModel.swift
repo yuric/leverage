@@ -49,6 +49,11 @@ final class ChangeAgentModel {
     var strengthRank: Int
     var enabled: Bool
     var permissions: SeatPermissions
+    /// Add outward actions (FR-211), as the seat has it now.
+    var mayAddActions: Bool
+    /// Whether the roster read said the server's switch is on: only then is
+    /// the toggle shown and a change sent (FR-210).
+    let offersAddActions: Bool
 
     private(set) var phase: Phase = .editing
     private(set) var nameLine: String?
@@ -65,8 +70,11 @@ final class ChangeAgentModel {
 
     init(
         api: any OwnerAPI, seat: Seat, credentials: [ConnectAgentModel.CredentialChoice], holdsTask: Bool = false,
-        onChanged: @escaping @MainActor () async -> Void, tables: ProviderTables = .generated
+        onChanged: @escaping @MainActor () async -> Void, tables: ProviderTables = .generated,
+        agentActionsEnabled: Bool? = nil
     ) {
+        offersAddActions = agentActionsEnabled == true
+        mayAddActions = seat.mayAddActions ?? false
         self.api = api
         self.tables = tables
         self.seat = seat
@@ -204,7 +212,8 @@ final class ChangeAgentModel {
             strengthRank: strengthRank != originalStrengthRank ? .set(strengthRank) : .keep,
             credentialID: login,
             enabled: enabled != seat.enabled ? enabled : nil,
-            permissions: permissions != seat.permissions ? permissions : nil)
+            permissions: permissions != seat.permissions ? permissions : nil,
+            mayAddActions: offersAddActions && mayAddActions != (seat.mayAddActions ?? false) ? mayAddActions : nil)
         return request == ChangeSeatRequest() ? nil : request
     }
 

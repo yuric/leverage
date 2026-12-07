@@ -90,7 +90,7 @@ public struct ContractDraft: Equatable, Sendable {
     }
 
     private var actionInputs: [ActionInput] {
-        actions.map { ActionInput(kind: $0.kind, description: $0.description) }
+        actions.map(\.input)
     }
 
     /// Add task: keep the details even if Complete contract has yet to run.
@@ -136,12 +136,36 @@ public struct BuildCriterionField: Equatable, Identifiable, Sendable {
 
 public struct OutwardActionDraft: Equatable, Identifiable, Sendable {
     public let id = UUID()
+    /// The existing action this is, sent back so the server keeps its row and
+    /// who added it (FR-211); nil for an action typed in the form.
+    public var actionID: UUID?
     public var kind: ActionKind = .publish
     public var description = ""
+    /// The advisory condition (FR-212); empty when there is none.
+    public var condition = ""
 
-    public init(kind: ActionKind = .publish, description: String = "") {
+    /// The longest condition the server takes.
+    public static let conditionLimit = 500
+
+    public init(
+        kind: ActionKind = .publish, description: String = "", actionID: UUID? = nil, condition: String = ""
+    ) {
         self.kind = kind
         self.description = description
+        self.actionID = actionID
+        self.condition = condition
+    }
+
+    public init(_ input: ActionInput) {
+        self.init(kind: input.kind, description: input.description, actionID: input.id, condition: input.condition ?? "")
+    }
+
+    /// What is sent: the condition trimmed and cut to the limit, nil when empty.
+    var input: ActionInput {
+        let trimmed = condition.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ActionInput(
+            kind: kind, description: description, id: actionID,
+            condition: trimmed.isEmpty ? nil : String(trimmed.prefix(Self.conditionLimit)))
     }
 }
 

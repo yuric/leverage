@@ -143,12 +143,34 @@ public struct OutwardAction: Codable, Equatable, Sendable {
     public let approvedAt: Date?
     public let position: Int
     public let stoppedByRuleCheckID: UUID?
+    /// The advisory condition, present only when the action has one (FR-212).
+    public let condition: String?
+    /// The seat that added the action, present only for an agent's (FR-211).
+    public let addedBySeatID: UUID?
+    /// The builder's own report that the condition held (FR-212).
+    public let startEvidence: StartEvidence?
+
+    /// `start_evidence`: a link or a note.
+    public struct StartEvidence: Codable, Equatable, Sendable {
+        public enum Kind: String, Codable, Sendable { case link, note }
+        public let kind: Kind
+        public let value: String
+
+        public init(kind: Kind, value: String) {
+            self.kind = kind
+            self.value = value
+        }
+    }
 
     public init(
         id: UUID, taskID: UUID, kind: ActionKind, description: String, state: ActionState,
         approvedByKind: ActorKind? = nil, approvedByID: UUID? = nil, approvedAt: Date? = nil,
-        position: Int = 1, stoppedByRuleCheckID: UUID? = nil
+        position: Int = 1, stoppedByRuleCheckID: UUID? = nil, condition: String? = nil,
+        addedBySeatID: UUID? = nil, startEvidence: StartEvidence? = nil
     ) {
+        self.condition = condition
+        self.addedBySeatID = addedBySeatID
+        self.startEvidence = startEvidence
         self.id = id
         self.taskID = taskID
         self.kind = kind
@@ -168,6 +190,9 @@ public struct OutwardAction: Codable, Equatable, Sendable {
         case approvedByID = "approved_by_id"
         case approvedAt = "approved_at"
         case stoppedByRuleCheckID = "stopped_by_rule_check_id"
+        case condition
+        case addedBySeatID = "added_by_seat_id"
+        case startEvidence = "start_evidence"
     }
 }
 

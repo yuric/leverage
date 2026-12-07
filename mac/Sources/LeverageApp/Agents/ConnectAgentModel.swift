@@ -101,6 +101,11 @@ final class ConnectAgentModel {
     }
     var effort = ""
     var permissions = SeatPermissions()
+    /// Add outward actions (FR-211); off for a new agent.
+    var mayAddActions = false
+    /// Whether the latest roster read said the server's agent actions switch
+    /// is on; only then is the toggle shown and the value sent (FR-210).
+    private(set) var offersAddActions = false
 
     private(set) var phase: Phase = .editing
     private(set) var loginRead: LoginRead = .loading
@@ -123,6 +128,8 @@ final class ConnectAgentModel {
     /// Whether the session this screen was opened in is still the app's;
     /// nothing is sent once it is not.
     @ObservationIgnored private let sessionIsCurrent: @MainActor () -> Bool
+    /// Whether the latest roster read says the server's agent actions switch is on.
+    @ObservationIgnored private let agentActionsSwitch: (@MainActor () async -> Bool)?
     @ObservationIgnored private var sent: (request: ConnectSeatRequest, key: IdempotencyKey)?
     @ObservationIgnored private let generalTestedProviders: [Provider]
     @ObservationIgnored private var finished = false
@@ -140,8 +147,10 @@ final class ConnectAgentModel {
         preferredLoginID: UUID? = nil, preferredName: String? = nil, tables: ProviderTables = .generated,
         binding: SolutionBinding? = nil,
         planCheck: @escaping @MainActor () async -> PlanEntitlements? = { .unlimited },
-        sessionIsCurrent: @escaping @MainActor () -> Bool = { true }
+        sessionIsCurrent: @escaping @MainActor () -> Bool = { true },
+        agentActionsSwitch: (@MainActor () async -> Bool)? = nil
     ) {
+        self.agentActionsSwitch = agentActionsSwitch
         self.api = api
         self.tables = tables
         self.planCheck = planCheck
@@ -294,6 +303,17 @@ final class ConnectAgentModel {
             guard !finished, !Task.isCancelled else { return }
             loginRead = .failed(ShellCopy.sentence(for: error).text)
         }
+        await readAgentActionsSwitch()
+    }
+
+    /// The roster says whether the server's switch is on. Nothing is read
+    /// where no reader is given, and a roster that cannot be read leaves the
+    /// toggle out.
+    private func readAgentActionsSwitch() async {
+        guard let agentActionsSwitch else { return }
+        let enabled = await agentActionsSwitch()
+        guard !finished, !Task.isCancelled else { return }
+        offersAddActions = enabled
     }
 
     // MARK: connecting
@@ -306,10 +326,12 @@ final class ConnectAgentModel {
             guard let login = selectedCredential else { return nil }
             return ConnectSeatRequest(
                 name: typed, role: role, provider: login.provider, model: modelName, effort: effortText,
-                strengthRank: strengthRank, credentialID: login.id, permissions: permissions)
+                strengthRank: strengthRank, credentialID: login.id, permissions: permissions,
+                mayAddActions: offersAddActions ? mayAddActions : nil)
         case .connectsOnItsOwn:
             return ConnectSeatRequest(
-                name: typed, role: role, provider: provider, strengthRank: strengthRank, permissions: permissions)
+                name: typed, role: role, provider: provider, strengthRank: strengthRank, permissions: permissions,
+                mayAddActions: offersAddActions ? mayAddActions : nil)
         }
     }
 

@@ -10,6 +10,7 @@ enum AddTaskCopy: OwnerFacingCopy {
     case detailsLabel, detailsPlaceholder
     case projectLabel, noProject, actionsLabel
     case actionKindLabel, actionDescription, actionDescriptionHint, addAction, removeAction
+    case actionConditionPlaceholder, actionConditionShown, removeCondition
     case actionPublish, actionPay, actionSend, actionDelete, actionDeploy
     case priorityLabel, priorityLow, priorityNormal, priorityHigh
     case workLabel, workPlaceholder, workHint
@@ -52,6 +53,9 @@ enum AddTaskCopy: OwnerFacingCopy {
         case .actionDescriptionHint: "Describe each action before saving."
         case .addAction: "Add an action"
         case .removeAction: "Remove"
+        case .actionConditionPlaceholder: "Condition (optional)"
+        case .actionConditionShown: "Condition: {condition}"
+        case .removeCondition: "Remove condition"
         case .actionPublish: "Publish"
         case .actionPay: "Pay"
         case .actionSend: "Send"

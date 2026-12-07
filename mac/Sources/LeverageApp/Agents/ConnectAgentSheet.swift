@@ -19,7 +19,8 @@ struct ConnectAgentSheet: View {
                 preferredLoginID: SetupChecklistHelp.preferredLoginID(context.setup),
                 preferredName: SetupChecklistHelp.preferredAgentName(context.setup), binding: binding,
                 planCheck: { [subscription = context.subscription] in await subscription.entitlementsForCount() },
-                sessionIsCurrent: { [subscription = context.subscription] in subscription.isCurrent })
+                sessionIsCurrent: { [subscription = context.subscription] in subscription.isCurrent },
+                agentActionsSwitch: { [owner = context.owner] in (try? await owner.seats())?.agentActionsEnabled == true })
         }
         ConnectAgentForm(
             model: model,
@@ -185,7 +186,9 @@ struct ConnectAgentForm: View {
                     .font(.system(size: Tokens.FontSize.small, weight: .medium))
                     .foregroundStyle(Tokens.Tone.wait.foreground)
             }
-            AgentPermissionsFields(permissions: $model.permissions)
+            AgentPermissionsFields(
+                permissions: $model.permissions,
+                mayAddActions: model.offersAddActions ? $model.mayAddActions : nil)
         }
     }
 
