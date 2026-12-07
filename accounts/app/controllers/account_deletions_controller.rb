@@ -1,4 +1,6 @@
 class AccountDeletionsController < ApplicationController
+  include BillingRequestLimits
+
   CONFIRMATION = "delete".freeze
   NO_PORTAL = "Leverage has no Stripe billing for this account to open.".freeze
   GRANT_PORTAL = "The billing portal is unavailable during your complimentary upgrade. Contact support for help.".freeze
@@ -12,7 +14,9 @@ class AccountDeletionsController < ApplicationController
 
   # A session alone cannot delete the account: the request also carries the
   # current password and an explicit confirmation. Wrong passwords share the
-  # sign-in failure allowance, so a stolen session cannot guess faster.
+  # sign-in failure allowance, so a stolen session cannot guess faster. A
+  # right one starts a deletion that may ask Stripe, so it counts against
+  # the account's billing allowance first.
   def create
     user_session = current_session
     unless user_session
@@ -28,6 +32,9 @@ class AccountDeletionsController < ApplicationController
     # deletion may wait on Stripe, and must not hold a lock meanwhile.
     digest = false
     return unless throttle("sign-in/failures", 10) { digest = User.confirm_password(user_session.user, password) }
+    if digest && Billing.configured? && !billing_request_allowed?(STRIPE_SCOPE, STRIPE_LIMIT, user_session.user)
+      return refuse_billing_request(STRIPE_SCOPE, user_session.user)
+    end
     outcome = digest && User.delete_confirmed(user_session, digest)
     return problem("Check your password.", :forbidden) unless outcome
     if outcome == :last_admin
@@ -71,12 +78,14 @@ class AccountDeletionsController < ApplicationController
   # same portal session the app opens (Billing::Portal), with no flow;
   # nothing is cancelled here. The form's POST is answered with this
   # service's own page, which then opens the portal: the policy's
-  # form-action 'self' would refuse a redirect of the POST to Stripe.
+  # form-action 'self' would refuse a redirect of the POST to Stripe. It
+  # counts against the account's billing allowance, as the app's portal does.
   def portal
     return head :not_acceptable if native_request?
     user = current_session&.user
     return redirect_to new_session_path, status: :see_other unless user
     return problem(PORTAL_FAILED, :service_unavailable) unless Billing.configured?
+    return refuse_billing_request(STRIPE_SCOPE, user) unless billing_request_allowed?(STRIPE_SCOPE, STRIPE_LIMIT, user)
 
     url = Billing::Portal.open(user, nil)
     return problem(NO_PORTAL, :conflict) if url == :no_customer
