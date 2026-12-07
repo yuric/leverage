@@ -165,7 +165,7 @@ mainly where the boundary sits and how it is enforced.
   issue asked for an orchestrator that creates an orchestrator; this
   decision does not deliver it. Allowing it safely needs a design that keeps judging
   identities owner-connected, such as the owner's approval of each one,
-  and is left to the owner (question 62).
+  and is left to the owner (question 65).
 - The plan count is only as strong as the owner's own app (item 9), and the
   boundary is only as strong as the seat tokens on the Mac (Consequences).
 

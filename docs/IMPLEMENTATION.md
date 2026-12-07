@@ -3650,7 +3650,31 @@ skeleton's pull request description, as rule AR-004 asks.
     the sharing.
 
 <!-- markdownlint-disable-next-line MD029 -->
-62. **Let agents connect, land and remove other agents (#59, tracker item
+62. **Let a task wait for other tasks before it is offered (#59, item 7).**
+    A task is offered as soon as it is Ready, and a Blocked tag that names
+    a task is claimed as usual (FR-144), so a plan of several steps is
+    released by hand. *Proposed in
+    [#421](https://github.com/yuric/leverage/pull/421):* FR-222 to FR-224
+    and [ADR 0047](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md), a
+    third tag kind, Wait, that keeps a task from being offered until the
+    task it names is Done, with a Needs you item when that task is
+    cancelled. It is behind an API switch that is off by default and that
+    the app cannot set; turning it off releases no waiting task. Not
+    chosen: making a Blocked tag stop the claim, which reverses the owner's
+    decision of 2026-12-01, or a new Waiting state or hold. Open:
+    1. A seat's Wait tag names only a task it added itself in the same
+       project (FR-142's rule), the narrowest reading. Alternative: any
+       task in the project.
+    2. A Wait tag cannot be added to a task in Working, so a Wait tag and
+       a holder never coexist. Alternative: allow it and end the lease.
+    3. Whether time spent waiting counts as waiting in Analytics. Not
+       decided.
+    4. "A task that was taken back is still waiting" can stay open on a
+       Ready task that then gets a Wait tag. Chosen: unchanged; it closes
+       as today.
+
+<!-- markdownlint-disable-next-line MD029 -->
+65. **Let agents connect, land and remove other agents (#59, tracker item
     N3).** Proposed by the orchestrator under the owner's delegation on
     2026-12-07 in [#419](https://github.com/yuric/leverage/pull/419): FR-207 to FR-209 and
     [ADR 0042](adr/0042-agents-manage-agents-inside-the-owners-grant.md),
@@ -3709,7 +3733,8 @@ run is also listed here until the owner has read it.
 | [ADR 0039](adr/0039-seed-the-plans-of-an-empty-accounts-database.md), Proposed | Claude proposed it in [#400](https://github.com/yuric/leverage/pull/400), in a delegated run. A new account service database now gets the three default plans from `STRIPE_PRICE_*` through `db/seeds.rb` and the release job's `accounts:seed_plans`. Accept it, and ADR 0037's "The seed" bullet is marked as superseded in that step; reject it, and reverting #400 brings back a database with no plans until an admin creates them. |
 | [ADR 0040](adr/0040-deletion-reads-every-subscription-from-stripe.md), Proposed | Claude proposed it in [#405](https://github.com/yuric/leverage/pull/405), in a delegated run, at the Master Orchestration Thread's request. Account deletion now lists the Customer's subscriptions in Stripe and refuses while any would still bill, settles each completed Checkout attempt on its own, and has a bounded way out for a session or Customer Stripe no longer finds. Accept it, and ADR 0023's sentence "That is the only Stripe call deletion makes" is marked as superseded in that step; reject it, and the deletion check goes back to the one subscription row, which can miss a second subscription that bills. |
 | [ADR 0041](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md), Proposed | Claude proposed it in [#411](https://github.com/yuric/leverage/pull/411), in a delegated run, at the Master Orchestration Thread's request (tracker item P65). A design for the eight findings the first review of #312 left. Findings 1 to 3 are recorded as practically unreachable while there is one hosted account per workspace and per running process, an invariant guarded where a granted lease is saved by a check that ships with it and logs a mismatch, stopping only debug builds. Its known exception, a declined beta import, leaves a residual of finding 3, which is stated. A late deletion confirmation no longer resets the Sign in form, and a failed payment keeps the invoice id it was given. Its two halves, hosted access and invoice identity, can be accepted separately. Accept one or both, and each is implemented in its own pull request; reject it, and the findings stay as they are on `main`. |
-| [ADR 0042](adr/0042-agents-manage-agents-inside-the-owners-grant.md), Proposed | The orchestrator proposed it under the owner's delegation on 2026-12-07 in [#419](https://github.com/yuric/leverage/pull/419), with FR-207 to FR-209 (#59, tracker item N3): a seat with Manage agents connects, changes, pauses and removes only the agents it added, within the owner's limits, and those agents only build. Accept, change or reject it; [question 62](#questions-for-the-owner) lists the open choices. |
+| [ADR 0042](adr/0042-agents-manage-agents-inside-the-owners-grant.md), Proposed | The orchestrator proposed it under the owner's delegation on 2026-12-07 in [#419](https://github.com/yuric/leverage/pull/419), with FR-207 to FR-209 (#59, tracker item N3): a seat with Manage agents connects, changes, pauses and removes only the agents it added, within the owner's limits, and those agents only build. Accept, change or reject it; [question 65](#questions-for-the-owner) lists the open choices. |
+| [ADR 0047](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md), Proposed | Claude proposed it in [#421](https://github.com/yuric/leverage/pull/421), in a delegated run, under the owner's delegation, for item 7 of [#59](https://github.com/yuric/leverage/issues/59), with FR-222 to FR-224. A Wait tag keeps a task from being offered until the task it names is Done, and a cancelled named task opens a Needs you item. Accept it, and phase 2 builds it; reject it, and tasks are released by hand as today. |
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |
