@@ -365,7 +365,8 @@ transition.
     for every action FR-147 names being offered on a focused task, Cancel
     against the page's Cancel button, Open task and a task search result,
     Open in Needs you against the item the page opens, and Subscription
-    against the account menu. Not covered: a click on the Task settings, Open
+    against the account menu (proposed by the orchestrator under the owner's
+    delegation, 2026-12-07). Not covered: a click on the Task settings, Open
     in Needs you and Cancel items of the Task actions pull-down itself, which
     cannot be driven without a real click, and numbered options of Needs you
     kinds other than the six above.)
@@ -479,10 +480,11 @@ step 3.
   ([IMPLEMENTATION.md](../IMPLEMENTATION.md#questions-for-the-owner),
   question 38).
 
-## Open questions
+## Questions answered overnight
 
 Answered "no" for version 1 by the overnight ruling on V47 (proposed by the
-orchestrator under the owner's delegation, 2026-12-07); the owner confirms.
+orchestrator under the owner's delegation, 2026-12-07), pending the owner's
+confirmation.
 
 1. Should a mention reply be allowed to add a comment or a tag on the task it
    names, or stay text only? No: text only.

@@ -26,12 +26,14 @@ struct CommandMenuParityGapTests {
             """.utf8))
     }
 
-    /// A Backlog task with a delegate, a Blocked and a Warning tag and one open Needs you item.
+    /// A Backlog task with a delegate, a Blocked and a Warning tag and two open Needs you items, the older first
+    /// in `item`, a newer one in `newer`, listed newest first so that only the oldest-first rule picks `item`.
     private func fullPage() throws -> (TaskPage, InboxItem) {
         let item = NeedsYouFixtures.item(.pastRoundLimit, seq: 4, task: Self.taskID)
+        let newer = NeedsYouFixtures.item(.taskBudgetReached, seq: 9, task: Self.taskID)
         var page = TaskPage(
             task: TaskScreenFixtures.summary(.backlog, id: Self.taskID, title: "Example task"),
-            inboxItems: [item], reviewerSeatExists: true, asOfSeq: 5,
+            inboxItems: [newer, item], reviewerSeatExists: true, asOfSeq: 5,
             delegation: TaskDelegation(seat: Self.seat, canClear: true, choices: [Self.seat]))
         page.tags = [try tag(UUID(), kind: "blocked"), try tag(UUID(), kind: "warning")]
         return (page, item)
@@ -188,7 +190,7 @@ struct CommandMenuParityGapTests {
                 let index = try #require(account.items.firstIndex { $0.title == ShellCopy.subscription.text })
                 account.performActionForItem(at: index)
                 AccountMenu.perform(
-                    anchor.choice, openSubscription: { [navigator = context.navigator] in navigator.show(.subscription) },
+                    anchor.choice, openSubscription: { [navigator = context.navigator] in AccountMenu.openSubscription(on: navigator) },
                     openSettings: {}, signOut: {})
             }
             return .init(context.navigator)
