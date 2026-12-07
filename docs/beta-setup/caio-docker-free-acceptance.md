@@ -10,6 +10,9 @@ rehearsal of every offered installer.
 
 ## What is already known
 
+The orchestrator reports the facts below; #428 records them in `progress.json`.
+This page did not re-run them.
+
 - Build: v0.1.0-beta.11, commit 858bc1e3, build
   `efa09875-d021-4cfb-8fd1-7c99115a0a6c`.
 - Its CAIO stage receipt passed on 2026-12-07 at 08:46:42 UTC. The receipt
@@ -52,8 +55,17 @@ Run it first, and again at the end of each part.
 1. Build: `defaults read "$APP/Contents/Info" LeverageBuildID` prints
    `efa09875-d021-4cfb-8fd1-7c99115a0a6c`, and `LeverageSourceCommit` starts
    `858bc1e3`.
-2. Signature: `codesign --verify --deep --strict "$APP"` prints nothing and
-   exits 0; `spctl --assess --type execute "$APP"` exits 0.
+2. Signature: with the pinned requirement the release check uses
+   (`scripts/caio_release_check.py`, `stage`):
+
+   ```sh
+   REQ='=anchor apple generic and certificate leaf[subject.OU] = "G5Y92AUZTW" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+   codesign --verify --deep --strict -R "$REQ" "$APP"
+   spctl --assess --type execute "$APP"
+   ```
+
+   Both print nothing and exit 0. The team ID and the requirement are copied
+   from the script's `TEAM` and `requirement`; if the script changes, it wins.
 3. Docker absent: none of the paths in `DOCKER_PATHS` of
    `scripts/caio_release_check.py` exists (`/Applications/Docker.app`,
    `/usr/local/bin/docker`, `/opt/homebrew/bin/docker`,
@@ -84,6 +96,14 @@ none, and nothing in the build scripts packages `mac/Tests/StandIns`
 opened). So the app offers the owner no stand-in task path. A task reaches Done
 only through a builder and a reviewer, which are a provider's tool that is
 signed in; step 1.4 says which.
+
+0. **Install the app.** The stage check removed its temporary copy of the
+   app, so Leverage is not yet in Applications. Open the downloaded disk image
+   and drag Leverage to Applications. Record in the receipt where the disk image
+   came from (the public download or a file the orchestrator staged).
+   - Expected: `Leverage.app` is in Applications.
+   - Verified by: Check 0 against `$APP`; `shasum -a 256` of the disk image
+     matches the release's published SHA-256, which the orchestrator holds.
 
 1. **Open the app.** Open Leverage from Applications. The first launch of a
    downloaded app can show macOS's ordinary "downloaded from the internet"
@@ -163,7 +183,11 @@ read the missing-tool sheet. The sheet says "{tool} is not installed. Leverage
 can install it from {source}." with Install and a selectable command with Copy
 command. Choose Install; do not use the copied command.
 
-The helper's own lines, in `logs/helper.log`, are the main evidence. Each
+The helper's own lines, in `logs/helper.log`, are the main evidence. If a tool
+turns out to be present already (in the folders below or on the helper's
+`PATH`, which is searched last), the helper logs `helper info: Existing
+executable for <id> passed its version check` instead and downloads nothing.
+Record that outcome as "not installed by Install". Each
 install writes, in this order, with the provider id the owner picked:
 
 ```text
@@ -187,6 +211,19 @@ running the tool's version probe from a login-less shell with an explicit
 path, `"$FOUND" --version`, where `$FOUND` is the first existing file among
 the folders above. It records the path, the version text and the exit status.
 
+0. **Claude Code, already present.** Claude Code has an installer
+   (`api/contract/harnesses/claude_code.json`, `claude.ai/install.sh`), but it
+   is already on CAIO and step 1.4 uses it, so Install is not offered and
+   nothing is uninstalled. The owner picks Claude in Add credential only as
+   in step 1.4. The sheet goes straight to the sign-in step.
+   - Expected: no missing-tool sheet.
+   - Verified by: `helper.log` has `helper info: Existing executable for
+     claude passed its version check`
+     (`mac/Sources/LeverageHelper/ToolInstaller.swift`, the check before any
+     download); `claude --version` at the found path exits 0. Record
+     "present; not installed by Install". An Install from scratch of Claude
+     Code is not rehearsed, so item 3, subtask 3 is at most "partly".
+
 1. **Codex.** Pick Codex, name the login, and choose Install on the sheet.
    Codex's tool is currently set aside, so Install is offered.
    - Expected: Install shows progress, then the sheet moves on to the Codex
@@ -201,7 +238,9 @@ the folders above. It records the path, the version text and the exit status.
 2. **Gemini (Antigravity).** Pick Gemini. Its tool is Antigravity, `agy`.
    - Expected: the sheet names Antigravity and offers Install from
      `antigravity.google` (`/bin/bash`). After it, the sheet reaches
-     Antigravity's own sign-in; cancel there.
+     Antigravity's sign-in step. `agy` has no sign-in command, so no window
+     opens; the sheet reads "Sign in to Antigravity on this Mac. Leverage
+     continues on its own." Choose Cancel.
    - Verified by: the five lines for `gemini`; `agy --version` exits 0. The
      earlier rehearsal installed 1.5.23.
 
@@ -310,7 +349,8 @@ hosting service (`409 digest_mismatch`,
    Start action refused and no grant, is proven in automated tests (#342), and
    no screen path makes the app attempt one. What CAIO can show is that none
    was attempted.
-   - Expected: the card stays at "waiting for approval".
+   - Expected: the card keeps reading "Built on this Mac. It goes online when
+     you approve it." with Approve deploy and Stop.
    - Verified by: `logs/helper.log` has no `no push grant for task`, no
      `the image of task <id> was not pushed` and no `task <id> is live` line
      since the image was built; `pgrep -x crane` prints nothing; and the
@@ -396,6 +436,7 @@ App build id:                       expected efa09875-d021-4cfb-8fd1-7c99115a0a6
 Source commit:                      expected 858bc1e3
 Path of the app that ran:
 macOS version / chip:
+Disk image source (step 1.0):
 Check 0 at start:  build [ ]  codesign and spctl [ ]  Docker absent [ ]
 Check 0 at end:    build [ ]  codesign and spctl [ ]  Docker absent [ ]
 
@@ -418,6 +459,7 @@ Item 1, Docker-free release acceptance
 
 Item 3, subtask 3, installers on a clean Apple Silicon Mac
  Tool    | Offered Install | Path found | Version | Exit of version probe | Outcome
+ Claude Code (2.0) | no | | | | present; not installed by Install
  Codex   |
  Gemini (agy) |
  OpenCode (via token provider) |
@@ -427,6 +469,6 @@ Item 3, subtask 3, installers on a clean Apple Silicon Mac
  Failed stage and sanitized helper warning, if any:
 
 Result for item 1:  accepted / not accepted / partly (state which half)
-Result for item 3, subtask 3:  accepted / not accepted / partly
+Result for item 3, subtask 3:  accepted / not accepted / partly (partly at best: Claude Code's Install is not rehearsed)
 Owner's sign-off (the owner writes it):
 ```
