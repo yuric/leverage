@@ -225,9 +225,25 @@ if [ "$1" = test ]; then
   printf '%s\\n' "$FAKE_SECRET" >"$folder/secrets.txt"
   printf '{"meta":{"kind":"usage","marker":"LVRG-REPLY-000000000001"},"stdout":"%s"}\\n' \
     "$FAKE_REPLY_LINE" >"$folder/StandIns/replies/codex/usage-test-only.json"
-  if [ -n "${FAKE_RECORD_NAME:-}" ]; then
-    mkdir -p "$folder/StandIns/state/$(dirname "$FAKE_RECORD_NAME")"
-    printf '{"argv": ["%s"]}\\n' "$FAKE_RECORD_VALUE" >"$folder/StandIns/state/$FAKE_RECORD_NAME"
+  if [ -z "${FAKE_NO_STATE:-}" ]; then
+    mkdir -p "$folder/StandIns/state"
+    if [ -n "${FAKE_RECORD_NAME:-}" ]; then
+      mkdir -p "$folder/StandIns/state/$(dirname "$FAKE_RECORD_NAME")"
+      printf '{"argv": ["%s"]}\\n' "$FAKE_RECORD_VALUE" >"$folder/StandIns/state/$FAKE_RECORD_NAME"
+    elif [ -z "${FAKE_EMPTY_STATE:-}" ]; then
+      printf '{"argv": ["build"]}\\n' >"$folder/StandIns/state/calls.jsonl"
+    fi
+    if [ -n "${FAKE_SCENARIO_VALUE:-}" ]; then
+      mkdir -p "$folder/StandIns/state/provider-api"
+      printf '{"key": "%s"}\\n' "$FAKE_SCENARIO_VALUE" >"$folder/StandIns/state/scenario.json"
+      printf '{"key": "%s"}\\n' "$FAKE_SCENARIO_VALUE" >"$folder/StandIns/state/provider-api/scenario.json"
+    fi
+    if [ -n "${FAKE_PROVIDER_RECORD:-}" ]; then
+      mkdir -p "$folder/StandIns/state/provider-api"
+      printf '%s\\n' '{"method": "GET", "headers": {"authorization": "Bearer LVRG-TOKEN-0123456789ab"}}' \\
+        >"$folder/StandIns/state/provider-api/calls.jsonl"
+      printf '%s\\n' 'LVRG-TOKEN-0123456789ab' >"$folder/token-markers.txt"
+    fi
   fi
   if [ -z "${FAKE_NO_HELPER_LOG:-}" ]; then
     printf '%s\\n' "$FAKE_HELPER_LINE" >"$folder/support/logs/helper.log"
@@ -266,12 +282,65 @@ class CredentialsScriptTests(unittest.TestCase):
     def test_a_secret_shape_in_any_stand_in_request_record_fails_the_run(self):
         # Made up: the shape of a Leverage session token.
         shaped = "lvs_" + "A1b2C3d4" * 2 + "E5f6"
-        for record in ("calls.jsonl", "app-server.jsonl", "docker-calls.jsonl", "runner/requests.jsonl"):
+        for record in ("calls.jsonl", "app-server.jsonl", "docker-calls.jsonl", "runner/4242.json",
+                       "docker-images.json", "docker-contexts.json"):
             with self.subTest(record=record):
                 code, output = self.run_credentials(FAKE_RECORD_NAME=record, FAKE_RECORD_VALUE=shaped)
                 self.assertEqual(code, 1, output)
                 self.assertIn(Path(record).name, output)
                 self.assertNotIn(shaped, output)
+
+    def test_a_missing_state_folder_fails_the_case(self):
+        code, output = self.run_credentials(FAKE_NO_STATE="1")
+        self.assertEqual(code, 1, output)
+        self.assertIn("state folder is missing", output)
+
+    def test_a_state_folder_with_no_record_fails_the_case(self):
+        code, output = self.run_credentials(FAKE_EMPTY_STATE="1")
+        self.assertEqual(code, 1, output)
+        self.assertIn("recorded no request to scan", output)
+
+    def run_token_case(self, **extra):
+        return self.run_.run(
+            script="e2e_credentials.sh", LEVERAGE_E2E_ONLY="TokenEndToEndTests",
+            API_IMAGE_TAG="made-up-tag", FAKE_REPLY_LINE=COPIED_REPLY_LINE,
+            FAKE_PROVIDER_RECORD="1", **extra)
+
+    def test_case_two_excludes_only_the_stand_in_api_record(self):
+        code, output = self.run_token_case(FAKE_EMPTY_STATE="1")
+        self.assertEqual(code, 1, output)
+        self.assertIn("recorded no request to scan", output)
+        code, output = self.run_token_case()
+        self.assertEqual(code, 0, output)
+        self.assertIn("and 1 stand-in request record(s)", output)
+        self.assertIn("1 expected token markers found", output)
+
+    SHAPED = "lvs_" + "A1b2C3d4" * 2 + "E5f6"
+
+    def test_a_planted_secret_in_a_scenario_file_is_not_a_hit(self):
+        code, output = self.run_credentials(FAKE_SCENARIO_VALUE=self.SHAPED)
+        self.assertEqual(code, 0, output)
+        self.assertIn("and 1 stand-in request record(s)", output)
+
+    def test_the_same_secret_in_any_other_json_file_is_a_hit(self):
+        for record in ("scenario.jsonl", "other.json", "provider-api/state.json", "runner/scenario-1.json"):
+            with self.subTest(record=record):
+                code, output = self.run_credentials(FAKE_SCENARIO_VALUE=self.SHAPED,
+                                                    FAKE_RECORD_NAME=record, FAKE_RECORD_VALUE=self.SHAPED)
+                self.assertEqual(code, 1, output)
+                self.assertIn(Path(record).name, output)
+                self.assertNotIn(self.SHAPED, output)
+
+    def test_case_two_excludes_exactly_the_api_record_and_the_scenario_files(self):
+        code, output = self.run_token_case(FAKE_SCENARIO_VALUE=self.SHAPED)
+        self.assertEqual(code, 0, output)
+        self.assertIn("and 1 stand-in request record(s)", output)
+        code, output = self.run_token_case(FAKE_SCENARIO_VALUE=self.SHAPED,
+                                           FAKE_RECORD_NAME="provider-api/other.jsonl",
+                                           FAKE_RECORD_VALUE=self.SHAPED)
+        self.assertEqual(code, 1, output)
+        self.assertIn("other.jsonl", output)
+        self.assertNotIn(self.SHAPED, output)
 
     def test_clean_stand_in_request_records_pass(self):
         code, output = self.run_credentials(FAKE_RECORD_NAME="docker-calls.jsonl", FAKE_RECORD_VALUE="build")

@@ -119,15 +119,31 @@ for test in "${tests[@]}"; do
     scan+=(--provider-api-record "$case_dir/StandIns/state/provider-api/calls.jsonl"
            --token-markers "$case_dir/token-markers.txt")
   fi
-  # Every request the stand-ins recorded (their tools' calls, the app server's,
-  # the docker stand-in's and any other *.jsonl under their state folder), apart
-  # from the stand-in API's record that --provider-api-record reads.
+  # Every request the stand-ins recorded: their tools' calls, the app server's,
+  # the docker stand-in's, and every other *.jsonl or *.json under their state
+  # folder (the runner stand-in writes its whole environment to state/runner/).
+  # Two kinds of file are left out. provider-api/calls.jsonl in case 2 is read
+  # on its own by --provider-api-record, which allows exactly the expected
+  # token markers in its credential headers. Files named scenario.json (state/
+  # and provider-api/) are inputs the test writes for the stand-ins, with the
+  # planted test keys and markers they accept (provider_tool.py), not records
+  # of a request. Anything else that matches is scanned. A missing state
+  # folder or no record at all fails the case.
+  state="$case_dir/StandIns/state"
+  if [ ! -d "$state" ]; then
+    say "$test: the stand-ins' state folder is missing"
+    exit 1
+  fi
   records=0
   while IFS= read -r -d '' record; do
-    if [ "$n" -eq 2 ] && [ "$record" = "$case_dir/StandIns/state/provider-api/calls.jsonl" ]; then continue; fi
+    if [ "$n" -eq 2 ] && [ "$record" = "$state/provider-api/calls.jsonl" ]; then continue; fi
     scan+=("$record")
     records=$((records + 1))
-  done < <(find "$case_dir/StandIns/state" -type f -name '*.jsonl' -print0 2>/dev/null | sort -z)
+  done < <(find "$state" -type f \( -name '*.jsonl' -o -name '*.json' \) ! -name scenario.json -print0 | sort -z)
+  if [ "$records" -eq 0 ]; then
+    say "$test: the stand-ins recorded no request to scan"
+    exit 1
+  fi
   say "$test: scanning logs, the database, the backup listing and $records stand-in request record(s)"
   "${scan[@]}" "$case_dir/support/logs" "$folder/containers.log" "$folder/backups.txt"
 
