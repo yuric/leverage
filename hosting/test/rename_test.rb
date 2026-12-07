@@ -157,6 +157,24 @@ class RenameTest < Minitest::Test
     assert_equal body["app"]["name"], @w.store.app(app_id)["name"]
   end
 
+  # A rename's four drawn characters that would make the name refused are
+  # drawn again (check_words), also when an admin allowed a brand: a, g, e,
+  # 1 would read "lever-age1", and b, a, n, k would make the part "bank".
+  def test_a_renames_draw_that_would_make_the_name_refused_is_drawn_again
+    app_id = @w.deploy!["app"]["app_id"]
+    scripted = lambda do |script|
+      Class.new(Random) { define_method(:rand) { |*args| script.empty? ? super(*args) : script.shift } }.new(7)
+    end
+    @w.deps.random = scripted.call([0, 6, 4, 27, 0, 0, 0, 0])
+    status, body = rename("lever", 10)
+    assert_equal 200, status
+    assert_equal "lever-aaaa", body["app"]["name"]
+    @w.deps.random = scripted.call([1, 0, 13, 10, 1, 1, 1, 1])
+    status, body = admin_rename(app_id, "apple-pie", allow_brand: true)
+    assert_equal 200, status
+    assert_equal "apple-pie-bbbb", body["name"]
+  end
+
   def test_an_app_is_renamed_at_most_twenty_times
     app_id = @w.deploy!["app"]["app_id"]
     20.times { |i| assert_equal 200, rename("n#{i}", 10 + i).first, i }

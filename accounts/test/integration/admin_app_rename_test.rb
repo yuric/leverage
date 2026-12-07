@@ -237,6 +237,10 @@ class AdminAppRenameTest < ActionDispatch::IntegrationTest
     id = SecureRandom.uuid
     admin_post "/admin/apps/#{APP_ID}/rename", prefix: "apple-pie-recipes", rename_id: id, allow_brand: "1"
     assert HostingRename.sole.allow_brand
+    # The waiver is recorded as a change of its own, beside the rename.
+    assert_equal [%W[rename #{@owner.id}], %W[rename_allow_brand #{@owner.id}]],
+                 AdminChange.order(:id).map { |change| [change.field, change.target_id.to_s] }
+    assert_equal [@admin.id], AdminChange.distinct.pluck(:actor_id)
     stub_admin(:post, RENAME_PATH, renamed("apple-pie-recipes-4x7m"))
     travel_to(HostingRename.sole.available_at + 1.second) { assert HostingRename.deliver_next }
     assert_equal "done", HostingRename.sole.state

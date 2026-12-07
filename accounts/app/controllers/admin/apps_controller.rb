@@ -129,10 +129,15 @@ module Admin
       render :confirm_rename, status: :unprocessable_entity
     end
 
-    # Records the rename, naming the app's owner as the app read names it.
+    # Records the rename, naming the app's owner as the app read names it,
+    # and, when the admin allowed a brand (HA-28), that waiver as a change
+    # of its own.
     def record_rename
       owner = User.find_by(id: @app["account_id"]) if Hosting::ACCOUNT_ID.match?(@app["account_id"].to_s)
-      AdminChange.authorized(@admin_session) { |actor| AdminChange.record!(actor, owner, "rename") }
+      AdminChange.authorized(@admin_session) do |actor|
+        AdminChange.record!(actor, owner, "rename")
+        AdminChange.record!(actor, owner, "rename_allow_brand") if @allow_brand
+      end
     end
 
     def admin_api

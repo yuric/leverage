@@ -57,7 +57,9 @@ class IdsTest < Minitest::Test
     {
       "leverage" => %w[leverage lever-age ageoflever my-leverage-app],
       "sign_in" => %w[my-paypa1-login login signin verify account secure wallet bank my-bank-app LOGIN s3cure wal1et bank4],
-      "brand" => %w[paypal apple google microsoft amazon stripe g00gle paypa1 5tripe apple-pie-recipes]
+      # A brand at the start of a longer part too: applesauce, my-paypalshop.
+      "brand" => %w[paypal apple google microsoft amazon stripe g00gle paypa1 5tripe apple-pie-recipes applesauce
+                    my-paypalshop googlefan-club]
     }.each do |refusal, names|
       names.each do |name|
         assert Hosting::Ids.blocked_name?(name), name
