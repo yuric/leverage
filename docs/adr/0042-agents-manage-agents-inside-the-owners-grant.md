@@ -11,6 +11,9 @@ It was revised the same day after the first review of
 [#419](https://github.com/yuric/leverage/pull/419). The revision added the
 server switch, the lineage rule, the named judging roles, the providers of
 an agent that connects on its own, and the trust placed in the plan count.
+It was revised again after the second review: an added agent only builds,
+so the grant names only Builder and General, and the lineage rule also
+excludes the contract's drafter and is checked again at the result.
 
 ## Context
 
@@ -27,9 +30,8 @@ are columns `may_work`, `may_deliver` and `may_create`
 and `seats` records no seat that added it. Plan counts (FR-193) are checked
 only by the Mac app before Connect; the server does not know the plan.
 
-An orchestrated run needs more seats than it started with: another builder,
-a reviewer on a second provider, a fresh orchestrator. Each is an owner step
-now. Letting an agent take that step gives it authority that spends the
+An orchestrated run needs more seats than it started with, most often
+another builder. Each is an owner step now. Letting an agent take that step gives it authority that spends the
 owner's credentials and adds actors to the workspace, so the decision is
 mainly where the boundary sits and how it is enforced.
 
@@ -50,16 +52,15 @@ mainly where the boundary sits and how it is enforced.
 2. **A grant, not a role.** Manage agents is a fourth permission, off by
    default for every seat, existing ones included, and set only by the owner.
    Turning it on requires its limits: the roles it may give, each named on
-   its own; the credentials it may use; the providers an agent that connects
-   on its own may name; and the most agents at once, from 1 to 10. No limit
-   has a default, so the owner always chooses them. Reviewer, Orchestrator
-   and General can review or approve work, and the app marks each of them as
-   such, so the owner never grants one by accident.
+   its own and only Builder or General; the credentials it may use; the
+   providers an agent that connects on its own may name; and the most agents
+   at once, from 1 to 10. No limit has a default, so the owner always
+   chooses them.
 3. **Never more than the granter has.** An agent it adds may have only
    permissions the seat has itself, a strength rank no higher than its own,
    and never Manage agents. Only the owner can give an added agent Manage
    agents, so no chain of seats grows past what the owner granted. The
-   lineage rule (item 6) covers a chain the owner makes this way.
+   lineage rule (item 7) covers a chain the owner makes this way.
 4. **Only its own agents.** A seat acts only on the agents it added. Any
    other seat, itself included, answers 404, so the calls reveal nothing
    about the rest of the roster. The owner keeps every power over every
@@ -69,17 +70,43 @@ mainly where the boundary sits and how it is enforced.
    refusals of those commands, not a second implementation. Events need no
    new type: the actor of `seat.connected` names the adding seat, and replay
    rebuilds the "added by" field from it.
-6. **No seat judges its own lineage.** A seat that adds an agent that
+6. **An added agent only builds.** An agent a seat added is offered no
+   review and no job of any kind, whatever its role and whoever later
+   changes it: it never reviews, checks, answers a question, approves,
+   suggests solutions or drafts a contract, in any task, and it never counts
+   as an eligible reviewer, checker, planner or online orchestrator. Only
+   seats the owner connected judge work. This closes collusion across
+   lineages: two managers cannot add reviewers that pass each other's work,
+   and one manager cannot field up to 10 judging identities over the work of
+   seats the owner connected, because no seat a manager adds judges anything.
+   The number of judging identities in a workspace is the number the owner
+   connected. It also makes the job queue's check simple: `Jobs.claimable`
+   and `Jobs.claimable_proposal?` return nothing for an added seat, and
+   `Eligibility.may_review?` returns false.
+7. **No seat judges its own lineage.** A seat that adds an agent that
    connects on its own receives that agent's token and can act as it. The
    token is therefore not the boundary. The boundary is lineage: every seat
    linked by "added by", in either direction, through any number of links.
    No seat reviews, checks, answers or approves the work of a task whose
-   builder, past holders or adding seat are in its lineage. The rule reuses
-   the existing exclusion of past holders from review and checks, so a
-   manager cannot add a reviewer or an orchestrator to pass its own build or
-   approve its own outward action. When the rule leaves no eligible seat,
-   the task waits, as it does today with no eligible reviewer.
-7. **Counts close every way around the cap.** The cap counts agents not
+   builder, past holders, adding seat or contract drafter are in its
+   lineage. The drafter is the seat that finished the task's
+   `contract_draft` job: today only the drafter itself is kept from checking
+   its own draft at `task.before_ready` (`own_draft_check?`), and the
+   lineage rule widens that to its whole lineage. With item 6 an added
+   agent never drafts, so this is a second guard, not the only one. The rule reuses the
+   existing exclusion of past holders from review and checks, so an
+   owner-connected manager cannot pass or approve the work of the builders
+   it added. The transition function applies item 6 and this rule when the
+   seat claims and again when its verdict or result arrives. When the rule
+   leaves no eligible seat, the task waits, as it does today with no
+   eligible reviewer.
+8. **The adding seat's provider counts as having built.** A seat holding an
+   added builder's token can build as it on its own provider. For the rule
+   that a reviewer is on a provider that has not built the task, the
+   provider of the seat that added a past holder counts too. Because an
+   added agent never reviews, its own provider choice never weakens a
+   review.
+9. **Counts close every way around the cap.** The cap counts agents not
    removed. A rate limit (no more than the cap in 60 minutes, removed ones
    included) stops churn from spending credentials on repeated starts. The
    plan's agents count, which the server cannot read itself, is sent by the
@@ -88,13 +115,13 @@ mainly where the boundary sits and how it is enforced.
    is only as strong as the owner's own app. Until the app has sent one, an
    agent's Connect is refused. This is stricter than FR-192 for the owner, on
    purpose: an agent never adds a seat the owner's plan might not allow.
-8. **The token is shown once and stays out of stored text.** The landing
+10. **The token is shown once and stays out of stored text.** The landing
    prompt and token arrive in the command's first answer only, as
    `issue_landing_prompt` returns them today. Stored text that holds a seat
    token is refused, and the runner and MCP server leave them out of
    transcripts. Tokens already have a recognisable form
    (`api/lib/leverage/tokens.rb`).
-9. **Lowering never removes.** Turning the permission off, narrowing its
+11. **Lowering never removes.** Turning the permission off, narrowing its
    limits, or removing the seat leaves the agents it added connected and the
    owner's, as a lower plan count does (FR-194).
 
@@ -108,6 +135,8 @@ mainly where the boundary sits and how it is enforced.
 - Manage agents for any agent, or a permission, role, credential or strength
   rank outside its own and the owner's limits.
 - Any read or change of a seat it did not add.
+- A review, rule check, question answer, approval, suggested solution or
+  contract draft by any agent it added, in any task.
 - A review, rule check, question answer or approval about work by a seat in
   its own lineage, even when it acts with the token of an agent it added.
 - Any effect at all while the server switch is off.
@@ -125,6 +154,21 @@ mainly where the boundary sits and how it is enforced.
   recorded under the PRD's Risks for agents that share the owner's Mac and
   user account, and this decision does not reduce it.
 
+## What remains
+
+- Seats the owner connected can still collude with one another, as they can
+  today. This decision adds no judging identity, so it does not widen that.
+- A manager the owner connected in a judging role can judge the work of
+  builders another manager added. That is an owner-connected seat judging,
+  outside both lineages, which is the review the product relies on today.
+- An orchestrator cannot add an orchestrator, a reviewer or a planner. The
+  issue asked for an orchestrator that creates an orchestrator; this
+  decision does not deliver it. Allowing it safely needs a design that keeps judging
+  identities owner-connected, such as the owner's approval of each one,
+  and is left to the owner (question 62).
+- The plan count is only as strong as the owner's own app (item 9), and the
+  boundary is only as strong as the seat tokens on the Mac (Consequences).
+
 ## Alternatives considered
 
 - **Seats inherit the granter's limits and may grant Manage agents.** This
@@ -135,11 +179,11 @@ mainly where the boundary sits and how it is enforced.
   an orchestrator retire seats the owner connected. It was not chosen.
 - **Remove a seat's agents when it is removed.** This tidies up, but removes
   work the owner may want kept. It was not chosen.
-- **Forbid the judging roles outright.** Reviewer, Orchestrator and
-  General could never be added by an agent. That would make the issue's
-  "orchestrator creates an orchestrator" impossible, so the roles are
-  allowed only when the owner names them, and the lineage rule makes them
-  safe. Forbidding them outright remains open for the owner to choose.
+- **Allow the judging roles when the owner names them, with the lineage
+  rule alone.** This was the first revision. It does not close collusion
+  across lineages: two managers could add reviewers that pass each other's
+  work, and one manager could field up to 10 judging identities over
+  owner-connected seats' work. It was replaced by item 6.
 - **Owner approval for each new agent through a Needs you item.** This is
   safest, but it brings back the owner step that #59 removes. It remains a
   stricter option the owner may choose.
