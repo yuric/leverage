@@ -67,8 +67,10 @@ and the id and reset time of the account a task waits for.
 6. **Needs you is one count per project.** The issue asks for Needs you
    items, so each project in the answer carries the number of open items
    whose subject is a task of that project, leaving out Account signed out,
-   Token stopped working, Limit with no reset time, Task budget reached and
-   Project budget reached. No item is listed, and project-level and
+   Token stopped working, Limit with no reset time, Task budget reached,
+   Project budget reached and No reviewer is eligible (which opens when
+   every reviewer's accounts are limited or signed out and clears at the
+   reset, `reviewer_eligibility.rb`). No item is listed, and project-level and
    workspace-level items are not counted. The count can show that a
    project has a held task without a counted item, but not which of a
    limit, a sign-out, a budget, an owner hold or a Pause holds it.
@@ -117,11 +119,10 @@ and the id and reset time of the account a task waits for.
   items per project, which it could not before. It cannot tell why a task
   is held or which item waits; the owner chooses which seats and which
   projects.
-- A limit hold and a seat pause let the lease run, so a task held by one of
-  them can lose its holder while still held, which most holds do not. The
-  answer does not say why, but a seat watching over time can see it. This
-  does not tell a limit from a paused seat, and is listed as an open
-  question rather than hidden.
+- When a lease ends, the same command closes the task's limit and seat
+  pause holds (`Holds.close_seat_bound`), so a task never shows `held`
+  true with its holder gone: the read shows `held` false and no holder
+  together. The entry never says which hold the lease ended with.
 - One more server setting to document in DEPLOY.md, one more transport
   error code in the interface schema, and one more table, the read counts.
   The count table is not a replay table, so `leverage:verify_log` does not
@@ -149,15 +150,14 @@ and the id and reset time of the account a task waits for.
 
 Besides the allowlist test of decision 4:
 
-- **Held tasks are identical.** Five tasks in one project with the same
-  title, state, priority, round, holder and builder. Four are held by a
-  limit, a sign-out, a budget and an owner hold, and their entries are
-  byte-identical apart from the task id. Then the owner pauses the project,
-  so the fifth is held by the Pause alone: all five entries are
-  byte-identical apart from the task id, each with `held` true.
+- **Held tasks are identical.** A seat holds at most one task, so one task
+  stands in for all of them. With its holder and builder kept, put each
+  hold kind on it in turn: a limit, a sign-out, a budget, an owner hold
+  and, last, a Pause of the project. Read the board after each and compare
+  the task's entries: they are byte-identical, each with `held` true.
 - **The count leaves out account and budget items.** Opening a limit, a
-  sign-out, a stopped token or a budget item on a task leaves the
-  project's count unchanged; opening a question on a task raises it by one.
+  sign-out, a stopped token, a budget item or No reviewer is eligible on a
+  task leaves the project's count unchanged; opening a question on a task raises it by one.
 - **No leak through polling.** Read project A's board, then write events in
   project B (add a task, claim it, open a hold and a Needs you item), and
   read project A's board again: the two answers are byte-identical.

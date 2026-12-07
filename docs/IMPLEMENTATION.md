@@ -3718,6 +3718,8 @@ skeleton's pull request description, as rule AR-004 asks.
     leaves the ceiling open; or refusing a token run whenever a fact is
     unknown, which would refuse every token run until each fact is checked
     on the installed opencode version.
+
+<!-- markdownlint-disable-next-line MD029 -->
 67. **A read-only board for a seat the owner allows (issue #59, item N6).**
     An orchestrating seat reads only the task its job names, so it cannot
     see the tasks it is asked to drive to Done. Proposed in
@@ -3739,9 +3741,8 @@ skeleton's pull request description, as rule AR-004 asks.
     be given it, whether tasks without a project and the tasks' tags
     should be readable, and whether the seat should name the projects
     itself from those it already works in instead of the owner naming them.
-    Also open: a limit hold or a seat pause lets the lease run, so such a
-    task can lose its holder while held, which a seat watching over time
-    can see without learning which of the two it was.
+    When a lease ends, the same command closes its limit and seat-pause
+    holds, so the read shows `held` false and no holder together.
 
 ## Waiting for the owner
 
