@@ -1028,6 +1028,9 @@ class FailureAlarmsTest(unittest.TestCase):
         "database_lease_unreleased": "not a failure: the release of an app's database lease failed after its "
                                      "operation finished; the lease lapses on its own after DatabaseLease::SECONDS "
                                      "(ADR 0035, database_lease.rb)",
+        "database_timeouts_failed": "the minute guard's reset of the app logins' timeouts did not finish; "
+                                    "the guard's passes still end idle sessions and long statements, and "
+                                    "the next minute's run resets the timeouts again (jobs.rb, database_guard)",
         "deploy_route_withdrawn": "not a failure: a Waive withdrew the route of a deploy with no earlier version it "
                                   "may put back (HA-11, remover.rb, restore_previous!)",
     }
