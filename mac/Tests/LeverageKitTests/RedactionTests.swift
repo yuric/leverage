@@ -43,12 +43,15 @@ struct RedactionTests {
 
     @Test("provider key prefixes redact key-shaped values and preserve short words")
     func providerKeys() {
-        for prefix in ["sk-", "xai-", "AIza"] {
+        // sk- and xai- keys are at least 20 characters with a digit; an
+        // AIza key at least 16.
+        for (prefix, minimum) in [("sk-", String(repeating: "Z", count: 19) + "1"),
+                                  ("xai-", String(repeating: "Z", count: 19) + "1"),
+                                  ("AIza", String(repeating: "Z", count: 16))] {
             let key = prefix + "LVRG-TOKEN-000000000001"
             let wasRemoved = Redaction.redact("value=\"\(key)\"") == "value=\"[removed]\""
-            let minimumLength = prefix + String(repeating: "Z", count: 16)
-            let minimumWasRemoved = Redaction.redact(minimumLength) == "[removed]"
-            let tooShort = String(minimumLength.dropLast())
+            let minimumWasRemoved = Redaction.redact(prefix + minimum) == "[removed]"
+            let tooShort = prefix + String(minimum.dropFirst())
             let shortWasKept = Redaction.redact(tooShort) == tooShort
             #expect(wasRemoved, "\(prefix)")
             #expect(minimumWasRemoved, "\(prefix)")
@@ -108,7 +111,7 @@ struct LogTests {
         let hosting = "lht2.eyJhIjoxfQ.c2lnLW1hZGUtdXA_-"
         #expect(Redaction.redact("token=\(hosting);") == "token=lht2.[removed];")
         #expect(Redaction.redactingTokens(in: "token=\(hosting);", with: "[x]") == "token=[x];")
-        for same in ["lwg_ alone", "lwg_short", "lht2 is a version", "lht2.onlyonepart", "elht2.a.b", "lht3.a.b"] {
+        for same in ["lwg_ alone", "lwg_short", "lht2 is a version", "lht2.onlyonepart", "lht2..b", "lht3.a.b"] {
             #expect(Redaction.redact(same) == same, "\(same)")
         }
     }
@@ -132,7 +135,7 @@ struct LogTests {
         let google = "ya29.a0AfH6SMBx-made_up_value0123456789"
         #expect(Redaction.redact("t=\(google);") == "t=[removed];")
         #expect(Redaction.redactingTokens(in: "t=\(google);", with: "[x]") == "t=[x];")
-        for same in ["eyJ is a prefix", "eyJhbGci.short.parts", "ya29 is a year", "ya29.short", "xya29.aaaaaaaaaaaaaaaaaaaaaaaa"] {
+        for same in ["eyJ is a prefix", "eyJhbGci.short.parts", "ya29 is a year", "ya29.short", "ya29:aaaaaaaaaaaaaaaaaaaaaaaa"] {
             #expect(Redaction.redact(same) == same, "\(same)")
         }
     }
@@ -180,7 +183,8 @@ struct LogTests {
         both(gcloud,
              #"{"client_id": "made-up.apps.example.invalid", "client_secret": "[removed]", "refresh_token": "[removed]", "type": "authorized_user"}"#,
              #"{"client_id": "made-up.apps.example.invalid", "client_secret": "[x]", "refresh_token": "[x]", "type": "authorized_user"}"#)
-        untouched([#"{"password": "short"}"#, #"{"refresh_token": null}"#, "the refresh_token is stored elsewhere"])
+        both(#"{"password": "hunter2"}"#, #"{"password": "[removed]"}"#, #"{"password": "[x]"}"#)
+        untouched([#"{"password": ""}"#, #"{"refresh_token": null}"#, "the refresh_token is stored elsewhere"])
     }
 
     @Test("GitHub, npm and AWS key id tokens are removed; look-alikes are not")
