@@ -57,11 +57,46 @@ class HandlersTest < Minitest::Test
     database = Hosting::Handlers.deps.database
     client = database.client_for_timeout.call(1, 7)
     assert_equal [1, 7, 0], [client.config.http_open_timeout, client.config.http_read_timeout, client.config.retry_limit]
+    # The SDK's default standard mode ignores retry_limit and sends three times.
+    assert_equal [0, 1, "legacy"], [client.config.retry_limit, client.config.max_attempts, client.config.retry_mode]
     assert_same client, database.client_for_timeout.call(1, 7)
     refute_same client, database.client_for_timeout.call(1, 8)
     refute_same client, database.client_for_timeout.call(2, 7)
     first = database.instance_variable_get(:@client)
     assert_equal [60, 3], [first.config.http_read_timeout, first.config.retry_limit]
+  end
+
+  # An invoke a caller waits for (the router's 5- and 30-second waits) is
+  # sent once: the SDK's standard retry mode would send it three times.
+  def test_a_per_timeout_lambda_client_sends_once
+    functions = Hosting::Handlers.deps.functions
+    client = functions.client_for_timeout.call(5)
+    assert_equal [5, 0, 1, "legacy"],
+                 [client.config.http_read_timeout, client.config.retry_limit, client.config.max_attempts, client.config.retry_mode]
+    assert_same client, functions.client_for_timeout.call(5)
+    refute_same client, functions.client_for_timeout.call(30)
+  end
+
+  # Behaviour, not just configuration: a server that accepts and never
+  # answers is connected to once, and the wait is the read timeout, not
+  # three of them.
+  def test_a_read_timeout_is_not_retried
+    server = TCPServer.new("127.0.0.1", 0)
+    accepted = 0
+    acceptor = Thread.new { loop { (server.accept.tap { accepted += 1 }) } }
+    config = Hosting::Handlers.deps.functions.client_for_timeout.call(1).config
+    client = ::Aws::Lambda::Client.new(
+      region: "us-east-1", endpoint: "http://127.0.0.1:#{server.addr[1]}", credentials: ::Aws::Credentials.new("a", "b"),
+      http_read_timeout: 1, retry_limit: config.retry_limit, max_attempts: config.max_attempts, retry_mode: config.retry_mode
+    )
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_raises(Seahorse::Client::NetworkingError) { client.invoke(function_name: "f") }
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+    assert_equal 1, accepted
+    assert_operator elapsed, :<, 1.5
+  ensure
+    acceptor&.kill
+    server&.close
   end
 
   # Review of #291, finding 6: admission and the recount of the web app
