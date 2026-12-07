@@ -59,6 +59,49 @@ class ControlApiTest < Minitest::Test
     assert_equal 201, @w.call("POST", "/v1/push-grants", @w.grant_body.merge("catalog_entry" => nil)).first
   end
 
+  # A new app's short name follows a rename prefix's rule (HA-28). A
+  # refusal writes no app and no name.
+  def test_a_new_apps_short_name_with_a_blocked_word_is_refused_and_writes_nothing
+    tables = @w.kv.instance_variable_get(:@tables)
+    snapshot = -> { tables.to_h { |name, rows| [name, Marshal.load(Marshal.dump(rows.to_h))] } }
+    before = snapshot.call
+    %w[leverage-tools piggy-bank].each do |short_name|
+      assert_equal ["invalid_request", 400], refusal(@w.grant(short_name: short_name)), short_name
+    end
+    assert_equal before, snapshot.call
+    assert_empty @w.registry.repositories
+  end
+
+  # The four drawn characters of a new app's name are drawn again when they
+  # complete a blocked word.
+  def test_a_new_apps_draw_that_completes_a_blocked_word_is_drawn_again
+    script = [0] * 12 + [11, 4, 28, 29] + [0] * 4
+    @w.deps.random = Class.new(Random) do
+      define_method(:rand) { |*args| script.empty? ? super(*args) : script.shift }
+    end.new(7)
+    _, body = @w.call("POST", "/v1/push-grants", @w.grant_body.merge("catalog_entry" => nil))
+    assert_equal "app-aaaa", body["app"]["name"]
+  end
+
+  # The short name is checked when a grant makes an app; an app that exists
+  # deploys again under its name.
+  def test_an_existing_app_deploys_again_under_its_name
+    assert_equal 201, @w.grant.first
+    status, body = @w.grant(short_name: "piggy-bank")
+    assert_equal 201, status
+    refute body["new_app"]
+    assert_match(/\Apocket-to-do-[a-z0-9]{4}\z/, body["app"]["name"])
+  end
+
+  def test_catalog_short_names_are_granted
+    %w[pocket-to-do habit-streaks link-in-bio-page].each do |short_name|
+      @w = World.new
+      status, body = @w.grant(short_name: short_name)
+      assert_equal 201, status, short_name
+      assert_match(/\A#{short_name}-[a-z0-9]{4}\z/, body["app"]["name"])
+    end
+  end
+
   # HA-18: by app, not by deploy, and atomic.
   def test_limit_one_refuses_a_second_app_but_not_a_second_deploy_of_the_same_app
     first = @w.deploy!
