@@ -600,7 +600,7 @@ body { background: #17181D; color: #E7E9EE; font: 13px/1.4 -apple-system, BlinkM
       { n: 1, done: p.loginsDone, title: 'Add two logins',
         text: p.loginsDone ? names(s.logins.map(function (l) { return l.label; })) + '.'
           : 'From different providers, so one agent can review the other’s work.' + (p.logins === 1 ? ' 1 of 2 added.' : '') },
-      { n: 2, done: p.agentsDone, title: 'Connect an agent for each',
+      { n: 2, done: p.agentsDone, title: 'Connect an agent for each login',
         text: p.agentsDone ? names(s.agents.map(function (a) { return a.name; })) + ' are running.'
           : 'An agent does the work and runs on a login.' + (p.agents === 1 ? ' 1 of 2 connected.' : '') },
       { n: 3, done: p.taskDone, title: 'Send your first task',
