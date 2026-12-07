@@ -254,8 +254,12 @@ and never put a live key in a test.
 
 1. In the Stripe sandbox, create one recurring monthly Price in US dollars
    per plan: Starter $7, Plus $20 and Pro $100. Turn on Stripe Tax and set
-   the origin address. In Checkout and the customer portal, turn on cards,
-   Link and Apple Pay. In the portal configuration, allow updating the
+   the origin address. The code limits Checkout to card and Link through
+   `allowed_payment_method_types` (Apple Pay and Google Pay come through
+   card); the Dashboard's default payment method configuration must keep
+   card, Link and Apple Pay turned on, and other methods turned on there are
+   never offered. In the customer portal, turn on cards, Link and Apple Pay.
+   In the portal configuration, allow updating the
    payment method and cancelling at the end of the period. Use Leverage's
    reviewed changes for prorated switching. Keep Stripe portal prorations
    off for price/quantity changes and immediate cancellation to support
@@ -311,7 +315,11 @@ and never put a live key in a test.
    (AD-18 of the [admin page](../../docs/admin/PRD.md#requirements)), not
    through the stack.
 6. Send a test event from the Stripe dashboard and confirm a 200 delivery.
-   Then run the sandbox checks of the
+   In the sandbox, open a Checkout session from the app and confirm that the
+   `payment_method_types` of the Checkout Session Stripe returns (the
+   computed list, not a request parameter) contains `card`, and that it holds
+   nothing beyond `card` and `link`. If `card` is missing, the Dashboard's
+   payment method configuration has turned it off. Then run the sandbox checks of the
    [billing handoff](../../docs/subscription/billing-handoff.md#owner-decisions-and-sandbox-acceptance).
 
 To turn billing off, update the stack with `EnableBilling=false`. Stored
