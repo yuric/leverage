@@ -55,7 +55,12 @@ ACCEPTED_THROUGH = "b7085327cb17b6c9f6f29891354c55d585dd5fb6"
 # checking that the migration gives the same schema whether it runs before or
 # after the newer migrations already on main; add a removal only after checking
 # what a database that ran it needs.
-ACCEPTED_STEPS = ()
+ACCEPTED_STEPS = (
+    # PR #470 renumbered its own migration above #472's while merging main into
+    # its branch; the old version never reached main, so no database built from
+    # main ran it.
+    ("api/db/migrate/20261207092238_add_agent_outward_actions.rb", "118302463d72ee4e0490402354d0b7672c5fce97"),
+)
 CHANGE = "this change"
 
 
