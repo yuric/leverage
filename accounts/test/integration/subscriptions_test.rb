@@ -73,6 +73,18 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "checkout pins card and Link and leaves the Dashboard payment method configuration out" do
+    stub_stripe(:post, "/customers", customer_object)
+    stub_stripe(:post, "/checkout/sessions", checkout_object("cs_test_1"))
+
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :created
+    assert_requested(:post, "#{StripeStub::API}/checkout/sessions") do |request|
+      form = stripe_form(request)
+      form["payment_method_types"] == { "0" => "card", "1" => "link" } && !form.key?("payment_method_configuration")
+    end
+  end
+
   test "choosing the same plan twice reopens the open session instead of creating another" do
     stub_checkout_creation
     json_post "/subscription/checkout", { plan: "plus" }

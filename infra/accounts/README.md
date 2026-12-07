@@ -254,8 +254,11 @@ and never put a live key in a test.
 
 1. In the Stripe sandbox, create one recurring monthly Price in US dollars
    per plan: Starter $7, Plus $20 and Pro $100. Turn on Stripe Tax and set
-   the origin address. In Checkout and the customer portal, turn on cards,
-   Link and Apple Pay. In the portal configuration, allow updating the
+   the origin address. Checkout needs no payment method setting: the code
+   pins `payment_method_types` to card and Link (Apple Pay and Google Pay
+   come through card), and the Dashboard's default payment method
+   configuration is ignored for Checkout. In the customer portal, turn on
+   cards, Link and Apple Pay. In the portal configuration, allow updating the
    payment method and cancelling at the end of the period. Use Leverage's
    reviewed changes for prorated switching. Keep Stripe portal prorations
    off for price/quantity changes and immediate cancellation to support

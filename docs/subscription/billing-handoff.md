@@ -28,8 +28,11 @@ webhook and SDK versions, and justification.
   [Stripe webhooks](https://docs.stripe.com/webhooks).
 - Create a separate recurring Price in each environment for each plan of
   FR-007, at the price, currency and interval FR-007 gives. Configure the
-  service to map stable plan keys to those Price IDs. Set up Checkout for cards, Link and Apple Pay and
-  enable payment-method updates in the customer portal. Configure receipt
+  service to map stable plan keys to those Price IDs. The service pins
+  Checkout to cards and Link (`payment_method_types: ["card", "link"]`;
+  Apple Pay and Google Pay come through card), so the Dashboard's default
+  payment method configuration is ignored for Checkout and needs no change
+  for it. Enable payment-method updates in the customer portal. Configure receipt
   delivery and trusted, fixed HTTPS URLs for Checkout success and cancel and
   for the portal return. Verify the environment, account, Price amounts,
   currency and intervals, portal and payment-method settings, and browser
@@ -56,8 +59,11 @@ webhook and SDK versions, and justification.
 | Portal configuration ID, if overriding the default | That environment's Customer Portal configuration |
 | Service base URL and return URLs | Approved HTTPS host, with fixed paths for browser return and signed webhooks |
 
-Cards, Link and Apple Pay use the Stripe environment and its payment-method
-settings. They do not need separate Leverage credentials. Keep the preview
+Cards, Link and Apple Pay need the Stripe environment but not its
+payment-method configuration: the code pins Checkout to card and Link, and
+the Dashboard's default configuration, which in the sandbox turns on 18
+methods including asynchronous buy-now-pay-later and wallet methods whose
+refunds, disputes and summaries are untested, is ignored. They do not need separate Leverage credentials. Keep the preview
 available as a separate mode so adding server secrets cannot turn a simulated
 flow into a live payment.
 

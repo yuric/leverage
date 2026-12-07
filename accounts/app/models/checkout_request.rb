@@ -7,6 +7,9 @@
 # page of a request's session has reached the owner: the URL is answered
 # only once the session is recorded as a CheckoutAttempt.
 class CheckoutRequest < ApplicationRecord
+  # The only methods Checkout offers; Apple Pay and Google Pay come through card.
+  PAYMENT_METHOD_TYPES = %w[card link].freeze
+
   belongs_to :user
 
   scope :current_environment, -> { where(livemode: Billing.livemode?) }
@@ -21,6 +24,9 @@ class CheckoutRequest < ApplicationRecord
     id = SecureRandom.uuid
     create!(id: id, user: user, livemode: Billing.livemode?, plan: plan, params: {
       mode: "subscription",
+      # Pinned, so the Dashboard's payment method configuration, which
+      # turns on many more methods, is ignored.
+      payment_method_types: PAYMENT_METHOD_TYPES,
       customer: customer.customer_id,
       customer_update: { address: "auto" },
       client_reference_id: user.id,
