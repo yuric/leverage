@@ -59,8 +59,8 @@ enum SetupGuide {
     }
 
     private static func logins(_ facts: SetupModel.Facts, place: Navigator.Place) -> SetupGuideNote {
-        let first = facts.credentials.isEmpty
-        let other = facts.credentialProviders.first.map(ProviderNames.name) ?? ""
+        let first = facts.logins.isEmpty
+        let other = facts.loginProviders.first.map(ProviderNames.name) ?? ""
         if place != .credentials {
             return SetupGuideNote(
                 target: .credentialsTab, side: .right, step: 1,

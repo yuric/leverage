@@ -346,6 +346,20 @@ struct SetupAssistantModelTests {
         #expect(rig.model.agentNote == .oneProvider)
     }
 
+    @Test("a Claude login and a Claude API token on the Agents screen are one provider, so the note says so (OB-16)")
+    func agentNoteCountsVendors() async {
+        let token = CredentialWithReading(credential: Credential(
+            id: UUID(), kind: .apiToken, provider: .claudeApi, name: "Key", position: 2,
+            model: "made-up/model", runSpendCeiling: "5"))
+        let list = CredentialsList(credentials: SetupFixtures.oneLogin.credentials + [token], asOfSeq: 11)
+        let rig = await AssistantRig.make(credentials: list, choice: .started)
+        rig.model.toggleOneSubscription()
+        rig.model.continueWithOne()
+        #expect(rig.model.screen == .agents)
+        #expect(rig.model.agentRows.count == 2)
+        #expect(rig.model.agentNote == .oneProvider)
+    }
+
     // MARK: agents
 
     @Test("Start agents sends one General agent for each login without one, named after it, on that login")
