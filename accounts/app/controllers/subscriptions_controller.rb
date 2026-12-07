@@ -164,9 +164,15 @@ class SubscriptionsController < ActionController::API
     end
   rescue Stripe::InvalidRequestError => error
     # Stripe was reached and refused the session, as when the flow is
-    # switched off in the portal configuration. That is not the 502 of an
-    # unreachable Stripe; the app can open the portal without the flow.
+    # switched off in the portal configuration. stripe-ruby raises this for
+    # every 400 and 404, so only a refusal of a subscription flow counts:
+    # a missing Customer or configuration, and a call with no flow or the
+    # payment method flow, stay the 502 handler's.
+    flow = params[:flow].presence
     Rails.logger.warn("Stripe refused a portal session (#{error.class.name}, request #{error.request_id || 'none'})")
+    raise if flow.nil? || flow == "payment_method_update" || error.code == "resource_missing" ||
+      %w[configuration customer id].include?(error.param)
+
     render json: { error: "That billing portal page is not available. Open the billing portal without it.",
       code: "portal_flow_unavailable" }, status: :unprocessable_entity
   end

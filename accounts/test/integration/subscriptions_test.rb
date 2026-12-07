@@ -230,6 +230,40 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     assert_nil response.parsed_body["portal"]
   end
 
+  test "a refusal that is not a flow refusal still answers 502" do
+    subscribe
+    invalid = { error: { type: "invalid_request_error", message: "The flow is switched off." } }
+    missing = { error: { type: "invalid_request_error", code: "resource_missing", param: "customer", message: "No such customer" } }
+    cases = [
+      ["no flow refused with a 400", nil, invalid, 400],
+      ["payment_method_update refused with a 400", "payment_method_update", invalid, 400],
+      ["a 404 resource_missing at a flow", "subscription_cancel", missing, 404],
+      ["a bad configuration param at a flow", "subscription_cancel",
+        { error: { type: "invalid_request_error", param: "configuration", message: "Invalid configuration" } }, 400]
+    ]
+    cases.each do |label, flow, body, status|
+      WebMock.reset!
+      stub_stripe(:post, "/billing_portal/sessions", body, status: status)
+      json_post "/subscription/portal", flow ? { flow: flow } : {}
+      assert_response :bad_gateway, label
+      assert_equal({ "error" => "Stripe could not be reached. Try again." }, response.parsed_body, label)
+    end
+  end
+
+  test "a portal configuration that cannot be read during the grant check answers 502" do
+    term_end = 1.week.from_now
+    subscribe(grant_funded_plan: "starter", grant_ends_at: term_end, current_period_end: term_end)
+    saved = ENV["STRIPE_PORTAL_CONFIGURATION"]
+    ENV["STRIPE_PORTAL_CONFIGURATION"] = "bpc_missing"
+    stub_stripe(:get, "/billing_portal/configurations/bpc_missing",
+      { error: { type: "invalid_request_error", code: "resource_missing", param: "id", message: "No such configuration" } }, status: 404)
+    json_post "/subscription/portal", { flow: "subscription_update" }
+    assert_response :bad_gateway
+    assert_equal({ "error" => "Stripe could not be reached. Try again." }, response.parsed_body)
+  ensure
+    saved.nil? ? ENV.delete("STRIPE_PORTAL_CONFIGURATION") : ENV["STRIPE_PORTAL_CONFIGURATION"] = saved
+  end
+
   test "a portal call that Stripe cannot answer, or rate-limits, still answers 502" do
     subscribe
     [[{ error: { type: "api_error", message: "Try later" } }, 500], [{ error: { type: "rate_limit", message: "Slow down" } }, 429]].each do |body, status|
