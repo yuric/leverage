@@ -97,7 +97,7 @@ struct EditContractFields: View {
                         .accessibilityLabel(NeedsYouCopy.taskSpendingLimit.text)
                 }
             }
-            ContractTagFields(tags: $model.draft.tags, api: model.api, taskID: model.taskID, allowsBlocked: model.allowsBlockedTag)
+            ContractTagFields(tags: $model.draft.tags, api: model.api, taskID: model.taskID, allowsBlocked: model.allowsBlockedTag, allowsWait: model.allowsWaitTag)
             WorkReferenceField(reference: $model.draft.workReference, projectID: model.projectID)
         }
     }

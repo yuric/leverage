@@ -6,6 +6,8 @@ struct ContractTagFields: View {
     let api: any OwnerAPI
     var taskID: UUID?
     var allowsBlocked = true
+    /// Add task has no task page to read the flag from, so it never offers Wait.
+    var allowsWait = false
 
     var body: some View {
         FormField(label: TaskTagCopy.tags) {
@@ -14,8 +16,11 @@ struct ContractTagFields: View {
                     HStack {
                         Text(verbatim: TaskTagCopy.label(kind: tag.input.kind, title: tag.title, statement: tag.statement))
                         Picker(TaskTagCopy.kind, selection: $tag.input.kind) {
-                            if allowsBlocked || tag.input.kind == .blocked { Text(TaskTagCopy.blocked).tag(TagKind.blocked) }
-                            Text(TaskTagCopy.warning).tag(TagKind.warning)
+                            ForEach(TagDraft.kindChoices(
+                                current: tag.input.kind, namesTask: tag.title != nil, allowsBlocked: allowsBlocked, allowsWait: allowsWait
+                            ), id: \.self) { kind in
+                                Text(TaskTagCopy.name(kind)).tag(kind)
+                            }
                         }
                         .accessibilityLabel(TaskTagCopy.change)
                         Button(TaskTagCopy.remove) { tags.removeAll { $0.id == tag.id } }
@@ -23,7 +28,7 @@ struct ContractTagFields: View {
                     }
                 }
                 if tags.count < 20 {
-                    TagComposer(api: api, taskID: taskID, allowsBlocked: allowsBlocked) { tags.append($0) }
+                    TagComposer(api: api, taskID: taskID, allowsBlocked: allowsBlocked, allowsWait: allowsWait) { tags.append($0) }
                 }
             }
         }
@@ -34,6 +39,7 @@ struct TagComposer: View {
     let api: any OwnerAPI
     let taskID: UUID?
     let allowsBlocked: Bool
+    var allowsWait = false
     var clearsAfterAdding = true
     let add: (TagDraft) -> Void
     @State private var kind: TagKind = .warning
@@ -46,8 +52,11 @@ struct TagComposer: View {
     var body: some View {
         VStack(alignment: .leading) {
             Picker(TaskTagCopy.kind, selection: $kind) {
-                Text(TaskTagCopy.warning).tag(TagKind.warning)
-                if allowsBlocked { Text(TaskTagCopy.blocked).tag(TagKind.blocked) }
+                ForEach(TagDraft.kindChoices(
+                    current: nil, namesTask: namesTask, allowsBlocked: allowsBlocked, allowsWait: allowsWait
+                ), id: \.self) { kind in
+                    Text(TaskTagCopy.name(kind)).tag(kind)
+                }
             }.accessibilityLabel(TaskTagCopy.kind)
             Picker(TaskTagCopy.target, selection: $namesTask) {
                 Text(TaskTagCopy.statement).tag(false)
@@ -74,8 +83,12 @@ struct TagComposer: View {
                 if clearsAfterAdding { reset() }
             }.disabled(entry == nil).accessibilityLabel(TaskTagCopy.add)
         }
-        .onChange(of: namesTask) { reset() }
-        .onChange(of: allowsBlocked) { if !allowsBlocked { kind = .warning } }
+        .onChange(of: namesTask) {
+            if !namesTask, kind == .wait { kind = .warning }
+            reset()
+        }
+        .onChange(of: allowsBlocked) { if !allowsBlocked, kind == .blocked { kind = .warning } }
+        .onChange(of: allowsWait) { if !allowsWait, kind == .wait { kind = .warning } }
         .task(id: namesTask ? text : "") { await search() }
     }
 

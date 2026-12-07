@@ -22,6 +22,8 @@ public struct TaskTag: Codable, Identifiable, Equatable, Sendable {
     public let addedAt: Date
 
     public var blocksWork: Bool { kind == .blocked && state == .open }
+    /// An open Wait tag keeps the task from being offered (FR-223); it never blocks work.
+    public var isWaiting: Bool { kind == .wait && state == .open }
 
     enum CodingKeys: String, CodingKey {
         case id, kind, statement, state, revision
