@@ -25,7 +25,8 @@ class HostedAppNamesContractTest < Minitest::Test
 
   def test_the_api_refuses_each_case_as_the_file_says
     names.fetch("cases").each do |entry|
-      assert_equal entry["refused"], H.prefix_refusal(entry["prefix"]), entry["prefix"].inspect
+      # In arrays: a verdict may be nil, which assert_equal will not take.
+      assert_equal [ entry["refused"] ], [ H.prefix_refusal(entry["prefix"]) ], entry["prefix"].inspect
       assert_equal entry["refused"].nil?, H.prefix_problem(entry["prefix"]).nil?, entry["prefix"].inspect
     end
   end

@@ -62,10 +62,11 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
   test "the hosting service refuses each of the contract file's cases as it says" do
     @names.fetch("cases").each do |entry|
       prefix, refused = entry.values_at("prefix", "refused")
-      assert_equal refused, @hosting.refusal(prefix), prefix.inspect
+      # In arrays: a verdict may be nil, which assert_equal will not take.
+      assert_equal [refused], [@hosting.refusal(prefix)], prefix.inspect
       assert_equal refused.nil?, @hosting.rename_prefix?(prefix), prefix.inspect
       allowed_brand = refused == "brand" ? nil : refused
-      assert_equal allowed_brand, @hosting.refusal(prefix, allow_brand: true), "#{prefix.inspect}, brand allowed"
+      assert_equal [allowed_brand], [@hosting.refusal(prefix, allow_brand: true)], "#{prefix.inspect}, brand allowed"
     end
   end
 
@@ -73,7 +74,7 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
     corpus.each do |name|
       assert_equal @hosting.rename_prefix?(name), @api.prefix_problem(name).nil?,
         "hosting and the API disagree about the prefix #{name.inspect}"
-      assert_equal @hosting.refusal(name), @api.prefix_refusal(name), "hosting and the API refuse #{name.inspect} differently"
+      assert_equal [@hosting.refusal(name)], [@api.prefix_refusal(name)], "hosting and the API refuse #{name.inspect} differently"
     end
   end
 
