@@ -1,6 +1,8 @@
 ENV["RAILS_ENV"] ||= "test"
 require_relative "../config/environment"
 require "rails/test_help"
+# FR-074: the API suite's guard, mounted from ../api by compose.test.yaml.
+require "/no-outside-network/no_outside_network"
 require_relative "support/stripe_stub"
 
 class ActionDispatch::IntegrationTest
