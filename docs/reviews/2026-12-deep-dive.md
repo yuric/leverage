@@ -23,11 +23,11 @@ Method:
 "Fixed" below means merged to `main`. A fix to the account service or
 the hosting service reaches users with that service's next deploy.
 
-**Security findings.** Details of security findings are withheld until
-the fix is merged and deployed, as [SECURITY.md](../../SECURITY.md)
-describes. This document gives each security finding's ID, area,
-severity and status only, plus one sentence on what was hardened where a
-fix has merged. Open security items are tracked privately.
+**Security findings.** Details of security findings are not published
+here, in line with [SECURITY.md](../../SECURITY.md)'s private disclosure
+policy. This document gives each security finding's ID, area, severity
+and status only, plus one sentence on what was hardened where a fix has
+merged. Open security items are tracked privately.
 
 ## Summary
 
@@ -39,22 +39,22 @@ Ranked by severity.
 | SP-2 | Every command reads 3 statements per Finishing task waiting on a busy builder | Medium-High | Fixed ([#477](https://github.com/yuric/leverage/pull/477)) |
 | SP-3 | Re-evaluating "No reviewer is eligible" reads 2 statements per waiting review | Medium | Fixed ([#462](https://github.com/yuric/leverage/pull/462)) |
 | SP-4 | The Mac reloads the full board on every event batch | Medium | Fixed ([#442](https://github.com/yuric/leverage/pull/442)) |
-| SP-8a | The public build waits for the release check before it starts the workspace | Medium | Open; owner decision |
-| AX-1 | "No controller or read writes" holds only for the text the static test matches | Medium | Partly fixed ([#439](https://github.com/yuric/leverage/pull/439)) |
+| SP-8a | The public build waits for the release check before it starts the workspace | Medium | Open; owner decision; tracked in [#469](https://github.com/yuric/leverage/issues/469) |
+| AX-1 | "No controller or read writes" holds only for the text the static test matches | Medium | Partly fixed ([#439](https://github.com/yuric/leverage/pull/439)); the rest tracked in [#469](https://github.com/yuric/leverage/issues/469) |
 | AX-2 | The app name rules are written twice with no cross-check | Medium | Fixed ([#441](https://github.com/yuric/leverage/pull/441)) |
-| AX-3 | Completing a task is written in four places, against ADR 0015 | Medium | Fixed ([#466](https://github.com/yuric/leverage/pull/466)) |
+| AX-3 | Completing a task is written in four places, against ADR 0015 | Medium | Fixed ([#466](https://github.com/yuric/leverage/pull/466)); a Low remainder is tracked in [#469](https://github.com/yuric/leverage/issues/469) |
 | AX-4 | The architecture document still describes the Docker Desktop server | Medium | Fixed ([#439](https://github.com/yuric/leverage/pull/439)) |
-| AX-5 | Accepted ADR 0037 is contradicted by the plan seed | Medium | Open; tracked in [#469](https://github.com/yuric/leverage/issues/469) |
+| AX-5 | Accepted ADR 0037 is contradicted by the plan seed | Medium | Open; owner decision on ADR 0039; tracked in [#469](https://github.com/yuric/leverage/issues/469) |
 | SH-1 | Hosting router hardening | Medium | Fixed ([#448](https://github.com/yuric/leverage/pull/448)) |
 | SH-2 | Hosting router hardening | Medium | Fixed ([#448](https://github.com/yuric/leverage/pull/448)) |
-| SH-3 | Hosting app name hardening | Medium | Fixed ([#464](https://github.com/yuric/leverage/pull/464)) |
+| SH-3 | Hosting app name hardening | Medium | Partly fixed ([#464](https://github.com/yuric/leverage/pull/464)); the rest open, tracked privately |
 | SL-1 | Mac helper and runner hardening | Medium | Partly fixed ([#443](https://github.com/yuric/leverage/pull/443)); the rest open, tracked privately |
 | SP-5 | `Timers.apply_due` sends about 5 avoidable statements on every heartbeat | Low-Medium | Open; tracked in [#469](https://github.com/yuric/leverage/issues/469) |
 | SP-8b | First setup reads credentials, seats and the board one after another | Low-Medium | Open; tracked in [#469](https://github.com/yuric/leverage/issues/469) |
 | SP-8c | The public build notices the workspace is ready up to 1 s late | Low-Medium | Open; tracked in [#469](https://github.com/yuric/leverage/issues/469) |
 | SP-6 | The claim's briefing is built under the lock | Low | Open; tracked in [#380](https://github.com/yuric/leverage/issues/380) |
 | SP-7 | The Imaginarium catalog is read, rebuilt and sent on every tab visit | Low | Open; tracked in [#469](https://github.com/yuric/leverage/issues/469) |
-| AX-6 | ADR status and index drift | Low | Partly fixed ([#439](https://github.com/yuric/leverage/pull/439)) |
+| AX-6 | ADR status and index drift | Low | Partly fixed ([#439](https://github.com/yuric/leverage/pull/439)); the rest tracked in [#469](https://github.com/yuric/leverage/issues/469) |
 | AX-7 | Lease length is chosen in three places | Low | Open; tracked in [#469](https://github.com/yuric/leverage/issues/469) |
 | AX-8 | Seven-day windows are copied between Swift and Ruby | Low | Open; tracked in [#469](https://github.com/yuric/leverage/issues/469) |
 | AX-9 | Contract limits are copied by hand into Swift | Low | Open; tracked in [#469](https://github.com/yuric/leverage/issues/469) |
@@ -63,17 +63,17 @@ Ranked by severity.
 | AX-12 | Deploy receipt hardening | Low | Open; tracked privately |
 | AX-13 | Environment variables are read outside `api/config/` | Low | Open; tracked in [#469](https://github.com/yuric/leverage/issues/469) |
 | AX-14 | The UUID pattern is copied about ten times, in two dialects | Low | Open; tracked in [#469](https://github.com/yuric/leverage/issues/469) |
-| AX-15 | Unused code | Low | Partly fixed ([#438](https://github.com/yuric/leverage/pull/438)) |
+| AX-15 | Unused code | Low | Partly fixed ([#438](https://github.com/yuric/leverage/pull/438)); the rest tracked in [#469](https://github.com/yuric/leverage/issues/469) |
 | AX-16 | `ManagedGuestServer` is named for only one of its uses | Low | Open; tracked in [#469](https://github.com/yuric/leverage/issues/469) |
 | SA-1 | Account service logging hardening | Low | Fixed ([#433](https://github.com/yuric/leverage/pull/433)) |
 | SA-2 | Account service logging hardening | Low | Fixed ([#433](https://github.com/yuric/leverage/pull/433)) |
 | SA-3 | Account service sign-in hardening | Low | Open; tracked privately |
-| SA-4 | Account service billing hardening | Low | Fixed ([#447](https://github.com/yuric/leverage/pull/447)) |
+| SA-4 | Account service billing hardening | Low | Partly fixed ([#447](https://github.com/yuric/leverage/pull/447)); the rest open, tracked privately |
 | SH-4 | Hosting IAM role hardening | Low | Partly fixed ([#450](https://github.com/yuric/leverage/pull/450)); the rest open, tracked privately |
 | SH-5 | Hosting IAM role hardening | Low | Partly fixed ([#450](https://github.com/yuric/leverage/pull/450)); the rest open, tracked privately |
 | SH-6 | Hosting gate hardening | Low | Open; tracked privately |
 | SH-7 | Hosting rate limit hardening | Low | Partly fixed ([#456](https://github.com/yuric/leverage/pull/456)); the rest open, tracked privately |
-| SL-2 | Mac runner transcript hardening | Low | Fixed ([#449](https://github.com/yuric/leverage/pull/449)) |
+| SL-2 | Mac runner transcript hardening | Low | Partly fixed ([#449](https://github.com/yuric/leverage/pull/449)); the rest open, tracked privately |
 | SL-3 | Local API request handling hardening | Low | Fixed ([#436](https://github.com/yuric/leverage/pull/436)) |
 | SL-4 | Mac helper tool installer hardening | Low | Open; tracked privately |
 | SH-8 | Hosting edge hardening | Not rated | Fixed ([#451](https://github.com/yuric/leverage/pull/451)) |
@@ -154,13 +154,11 @@ Statements under the lock, at 2 and 20 such tasks:
 | `Sweep.sweep_workspace` | 107 | 323 | +12 (4 transactions a pass) |
 | add_comment, post_chat_message | 21, 9 | 21, 9 | none |
 
-The fix reads the waiting tasks' last approvals, builder seats and busy
-builders in three set reads, and skips a task whose builder is busy
-before building its entry. Expected: about +3 statements in total
-regardless of the number of waiting tasks, so a heartbeat at 20 waiting
-tasks goes from 83 to about 26 statements and a sweep pass from 323 to
-about 115. The test to write first is a `few`/`many` case in
-`api/test/engine/lock_hold_queries_test.rb`.
+The fix in #477 reads the waiting tasks' last approvals, builder seats
+and what those builders hold once per command, and skips a task whose
+builder is busy before building its entry. A heartbeat, an added task and a sweep
+now send the same number of statements at 2, 8 and 20 waiting tasks,
+asserted in `api/test/engine/lock_hold_queries_test.rb`.
 
 ### SP-3. "No reviewer is eligible" reads 2 statements per waiting review (Medium)
 
@@ -202,7 +200,7 @@ when a batch arrives meanwhile.
 
 ### SP-8a. The public build waits for the release check before it starts the workspace (Medium)
 
-Status: open; it needs an owner decision.
+Status: open; it needs an owner decision, and is tracked in [#469](https://github.com/yuric/leverage/issues/469).
 
 `AppModel.start()` (`mac/Sources/LeverageApp/AppModel.swift:112-118`)
 awaits `releaseAllowsWork()`, a manifest fetch with an 8 s timeout, before
@@ -333,7 +331,8 @@ test in the pattern of `hosting_token_cross_check_test.rb`.
 
 ### AX-3. Completing a task is written in four places (Medium)
 
-Status: fixed in [#466](https://github.com/yuric/leverage/pull/466).
+Status: fixed in [#466](https://github.com/yuric/leverage/pull/466). A Low remainder, guarding
+`Finishing.complete` against a stale task object, is tracked in [#469](https://github.com/yuric/leverage/issues/469).
 
 ADR 0015 names `Finishing.settle` as the one method that decides what a
 Finishing task does next. The sequence that completes a task was written
@@ -356,7 +355,8 @@ audited commit.
 
 ### AX-5. Accepted ADR 0037 is contradicted by the plan seed (Medium)
 
-Status: open; tracked in [#469](https://github.com/yuric/leverage/issues/469).
+Status: open; it waits for an owner decision on ADR 0039, and is tracked
+in [#469](https://github.com/yuric/leverage/issues/469).
 
 ADR 0037 says that after the migration "no code reads" the
 `STRIPE_PRICE_*` variables. `Plan.seed_defaults!`
@@ -427,8 +427,7 @@ LeverageKit.
 ### AX-11. Mac log redaction hardening (Low)
 
 Status: fixed in [#449](https://github.com/yuric/leverage/pull/449). The
-Mac's redaction now covers every credential format the API's log filter
-covers.
+Mac's log redaction recognises more credential formats.
 
 ### AX-12. Deploy receipt hardening (Low)
 
@@ -439,9 +438,9 @@ Status: open; tracked privately.
 Status: open; tracked in [#469](https://github.com/yuric/leverage/issues/469).
 
 The architecture document says the API reads its variables under
-`api/config/`. Four files in `api/lib` read `ENV` directly
+`api/config/`. Three files in `api/lib` read `ENV` directly
 (`hosted_apps.rb:336`, `reads/join_instructions.rb:115`,
-`release_paths.rb:21`, `deploy_receipts.rb:27`), and `backup.rb:789-795`
+`release_paths.rb:21`), and `backup.rb:789-795`
 sets `ENV["WORKSPACE_ID"]` around a rake task. Reading them in an
 initializer, or rewording the table, would fix it.
 
@@ -471,7 +470,7 @@ removed `Actions.stopped_by_check?`, `HostedApps.awaiting_snapshot?` and
 Status: open; tracked in [#469](https://github.com/yuric/leverage/issues/469).
 
 `ManagedGuestServer` supervises both the private managed-guest candidate
-and the public native runtime (`Live.swift:166`). A name such as
+and the public native runtime (`Live.swift:169,175`). A name such as
 `WorkspaceRuntimeServer` would fit when the file is next touched.
 
 ### ADRs checked and found consistent
@@ -488,20 +487,20 @@ merged, one sentence says what was hardened.
 
 | ID | Area | Severity | Status | What was hardened |
 | --- | --- | --- | --- | --- |
-| SH-1 | Hosting router | Medium | Fixed ([#448](https://github.com/yuric/leverage/pull/448)); a second layer is proposed in [#454](https://github.com/yuric/leverage/pull/454) | The router refuses more kinds of request before they reach an app. |
-| SH-2 | Hosting router | Medium | Fixed ([#448](https://github.com/yuric/leverage/pull/448)) | The router checks more of a private app's requests. |
-| SH-3 | Hosting app names | Medium | Fixed ([#464](https://github.com/yuric/leverage/pull/464)) | App names are checked more closely. |
-| SL-1 | Mac helper and runner | Medium | Partly fixed ([#443](https://github.com/yuric/leverage/pull/443)); the rest open, tracked privately | The helper and runner receive their tokens on standard input. |
+| SH-1 | Hosting router | Medium | Fixed ([#448](https://github.com/yuric/leverage/pull/448)) | The router's request checks were tightened. |
+| SH-2 | Hosting router | Medium | Fixed ([#448](https://github.com/yuric/leverage/pull/448)) | The router's request checks were tightened. |
+| SH-3 | Hosting app names | Medium | Partly fixed ([#464](https://github.com/yuric/leverage/pull/464)); the rest open, tracked privately | App names are checked more closely. |
+| SL-1 | Mac helper and runner | Medium | Partly fixed ([#443](https://github.com/yuric/leverage/pull/443)); the rest open, tracked privately | Token handoff to the Mac helper and runner was hardened. |
 | SA-1 | Account service logging | Low | Fixed ([#433](https://github.com/yuric/leverage/pull/433)) | More request parameters are filtered from the logs. |
 | SA-2 | Account service logging | Low | Fixed ([#433](https://github.com/yuric/leverage/pull/433)) | More request parameters are filtered from the logs. |
 | SA-3 | Account service sign-in | Low | Open; tracked privately | |
-| SA-4 | Account service billing | Low | Fixed ([#447](https://github.com/yuric/leverage/pull/447)) | Each user has an allowance for requests that reach Stripe. |
-| SH-4 | Hosting IAM roles | Low | Partly fixed ([#450](https://github.com/yuric/leverage/pull/450)); the rest open, tracked privately | Hosting functions have roles of their own. |
-| SH-5 | Hosting IAM roles | Low | Partly fixed ([#450](https://github.com/yuric/leverage/pull/450)); the rest open, tracked privately | Hosting functions have roles of their own. |
+| SA-4 | Account service billing | Low | Partly fixed ([#447](https://github.com/yuric/leverage/pull/447)); the rest open, tracked privately | Billing requests now have limits. |
+| SH-4 | Hosting IAM roles | Low | Partly fixed ([#450](https://github.com/yuric/leverage/pull/450)); the rest open, tracked privately | Hosting function permissions were narrowed. |
+| SH-5 | Hosting IAM roles | Low | Partly fixed ([#450](https://github.com/yuric/leverage/pull/450)); the rest open, tracked privately | Hosting function permissions were narrowed. |
 | SH-6 | Hosting gate | Low | Open; tracked privately | |
-| SH-7 | Hosting rate limits | Low | Partly fixed ([#456](https://github.com/yuric/leverage/pull/456)); the rest open, tracked privately | The control API's per-client limit counts clients more strictly. |
-| SL-2 | Mac runner transcripts | Low | Fixed ([#449](https://github.com/yuric/leverage/pull/449)) | Credential-shaped values are removed from run transcripts before they are stored. |
-| SL-3 | Local API requests | Low | Fixed ([#436](https://github.com/yuric/leverage/pull/436)) | Path ids take precedence over body fields. |
+| SH-7 | Hosting rate limits | Low | Partly fixed ([#456](https://github.com/yuric/leverage/pull/456)); the rest open, tracked privately | The control API's rate limiting was tightened. |
+| SL-2 | Mac runner transcripts | Low | Partly fixed ([#449](https://github.com/yuric/leverage/pull/449)); the rest open, tracked privately | Run transcript redaction was tightened. |
+| SL-3 | Local API requests | Low | Fixed ([#436](https://github.com/yuric/leverage/pull/436)) | Local API request handling was tightened. |
 | SL-4 | Mac helper tool installers | Low | Open; tracked privately | |
 | SH-8 | Hosting edge | Not rated | Fixed ([#451](https://github.com/yuric/leverage/pull/451)) | The edge's path handling is tightened. |
 
@@ -511,7 +510,8 @@ merged, one sentence says what was hardened.
   re-run, because the Mac was heavily loaded and that kind of load swings
   the p95 from 1 ms to 900 ms. Statement counts under the lock stand in
   for it, as in #378, #392 and #402. A quiet-Mac run is the right
-  confirmation for SP-2, SP-3 and SP-5 once they are fixed.
+  confirmation for SP-2 and SP-3, now fixed, and for SP-5 once it is
+  fixed.
 - **Swift.** The package built. The launch pieces were probed in a debug
   build only; the public-release variant was not built or run. The other
   Swift speed claims come from reading the code.
@@ -535,6 +535,7 @@ These are tracked in [#469](https://github.com/yuric/leverage/issues/469):
 - SP-8c: poll for the workspace's readiness at about 100 ms.
 - AX-1: add a runtime guard against writes outside `Transitions.apply`
   and the tables ADR 0048 names, once the owner rules on it.
+- AX-3: guard `Finishing.complete` against a stale task object.
 - AX-5: note ADR 0039 under ADR 0037's seed bullet, or settle ADR 0039.
 - AX-6: the remaining ADR wording and status items listed above.
 - AX-7: one function that chooses a lease's length.
@@ -543,12 +544,14 @@ These are tracked in [#469](https://github.com/yuric/leverage/issues/469):
 - AX-10: move the Docker and tool lookups into LeverageKit.
 - AX-13: read `api/lib`'s environment variables in an initializer.
 - AX-14: one UUID constant per service.
-- AX-15: remove the remaining unused Swift property.
+- AX-15: remove the remaining unused Swift code.
 - AX-16: rename `ManagedGuestServer`.
+- Tests: make the accounts cross-check tests fail, not skip, when CI
+  lacks the mount they read.
 
 Already tracked elsewhere:
 
 - SP-6: [#380](https://github.com/yuric/leverage/issues/380).
-- Open security items (SL-1, SA-3, SH-4 to SH-7, SL-4 and AX-12) are
-  tracked privately, as [SECURITY.md](../../SECURITY.md) asks, and are not
-  filed as public issues.
+- Open security items (SL-1, SL-2, SA-3, SA-4, SH-3 to SH-7, SL-4 and
+  AX-12) are tracked privately, in line with
+  [SECURITY.md](../../SECURITY.md), and are not filed as public issues.
