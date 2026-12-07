@@ -46,7 +46,7 @@ class BuilderFactsTest < ActiveSupport::TestCase
       "a General seat whose review has its verdict" => [ @scenario.seat(role: "general"), true ],
       "a General seat running a job" => [ @scenario.seat(role: "general"), false ],
       "a General seat whose job's run is past its deadline" => [ @scenario.seat(role: "general"), true ],
-      "a General seat whose job's task was cancelled" => [ @scenario.seat(role: "general"), true ],
+      "a General seat answering a question of a cancelled task" => [ @scenario.seat(role: "general"), true ],
       "a free General seat" => [ @scenario.seat(role: "general"), true ]
     }
     tasks = cases.transform_values { |(seat, _)| waiting_task(seat) }
@@ -62,9 +62,11 @@ class BuilderFactsTest < ActiveSupport::TestCase
       seat: seats["a General seat whose job's run is past its deadline"]).update_columns(claimed_at: @now - 30.days)
     @scenario.review(@scenario.task(state: "in_review", builder: other), reviewer: seats["a General seat whose review has its verdict"])
       .update_columns(verdict: "passed")
-    cancelled = @scenario.task
-    @scenario.job(kind: "contract_draft", task: cancelled, state: "claimed", seat: seats["a General seat whose job's task was cancelled"])
-    cancelled.update_columns(state: "cancelled")
+    # Jobs.held leaves out a question job of an ended task, not other kinds.
+    cancelled = @scenario.task(state: "working")
+    @scenario.job(kind: "question", task: cancelled, target: @scenario.question(cancelled), state: "claimed",
+      seat: seats["a General seat answering a question of a cancelled task"])
+    cancelled.update_columns(state: "cancelled", holder_seat_id: nil)
 
     assert_same_answers(cases.map { |name, (seat, expected)| [ name, seat, tasks.fetch(name), expected ] })
   end
