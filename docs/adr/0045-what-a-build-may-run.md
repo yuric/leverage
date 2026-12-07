@@ -65,8 +65,10 @@ of refused characters let `env git push`, `sh -c` and
    native workspace never sets it. While it is off the API refuses the
    command that sets a list, the project's read reports the list as not
    offered so the app hides the control, and every briefing carries an
-   empty list and no summary, so the runner passes no command and writes
-   no summary. Nothing the owner sees changes until the owner turns it on
+   empty list and a field, false, that says whether the runner makes the
+   walks of decision 5 and writes the summary. The runner then makes no
+   walk, passes no list and writes no summary, and its arguments to the
+   tool are today's. Nothing the owner sees changes until the owner turns it on
    (FR-216).
 1. **The owner names what a build may run, per project** (FR-216). A
    project, not a task, holds the list, because task text is something a
@@ -81,7 +83,20 @@ of refused characters let `env git push`, `sh -c` and
    refused by name: shells, interpreters and package runners that take
    code on the command line, programs that run another program (`env`,
    `xargs`, `sudo`, `timeout`, `nohup` and the like), network tools and
-   version control programs. The contract keeps that list, so the server
+   version control programs. Also refused by name, because each runs
+   another program or reaches outside the work folder: `arch`,
+   `caffeinate`, `nice`, `time`, `sandbox-exec`, `script`, `osascript`,
+   `open`, `launchctl` and `docker`; `find`, because a build may add
+   `-exec` after any entry; and the package runners `pnpm dlx` and
+   `yarn dlx`, which fetch and run a package as `npx` does. `xcrun`,
+   `bundle exec` and `uv run` are the ordinary way to run a project's
+   tests (`xcrun xcodebuild test`, `bundle exec rspec`, `uv run pytest`),
+   so they are admitted only when the entry names, as its next word, the
+   program they run, and that program is itself checked against the
+   list; an entry that ends with one of them is refused. Refusing these
+   limits only what an entry names directly: a listed program can still
+   run anything, as [What this does not protect](#what-this-does-not-protect)
+   says. The contract keeps that list, so the server
    and the runner refuse the same entries. The server refuses them when
    the owner sets the list, and the runner refuses them again before it
    passes a list.
@@ -99,7 +114,12 @@ of refused characters let `env git push`, `sh -c` and
    for this purpose:
    - Claude Code: one `--allowedTools "Bash(<entry>:*)"` per entry.
      Limits commands to the list if the rule does what its documentation
-     says, including for a compound command. No network sandbox.
+     says, including for a compound command. Claude Code has a Bash
+     sandbox setting (`sandbox`, with `sandbox.network.allowedDomains`)
+     that the runner does not turn on today and that has not been tried.
+     Phase 2's harness facts check tries it with no allowed domains. If
+     it stops the network, the runner passes it through `--settings` and
+     the descriptor records that its sandbox stops the network.
    - Codex: commands already run in its sandbox, which by its
      documentation has no network in `workspace-write`. Not limited to the
      list.
@@ -109,9 +129,8 @@ of refused characters let `env git push`, `sh -c` and
    - Grok Build and Antigravity: no mechanism is known. Their descriptors
      say so, and the list is passed to neither until one is shown.
 5. **Nobody but the owner commits; the runner writes a ready to commit
-   summary** (FR-218). A build gets no git entry and no write access to a
-   git folder outside its work folder, and the runner runs no git program
-   at any point. After a build's run on a criterion or a blocker that ends
+   summary** (FR-218). A build gets no git entry, and the runner runs no
+   git program at any point. After a build's run on a criterion or a blocker that ends
    with evidence, the runner leaves the build's changes in the work folder
    and writes a summary for the owner, as the last entry of the run's
    transcript and in the run record, which the task page shows with the
@@ -126,30 +145,51 @@ of refused characters let `env git push`, `sh -c` and
      narrowest safe method: it runs no program the repository or the
      build controls, and it misses no edit, where sizes and modification
      times, which a build can set, would. The walk opens each folder and
-     file relative to its parent folder's descriptor (`openat` with
-     `O_NOFOLLOW`, and `O_DIRECTORY` for a folder), from the work folder
-     down, never follows a link, never descends into a folder named
-     `.git`, and opens only regular files: anything else is recorded by
-     its kind and never opened, so a named pipe cannot hold it. It runs
-     under a time limit and a limit on paths and bytes, which phase 2
-     sets; when it reaches either, the summary says the list is
-     incomplete and why. The snapshot's hashes stay in the runner's own
-     folder on the Mac; the summary carries paths, never file contents.
+     file relative to its parent folder's descriptor, from the work folder
+     down: a folder with `O_DIRECTORY|O_NOFOLLOW`, a file with
+     `O_NONBLOCK|O_NOFOLLOW`, after which it reads the open descriptor
+     with `fstat` and reads the bytes only of a regular file. Anything
+     else, a file swapped for a named pipe between listing and opening
+     among them, is recorded by its kind and never read. It never follows
+     a link, never descends into a folder named `.git`, and never crosses
+     to another device: a folder whose `st_dev` differs from the work
+     folder's is a mount point, recorded by its kind and not entered. It
+     runs under a time limit, a depth limit and a limit on paths and
+     bytes, which phase 2 sets. It runs on a thread or process of its
+     own, which the runner abandons at the time limit, so the limit holds
+     even when a system call blocks. When it reaches any limit, the
+     summary says the list is incomplete and why. The snapshot's hashes
+     stay in the runner's own folder on the Mac; the summary carries
+     paths, never file contents. Paths are stored as a structured list,
+     not as text, and shown with control characters escaped.
      The list is the walk's, not git's: it includes files the repository
      ignores, such as build output, and a change the owner made in the
      work folder during the run, which the walk cannot tell apart from
      the build's. The summary says both. The owner's own git decides what
      to stage.
    - **The check results**: each of the project's build commands, with
-     whether the run's transcript shows the build ran it and the exit
-     status the tool's output showed, or "not shown", and the evidence
-     the build submitted for its criteria. The build's tool runs the
-     checks, as decisions 1 to 4 say; the runner reports what it saw.
+     the exact command line the build ran, its added arguments included,
+     and the exit status, or "not shown", and the evidence the build
+     submitted for its criteria. Results come only from the tool's
+     structured command events in the transcript (a tool call and its
+     result), never from the agent's free text. The build's tool runs the
+     checks, as decisions 1 to 4 say, and a build can make a check show a
+     pass that tested nothing, with an added argument such as `swift test
+     --filter NoMatch` or by rewriting the tests. So the summary says
+     that the results are what the tool reported, not a run by Leverage,
+     and that the build could change what a check runs; the exact command
+     line lets the owner see an added argument.
    - **A suggested commit message**: a subject made from the task's
      title, and a body that names the criteria the run gave evidence for
-     and the task. The task's title is text a seat may write, so the app
-     shows the message as plain text, and the runner never passes it to a
-     shell or a program.
+     and the task. The task's title is text a seat may write, so the
+     runner strips control characters from the message, the app shows it
+     as plain text and copies it for use as a file with `git commit -F`,
+     never as a shell argument, and the runner never passes it to a shell
+     or a program.
+
+   File names are chosen by the build, and the summary's paths reach
+   later runs through the transcript (FR-201) and leave the Mac in Export
+   Workspace, so a file name is untrusted text wherever it is shown.
 
    The runner never pushes, fetches, merges or commits. The owner commits
    with the owner's own git, and pushes or merges through the owner's own
@@ -184,8 +224,9 @@ the owner's own rights on the Mac. Refusing programs by name closes only
 the direct routes: an entry such as `npm` or `make`, with the arguments a
 build may add (`npm exec`, `make --eval`), or a test script the build
 rewrote, reaches any command. No entry names a push, but on a tool
-whose sandbox does not stop the network, Claude Code and opencode among
-them, that code can reach the network and push with the owner's git
+whose sandbox does not stop the network, opencode among them, and Claude
+Code until its sandbox setting is shown to stop it (decision 4), that
+code can reach the network and push with the owner's git
 credentials, an SSH agent or the Keychain. The guarantee that a build
 cannot push holds only where the tool's sandbox stops the network, which
 for Codex is its documentation's claim and not verified. The owner
@@ -227,8 +268,7 @@ only the listed commands.
   most capable and the riskiest, and it depends on a runtime Leverage does
   not have
   ([ADR 0032](0032-evaluate-an-app-managed-linux-runtime.md), Proposed).
-  Left for later. It is also the only option here that would stop the
-  network on every harness.
+  Left for later.
 - **Record `can_run_commands: false` for Claude Code.** No security change,
   but Claude logins would build only tasks with no build criterion.
 - **One list for the whole workspace.** Simpler, but every project would
@@ -236,9 +276,13 @@ only the listed commands.
 
 ## Consequences
 
-- Builds on Claude Code and opencode can run the owner's listed checks and
-  nothing else, if their rules behave as their documentation or source
-  says, but what those checks run can reach the network.
+- Builds on Claude Code and opencode can run only the listed programs
+  directly, if their rules behave as their documentation or source says;
+  what those programs run is not limited, and can reach the network unless
+  the tool's sandbox stops it. Claude Code's sandbox setting is tried in
+  phase 2.
+- The check results in the summary are the tool's report, not a run by
+  Leverage, and a build can make a check pass that tested nothing.
 - On Codex the list adds nothing to what a build can run.
 - No build's work is committed by Leverage. The owner reads the summary
   and commits with the owner's own git, so every repository the owner's
@@ -253,8 +297,9 @@ only the listed commands.
   work snapshot is left open (#424 lists it).
 - Phase 2 adds the switch, the events, the owner command, the refusal and
   its program list, the briefing fields, the descriptor fields, the
-  runner's per-harness rendering, its walks and summary, the run record's
-  summary field, and the harness facts check's case. It also updates
+  runner's per-harness rendering (with Claude Code's sandbox setting if
+  its check passes), its walks and summary, the run record's summary
+  field, and the harness facts check's cases. It also updates
   [DEPLOY.md](../DEPLOY.md#folders-a-tool-may-change).
 
 ### Open

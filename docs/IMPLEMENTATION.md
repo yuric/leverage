@@ -3739,7 +3739,10 @@ skeleton's pull request description, as rule AR-004 asks.
     message. All of it sits behind a server switch, off by default, that
     the app cannot set. A listed command can still push with the owner's
     credentials wherever the tool's sandbox does not stop the network, as
-    on Claude Code. Nothing is built until the owner accepts it. Not
+    on opencode, and on Claude Code until its untried Bash sandbox
+    setting is shown to stop it. The summary's check results are the
+    tool's report, with each exact command line, not a run by Leverage.
+    Nothing is built until the owner accepts it. Not
     chosen: letting the build run `git commit`, a list from the task's
     criteria, a mode that skips permissions, and `can_run_commands:
     false` for Claude Code. *Open:* the "and commit" half of item 5. Five
