@@ -1721,15 +1721,16 @@ if one is.
 
 ### The Wait tag switch
 
-Proposed, not built: Wait tags (FR-222, in
-[#421](https://github.com/yuric/leverage/pull/421)) would have a switch of
-their own in the API, `LEVERAGE_WAIT_TAGS_ENABLED`, off unless it is
-`true`. The app cannot set it. While it is off the task page reports that
+Wait tags (FR-222) have a switch of their own in the API,
+`LEVERAGE_WAIT_TAGS_ENABLED`, off unless it is exactly `true`. The app, the
+owner's calls and an agent's calls cannot set it; the API reads it from its
+environment. While it is off the task page reports that
 Wait tags are not offered, so the Mac shows no Wait kind, and the API
 refuses a new Wait tag, or a change to Wait, with `invalid_state`. Turning
 it off releases no task: Wait tags already open keep their tasks waiting
 until they resolve or the owner resolves or removes them. A source build
-turns it on in `.env`, which `compose.yaml` passes to the API. The public
+turns it on in `.env`, which the API container reads through `env_file`;
+`compose.yaml` and the values in `.env.example` never set it. The public
 app's native workspace (`scripts/runtime-prototype/native/runtime.rb`)
 starts the API with an environment of its own that never sets it, so Wait
 tags stay off in every public build until a release sets it.

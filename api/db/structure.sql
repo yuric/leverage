@@ -206,7 +206,7 @@ CREATE TABLE public.chat_messages (
     CONSTRAINT chat_messages_author CHECK ((((author_kind = 'owner'::text) AND (author_seat_id IS NULL)) OR ((author_kind = 'seat'::text) AND (author_seat_id IS NOT NULL)))),
     CONSTRAINT chat_messages_deleted_text CHECK (((text IS NULL) = (deleted_at IS NOT NULL))),
     CONSTRAINT chat_messages_task_request CHECK (((task_requested AND (author_kind = 'owner'::text) AND (num_nonnulls(requested_task_id, request_lapsed_at) <= 1)) OR ((NOT task_requested) AND (num_nonnulls(requested_project_id, requested_task_id, request_lapsed_at) = 0)))),
-    CONSTRAINT chat_messages_trimmed_text CHECK ((((char_length(text) >= 1) AND (char_length(text) <= 4000)) AND (text !~ '^[[:space:]]|[[:space:]]$'::text)))
+    CONSTRAINT chat_messages_trimmed_text CHECK (((char_length(text) >= 1) AND (char_length(text) <= 4000) AND (text !~ '^[[:space:]]|[[:space:]]$'::text)))
 );
 
 
@@ -1034,12 +1034,13 @@ CREATE TABLE public.task_tags (
     content_deleted_at timestamp with time zone,
     CONSTRAINT task_tags_added_by CHECK ((((added_by_kind = 'owner'::text) AND (added_by_seat_id IS NULL)) OR ((added_by_kind = 'seat'::text) AND (added_by_seat_id IS NOT NULL)))),
     CONSTRAINT task_tags_deleted_content CHECK (((content_deleted_at IS NULL) OR (num_nonnulls(statement, downgrade_reason, resolution_evidence) = 0))),
-    CONSTRAINT task_tags_kind CHECK ((kind = ANY (ARRAY['blocked'::text, 'warning'::text]))),
+    CONSTRAINT task_tags_kind CHECK ((kind = ANY (ARRAY['blocked'::text, 'warning'::text, 'wait'::text]))),
     CONSTRAINT task_tags_one_target_or_statement CHECK (((num_nonnulls(target_task_id, statement) <= 1) AND ((content_deleted_at IS NOT NULL) OR (num_nonnulls(target_task_id, statement) = 1)))),
     CONSTRAINT task_tags_positive_revision CHECK ((revision > 0)),
     CONSTRAINT task_tags_resolution_source CHECK ((resolution_source = ANY (ARRAY['holder'::text, 'owner'::text, 'named_task_done'::text]))),
     CONSTRAINT task_tags_state CHECK ((state = ANY (ARRAY['open'::text, 'resolved'::text]))),
-    CONSTRAINT task_tags_statement_length CHECK (((char_length(statement) >= 1) AND (char_length(statement) <= 200)))
+    CONSTRAINT task_tags_statement_length CHECK (((char_length(statement) >= 1) AND (char_length(statement) <= 200))),
+    CONSTRAINT task_tags_wait_names_a_task CHECK (((kind <> 'wait'::text) OR ((statement IS NULL) AND ((target_task_id IS NOT NULL) OR (content_deleted_at IS NOT NULL)))))
 );
 
 
@@ -3860,6 +3861,7 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261207120000'),
 ('20261204120000'),
 ('20261203120000'),
 ('20261203010000'),

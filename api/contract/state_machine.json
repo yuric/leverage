@@ -275,6 +275,7 @@
     {"command": "save_view", "work_call": false, "blocked_by_hold": false, "allowed_while_pending": false},
     {"command": "remove_view", "work_call": false, "blocked_by_hold": false, "allowed_while_pending": false},
     {"command": "offer_blocked_task_again", "work_call": false, "blocked_by_hold": false, "allowed_while_pending": false, "refusal_guards": [{"when": "no_matching_release_exclusion", "refusal": "invalid_state"}]},
+    {"command": "remove_wait", "work_call": false, "blocked_by_hold": false, "allowed_while_pending": false, "refusal_guards": [{"when": "no_open_wait_naming_a_cancelled_task", "refusal": "invalid_state"}]},
     {"command": "install_default_views", "work_call": false, "blocked_by_hold": false, "allowed_while_pending": false},
     {"command": "mark_access_response_read", "work_call": false, "blocked_by_hold": false, "allowed_while_pending": true},
     {"command": "report_mention_limit", "work_call": false, "blocked_by_hold": false, "allowed_while_pending": false},
@@ -983,6 +984,18 @@
       "prd_cells": ["Offer a blocked task again", "Ready", "Unchanged", "Owner", "None", "`task.offered_again`"],
       "rows": [
         {"command": "offer_blocked_task_again", "from": "ready", "guard": [], "to": "ready", "refusal": null, "who": ["owner"], "hook": null, "builder_lease": null, "events": ["task.offered_again"], "conditional_events": [], "side_events": [], "holds_opened": [], "holds_closed": []}
+      ]
+    },
+    {
+      "id": "remove_wait",
+      "source": "derived",
+      "prd_lines": [1530],
+      "decision": "ADR 0047",
+      "note": "The Remove the wait choice of Waits for a cancelled task (FR-224): the owner removes every open Wait tag of the task that names a cancelled task.",
+      "rows": [
+        {"command": "remove_wait", "from": "ideas", "guard": [], "to": "ideas", "refusal": null, "who": ["owner"], "hook": null, "builder_lease": null, "events": ["task.tag_removed"], "conditional_events": [{"event": "inbox.resolved", "when": "wait_item_open"}, {"event": "inbox.revised", "when": "wait_item_open"}], "side_events": [], "holds_opened": [], "holds_closed": []},
+        {"command": "remove_wait", "from": "backlog", "guard": [], "to": "backlog", "refusal": null, "who": ["owner"], "hook": null, "builder_lease": null, "events": ["task.tag_removed"], "conditional_events": [{"event": "inbox.resolved", "when": "wait_item_open"}, {"event": "inbox.revised", "when": "wait_item_open"}], "side_events": [], "holds_opened": [], "holds_closed": []},
+        {"command": "remove_wait", "from": "ready", "guard": [], "to": "ready", "refusal": null, "who": ["owner"], "hook": null, "builder_lease": null, "events": ["task.tag_removed"], "conditional_events": [{"event": "inbox.resolved", "when": "wait_item_open"}, {"event": "inbox.revised", "when": "wait_item_open"}], "side_events": [], "holds_opened": [], "holds_closed": []}
       ]
     },
     {

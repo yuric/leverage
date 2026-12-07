@@ -104,6 +104,7 @@ module Leverage
       return false unless Permissions.builds?(seat)
       return false if seat.paused || !idle_for_claim?(seat, at: at)
       return false if task.holder_seat_id || on_hold?(task) || PendingTransitions.of(task)
+      return false if TaskTags.waiting?(task) # FR-223
       return false if task.project_id && Project.exists?(id: task.project_id, paused: true)
       excluded_task_ids ||= excluded_builds(seat)
       return false if excluded_task_ids.include?(task.id)
@@ -398,7 +399,7 @@ module Leverage
       holds = Hold.where(workspace_id: workspace_id, closed_at: nil)
       pending = PendingTransition.where(workspace_id: workspace_id, state: "pending").select(:task_id)
       ready = tasks.where(state: "ready", holder_seat_id: nil)
-        .where.not(id: holds.select(:task_id)).where.not(id: pending)
+        .where.not(id: holds.select(:task_id)).where.not(id: pending).where.not(id: waiting_task_ids(workspace_id))
       if expired_task_ids.any?
         remaining = holds.where.not(reason: Holds::SEAT_BOUND)
         if withdrawn_checks.any?
@@ -409,6 +410,11 @@ module Leverage
       end
       ready.where("tasks.project_id IS NULL OR tasks.project_id NOT IN (SELECT id FROM projects WHERE paused)")
         .order(PRIORITY_ORDER, :created_at, :id)
+    end
+
+    # The tasks with an open Wait tag, which are offered to nobody (FR-223).
+    def waiting_task_ids(workspace_id)
+      TaskTag.where(workspace_id: workspace_id, kind: "wait", state: "open", removed_at: nil).select(:task_id)
     end
 
     def open_hold_task_ids(workspace_id)

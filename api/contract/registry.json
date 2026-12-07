@@ -208,7 +208,8 @@
     "build_unavailable",
     "deploy_failed",
     "app_change_failed",
-    "no_image_tool"
+    "no_image_tool",
+    "wait_cancelled"
   ],
   "hooks": [
     "task.before_ready", "task.before_claim", "task.before_submit", "task.before_done",
@@ -356,6 +357,7 @@
     "save_view",
     "remove_view",
     "offer_blocked_task_again",
+    "remove_wait",
     "install_default_views",
     "mark_access_response_read",
     "report_mention_limit",
@@ -538,6 +540,7 @@
     {"operation_id": "remove_view", "method": "POST", "path": "/v1/owner/views/{id}/remove", "caller": "owner", "commands": ["remove_view"], "tag": "owner"},
     {"operation_id": "get_inbox_navigation", "method": "GET", "path": "/v1/owner/inbox/{id}/navigation", "caller": "owner", "commands": ["read"], "tag": "owner"},
     {"operation_id": "offer_blocked_task_again", "method": "POST", "path": "/v1/owner/tasks/{id}/offer-blocked-again", "caller": "owner", "commands": ["offer_blocked_task_again"], "tag": "owner"},
+    {"operation_id": "remove_wait", "method": "POST", "path": "/v1/owner/tasks/{id}/remove-wait", "caller": "owner", "commands": ["remove_wait"], "tag": "owner"},
     {"operation_id": "record_work_snapshot", "method": "POST", "path": "/v1/helper/tasks/{id}/snapshot", "caller": "helper", "commands": ["record_work_snapshot"], "tag": "helper"},
     {"operation_id": "report_snapshot_failed", "method": "POST", "path": "/v1/helper/tasks/{id}/snapshot-failed", "caller": "helper", "commands": ["report_snapshot_failed"], "tag": "helper"},
     {"operation_id": "record_image_digest", "method": "POST", "path": "/v1/helper/actions/{id}/image", "caller": "helper", "commands": ["record_image_digest"], "tag": "helper"},
@@ -896,7 +899,8 @@
       "reply",
       "dismiss",
       "other",
-      "try_again"],
+      "try_again",
+      "remove_wait"],
     "helper_request_kinds": [
       "start_seat", "stop_seat", "run_add_checks", "verify", "install_tool", "open_sign_in",
       "read_usage", "snapshot_work", "build_image", "deploy_app", "set_share", "remove_app",

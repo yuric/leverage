@@ -35,6 +35,7 @@
         "reply",
         "dismiss",
         "try_again",
+        "remove_wait",
         null
       ]
     }

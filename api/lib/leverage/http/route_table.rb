@@ -146,6 +146,7 @@ module Leverage
         "remove_tag" => "v1/owner/tasks#remove_tag",
         "resolve_task_tag" => "v1/owner/tasks#resolve_tag",
         "offer_blocked_task_again" => "v1/owner/tasks#offer_blocked_again",
+        "remove_wait" => "v1/owner/tasks#remove_wait",
         "resolve_tag" => "v1/agent/tasks#resolve_tag",
         "downgrade_tag" => "v1/agent/tasks#downgrade_tag",
         "save_access_response" => "v1/owner/tasks#save_access_response",

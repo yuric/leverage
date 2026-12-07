@@ -75,6 +75,7 @@ module V1
       def remove_tag = tag_control("remove_tag", "remove_tag")
       def resolve_tag = tag_control("resolve_task_tag", "resolve_tag")
       def offer_blocked_again = control("offer_blocked_task_again", "offer_blocked_task_again")
+      def remove_wait = control("remove_wait", "remove_wait")
 
       def save_access_response
         run_command("save_access_response", params: checked_body("save_access_response").merge("id" => uuid_param!(:id), "rid" => uuid_param!(:rid)))
