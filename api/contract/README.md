@@ -1043,8 +1043,9 @@ Export workspace is [FR-085](../../docs/PRD.md#hosted-workspace-access).
   and label IDs, the label list, saved views, and retained chat
   ([FR-153](../../docs/PRD.md#directing-agents)). Version 3 adds each
   outward action's `app_address` and `grant_id`, null except on a deploy
-  action that has them: the live app's address and the identifier of its
-  latest push grant (D117). Neither is a secret; the grant's registry
+  action that has them: the live app's address, null once the app is
+  removed, and the identifier of its latest push grant (#229). Neither is
+  a secret; the grant's registry
   credentials are never stored, so never exported. A retained delegate and
   a retained chat message written by a seat carry the seat's ID and
   name. Each view carries removed label IDs and names for the seats its

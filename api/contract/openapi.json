@@ -23602,7 +23602,7 @@
       "ExportAction": {
         "type": "object",
         "additionalProperties": false,
-        "description": "An outward action of the task's contract. Version 3 adds app_address and grant_id, null except on a deploy action that has them (D117).",
+        "description": "An outward action of the task's contract. Version 3 adds app_address and grant_id, null except on a deploy action that has them (FR-085).",
         "properties": {
           "position": {
             "type": "integer",
@@ -23641,7 +23641,7 @@
               "null"
             ],
             "pattern": "^https://",
-            "description": "A deploy action's live app address as the server records it; null on any other action and before a deploy has an app."
+            "description": "A deploy action's app address as the server records it, while the app is live; null once the app is removed, before a deploy has an app, and on any other action."
           },
           "grant_id": {
             "type": [

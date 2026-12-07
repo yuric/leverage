@@ -802,6 +802,36 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
   end
 
+  # FR-085: Export Workspace carries the address of a live app and the
+  # grant the deploy's last start recorded; once the app is removed it
+  # carries no address, and the grant stays.
+  test "the export carries the live app's address and the last start's grant, and no address once the app is removed" do
+    at(:started)
+    with_hosting_key do
+      assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t1", digest: HASH) }).completed?
+      assert held("deploy_failed")
+      assert_equal [ nil, "grant-t1" ], exported_deploy.values_at(:app_address, :grant_id)
+      assert apply("retry_deploy", @owner, { "id" => @action.id }).completed?
+      asked = request("deploy_app")
+      assert apply("start_action", @helper, { "id" => @action.id, "helper_request_id" => asked.id, "grant_id" => "grant-t2" }).completed?
+      assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t2") }).completed?
+    end
+    assert_equal [ "grant-t1", "grant-t2" ], H.starts(@action).map { |event| event.payload["grant_id"] }
+    assert_equal "live", card[:step]
+    assert_equal [ "https://pocket-to-do-7k2q.apps.example", "grant-t2" ], exported_deploy.values_at(:app_address, :grant_id)
+
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    assert finish(request("remove_app")).completed?
+    assert_equal "removed", card[:step]
+    assert_equal "https://pocket-to-do-7k2q.apps.example", @action.reload.app_address, "the column keeps the last address"
+    assert_equal [ nil, "grant-t2" ], exported_deploy.values_at(:app_address, :grant_id)
+  end
+
+  def exported_deploy
+    task = Leverage::Reads::WorkspaceExport.call(@workspace_id).fetch(:tasks).find { |row| row[:id] == @task.id }
+    task.fetch(:actions).find { |row| row[:kind] == "deploy" }
+  end
+
   # The receipt is checked against the deploy's latest start, so read that
   # start by seq. Event ids are UUIDs: an unordered .last picks either start
   # once a Retry has made two, and the first fails the bound whenever the two

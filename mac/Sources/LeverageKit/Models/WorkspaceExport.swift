@@ -67,7 +67,7 @@ public struct WorkspaceExport: Codable, Equatable, Sendable {
             views = try c.decode([ExportSavedView].self, forKey: .views)
             chat = try c.decode([ExportChatMessage].self, forKey: .chat)
         }
-        // Version 3 requires each action's app address and grant (D117).
+        // Version 3 requires each action's app address and grant (FR-085).
         if formatVersion >= 3, tasks.contains(where: { $0.actions.contains { !$0.carriesHostedFields } }) {
             throw DecodingError.dataCorruptedError(
                 forKey: .tasks, in: c, debugDescription: "A version 3 action lacks app_address or grant_id.")
@@ -280,8 +280,9 @@ public struct ExportEvidence: Codable, Equatable, Sendable {
 }
 
 /// `ExportAction`: an outward action of the contract. Version 3 adds a
-/// deploy's live app address and the identifier of its latest push grant
-/// (D117), written as `null` on any other action. An action read from a
+/// deploy's live app address, `null` once the app is removed, and the
+/// identifier of its latest push grant (FR-085), both `null` on any other
+/// action. An action read from a
 /// version 1 or 2 file has neither key and is written back without them.
 public struct ExportAction: Codable, Equatable, Sendable {
     public let position: Int

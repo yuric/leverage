@@ -69,6 +69,7 @@ module Leverage
         evidence = Evidence.where(workspace_id: workspace_id, criterion_id: criteria.values.flatten.map(&:id))
           .where.not(value: nil).order(:created_at, :id).group_by(&:criterion_id)
         actions = Action.where(scope).order(:position, :id).group_by(&:task_id)
+        live = HostedApps.live_app_ids(workspace_id, actions.values.flatten)
         questions = ::Question.where(scope).order(:asked_at, :id).group_by(&:task_id)
         comments = Comment.with_content.where(scope).order(:created_at, :id).group_by(&:task_id)
         reviews = Review.where(scope).order(:round, :created_at, :id).group_by(&:task_id)
@@ -84,7 +85,7 @@ module Leverage
             tags: tags.export(task.id), label_ids: labels.fetch(task.id, []).map(&:id),
             created_at: Shapes.time(task.created_at), updated_at: Shapes.time(task.updated_at),
             criteria: criteria.fetch(task.id, []).map { |row| criterion(row, evidence.fetch(row.id, [])) },
-            actions: actions.fetch(task.id, []).map { |row| action(row) },
+            actions: actions.fetch(task.id, []).map { |row| action(row, live) },
             questions: questions.fetch(task.id, []).map { |row| question(row, names) },
             comments: comments.fetch(task.id, []).map { |row| comment(row, names) },
             reviews: reviews.fetch(task.id, []).map { |row| review(row, names) },
@@ -97,12 +98,13 @@ module Leverage
           evidence: evidence.map { |item| { kind: item.kind, value: item.value.to_s, created_at: Shapes.time(item.created_at) } } }
       end
 
-      # Version 3 (D117): a deploy's live app address and the identifier of
-      # its latest push grant, null on any other action. Neither is a
-      # secret; the grant's registry credentials are never stored.
-      def action(row)
+      # Version 3 (FR-085): a deploy's app address while its app is live
+      # (HostedApps.live_app?), null once it is removed, and the identifier
+      # of its latest push grant; both null on any other action. Neither is
+      # a secret; the grant's registry credentials are never stored.
+      def action(row, live)
         { position: row.position, kind: row.kind, description: row.description.to_s, state: row.state,
-          app_address: row.app_address, grant_id: row.grant_id }
+          app_address: (row.app_address if live.include?(row.id)), grant_id: row.grant_id }
       end
 
       def question(row, names)
