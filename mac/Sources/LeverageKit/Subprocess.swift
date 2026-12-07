@@ -157,24 +157,33 @@ public enum Subprocess {
     /// write stops the child. A child that closed its input first is
     /// reported by how it ended (`endedBeforeReadingInput`), or, when it
     /// went on running and was stopped, as `closedInputBeforeReading`.
-    public static func startSession(_ request: SubprocessRequest, firstLine: Data) async throws -> RunningSubprocess {
+    /// The line is zeroed once written, before any wait; a caller that
+    /// passes it with `consume` keeps no copy of its own.
+    public static func startSession(
+        _ request: SubprocessRequest, firstLine: consuming Data
+    ) async throws -> RunningSubprocess {
         try await startSession(request, firstLine: firstLine, beforeWriting: { _ in })
     }
 
     /// `beforeWriting` runs between the start and the write: a test orders
     /// the child's end before the write with it.
     static func startSession(
-        _ request: SubprocessRequest, firstLine: Data, beforeWriting: (RunningSubprocess) -> Void
+        _ request: SubprocessRequest, firstLine: consuming Data, beforeWriting: (RunningSubprocess) -> Void
     ) async throws -> RunningSubprocess {
-        guard firstLine.count <= firstLineLimit, !firstLine.contains(0x0A), !firstLine.contains(0x0D) else {
+        var line = consume firstLine
+        defer { line.resetBytes(in: 0..<line.count) }
+        guard line.count <= firstLineLimit, !line.contains(0x0A), !line.contains(0x0D) else {
             throw SubprocessInputError.invalidLine
         }
         let child = try RunningSubprocess(request, keepsInputOpen: true)
         beforeWriting(child)
-        var framed = firstLine
-        framed.append(0x0A)
-        let written = Result { try child.writeInputNow(framed) }
-        framed.resetBytes(in: 0..<framed.count)
+        // The line and its LF are sent as they are, never copied into a
+        // larger buffer that would leave the line behind unzeroed.
+        let written = Result {
+            try child.writeInputNow(line)
+            try child.writeInputNow(Data([0x0A]))
+        }
+        line.resetBytes(in: 0..<line.count)
         if case .failure(let error) = written {
             throw await child.failedStart(error)
         }
@@ -185,14 +194,20 @@ public enum Subprocess {
     /// the bytes are written once and the input is closed at once, so the
     /// child reads them and then end of file. The bytes are never logged
     /// and not kept once written. A failed write is reported as
-    /// `startSession(_:firstLine:)` reports it.
-    public static func start(_ request: SubprocessRequest, input: Data) async throws -> RunningSubprocess {
+    /// `startSession(_:firstLine:)` reports it, and the bytes are zeroed
+    /// as the first line is.
+    public static func start(_ request: SubprocessRequest, input: consuming Data) async throws -> RunningSubprocess {
+        var bytes = consume input
+        defer { bytes.resetBytes(in: 0..<bytes.count) }
         let child = try RunningSubprocess(request, keepsInputOpen: true)
+        var failure: Error?
         do {
-            try await child.writeInput(input)
+            try await child.writeInput(bytes)
         } catch {
-            throw await child.failedStart(error)
+            failure = error
         }
+        bytes.resetBytes(in: 0..<bytes.count)
+        if let failure { throw await child.failedStart(failure) }
         child.closeInput()
         return child
     }
@@ -290,10 +305,12 @@ public final class RunningSubprocess: @unchecked Sendable {
     /// child closed its input, and no stop or time limit of ours did, when
     /// the write met a closed peer (EPIPE, ECONNRESET) or found ours closed
     /// once the child had exited (`closed`). A child seen exiting within
-    /// `closedInputExitWindow` is reported by its own end; one still running
-    /// is stopped and reported as such, never by our signal. Any other
-    /// failure stops the child and is thrown as it was. SIGPIPE is never
-    /// raised: the socket suppresses it.
+    /// `closedInputExitWindow`, with no stop or time limit of ours by then,
+    /// is reported by its own end; one still running is stopped, waited
+    /// for and reported as such, never by our signal. A cancel meanwhile stops it
+    /// and is thrown as `CancellationError`. Any other failure, or one our
+    /// own stop or time limit caused, stops the child and is thrown as it
+    /// was. SIGPIPE is never raised: the socket suppresses it.
     fileprivate func failedStart(_ error: Error) async -> Error {
         let closedByChild: Bool
         switch error as? SubprocessInputError {
@@ -310,8 +327,21 @@ public final class RunningSubprocess: @unchecked Sendable {
         while !lock.withLock({ exited }), ContinuousClock.now < deadline, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(5))
         }
-        guard lock.withLock({ exited }) else {
+        if Task.isCancelled {
             stop()
+            return CancellationError()
+        }
+        let (didExit, endedByUs) = lock.withLock { (exited, endedBy != nil) }
+        if endedByUs {
+            // Our time limit came within the window: the end is ours.
+            stop()
+            return error
+        }
+        guard didExit else {
+            // Waited for, so a caller that starts it again never overlaps
+            // it; the stop bounds the wait by the grace period.
+            stop()
+            _ = await wait()
             return SubprocessInputError.closedInputBeforeReading
         }
         // Its monitor ends what it left in its group, as for any exit.

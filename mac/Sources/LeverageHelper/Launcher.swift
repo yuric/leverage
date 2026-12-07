@@ -186,11 +186,15 @@ final class Launcher: Sendable {
                 seatID: seat, params: request.params, tool: tool, accountFolder: accountFolder,
                 credentialID: credential)
             // The seat token's line, then a token run's API token's line,
-            // on standard input, closed at once (FR-069).
-            var input = seatLine
+            // on standard input, closed at once (FR-069). The lines are
+            // zeroed here and the start zeroes its input once written, so
+            // no copy waits out a failed start.
+            var input = Data(capacity: seatLine.count + (providerLine?.count ?? 0))
+            input.append(seatLine)
             if let line = providerLine { input.append(line) }
-            defer { input.resetBytes(in: 0..<input.count) }
-            process = try await Subprocess.start(runner, input: input)
+            seatLine.resetBytes(in: 0..<seatLine.count)
+            if let count = providerLine?.count { providerLine?.resetBytes(in: 0..<count) }
+            process = try await Subprocess.start(runner, input: consume input)
         } catch {
             // Why, for the owner's log: the error names a path or how the
             // runner ended, never the tokens.

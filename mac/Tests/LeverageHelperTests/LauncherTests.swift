@@ -283,7 +283,10 @@ struct LauncherTests {
         #expect(result.outcome == .failed)
         #expect(try rig.tools.runnerStarts().isEmpty)
         let expected = "could not start the run of seat \(seat.seat.contractString): "
-        #expect(log.text.contains(expected), "\(log.text)")
+        // The error follows on the same line.
+        let reason = log.text.components(separatedBy: expected).dropFirst().first?
+            .prefix { $0 != "\n" }.trimmingCharacters(in: .whitespaces) ?? ""
+        #expect(!reason.isEmpty, "\(log.text)")
     }
 
     @Test("a refused seat-token pickup starts no run")

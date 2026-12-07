@@ -220,6 +220,44 @@ struct SubprocessTests {
             == "the child ended (exit 7) before it read the standard input it was started with")
     }
 
+    @Test("a child that closed its input and is then ended by our time limit is not reported as ending by itself")
+    func timeLimitWithinTheExitWindow() async throws {
+        // The write fails at once; the time limit's signal ends the child
+        // within the exit window.
+        let request = SubprocessRequest(
+            executable: "/bin/sh", arguments: ["-c", "exec 0<&-; exec /bin/sleep \"$1\"", "sh",
+                                               String(Int(Patience.seconds(30).rounded(.up)))],
+            environment: [:], timeLimit: .milliseconds(500))
+        do {
+            let child = try await Subprocess.start(request, input: Data(repeating: 0x41, count: 4 << 20))
+            child.stop()
+            Issue.record("the start succeeded")
+        } catch let error as SubprocessInputError {
+            #expect(error == .writeFailed(errno: EPIPE) || error == .closed, "\(error)")
+        }
+    }
+
+    @Test("a cancel while a start waits for a child that closed its input is thrown as the cancel")
+    func cancelWithinTheExitWindow() async throws {
+        let folder = try TemporaryFolder(prefix: "subprocess-closed-input")
+        let closed = folder.path("closed")
+        let request = SubprocessRequest(
+            executable: "/bin/sh", arguments: ["-c", "exec 0<&-; : > \"$1\"; exec /bin/sleep \"$2\"", "sh",
+                                               closed.path, String(Int(Patience.seconds(30).rounded(.up)))],
+            environment: [:], timeLimit: Patience.scaled(.seconds(30)))
+        let start = Task { try await Subprocess.start(request, input: Data(repeating: 0x41, count: 4 << 20)) }
+        // The child has closed its input, so the write has failed and the
+        // start is in its exit window.
+        let deadline = ContinuousClock.now + Patience.scaled(.seconds(30))
+        while !FileManager.default.fileExists(atPath: closed.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(FileManager.default.fileExists(atPath: closed.path))
+        try await Task.sleep(for: .milliseconds(200))
+        start.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await start.value }
+    }
+
     @Test("a child that reads its first line and then ends was given the line, and its own end is its result")
     func sessionFirstLineThenChildEnds() async throws {
         let child = try await Subprocess.startSession(.init(

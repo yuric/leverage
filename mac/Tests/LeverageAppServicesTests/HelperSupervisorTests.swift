@@ -555,6 +555,125 @@ struct HelperSupervisorTests {
         await fake.expectNothingLeft()
     }
 
+    /// Which launch a stop lands in: the first, or the restart after the
+    /// helper exited by itself.
+    enum HeldLaunch: Int, CaseIterable, Sendable { case first = 1, restart = 2 }
+
+    @Test("a stop that lands while a helper is being started leaves it stopped, that helper ended, and a later start runs one",
+          arguments: HeldLaunch.allCases)
+    func stopDuringStart(_ held: HeldLaunch) async throws {
+        // A restart follows run 1's exit 3.
+        let fake = try FakeHelperProgram(exitCodes: held == .restart ? [3] : [])
+        let starts = Locked(0)
+        let stopped = Locked(false)
+        var configuration = HelperSupervisor.Configuration(
+            helperProgram: fake.program, supportFolder: fake.support, environment: parentEnvironment)
+        configuration.restartDelay = .zero
+        configuration.stopGracePeriod = Patience.scaled(.seconds(5))
+        // The held launch's start returns only once the stop has.
+        let helper = HelperSupervisor(
+            configuration: configuration, log: Log(component: "test", write: { _ in }),
+            afterStart: {
+                guard starts.update({ value -> Int in value += 1; return value }) == held.rawValue else { return }
+                _ = await eventually { stopped.value }
+            })
+
+        let first = Task { await helper.start(apiBaseURL: apiURL, issuer: issuer([])) }
+        // The held helper has started and counted itself.
+        #expect(await eventually { starts.value == held.rawValue && fake.runs == held.rawValue })
+        await helper.stop()
+        stopped.value = true
+        _ = await first.value
+        #expect(await eventually { await helper.state() == .stopped })
+        #expect(await eventually { fake.processesStillRunning.isEmpty })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await helper.state() == .stopped)
+        #expect(fake.runs == held.rawValue)
+
+        // The next start runs exactly one helper.
+        #expect(await helper.start(apiBaseURL: apiURL, issuer: issuer([])) == .running)
+        #expect(await eventually { fake.runs == held.rawValue + 1 && fake.isRunning(run: held.rawValue + 1) })
+        #expect((1...held.rawValue).allSatisfy { !fake.isRunning(run: $0) })
+        await helper.stop()
+        await fake.expectNothingLeft()
+    }
+
+    /// Stops the supervisor from inside its token issue, after `delay`, so
+    /// the stop lands somewhere in the launch that follows (review of #485).
+    private final class StopsWhileStarting: HelperTokenIssuing, @unchecked Sendable {
+        let helper = Locked<HelperSupervisor?>(nil)
+        let stopTask = Locked<Task<Void, Never>?>(nil)
+        let delay: Duration
+        init(delay: Duration) { self.delay = delay }
+        func issueHelperToken(name: String, idempotencyKey: String) async throws -> String? {
+            let target = helper.value
+            let delay = delay
+            stopTask.update { $0 = Task.detached {
+                try? await Task.sleep(for: delay)
+                await target?.stop()
+            } }
+            return "lvh_made-up-probe"
+        }
+    }
+
+    @Test("a stop that lands anywhere in a launch leaves no helper running once it and the start return")
+    func stopAnywhereInLaunch() async throws {
+        var leftRunning: [Int] = []
+        for round in 0..<20 {
+            let fake = try FakeHelperProgram(exitCodes: [])
+            let helper = supervisor(fake)
+            let owner = StopsWhileStarting(delay: .microseconds(round * 150))
+            owner.helper.update { $0 = helper }
+            _ = await helper.start(apiBaseURL: apiURL, issuer: owner)
+            await owner.stopTask.value?.value
+            if await helper.state() == .running { leftRunning.append(round) }
+            await helper.stop()
+            await fake.expectNothingLeft()
+        }
+        #expect(leftRunning.isEmpty, "stop() returned but a helper was left running in rounds \(leftRunning)")
+    }
+
+    /// Stops and starts the supervisor again from inside its first token
+    /// issue (review of #485).
+    private final class StopsAndStartsWhileStarting: HelperTokenIssuing, @unchecked Sendable {
+        let helper = Locked<HelperSupervisor?>(nil)
+        let task = Locked<Task<Void, Never>?>(nil)
+        let calls = Locked(0)
+        func issueHelperToken(name: String, idempotencyKey: String) async throws -> String? {
+            let n = calls.update { value -> Int in value += 1; return value }
+            if n == 1 {
+                let target = helper.value
+                task.update { $0 = Task.detached {
+                    await target?.stop()
+                    _ = await target?.start(apiBaseURL: apiURL, issuer: self)
+                } }
+            }
+            return "lvh_made-up-probe-\(n)"
+        }
+    }
+
+    @Test("a stop and a start that land in a launch leave one helper, and none after the last stop")
+    func stopAndStartInLaunch() async throws {
+        var doubles: [String] = []
+        for round in 0..<20 {
+            let fake = try FakeHelperProgram(exitCodes: [])
+            let helper = supervisor(fake)
+            let owner = StopsAndStartsWhileStarting()
+            owner.helper.update { $0 = helper }
+            _ = await helper.start(apiBaseURL: apiURL, issuer: owner)
+            await owner.task.value?.value
+            try await Task.sleep(for: .milliseconds(400))
+            // By the runs' recorded ids: a fork of a run's shell is no run.
+            let alive = (1...3).filter { fake.isRunning(run: $0) }
+            if alive.count > 1 { doubles.append("round \(round): runs \(alive)") }
+            await helper.stop()
+            let afterStop = (1...3).filter { fake.isRunning(run: $0) }
+            if !afterStop.isEmpty { doubles.append("round \(round): runs \(afterStop) alive after stop()") }
+            await fake.expectNothingLeft()
+        }
+        #expect(doubles.isEmpty, "\(doubles)")
+    }
+
     @Test("a token that cannot be issued counts as a failed start")
     func issueFails() async throws {
         let fake = try FakeHelperProgram(exitCodes: [])

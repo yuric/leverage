@@ -80,16 +80,29 @@ public actor HelperSupervisor: HelperSupervising {
     /// its token when the owner stopped (and perhaps started again) gives
     /// up instead of starting a second helper.
     private var epoch = 0
+    /// Runs once a launch's start returns, before the helper is taken on: a
+    /// test lands a stop there.
+    private let afterStart: @Sendable () async -> Void
 
     public init(
         configuration: Configuration,
         now: @escaping @Sendable () -> Date = { Date() },
         log: Log = Log(component: "app")
     ) {
+        self.init(configuration: configuration, now: now, log: log, afterStart: {})
+    }
+
+    init(
+        configuration: Configuration,
+        now: @escaping @Sendable () -> Date = { Date() },
+        log: Log = Log(component: "app"),
+        afterStart: @escaping @Sendable () async -> Void
+    ) {
         removals = PendingCredentialRemovals(supportFolder: configuration.supportFolder)
         self.configuration = configuration
         self.now = now
         self.log = log
+        self.afterStart = afterStart
     }
 
     public func state() async -> HelperState { current }
@@ -194,13 +207,25 @@ public actor HelperSupervisor: HelperSupervising {
         let started: RunningSubprocess
         do {
             // The token is the first line, written before any other
-            // message can be. The encoded copy is zeroed once written.
-            var line = try LocalHelperMessage.helperToken(token: token).encodeLine()
-            defer { line.resetBytes(in: 0..<line.count) }
-            started = try await Subprocess.startSession(request(apiBaseURL: apiBaseURL), firstLine: line)
+            // message can be. Its encoded copy goes to the start, which
+            // zeroes it once written.
+            let line = try LocalHelperMessage.helperToken(token: token).encodeLine()
+            started = try await Subprocess.startSession(request(apiBaseURL: apiBaseURL), firstLine: consume line)
         } catch {
+            await afterStart()
+            // The owner may have stopped, or stopped and started again,
+            // while the start was under way.
+            guard !stopping, epoch == mineEpoch else { return current }
             log.error("the helper could not be started: \(error)")
             return await restartOrGiveUp()
+        }
+        await afterStart()
+        guard !stopping, epoch == mineEpoch else {
+            // A stop came while it was being started: it is ended like any
+            // stopped helper, and a later start waits for it.
+            ending.append(started)
+            started.stop()
+            return current
         }
         generation += 1
         let mine = generation
