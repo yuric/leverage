@@ -112,7 +112,34 @@ class FinishingTest < ActiveSupport::TestCase
     assert_equal free.builder_seat_id, free.reload.holder_seat_id
   end
 
+  # Grant order (ADR 0015) reads each waiting task's last approval or
+  # waiver of its current round, all tasks at once: the latest of two in
+  # the round counts, one of an earlier round does not, and a task with
+  # none in its round falls back to updated_at.
+  test "waiting tasks sort by the last approval of their current round, else updated_at" do
+    twice, once, earlier_round, none = Array.new(4) { waiting_task }
+    base = @scenario.database_now
+    approve(twice, at: base + 300)
+    approve(earlier_round, at: base + 1000)
+    earlier_round.update_columns(round: earlier_round.round + 1)
+    approve(earlier_round, at: base + 100)
+    none.update_columns(round: none.round + 1, updated_at: base + 200)
+
+    assert_equal [ once, earlier_round, none, twice ].map(&:id), F.waiting_for(@builder).map(&:id)
+  end
+
   private
+
+  # An action.approved of the task's action in its current round, at and
+  # effective at the time given.
+  def approve(task, at:)
+    action = Action.find_by!(task_id: task.id)
+    ctx = @scenario.context(at: at)
+    ctx.emit("action.approved", task: task.reload, subject: action, actor_kind: "owner", actor_id: @scenario.owner.id,
+      round: task.round, effective_at: at, command_id: nil, payload: { lease_seat_id: nil, image_digest: nil })
+  rescue Leverage::Steps::Unsupported
+    nil
+  end
 
   def waiting_task(builder = @builder)
     @scenario.finishing_task(builder: builder, holder: false, actions: [ { kind: "send", state: "approved" } ])
