@@ -231,7 +231,8 @@ class AdminAccountsTest < ActionDispatch::IntegrationTest
     assert AccountDeletionNotice.deliver_next
     mail = ActionMailer::Base.deliveries.last
     assert_equal [@ada.email_address], mail.to
-    assert_equal "Your Leverage account was deleted by the Leverage team. It can't be recovered.", mail.body.decoded.strip
+    assert_equal "Your Leverage account was deleted by the Leverage team. It can't be recovered.\n\n" \
+      "If you have a question about it, write to info@ageoflever.com.", mail.body.decoded.strip
     assert AdminChange.exists?(actor_id: @admin.id, target_id: @ada.id, field: "delete")
   end
 
