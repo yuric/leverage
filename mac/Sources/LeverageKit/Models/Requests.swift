@@ -180,13 +180,17 @@ public struct ConnectSeatRequest: Encodable, Equatable, Sendable {
     /// its own.
     public let credentialID: UUID?
     public let permissions: SeatPermissions?
+    /// Sent only while the server offers the board read (FR-213).
+    public let boardRead: BoardReadPermission?
 
     public var binding: SolutionBinding?
 
     public init(
         name: String, role: SeatRole, provider: Provider? = nil, model: String? = nil, effort: String? = nil,
-        strengthRank: Int? = nil, credentialID: UUID? = nil, permissions: SeatPermissions? = nil
+        strengthRank: Int? = nil, credentialID: UUID? = nil, permissions: SeatPermissions? = nil,
+        boardRead: BoardReadPermission? = nil
     ) {
+        self.boardRead = boardRead
         self.name = name
         self.role = role
         self.provider = provider
@@ -202,6 +206,7 @@ public struct ConnectSeatRequest: Encodable, Equatable, Sendable {
         case name, role, provider, model, effort, permissions
         case strengthRank = "strength_rank"
         case credentialID = "credential_id"
+        case boardRead = "board_read"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -215,6 +220,7 @@ public struct ConnectSeatRequest: Encodable, Equatable, Sendable {
         try container.encode(strengthRank, forKey: .strengthRank)
         try container.encodeID(credentialID, forKey: .credentialID)
         try container.encodeIfPresent(permissions, forKey: .permissions)
+        try container.encodeIfPresent(boardRead, forKey: .boardRead)
     }
 }
 
@@ -485,12 +491,16 @@ public struct ChangeSeatRequest: Encodable, Equatable, Sendable {
     public var credentialID: Setting<UUID>
     public var enabled: Bool?
     public var permissions: SeatPermissions?
+    /// The whole set, sent only when it changed (FR-213).
+    public var boardRead: BoardReadPermission?
 
     public init(
         name: String? = nil, role: SeatRole? = nil, model: Setting<String> = .keep,
         effort: Setting<String> = .keep, strengthRank: Setting<Int> = .keep,
-        credentialID: Setting<UUID> = .keep, enabled: Bool? = nil, permissions: SeatPermissions? = nil
+        credentialID: Setting<UUID> = .keep, enabled: Bool? = nil, permissions: SeatPermissions? = nil,
+        boardRead: BoardReadPermission? = nil
     ) {
+        self.boardRead = boardRead
         self.name = name
         self.role = role
         self.model = model
@@ -505,6 +515,7 @@ public struct ChangeSeatRequest: Encodable, Equatable, Sendable {
         case name, role, model, effort, enabled, permissions
         case strengthRank = "strength_rank"
         case credentialID = "credential_id"
+        case boardRead = "board_read"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -521,6 +532,7 @@ public struct ChangeSeatRequest: Encodable, Equatable, Sendable {
         }
         try container.encodeIfPresent(enabled, forKey: .enabled)
         try container.encodeIfPresent(permissions, forKey: .permissions)
+        try container.encodeIfPresent(boardRead, forKey: .boardRead)
     }
 }
 

@@ -250,7 +250,7 @@ final class SignInModel {
                 }
                 return .somethingWentWrong
             case .invalid: return .invalidDetails
-            case .malformed, .keyReused: return .somethingWentWrong
+            case .malformed, .keyReused, .boardReadLimit: return .somethingWentWrong
             }
         case HostedSessionError.onlineRequired: return .onlineRequired
         case HostedSessionError.rejected:

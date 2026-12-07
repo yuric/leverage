@@ -192,7 +192,7 @@ struct RequestLoop: Sendable {
             switch transport.code {
             case .malformed, .invalid, .keyReused, .notFound, .unauthenticated: return true
             case .serviceUnavailable, .workspaceLocked, .deviceSessionExpired, .accountMismatch,
-                 .localPasswordRequired, .localPasswordRateLimited:
+                 .localPasswordRequired, .localPasswordRateLimited, .boardReadLimit:
                 return false
             }
         }

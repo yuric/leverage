@@ -101,6 +101,12 @@ final class ConnectAgentModel {
     }
     var effort = ""
     var permissions = SeatPermissions()
+    /// The board read the owner chose; sent only while the server offers it (FR-213).
+    var boardRead = BoardReadPermission()
+    /// True while the roster read says the server offers the board read.
+    private(set) var boardReadOffered = false
+    /// The workspace's projects, read only while the board read is offered.
+    private(set) var boardProjects: [Project] = []
 
     private(set) var phase: Phase = .editing
     private(set) var loginRead: LoginRead = .loading
@@ -123,6 +129,8 @@ final class ConnectAgentModel {
     /// Whether the session this screen was opened in is still the app's;
     /// nothing is sent once it is not.
     @ObservationIgnored private let sessionIsCurrent: @MainActor () -> Bool
+    /// Whether the roster read says the server offers the board read (FR-213).
+    @ObservationIgnored private let boardReadOffer: @MainActor () async -> Bool
     @ObservationIgnored private var sent: (request: ConnectSeatRequest, key: IdempotencyKey)?
     @ObservationIgnored private let generalTestedProviders: [Provider]
     @ObservationIgnored private var finished = false
@@ -140,8 +148,10 @@ final class ConnectAgentModel {
         preferredLoginID: UUID? = nil, preferredName: String? = nil, tables: ProviderTables = .generated,
         binding: SolutionBinding? = nil,
         planCheck: @escaping @MainActor () async -> PlanEntitlements? = { .unlimited },
-        sessionIsCurrent: @escaping @MainActor () -> Bool = { true }
+        sessionIsCurrent: @escaping @MainActor () -> Bool = { true },
+        boardReadOffer: @escaping @MainActor () async -> Bool = { false }
     ) {
+        self.boardReadOffer = boardReadOffer
         self.api = api
         self.tables = tables
         self.planCheck = planCheck
@@ -294,6 +304,22 @@ final class ConnectAgentModel {
             guard !finished, !Task.isCancelled else { return }
             loginRead = .failed(ShellCopy.sentence(for: error).text)
         }
+        await loadBoardRead()
+    }
+
+    /// The board read control shows only when the roster read offers it; a
+    /// read that fails leaves it off.
+    private func loadBoardRead() async {
+        guard await boardReadOffer(), !finished, !Task.isCancelled else { return }
+        let projects = (try? await api.listProjects().projects) ?? []
+        guard !finished, !Task.isCancelled else { return }
+        boardProjects = projects
+        boardReadOffered = true
+    }
+
+    /// What Connect sends: nothing unless the control is offered and on.
+    private var boardReadToSend: BoardReadPermission? {
+        boardReadOffered && boardRead.on ? boardRead : nil
     }
 
     // MARK: connecting
@@ -306,10 +332,12 @@ final class ConnectAgentModel {
             guard let login = selectedCredential else { return nil }
             return ConnectSeatRequest(
                 name: typed, role: role, provider: login.provider, model: modelName, effort: effortText,
-                strengthRank: strengthRank, credentialID: login.id, permissions: permissions)
+                strengthRank: strengthRank, credentialID: login.id, permissions: permissions,
+                boardRead: boardReadToSend)
         case .connectsOnItsOwn:
             return ConnectSeatRequest(
-                name: typed, role: role, provider: provider, strengthRank: strengthRank, permissions: permissions)
+                name: typed, role: role, provider: provider, strengthRank: strengthRank, permissions: permissions,
+                boardRead: boardReadToSend)
         }
     }
 

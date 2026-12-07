@@ -27,7 +27,8 @@ module Leverage
       # permissions default on (UX-10).
       #
       # Params: "name", "role", "provider", "model", "effort",
-      # "strength_rank", "credential_id", "permissions".
+      # "strength_rank", "credential_id", "permissions", "board_read"
+      # (FR-213, proposed, only while LEVERAGE_BOARD_READ_ENABLED is on).
       class ConnectSeat < Entry
         ROLES = Contract.list("seat_roles").freeze
 
@@ -46,10 +47,11 @@ module Leverage
 
           @model, @effort = params.values_at("model", "effort").map(&:to_s)
           @permissions = params.key?("permissions") ? Permissions.columns(params.fetch("permissions")) : {}
+          load_board_read(ctx, params["board_read"])
           params["credential_id"] ? load_login(ctx, params["credential_id"]) : load_own
         end
 
-        def refusals(_ctx) = [ state_refusal(nil) ].compact
+        def refusals(_ctx) = [ state_refusal(nil), board_read_refusal ].compact
 
         def perform(ctx)
           seat = Seat.create!(workspace_id: ctx.workspace.id, name: @name, role: @role, provider: @provider,
@@ -60,6 +62,20 @@ module Leverage
         end
 
         private
+
+        # FR-213 (proposed): Read the board is set only while the server
+        # setting is on; while it is off a request that names it is
+        # refused invalid_state and changes nothing.
+        def load_board_read(ctx, set)
+          @board_read_off = !set.nil? && !Reads::ProjectBoard.enabled?
+          return if set.nil? || @board_read_off
+
+          @permissions = @permissions.merge(Permissions.board_read_columns(ctx.workspace.id, set))
+        end
+
+        def board_read_refusal
+          Refusal.new(code: "invalid_state", reason: Reads::ProjectBoard::OFF) if @board_read_off
+        end
 
         def load_login(ctx, credential_id)
           @credential = Credential.find_by(id: credential_id, workspace_id: ctx.workspace.id)

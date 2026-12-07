@@ -145,7 +145,7 @@ public struct TransportError: Error, Codable, Equatable, Sendable {
         case .notFound: 404
         case .workspaceLocked: 423
         case .localPasswordRequired: 422
-        case .localPasswordRateLimited: 429
+        case .localPasswordRateLimited, .boardReadLimit: 429
         case .keyReused, .invalid: 422
         }
     }

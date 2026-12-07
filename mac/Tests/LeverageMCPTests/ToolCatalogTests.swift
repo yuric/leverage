@@ -6,9 +6,9 @@ import Testing
 struct ToolCatalogTests {
     @Test func catalogMatchesGeneratedAgentToolsAndAddsControlArguments() throws {
         let catalog = ToolCatalog()
-        #expect(catalog.tools.count == 41)
+        #expect(catalog.tools.count == 42)
         #expect(catalog.tools.map(\.name) == AgentTools.all.map(\.id))
-        #expect(Set(catalog.tools.map(\.name)).count == 41)
+        #expect(Set(catalog.tools.map(\.name)).count == 42)
         for tool in catalog.tools {
             #expect(tool.name.range(of: "^[a-z_]{1,64}$", options: .regularExpression) != nil)
             #expect(tool.inputSchema["type"] == .string("object"))
@@ -42,7 +42,7 @@ struct ToolCatalogTests {
         let catalog = ToolCatalog(role: role)
         let names = AgentTools.all.filter { $0.roles.contains(role) }.map(\.id)
         #expect(catalog.tools.map(\.name) == names)
-        if role == .builder { #expect(names.count == 33) }
+        if role == .builder { #expect(names.count == 34) }
         #expect((catalog.tool(named: "add_comment") != nil) == [.builder, .reviewer, .general].contains(role))
         #expect(catalog.capabilities == [.mention, .proposeSolutions])
         for name in ["get_chat", "start_mention", "get_mention", "reply_to_mention", "report_mention_cost", "fail_mention"] {

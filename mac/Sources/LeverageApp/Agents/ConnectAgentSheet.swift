@@ -19,7 +19,8 @@ struct ConnectAgentSheet: View {
                 preferredLoginID: SetupChecklistHelp.preferredLoginID(context.setup),
                 preferredName: SetupChecklistHelp.preferredAgentName(context.setup), binding: binding,
                 planCheck: { [subscription = context.subscription] in await subscription.entitlementsForCount() },
-                sessionIsCurrent: { [subscription = context.subscription] in subscription.isCurrent })
+                sessionIsCurrent: { [subscription = context.subscription] in subscription.isCurrent },
+                boardReadOffer: { [owner = context.owner] in (try? await owner.seats().boardReadOffered) ?? false })
         }
         ConnectAgentForm(
             model: model,
@@ -186,6 +187,9 @@ struct ConnectAgentForm: View {
                     .foregroundStyle(Tokens.Tone.wait.foreground)
             }
             AgentPermissionsFields(permissions: $model.permissions)
+            if model.boardReadOffered {
+                AgentBoardReadFields(boardRead: $model.boardRead, projects: model.boardProjects)
+            }
         }
     }
 

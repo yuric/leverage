@@ -969,7 +969,12 @@ and `USER` for Claude.
   publishes catalog revisions following [Deployment](DEPLOY.md#publishing-an-imaginarium-catalog). Only `Leverage::EventLog`
   inserts into `events`, no controller or read writes, and no file under
   `api/lib/leverage/rules/` calls a writing Active Record method; a static
-  test holds all three. The schema itself refuses what the PRD forbids:
+  test holds all three. The one row a read causes is the board read's
+  rate-limit count in `board_read_counts` (FR-214, proposed, behind
+  `LEVERAGE_BOARD_READ_ENABLED`), which the `BoardReadCount` model writes
+  before the read's snapshot opens, outside the event log and the replay,
+  as `hosted_adoption_attempts` is written. The schema itself refuses what
+  the PRD forbids:
   - `events` and `rule_versions` are append-only: a trigger refuses
     `UPDATE`, `DELETE` and `TRUNCATE` for every role. The server and the
     sweep log in as `leverage_api`, a member of `leverage_app`, which has

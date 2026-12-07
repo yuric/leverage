@@ -3794,6 +3794,28 @@ skeleton's pull request description, as rule AR-004 asks.
     sign-out or seat-pause hold ends. It cannot tell which. Whether that
     is acceptable is the owner's call.
 
+    *Built behind the switch* in
+    [#PR_NUMBER](https://github.com/yuric/leverage/pull/PR_NUMBER), on
+    2026-12-07: the read, the permission, Connect and Change, the join
+    instructions and the tests the ADR plans, all behind
+    `LEVERAGE_BOARD_READ_ENABLED`, which stays off. The ADR stays Proposed
+    and the requirements proposed. Chosen as the narrowest reading where
+    the ADR and the owner's condition of 2026-12-07 (nothing visible
+    changes while the switch is off) disagree: `seat.connected` and
+    `seat.changed` keep their empty version 1 payloads, so the log records
+    that a seat changed but not its board permission or projects, since a
+    version 2 would change every seat event and the owner's event reads
+    while the switch is off; the roster omits `board_read_offered` and
+    `board_read` while it is off instead of reporting false; a Connect or
+    Change that names Read the board while it is off is refused
+    `invalid_state`, also to turn it off; the operation is
+    `get_project_board`, because `get_board` names the owner's board; the
+    join instructions give the projects' ids, not their names; and task
+    titles are filtered for token-shaped text as seat names are. The MCP
+    tool catalog, which is generated from the interface schema, lists
+    `get_project_board` for every role, as FR-215 says, also while the
+    switch is off, when a call is refused `forbidden`.
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged

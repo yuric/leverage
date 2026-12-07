@@ -501,6 +501,7 @@
     {"operation_id": "report_signed_out", "method": "POST", "path": "/v1/helper/credentials/{id}/signed-out", "caller": "helper", "commands": ["report_signed_out", "report_job_signed_out", "report_mention_signed_out"], "tag": "helper"},
     {"operation_id": "report_reading", "method": "POST", "path": "/v1/helper/credentials/{id}/readings", "caller": "helper", "commands": ["report_reading"], "tag": "helper"},
     {"operation_id": "get_chat", "method": "GET", "path": "/v1/chat", "caller": "any", "commands": ["read"], "tag": "agent"},
+    {"operation_id": "get_project_board", "method": "GET", "path": "/v1/board", "caller": "any", "commands": ["read"], "tag": "agent"},
     {"operation_id": "declare_capabilities", "method": "POST", "path": "/v1/seat/capabilities", "caller": "any", "commands": ["declare_capabilities"], "tag": "agent"},
     {"operation_id": "start_mention", "method": "POST", "path": "/v1/mentions/{id}/start", "caller": "any", "commands": ["start_mention"], "tag": "agent"},
     {"operation_id": "get_mention", "method": "GET", "path": "/v1/mentions/{id}", "caller": "any", "commands": ["read"], "tag": "agent"},

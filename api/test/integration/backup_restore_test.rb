@@ -223,7 +223,8 @@ class BackupRestoreTest < CommittingTestCase
   end
 
   # Restoring a pre-Imaginarium dump exercises each subsequent schema upgrade.
-  NEWEST_MIGRATION = "20261204120000".freeze # CreateTaskRuns
+  NEWEST_MIGRATION = "20261207120000".freeze # AddBoardReadToSeats
+  TASK_RUNS_MIGRATION = "20261204120000".freeze # CreateTaskRuns
   FAILED_MENTION_ENDING_MIGRATION = "20261203120000".freeze # AllowFailedMentionAttemptEnding
   IMAGE_TOOL_MIGRATION = "20261203010000".freeze
   MENTION_RUN_CEILING_MIGRATION = "20261202013800".freeze
@@ -248,6 +249,8 @@ class BackupRestoreTest < CommittingTestCase
   STEP_REPAIR_MIGRATION = "20261125190000".freeze
   IMAGINARIUM_SOURCE_MIGRATION = "20261125000100".freeze
   BEFORE_NEWEST_MIGRATION = <<~SQL.freeze
+    DROP TABLE board_read_counts;
+    ALTER TABLE seats DROP COLUMN may_read_board, DROP COLUMN board_project_ids;
     DROP TABLE task_run_entries, task_runs;
     DROP INDEX index_events_on_workspace_id_and_type_and_effective_at, index_task_steps_on_workspace_id_and_opened_at,
       index_task_steps_on_workspace_id_and_closed_at, index_inbox_items_on_workspace_id_and_opened_at;
@@ -289,7 +292,7 @@ class BackupRestoreTest < CommittingTestCase
     ALTER TABLE tasks DROP CONSTRAINT tasks_imaginarium_source,
       DROP COLUMN imaginarium_entry_id, DROP COLUMN imaginarium_catalog_version;
     DELETE FROM schema_migrations WHERE version IN
-      ('#{NEWEST_MIGRATION}', '#{FAILED_MENTION_ENDING_MIGRATION}', '#{IMAGE_TOOL_MIGRATION}', '#{MENTION_RUN_CEILING_MIGRATION}', '#{MENTION_CREDENTIAL_MIGRATION}', '#{ANALYTICS_INDEX_MIGRATION}', '#{HOSTED_APPS_MIGRATION}', '#{FLOOR_INDEX_MIGRATION}', '#{DIRECTING_VIEWS_MIGRATION}', '#{DIRECTING_CHAT_MIGRATION}', '#{DIRECTING_SOLUTIONS_MIGRATION}', '#{DIRECTING_TASK_MIGRATION}',
+      ('#{NEWEST_MIGRATION}', '#{TASK_RUNS_MIGRATION}', '#{FAILED_MENTION_ENDING_MIGRATION}', '#{IMAGE_TOOL_MIGRATION}', '#{MENTION_RUN_CEILING_MIGRATION}', '#{MENTION_CREDENTIAL_MIGRATION}', '#{ANALYTICS_INDEX_MIGRATION}', '#{HOSTED_APPS_MIGRATION}', '#{FLOOR_INDEX_MIGRATION}', '#{DIRECTING_VIEWS_MIGRATION}', '#{DIRECTING_CHAT_MIGRATION}', '#{DIRECTING_SOLUTIONS_MIGRATION}', '#{DIRECTING_TASK_MIGRATION}',
        '#{RUN_SPEND_CEILING_MIGRATION}', '#{SINGLE_LOGIN_MIGRATION}', '#{IMAGINARIUM_CATALOG_MIGRATION}', '#{ADOPTION_LIMIT_MIGRATION}',
        '#{LEASE_BUDGET_MIGRATION}', '#{ADOPTION_ATTEMPTS_MIGRATION}', '#{HOSTED_LEASE_MIGRATION}',
        '#{HOSTED_BINDING_MIGRATION}', '#{AGENT_RESTART_MIGRATION}', '#{COMMENTS_MIGRATION}',
@@ -340,17 +343,18 @@ class BackupRestoreTest < CommittingTestCase
 
   def assert_directing_schema_restored
     db = ActiveRecord::Base.lease_connection
-    [ DIRECTING_TASK_MIGRATION, DIRECTING_SOLUTIONS_MIGRATION, DIRECTING_CHAT_MIGRATION, DIRECTING_VIEWS_MIGRATION, FLOOR_INDEX_MIGRATION, MENTION_CREDENTIAL_MIGRATION, MENTION_RUN_CEILING_MIGRATION, IMAGE_TOOL_MIGRATION, FAILED_MENTION_ENDING_MIGRATION, NEWEST_MIGRATION ].each do |version|
+    [ DIRECTING_TASK_MIGRATION, DIRECTING_SOLUTIONS_MIGRATION, DIRECTING_CHAT_MIGRATION, DIRECTING_VIEWS_MIGRATION, FLOOR_INDEX_MIGRATION, MENTION_CREDENTIAL_MIGRATION, MENTION_RUN_CEILING_MIGRATION, IMAGE_TOOL_MIGRATION, FAILED_MENTION_ENDING_MIGRATION, TASK_RUNS_MIGRATION, NEWEST_MIGRATION ].each do |version|
       assert_includes migration_versions, version
     end
     tables = %w[task_tags tag_release_exclusions access_requests access_responses inbox_notes
-                chat_messages mentions mention_attempts seat_capabilities labels task_labels views task_runs task_run_entries]
+                chat_messages mentions mention_attempts seat_capabilities labels task_labels views task_runs task_run_entries
+                board_read_counts]
     tables.each { |table| assert db.table_exists?(table), "#{table} is missing from the restore" }
     { tasks: %w[delegate_seat_id state_changed_at], questions: %w[solutions],
       comments: %w[content_deleted_at], jobs: %w[item_revision], mentions: %w[rearm_required],
       mention_attempts: %w[credential_id run_ceiling_reached], task_tags: %w[content_deleted_at],
       inbox_items: %w[revision recommended_choice recommendation_reason suggested_value content_deleted_at],
-      workspaces: %w[default_views_seeded_at] }.each do |table, columns|
+      workspaces: %w[default_views_seeded_at], seats: %w[may_read_board board_project_ids] }.each do |table, columns|
       columns.each { |column| assert db.column_exists?(table, column), "#{table}.#{column} is missing from the restore" }
     end
     assert db.index_exists?(:events, %i[workspace_id type subject_id])

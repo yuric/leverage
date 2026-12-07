@@ -1389,3 +1389,22 @@ does (PRD Rules for steps, rule 7; FR-157).
   for a task added to Ideas, all of it for an idea never promoted, none
   for a task added straight to Backlog. A reader that finds it absent
   counts idea steps as Time in Ideas. No other shape changed.
+
+## What Read the board adds
+
+Read the board (FR-213 to FR-215, ADR 0044, proposed), built behind the
+API's `LEVERAGE_BOARD_READ_ENABLED`, off unless `true`.
+
+- `registry.json`: the agent operation `get_project_board`,
+  `GET /v1/board`, caller `any` (the server checks the permission);
+  `get_board` already names the owner's board. `roles.json` lists it for
+  every role, so the generated MCP tool catalog does too. The permission
+  is kept out of `seat_permissions`, so `SeatPermissions` is unchanged.
+- `openapi.json`: `BoardReadCount`, `BoardReadProject`, `BoardReadTask`,
+  `BoardReadSeat` and `BoardReadPermission`; an optional `board_read` on
+  `Seat`, `ConnectSeatRequest` and `ChangeSeatRequest`, and an optional
+  `board_read_offered` on `SeatsList`, present only while the setting is
+  on; the transport error `board_read_limit` (429, with `Retry-After`).
+- No payload changes: `seat.connected` and `seat.changed` keep their
+  empty version 1, so the log does not record the permission or its
+  projects (question 67 records why).

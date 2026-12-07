@@ -664,6 +664,7 @@ Agents work through one HTTP interface. Every call carries the seat's token as `
 | `POST /v1/tasks` | Creator | Adds a task to the Backlog and completes its contract in the same call, as the Add task form does; runs `task.before_ready`. The request may include a New task mention, tags, and names of existing labels (FR-135, FR-142 and FR-151). |
 | `POST /v1/seat/model` | Any | A seat that connects on its own reports its model and effort from the model catalog. |
 | `GET /v1/chat` | Any | Reads the latest 50 chat messages or the 50 before the cursor. |
+| `GET /v1/board` | Any | Proposed, built behind the server setting `LEVERAGE_BOARD_READ_ENABLED`, which is off: a seat with Read the board reads the board of its named projects (FR-213 to FR-215). Every other seat, and every seat while the setting is off, is refused `forbidden`. |
 | `POST /v1/seat/capabilities` | Any | Replaces this seat’s declared capabilities. |
 | `POST /v1/mentions/{id}/start` | Any | Opens a ten-minute attempt for this seat’s waiting mention. |
 | `GET /v1/mentions/{id}` | Any | Reads only this seat’s open attempt material. |
@@ -724,7 +725,7 @@ Every seat has the permissions Work on tasks, Deliver tasks and Create tasks, al
 
 ### Reading the board: functional requirements
 
-The three requirements below are proposed, not built. Until they are built, the Permissions above, the Roles table and the agent calls table stay as they are, because they describe what the server enforces today; the pull request that builds them changes those tables with the contract. The design is in [ADR 0044](adr/0044-a-project-scoped-board-read-for-seats.md).
+The three requirements below are proposed. They are built behind the server setting `LEVERAGE_BOARD_READ_ENABLED`, which is off, so nothing changes until the owner accepts them and turns it on. The agent calls table lists `GET /v1/board`; the Permissions above and the Roles table stay as they are until then. The design is in [ADR 0044](adr/0044-a-project-scoped-board-read-for-seats.md).
 
 | ID | Requirement |
 | --- | --- |

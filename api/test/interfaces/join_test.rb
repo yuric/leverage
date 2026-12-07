@@ -67,7 +67,10 @@ class JoinTest < ActionDispatch::IntegrationTest
         refute response.body.include?(seat.token_hash), "The response contains the token digest"
         refute_match(/<%|%>/, text)
 
-        allowed = entry.fetch("operations")
+        # Read the board is off for a new seat, and its server setting is
+        # off here, so the board read is never listed (FR-213, proposed;
+        # ProjectBoardTest lists it with both on).
+        allowed = entry.fetch("operations") - %w[get_project_board]
         if connection == "http"
           assert_includes text, seat.name
           assert_includes text, ADDRESS

@@ -904,3 +904,56 @@ extension ConnectAgentModelTests {
         #expect(AgentSettingChoice.model(model.id, provider: .claude, minimum: "2.10.0", installed: nil).enabled)
     }
 }
+
+extension ConnectAgentModelTests {
+    private func boardOwner(projects: [Project]) -> FakeOwnerAPI {
+        let owner = owner()
+        owner.script { $0.listProjects = { ProjectsList(projects: projects) } }
+        return owner
+    }
+
+    /// `offered` stands for the roster read's `board_read_offered`, which the sheet passes in.
+    private func boardModel(_ owner: FakeOwnerAPI, offered: Bool) -> ConnectAgentModel {
+        ConnectAgentModel(api: owner, copy: { _ in }, onConnected: {}, boardReadOffer: { offered })
+    }
+
+    @Test("Connect shows no board read and sends no board_read key while the server does not offer it")
+    func boardReadNotOffered() async throws {
+        let owner = boardOwner(projects: [Project(id: UUID(), name: "Invoices", goal: "", briefVersion: 0)])
+        let model = boardModel(owner, offered: false)
+        await model.load()
+        #expect(!model.boardReadOffered && model.boardProjects.isEmpty)
+        model.boardRead = BoardReadPermission(on: true, projectIDs: [UUID()])
+        model.name = "Example"
+        await model.connect()
+        #expect(body(owner)["board_read"] == nil)
+        #expect(Fixtures.calls(owner, .listProjects).isEmpty)
+    }
+
+    @Test("Connect offers the board read off by default, names the projects and sends the chosen set")
+    func boardReadOffered() async throws {
+        let invoices = Project(id: UUID(), name: "Invoices", goal: "", briefVersion: 0)
+        let owner = boardOwner(projects: [invoices])
+        let model = boardModel(owner, offered: true)
+        await model.load()
+        #expect(model.boardReadOffered)
+        #expect(model.boardProjects.map(\.name) == ["Invoices"])
+        #expect(model.boardRead == BoardReadPermission(on: false, projectIDs: []))
+        model.name = "Example"
+        model.boardRead = BoardReadPermission(on: true, projectIDs: [invoices.id])
+        await model.connect()
+        #expect(body(owner)["board_read"] == .object([
+            "on": .bool(true), "project_ids": .array([.string(invoices.id.uuidString.lowercased())]),
+        ]))
+    }
+
+    @Test("Connect with the board read offered but off sends no board_read key")
+    func boardReadOffOmitted() async throws {
+        let owner = boardOwner(projects: [])
+        let model = boardModel(owner, offered: true)
+        await model.load()
+        model.name = "Example"
+        await model.connect()
+        #expect(body(owner)["board_read"] == nil)
+    }
+}
