@@ -32,7 +32,12 @@ and the id and reset time of the account a task waits for.
    `board_read_offered` false so the app hides the control, and the join
    instructions omit the call. Nothing a user sees changes until the owner
    turns it on. Turning it off later keeps each seat's permission and
-   projects and refuses the call again.
+   projects and refuses the call again. The public app's native workspace
+   starts the API with `unsetenv_others` and an environment of its own
+   (`scripts/runtime-prototype/native/runtime.rb`) that never sets it, as
+   DEPLOY.md says of `LEVERAGE_RENAMES_ENABLED`, so no public build can turn
+   it on; only a source build can, in `.env`. This decision leaves
+   `runtime.rb` as it is.
 2. **The read is a permission, not a role.** A fourth seat permission, Read
    the board, gates one call. It is off by default, set by the owner in
    Connect and Change, and independent of the seat's role, like Create
@@ -47,57 +52,91 @@ and the id and reset time of the account a task waits for.
    board.** A separate read shapes each row from named fields only. A field
    added to the owner's board later never reaches a seat unless this read
    adds it, and a test fails if the answer contains any key outside the
-   allowlist. The hold reasons `credential_limit` and
-   `credential_signed_out`, and the Needs you items that open with them,
-   are all given as `account_wait`, so the answer never says which account
-   waits or whether it hit a limit or was signed out. The hold reasons
-   `budget` and `project_paused` are both given as `paused`, and the items
-   Task budget reached and Project budget reached are left out of the
-   answer: only a budget opens them, while the owner's own Pause opens no
-   item (`Projects.pause`), so any name for them would say that a budget
-   was reached.
-5. **The read is bounded.** A page holds at most 500 tasks, with a cursor
+   allowlist.
+5. **A task says only whether it is held.** Each row carries `held`, true
+   while the task has any open hold, and no hold reason, hold time, lease
+   due time, blocked flag or Needs you item. An earlier draft grouped the
+   reasons (`account_wait`, `paused`), but every grouping leaked through a
+   field beside it: `in_blocked` differs between a limit and a sign-out, a
+   limit's lease due time runs while most holds pause it, a budget opens an
+   item and a manual Pause opens none, and a lone `paused` task in a
+   project with a budget says the budget was reached. A single boolean has
+   nothing beside it to differ. The row's change time is when the task's
+   state last changed (`state_changed_at`), which opening or closing a
+   hold does not touch.
+6. **Needs you is one count per project.** The issue asks for Needs you
+   items, so each project in the answer carries the number of open items
+   whose subject is a task of that project, leaving out Account signed out,
+   Token stopped working, Limit with no reset time, Task budget reached and
+   Project budget reached. No item is listed, and project-level and
+   workspace-level items are not counted. The count can show that a
+   project has a held task without a counted item, but not which of a
+   limit, a sign-out, a budget, an owner hold or a Pause holds it.
+7. **The read is bounded.** A page holds at most 500 tasks, with a cursor
    for the next, and each page is its own snapshot. The answer carries no
    `as_of_seq`: `Reads::Snapshot` reports the whole workspace's
    `last_seq`, which a seat polling one project would see move with every
-   other project's events. Rows carry each task's own last change instead.
-   The cursor is opaque and signed with the server's secret: it holds the
-   last task's creation time and id, the seat's id and the list of projects
-   the page was read for. The server checks the signature and those two
-   values and uses the time and id only as the bound of the next page's
-   query, already limited to the named projects; it never looks up the task
-   the cursor names. A cursor that is malformed, fails its signature, or
-   was made for another seat or list of projects is refused `malformed`
-   with one message, so a cursor built from another project's task tells
-   the seat nothing. A seat may make 30 board reads in any 60 seconds; the
-   next is refused `board_read_limit`, so a looping agent cannot load the
-   database, and the agent can tell the limit from a refusal of its
-   permission. The read is not a command, so this is a transport error of
-   the interface schema, like `local_password_rate_limited`, and not an
-   engine refusal of the registry: HTTP 429 with a `Retry-After` header in
-   whole seconds and the body
-   `{"error": {"code": "board_read_limit", "message": "…"}}`. The count is
-   kept in the database, in a table of its own keyed by seat that holds the
-   times of the seat's reads in the last 60 seconds, as the earlier-password
-   attempts are kept in `hosted_adoption_attempts`, so it holds across API
-   processes and restarts. It is written before the snapshot opens, and it
-   is the only row the read writes.
-6. **The read changes nothing.** It is a plain read through the agent
-   interface: no event, no lease renewal, and no effect on `GET /v1/next`.
-   It is not a command and takes no idempotency key.
+   other project's events.
+8. **The cursor is signed and never looked up.** It holds the last task's
+   creation time and id, the seat's id and the list of projects the page
+   was read for, signed by a message verifier the API derives from its
+   `SECRET_KEY_BASE` for one purpose, the board cursor
+   (`Rails.application.message_verifier("leverage.board_cursor")`), so it
+   cannot stand in for any other signed value. The server checks the
+   signature, the seat and the list, and uses the time and id only as the
+   bound of the next page's query, already limited to the named projects;
+   it never looks up the task the cursor names. A cursor that is
+   malformed, fails its signature, or was made for another seat or list of
+   projects is refused `malformed` with one message, so a cursor built from
+   another project's task tells the seat nothing. Rotating
+   `SECRET_KEY_BASE` changes the key, and every earlier cursor is then
+   refused `malformed` the same way; the seat reads from the first page.
+9. **The rate limit is a transport error counted in the database.** A seat
+   may make 30 board reads in any 60 seconds; the next gets HTTP 429 with a
+   `Retry-After` header in whole seconds and the body
+   `{"error": {"code": "board_read_limit", "message": "…"}}`. The read is not
+   a command, so this is a transport error of the interface schema, like
+   `local_password_rate_limited`, not an engine refusal of the registry.
+   The count is a table of its own keyed by seat, holding the times of the
+   seat's reads in the last 60 seconds, as earlier-password attempts are
+   kept in `hosted_adoption_attempts`, so it holds across API processes and
+   restarts. The server checks in this order: the setting, then the seat's
+   authorization (disabled, permission, project list), then the cursor,
+   then the limit. A row is written only for a read that passes all of
+   them, before its snapshot opens, so nothing is written while the setting
+   is off or for a refused call.
+10. **The read changes nothing else.** It is a plain read through the agent
+    interface: no event, no lease renewal, and no effect on `GET /v1/next`.
+    It is not a command and takes no idempotency key. Its count row is the
+    only row it writes.
 
 ## Consequences
 
-- A seat with the permission can see the titles, states, holders, holds and
-  Needs you items of its named projects, which it could not before. The
-  owner chooses which seats and which projects.
+- A seat with the permission can see the titles, states, holders and
+  whether each task is held in its named projects, and a count of Needs you
+  items per project, which it could not before. It cannot tell why a task
+  is held or which item waits; the owner chooses which seats and which
+  projects.
+- A limit hold and a seat pause let the lease run, so a task held by one of
+  them can lose its holder while still held, which most holds do not. The
+  answer does not say why, but a seat watching over time can see it. This
+  does not tell a limit from a paused seat, and is listed as an open
+  question rather than hidden.
 - One more server setting to document in DEPLOY.md, one more transport
   error code in the interface schema, and one more table, the read counts.
+  The count table is not a replay table, so `leverage:verify_log` does not
+  rebuild or compare it, as it does not `hosted_adoption_attempts`. The
+  daily backup dumps the whole database, so it carries the table, and a
+  restore of a dump older than the table migrates forward to an empty one,
+  which `backup_restore_test.rb` covers by dropping the table from its older
+  dump as it drops `hosted_adoption_attempts`. Export Workspace is built
+  from content columns only and leaves it out.
 - Paging trades one snapshot of the whole board for bounded answers. The
   order by creation time and id is stable, so no task is skipped or
   repeated, but a later page may show a later moment than an earlier one,
   and with no `as_of_seq` the seat cannot tell. A seat whose projects
-  change between pages has its cursor refused and starts again.
+  change between pages, or whose server rotated its key, has its cursor
+  refused and starts again.
 - The `seats` data, two event payloads, the registry, the interface schema,
   `roles.json`, the generated Swift contract, the MCP tool catalog, the join
   instructions and the Connect and Change sheets all change in the building
@@ -110,16 +149,31 @@ and the id and reset time of the account a task waits for.
 
 Besides the allowlist test of decision 4:
 
+- **Held tasks are identical.** Five tasks in one project with the same
+  title, state, priority, round, holder and builder. Four are held by a
+  limit, a sign-out, a budget and an owner hold, and their entries are
+  byte-identical apart from the task id. Then the owner pauses the project,
+  so the fifth is held by the Pause alone: all five entries are
+  byte-identical apart from the task id, each with `held` true.
+- **The count leaves out account and budget items.** Opening a limit, a
+  sign-out, a stopped token or a budget item on a task leaves the
+  project's count unchanged; opening a question on a task raises it by one.
 - **No leak through polling.** Read project A's board, then write events in
   project B (add a task, claim it, open a hold and a Needs you item), and
   read project A's board again: the two answers are byte-identical.
 - **A cursor from another project.** Make a cursor by hand from a project-B
   task's creation time and id, and take a valid cursor made for another
-  seat and for another list of projects: each is refused `malformed` with
-  the same body as a malformed cursor.
-- **Budgets hidden.** A task held by `budget` and one held by a
-  budget-paused project both show the hold `paused`, as a task of a project
-  the owner paused does, and neither answer lists a budget item.
+  seat and for another list of projects, and one signed before
+  `SECRET_KEY_BASE` was rotated: each is refused `malformed` with the same
+  body as a malformed cursor.
+- **The order of checks.** With the setting off, a seat with the
+  permission is refused `forbidden`; a seat without it, a disabled seat and
+  a project off the list are refused `forbidden`; a bad cursor is refused
+  `malformed`; and none of these writes a count row.
 - **The limit.** The 31st read in 60 seconds gets HTTP 429 with
   `Retry-After` and the `board_read_limit` body, read from the count in
   the database, and a read after the window succeeds.
+- **Backup and replay.** `backup_restore_test.rb` drops the count table
+  from its older dump, as it drops `hosted_adoption_attempts`, and the
+  restore migrates it back; `leverage:verify_log` passes with count rows
+  present.
