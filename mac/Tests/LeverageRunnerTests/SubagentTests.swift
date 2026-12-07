@@ -257,6 +257,26 @@ struct SubagentTests {
         }
     }
 
+    @Test("the prompt that works on a Blocked tag gets the text before its own preamble, and only that")
+    func unblockPreamble() throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let tag = try decoder.decode(BriefingTag.self, from: Data("""
+            {"tag":{"id":"\(UUID())","task_id":"\(taskID)","kind":"blocked","state":"open","revision":1,
+            "target_task_id":"\(UUID())","added_by_kind":"owner","added_at":"2026-12-01T00:00:00Z"},
+            "related_task":{"title":"A related task","state":"working"},
+            "work_reference":"/example/related","last_handoff_note":"Its note."}
+            """.utf8))
+        let briefing = Fixture.briefing(hash: "h", criteria: [Fixture.criterion(taskID, 1, "Do it.")], tags: [tag])
+        let prompt = Prompts.unblock(tag, briefing: briefing)
+        #expect(!prompt.contains(Prompts.quotedPreamble))
+        let invited = try #require(Prompts.withSubagentsAllowed(prompt))
+        let allowed = try #require(invited.range(of: Prompts.subagentsAllowed))
+        let quoted = try #require(invited.range(of: Prompts.quotedTaskMaterialPreamble))
+        #expect(allowed.upperBound < quoted.lowerBound)
+        #expect(invited.replacingOccurrences(of: Prompts.subagentsAllowed + "\n\n", with: "") == prompt)
+    }
+
     @Test("with the switch off a build's prompt is byte for byte the builder's prompt, and its request as before")
     func buildOff() async throws {
         let (run, plain) = try await build(subagentsEnabled: nil)
