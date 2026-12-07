@@ -44,6 +44,7 @@ Non-goals for version 1:
 | Workspace | One owner's whole installation: projects, agents, rules and data. |
 | Seat | One connected agent: a provider, a model, an effort setting, a role and permissions. It signs in with its own token. A seat is either run by the app, which starts it on one credential, or connects on its own with no credential, from a landing prompt. The Connect sheet calls the first Native and the second Prompt. |
 | Permissions | What a seat may do: Work on tasks, Deliver tasks and Create tasks, each on unless the owner turns it off. |
+| Subagent | A helper agent that a seat's own tool starts inside one of the seat's runs, such as a Claude Code subagent. It is not a seat: it has no token, lease or role of its own, and Leverage knows of it only through the run that started it (see [Subagents](#subagents)). Proposed by the orchestrator under the owner's delegation, 2026-12-07. |
 | Model catalog | The contract's list of each provider's models and the efforts each accepts, each with how it is known. Today it lists the login providers' models only. |
 | Landing prompt | The one short text the owner pastes into an agent that connects on its own. It names the server's address, carries the seat's token and tells the agent to read its instructions from `GET /v1/join` and follow them. |
 | Task contract | A task's title and details, its acceptance criteria, its budget and any outward action it ends in. |
@@ -179,7 +180,7 @@ The last column names the events of the move itself. A command also writes the r
   leaves the current deadline in place until a grant or renewal.
 - **Two kinds of lease.** The builder's lease covers Working, and Finishing once an action is approved. Submitting ends it: while the task is In review, or in Finishing awaiting approval, no seat holds it, and the task keeps its builder seat. A reviewer has its own lease during a review, with heartbeat and release. An expired review lease leaves the task In review and unassigned, so another reviewer can claim it.
 - **Holds and the lease clock.** A hold whose reason pauses the lease (see the table under Holds) pauses the lease clock. A paused seat does not, so a dead seat cannot keep a task. A `credential_limit` hold does not either: the helper has stopped the run, so no heartbeat is sent and the lease ends on time.
-- **One thing at a time.** In version 1 a seat holds at most one task or review. A provisional claim counts as the task the seat holds, and release withdraws it. A General seat holds at most one task, review or job, so for it a job counts too wherever this document says a seat holds nothing.
+- **One thing at a time.** In version 1 a seat holds at most one task or review. A provisional claim counts as the task the seat holds, and release withdraws it. A General seat holds at most one task, review or job, so for it a job counts too wherever this document says a seat holds nothing. Subagents a seat's tool starts inside its run do not change this (FR-219; proposed by the orchestrator under the owner's delegation, 2026-12-07).
 - **What a lost lease keeps.** Release and lease expiry write `task.released` or `task.lease_expired`. No criterion is reopened, so criteria that have passed stay passed, with their evidence, for the next builder, as they do after a contract edit. A release carries a reason from a fixed list in the contract's registry. It is carried in the `task.released` payload and shown in the task's log, and it is never free text.
 
 ### Rework and escalation
@@ -1620,6 +1621,51 @@ outside the replay, like other text.
 - `task.delegation_cleared` in the Events written cell of each lifecycle row that can clear a delegate.
 - The owner commands FR-121 to FR-154 name, in the owner interface schema, with the read queries of the floor, the search and the views.
 - The Needs you, Agent roster and Kanban rows of What the app shows, and new Chat and Views rows.
+
+## Subagents
+
+Agents such as Claude Code and opencode can start subagents that work in
+parallel inside one run. This section says when a seat may do that on its
+task, how their cost and time are reported, and how a token run's per-run
+spend ceiling holds when they run. It was proposed by the orchestrator
+under the owner's delegation on 2026-12-07, for tracker item N8 of
+[#59](https://github.com/yuric/leverage/issues/59), and is not built. Its
+design is [ADR 0046](adr/0046-subagents-run-inside-the-seats-run.md),
+Proposed. Subagents report through the run that started them; Leverage
+has no child tasks.
+
+**The gap today.** Nothing stops a build from starting subagents. A Claude
+Code build runs with no tool restriction, and opencode's `leverage-build`
+agent keeps opencode's defaults, under which subagents are allowed and use
+the same token. Whether the runner's reading of either tool's output
+counts what subagents use is not verified. So a login build's reported
+tokens may leave subagents out, and a token run's subagents may spend
+past its per-run ceiling (FR-077) without the runner seeing it.
+
+The permission to run subagents (FR-219, FR-220) sits behind a
+server-side switch, as the owner required for every #59 proposal on
+2026-12-07: off by default, set only in the API's environment, never from
+the app. The ceiling protection of FR-221 closes the gap above, so it applies
+whatever the switch says. It takes something away: once built, token runs
+lose subagents until opencode's usage reading is shown to include them,
+and a token run is refused at start on a harness that names no way to
+turn subagents off and does not read their usage as it arrives, except
+opencode after a failed probe of its deny rule, whose token runs keep
+going until the owner accepts a reduced ceiling or a refusal. No
+harness that runs tokens is in that case today. opencode's way, a
+`subagent` deny rule, is read from its documentation only, not its
+source, and is not relied on until the maintainer's probe has run it.
+Whether the owner agrees is
+[question 63](IMPLEMENTATION.md#questions-for-the-owner) in the
+implementation record.
+
+### Subagents: functional requirements
+
+| ID | Requirement |
+| --- | --- |
+| FR-219 | The server-side switch `LEVERAGE_SUBAGENTS_ENABLED` turns on the permission of FR-219 and FR-220. Only the exact value `true` in the API's environment turns it on; unset or any other value is off, the default. No owner command, setting, screen or agent call changes it. The result of a claim and of a review's start says whether it is on, and the runner reads it there for that run. While it is off, the runner, the join instructions, the briefings and the harness arguments are as they were before these requirements, apart from FR-221; these requirements add no call or control to refuse or hide, and the app shows nothing new. While it is on, a seat may run subagents in a build run on the task it holds and in a review run on the task it reviews, and in no other run, on a harness whose usage reading includes them (FR-221); on any other harness, the run turns them off by the descriptor's way. A login build or review on a harness whose `subagent_off` is none and whose `subagent_usage_read` is not true goes ahead and is not refused; its reported tokens may leave out its subagents' usage, as its descriptor records, as they may today. Subagents work under that seat's lease, credential, work folder, briefing and permissions. They hold no lease, claim nothing, are not on the roster and have no token: the server sees only the seat, so the seat still holds one task or review. Anything a subagent does counts as the seat's: an outward action needs its approval as always. Leverage gives a subagent no task of its own, and no task names a parent. Work that should be a task of its own is added as one by a seat with Create tasks, under the existing rules. The runner's and the join instructions' own trusted text say this. The instructions of a check, a job or a reply say to start no subagent, and their isolated arguments do not change. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
+| FR-220 | While the switch of FR-219 is on, the tokens and spend a build or review run reports include those of every subagent it started, through the existing calls: the verdict for a finished review, and `POST /v1/tasks/{id}/cost` for a build and for a review that fails or is released before its verdict. Each is one `cost.reported` with the same subject as without subagents, counted toward the task's cap and the project's budget as before. No event, subject, table or Analytics row is added for a subagent. Time is the time of the run: a subagent adds no step, and its time is part of the holder's working step or the review's step, so Analytics counts it under the seat (FR-165). An agent that connects on its own reports its subagents' usage in its own reports, as the join instructions tell it; Leverage cannot check that. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
+| FR-221 | Each harness descriptor states two facts, each with its source and the tool version it was checked on. `subagent_usage_read` is true, false or unknown: true only when the runner's reading includes every subagent's usage and, for a harness that runs tokens, reads each subagent request's usage as it arrives, so that the spend meter of FR-077 counts it while the run goes. `subagent_off` names the way the runner turns subagents off for that tool, arguments or configuration, or none when no way is known. A fact checked on another tool version than the one a run reads counts as unknown, and a version mismatch never refuses a run by itself. Whatever the switch of FR-219 says, a token run starts as follows. When `subagent_usage_read` is true on the run's tool version, subagents are left as the tool has them. Otherwise, false or unknown, the runner applies the way `subagent_off` names, if it names one, even when that fact was checked on another version or never run, and the run goes ahead; the run record says which way was applied and whether that fact is current. Except as below for opencode after a failed probe, only when `subagent_off` names no way and `subagent_usage_read` is not true is the run refused at start, as a model with no price is (FR-077), so that the per-run spend ceiling holds. For opencode, the only harness that runs tokens, the way is a `subagent` deny rule in the build agent's inline configuration. It is read from opencode's documentation only, not checked in its source or run, and this requirement is not built for opencode until the maintainer's probe shows that the rule stops a subagent on opencode 2.4.3, the version the descriptor's facts were read at; the runner today accepts any opencode of major version 2 or later. If the probe shows the rule does not stop subagents, opencode's `subagent_off` is recorded as none and token runs keep going as today: the spend meter counts subagents' usage only if `subagent_usage_read` is true, and a token run is neither refused nor given a reduced ceiling for this reason until the owner accepts one of those as a change to this requirement. No token run is refused under this requirement before the owner accepts it. A login run is changed by this requirement only through FR-219 while its switch is on; until then its reported tokens may leave out subagents' usage, as its descriptor records. (proposed by the orchestrator under the owner's delegation, 2026-12-07) |
 
 ## Hosted apps
 
