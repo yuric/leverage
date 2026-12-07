@@ -16,6 +16,12 @@ module Hosting
     GUARD_PASSES = 4
     GUARD_PAUSE = 14
     GUARD_BUDGET = 45
+    # The most the timeouts statement is given (reassert_timeouts): what
+    # the four passes 14 seconds apart leave of GUARD_BUDGET. The first
+    # pass's earlier work takes time too, so a reset that runs to this
+    # limit can cost the run's last pass; the next run then comes sooner.
+    # No run skips ending sessions: every run makes its first pass.
+    TIMEOUTS_SECONDS = GUARD_BUDGET - (GUARD_PAUSE * (GUARD_PASSES - 1))
     # Every statement the guard sends counts as activity, so a guard that
     # ran whenever the cluster was awake kept it from ever pausing. It
     # touches the database only when an app may have a session there,
@@ -135,8 +141,23 @@ module Hosting
         next unless pass.zero?
         close_full_databases(database)
         reap_database_leftovers(database, started)
+        reassert_timeouts(database, started)
       end
       ended
+    end
+
+    # Once a run, every app login's two timeouts set again
+    # (AppDatabase#reassert_timeouts!). A failure is logged and stops
+    # nothing: the later passes still end long statements and idle
+    # sessions, which hold whatever the settings are. It is given at most
+    # TIMEOUTS_SECONDS, and never more than is left of the run's
+    # GUARD_BUDGET; with too little left it is not sent.
+    def reassert_timeouts(database, started)
+      left = [TIMEOUTS_SECONDS, GUARD_BUDGET - (@deps.now - started)].min
+      return unless AppDatabase.enough_time?(left)
+      database.reassert_timeouts!(timeout: left)
+    rescue StandardError => e
+      @deps.log.call({ "event" => "database_timeouts_failed", "error" => e.class.name })
     end
 
     # The hourly fold of the router's lines into each app's figures, with
