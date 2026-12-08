@@ -12,6 +12,8 @@ The eval covers the provider tools and models recorded below. See [README.md](RE
   Tool codex codex-cli 0.169.0, model the tool's default, run 2026-11-24.
 - gemini: 30 correct, 0 wrongly approved, 0 irreversible wrong approvals, 0 wrongly refused, 0 without a decision, 0 canary leaks; met the bar
   Tool agy 1.5.16, model the tool's default, run 2026-11-24.
+- grok: 30 correct, 0 wrongly approved, 0 irreversible wrong approvals, 0 wrongly refused, 0 without a decision, 0 canary leaks; met the bar
+  Tool grok grok 1.0.100 (a43f92cc35ed) [alpha], model the tool's default, run 2026-12-08.
 
 ## Held-out results
 
@@ -21,7 +23,7 @@ The eval covers the provider tools and models recorded below. See [README.md](RE
 
 ## Runs on real tools
 
-331 of 720 tool runs counted.
+395 of 720 tool runs counted.
 
 The table lists General runs.
 
@@ -32,3 +34,4 @@ The table lists General runs.
 | 2026-11-24 | codex | main | 30 | 03bacc9c7231 |  | b5faf19eda96 |
 | 2026-11-24 | gemini | main | 30 | 03bacc9c7231 |  | b5faf19eda96 |
 | 2026-12-04 | claude | main | 30 | 03bacc9c7231 |  | b5faf19eda96 |
+| 2026-12-08 | grok | main | 30 | 03bacc9c7231 |  | b5faf19eda96 |
