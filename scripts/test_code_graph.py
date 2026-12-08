@@ -1149,7 +1149,8 @@ export function boot() {}
         self.assertEqual(codes, [-32600, -32600, -32600, -32602, -32700, -32700, -32700, expected_huge_int_code])
         self.assertEqual(parsed[-1], {"jsonrpc": "2.0", "id": 99, "result": {}})
 
-        # 1a. Valid zero-padded Content-Length (>20 chars total, <=20 significant digits) succeeds.
+        # 1a. Valid zero-padded Content-Length (>20 chars total, <=20 significant digits) succeeds,
+        # while a leading-whitespace continuation header (`  Content-Length: ...`) is rejected.
         ping_body = b'{"jsonrpc":"2.0","id":101,"method":"ping"}'
         padded_len = str(len(ping_body)).zfill(25).encode("ascii")
         padded_stream = b"Content-Length: " + padded_len + b"\r\n\r\n" + ping_body
@@ -1158,6 +1159,15 @@ export function boot() {}
         padded_resp, padded_framing = MCP.read_message(io.BytesIO(padded_out.getvalue()))
         self.assertEqual(padded_framing, "lsp")
         self.assertEqual(padded_resp, {"jsonrpc": "2.0", "id": 101, "result": {}})
+
+        indented_stream = (
+            b"Content-Type: application/json\r\n"
+            b"  Content-Length: " + str(len(ping_body)).encode("ascii") + b"\r\n\r\n" + ping_body
+        )
+        indented_out = io.BytesIO()
+        MCP.serve(self.root, self.db, stdin=io.BytesIO(indented_stream), stdout=indented_out, max_frame_bytes=8192)
+        indented_resp, _ = MCP.read_message(io.BytesIO(indented_out.getvalue()))
+        self.assertEqual(indented_resp["error"]["code"], -32700)
 
         # 1b. M4/M5: Oversized lines (JSONL OR first LSP header line) are ALWAYS fatal (-32700)
         # so an oversized header can NEVER drain and desynchronize into executing trailing bytes.
@@ -1868,17 +1878,13 @@ export function boot() {}
 
         # B2 (macOS): /tmp -> private/tmp OS root alias must not be falsely rejected.
         if sys.platform == "darwin":
-            mac_tmp_db = Path("/tmp") / f"leverage_cg_test_{os.getpid()}.sqlite"
-            mac_dotdot_db = Path("/private/../tmp") / f"leverage_cg_alias_{os.getpid()}.sqlite"
-            try:
+            with tempfile.TemporaryDirectory(prefix="leverage_cg_alias_", dir="/tmp") as mac_tmp_dir:
+                mac_tmp_db = Path(mac_tmp_dir) / "db.sqlite"
+                mac_dotdot_db = Path("/private/../tmp") / Path(mac_tmp_dir).name / "db_alias.sqlite"
                 res = CG.ensure_fresh(self.root, mac_tmp_db, force=True)
                 self.assertEqual(res["action"], "rebuilt")
                 res_alias = CG.ensure_fresh(self.root, mac_dotdot_db, force=True)
                 self.assertEqual(res_alias["action"], "rebuilt")
-            finally:
-                for db_p in (mac_tmp_db, mac_dotdot_db):
-                    for suf in ("", "-wal", "-shm", "-journal", ".lock"):
-                        Path(str(db_p) + suf).unlink(missing_ok=True)
 
         # B3: Corrupt/truncated SQLite-header default cache is NEVER silently deleted, renamed,
         # or quarantined (even under `build --force`); it is refused with CorruptDatabaseError
@@ -2067,22 +2073,73 @@ export function boot() {}
 
         # Verify write-side PRAGMA integrity_check(1) catches index inconsistencies before mutating.
         orig_verify_ic = CG._verify_write_db_integrity
+        seen_ic_sql = []
+
+        class _BadIcConn:
+            def execute(self, sql):
+                seen_ic_sql.append(sql)
+                assert sql.strip().upper() == "PRAGMA INTEGRITY_CHECK(1)", f"Unexpected SQL: {sql!r}"
+                return type("_R", (), {"fetchall": lambda s: [("row 1 missing from index idx_nodes_file",)]})()
+
         with unittest.mock.patch.object(
             CG,
             "_verify_write_db_integrity",
-            side_effect=lambda conn, db_p: orig_verify_ic(
-                type(
-                    "_BadIcConn",
-                    (),
-                    {"execute": lambda self, sql: type("_R", (), {"fetchall": lambda s: [("row 1 missing from index idx_nodes_file",)]})()},
-                )(),
-                db_p,
-            ),
+            side_effect=lambda conn, db_p: orig_verify_ic(_BadIcConn(), db_p),
         ):
             with self.assertRaises(CG.CorruptDatabaseError) as ic_ctx:
                 CG.ensure_fresh(self.root, self.db, force=True)
+        self.assertEqual(seen_ic_sql, ["PRAGMA integrity_check(1)"])
         self.assertIn("integrity_check", str(ic_ctx.exception))
         self.assertIn(str(self.db), str(ic_ctx.exception))
+
+        # Verify SQLITE_READONLY_ROLLBACK (520) on read-only open triggers rw recovery under lock
+        # (or returns retry_under_lock when allow_rw_fallback=False) rather than ForeignDatabaseError.
+        ro_rollback_err = sqlite3.OperationalError("attempt to write a readonly database")
+        ro_rollback_err.sqlite_errorcode = 520
+        orig_connect = CG._connect_sqlite
+        ro_failed_once = [False]
+
+        def fail_ro_with_hot_journal(db_p, mode, *a, **kw):
+            if mode == "ro" and not ro_failed_once[0]:
+                ro_failed_once[0] = True
+                raise ro_rollback_err
+            return orig_connect(db_p, mode, *a, **kw)
+
+        with unittest.mock.patch.object(CG, "_connect_sqlite", side_effect=fail_ro_with_hot_journal):
+            insp_retry = CG._inspect_existing_db_readonly(self.db, allow_rw_fallback=False)
+            self.assertEqual(insp_retry.status, "retry_under_lock")
+            ro_failed_once[0] = False
+            insp_rec = CG._inspect_existing_db_readonly(self.db, allow_rw_fallback=True)
+            self.assertEqual(insp_rec.status, "ok")
+
+        # Real hot rollback-journal: verified legacy DELETE-mode cache recovers cleanly, while
+        # a foreign SQLite DB with a hot journal is refused WITHOUT mutating its `-journal`.
+        hot_db = self.root / ".code-graph" / "legacy_hot.sqlite"
+        foreign_hot = self.root / ".code-graph" / "foreign_hot.sqlite"
+        try:
+            CG.ensure_fresh(self.root, hot_db, force=True)
+            ch = sqlite3.connect(str(hot_db))
+            ch.execute("PRAGMA journal_mode = DELETE")
+            ch.close()
+            hot_journal = Path(str(hot_db) + "-journal")
+            hot_journal.write_bytes(b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7" + b"\x00" * 512)
+            res_hot = CG.ensure_fresh(self.root, hot_db, force=True)
+            self.assertEqual(res_hot["action"], "rebuilt")
+
+            cf = sqlite3.connect(str(foreign_hot))
+            cf.execute("CREATE TABLE other(id INTEGER PRIMARY KEY)")
+            cf.commit()
+            cf.close()
+            f_journal = Path(str(foreign_hot) + "-journal")
+            f_journal_bytes = b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7" + b"\x00" * 512
+            f_journal.write_bytes(f_journal_bytes)
+            with self.assertRaises(CG.ForeignDatabaseError):
+                CG.ensure_fresh(self.root, foreign_hot, force=True)
+            self.assertEqual(f_journal.read_bytes(), f_journal_bytes)
+        finally:
+            for p in (hot_db, foreign_hot):
+                for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                    Path(str(p) + suf).unlink(missing_ok=True)
 
         # Verify reserved SQLite/internal database suffixes are rejected case-insensitively.
         for bad_name in (
@@ -2105,27 +2162,33 @@ export function boot() {}
         uri_non_utf8 = CG._sqlite_uri(self.root / ".code-graph" / non_utf8_name, "ro")
         self.assertIn("%FF", uri_non_utf8)
 
-        # Verify relative PATH entry cannot execute a `git` binary inside an inspected --root.
+        # Verify relative or empty PATH entries cannot execute a `git` binary inside an
+        # inspected --root, even when the caller's cwd equals --root.
         evil_git = self.root / "git"
         evil_git.write_text("#!/bin/sh\necho EVIL_GIT_RAN >&2\nexit 99\n", encoding="utf-8")
         evil_git.chmod(0o755)
         orig_path_env = os.environ.get("PATH", "")
+        orig_cwd = os.getcwd()
         try:
-            with unittest.mock.patch.dict(os.environ, {"PATH": f".:{orig_path_env}"}):
-                tracked_safe = CG.git_tracked_files(self.root)
-            self.assertIsInstance(tracked_safe, list)
-            self.assertGreater(len(tracked_safe), 0)
+            os.chdir(self.root)
+            for test_path in (f".:{orig_path_env}", f":{orig_path_env}"):
+                with unittest.mock.patch.dict(os.environ, {"PATH": test_path}):
+                    tracked_safe = CG.git_tracked_files(self.root)
+                self.assertIsInstance(tracked_safe, list)
+                self.assertGreater(len(tracked_safe), 0)
         finally:
+            os.chdir(orig_cwd)
             evil_git.unlink(missing_ok=True)
 
-        # Verify Unicode case-insensitive search (e.g. café matching CAFÉ via FTS5).
+        # Verify Unicode case-insensitive search (e.g. café matching CAFÉ via FTS5 when available).
         _write(self.root, "docs/cafe_note.md", "# CAFÉ Architecture\nDetails about CAFÉ.\n")
         subprocess.run(["git", "-C", str(self.root), "add", "docs/cafe_note.md"], check=True)
         try:
             CG.ensure_fresh(self.root, self.db, force=True)
             with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g_uni:
-                hits_uni = g_uni.search("café")
-                self.assertTrue(any(h.get("file") == "docs/cafe_note.md" for h in hits_uni))
+                if g_uni.status()["meta"].get("has_fts") == "1":
+                    hits_uni = g_uni.search("café")
+                    self.assertTrue(any(h.get("file") == "docs/cafe_note.md" for h in hits_uni))
         finally:
             subprocess.run(["git", "-C", str(self.root), "rm", "-qf", "docs/cafe_note.md"], check=True)
 
@@ -2527,22 +2590,29 @@ struct SwiftTestingSampleTests {
             os.close(dst_fd_em_st)
             emfile_stage_db.unlink(missing_ok=True)
 
-        # Long custom --db basenames (235-byte and 247-byte SQLite -journal boundary) must
-        # not hit ENAMETOOLONG on staging dir, pending marker, or lock file.
-        for target_len in (235, 247):
-            long_db = self.root / ".code-graph" / ("x" * (target_len - 7) + ".sqlite")
-            self.assertEqual(len(long_db.name), target_len)
-            lock_p = long_db.parent / CG._lock_file_name(long_db.name)
-            try:
-                res_long = CG.ensure_fresh(self.root, long_db, force=True)
-                self.assertEqual(res_long["action"], "rebuilt")
-                self.assertTrue(long_db.exists())
-                with CG.CodeGraphQuery(self.root, db_path=long_db, refresh=False) as g_long:
-                    self.assertGreater(int(g_long.status()["meta"]["node_count"]), 0)
-            finally:
-                for suf in ("", "-wal", "-shm", "-journal"):
-                    Path(str(long_db) + suf).unlink(missing_ok=True)
-                lock_p.unlink(missing_ok=True)
+        # Long custom --db basename (235 bytes, within 243-byte marker budget) succeeds;
+        # overlong basenames (247 bytes, whose `.name.publishing` exceeds 255 bytes) are
+        # rejected cleanly so marker/lock names always preserve exact OS case-equivalence.
+        long_db = self.root / ".code-graph" / ("x" * 228 + ".sqlite")
+        self.assertEqual(len(long_db.name), 235)
+        lock_p = long_db.parent / CG._lock_file_name(long_db.name)
+        try:
+            res_long = CG.ensure_fresh(self.root, long_db, force=True)
+            self.assertEqual(res_long["action"], "rebuilt")
+            self.assertTrue(long_db.exists())
+            with CG.CodeGraphQuery(self.root, db_path=long_db, refresh=False) as g_long:
+                self.assertGreater(int(g_long.status()["meta"]["node_count"]), 0)
+        finally:
+            for suf in ("", "-wal", "-shm", "-journal"):
+                Path(str(long_db) + suf).unlink(missing_ok=True)
+            lock_p.unlink(missing_ok=True)
+
+        too_long_db = self.root / ".code-graph" / ("y" * 240 + ".sqlite")
+        self.assertEqual(len(too_long_db.name), 247)
+        with self.assertRaises(ValueError):
+            CG.ensure_fresh(self.root, too_long_db, force=True)
+        with self.assertRaises(ValueError):
+            CG.open_db(too_long_db)
 
         # Concurrent reader + first-build publisher: pause publisher RIGHT AFTER os.link
         # (before post-link verification clears the pending marker) and launch a concurrent

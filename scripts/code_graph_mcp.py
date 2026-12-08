@@ -590,7 +590,7 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
                     raise FrameError("Header line exceeds maximum size", code=-32700, framing="lsp", fatal=True)
                 if hdr in (b"\r\n", b"\n"):
                     break
-                hdr_stripped = hdr.strip()
+                hdr_stripped = hdr.rstrip(b"\r\n")
                 hdr_match = _LSP_HEADER_RE.match(hdr_stripped)
                 if not hdr_match:
                     raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)

@@ -598,10 +598,12 @@ def _sanitized_git_env():
 
 
 def _resolve_git_executable(git_env):
-    """Resolve `git` to an absolute executable path in the caller's cwd BEFORE `fchdir`."""
-    git_path = shutil.which("git", path=git_env.get("PATH"))
+    """Resolve `git` to an absolute executable path from absolute PATH entries only."""
+    raw_path = git_env.get("PATH", "")
+    abs_entries = [p for p in raw_path.split(os.pathsep) if p and os.path.isabs(p)]
+    git_path = shutil.which("git", path=os.pathsep.join(abs_entries)) if abs_entries else None
     if not git_path:
-        raise FileNotFoundError("git executable not found in PATH")
+        raise FileNotFoundError("git executable not found in absolute PATH directories")
     return os.path.abspath(git_path)
 
 
@@ -665,9 +667,9 @@ def _open_root_dir_fd(repo_root):
     base_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     step_flags = base_flags | getattr(os, "O_NOFOLLOW", 0)
     cur_fd = os.open(raw_parts[0], base_flags)
-    fs_root_st = os.stat(raw_parts[0])
-    fs_root_id = (fs_root_st.st_dev, fs_root_st.st_ino)
     try:
+        fs_root_st = os.fstat(cur_fd)
+        fs_root_id = (fs_root_st.st_dev, fs_root_st.st_ino)
         for seg in raw_parts[1:]:
             if seg == ".":
                 continue
@@ -960,7 +962,7 @@ class _TrackedSQLiteConnection(sqlite3.Connection):
         self._release_tracking()
 
 
-def _connect_sqlite(db_path, mode, timeout=None):
+def _connect_sqlite(db_path, mode, timeout=None, immutable=False):
     """Open a tracked SQLite connection via URI and register its inodes in-process."""
     canonical_path = _canonical_db_path(db_path)
     with _SQLITE_REGISTRY_LOCK:
@@ -971,7 +973,7 @@ def _connect_sqlite(db_path, mode, timeout=None):
             _ACTIVE_DB_INODE_COUNTS[ino] += 1
     try:
         conn = sqlite3.connect(
-            _sqlite_uri(canonical_path, mode),
+            _sqlite_uri(canonical_path, mode, immutable=immutable),
             uri=True,
             timeout=SQLITE_TIMEOUT_SEC if timeout is None else timeout,
             isolation_level=None,
@@ -3085,9 +3087,10 @@ class GraphBuilder:
         return meta, file_rows, list(self.nodes.values()), valid_edges
 
 
-def _sqlite_uri(db_path, mode):
+def _sqlite_uri(db_path, mode, immutable=False):
     canonical = _canonical_db_path(db_path)
-    return f"file:{urllib.parse.quote_from_bytes(os.fsencode(canonical), safe='/:')}?mode={mode}"
+    extra = "&immutable=1" if immutable else ""
+    return f"file:{urllib.parse.quote_from_bytes(os.fsencode(canonical), safe='/:')}?mode={mode}{extra}"
 
 
 _DARWIN_OS_ROOT_SYMLINKS = (
@@ -3164,27 +3167,24 @@ def _validate_leaf_name(name, label="filename"):
 
 
 def _validate_db_leaf_name(name, db_path_display):
-    """Validate a database basename and reject reserved SQLite/internal suffixes."""
+    """Validate a database basename, rejecting reserved suffixes and overlong names."""
     _validate_leaf_name(name, "graph database filename")
     lower_name = name.lower()
     if lower_name.endswith(_RESERVED_DB_SUFFIXES) or lower_name.startswith(".cg-stage-"):
         raise ValueError(f"Refusing reserved SQLite or internal database filename: {db_path_display}")
+    if len(os.fsencode(f".{name}.publishing")) > _MAX_FS_NAME_BYTES:
+        raise ValueError(
+            f"Refusing database filename exceeding maximum supported length for internal "
+            f"marker/lock names: {db_path_display}"
+        )
 
 
 def _pending_publication_name(db_name):
-    cand = f".{db_name}.publishing"
-    if len(os.fsencode(cand)) <= _MAX_FS_NAME_BYTES:
-        return cand
-    digest = hashlib.sha256(os.fsencode(db_name)).hexdigest()[:24]
-    return f".cg-{digest}.publishing"
+    return f".{db_name}.publishing"
 
 
 def _lock_file_name(db_name):
-    cand = db_name + ".lock"
-    if len(os.fsencode(cand)) <= _MAX_FS_NAME_BYTES:
-        return cand
-    digest = hashlib.sha256(os.fsencode(db_name)).hexdigest()[:24]
-    return f".cg-{digest}.lock"
+    return db_name + ".lock"
 
 
 def _check_no_pending_publication_pinned(dst_fd, db_name, db_path_display):
@@ -3508,6 +3508,22 @@ def _verify_open_db_is_code_graph(conn, db_path, preserve_operational=False):
         _raise_typed_sqlite_error(db_path, exc, preserve_operational=preserve_operational)
 
 
+def _is_sqlite_readonly_recovery_error(exc):
+    """Return True if a read-only open failed because SQLite requires writable recovery
+    (e.g., WAL without `-shm` or a legacy hot rollback journal returning `SQLITE_READONLY_ROLLBACK`)."""
+    if _is_sqlite_lock_error(exc) or _is_sqlite_corruption_error(exc):
+        return False
+    code = getattr(exc, "sqlite_errorcode", None)
+    if isinstance(code, int) and (code & 0xFF) == 8:
+        return True
+    msg = str(exc).lower()
+    return (
+        "unable to open" in msg
+        or "readonly database" in msg
+        or "hot journal" in msg
+    )
+
+
 def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
     """Inspect an existing DB pinned to its parent directory fd and exact `(st_dev, st_ino)`.
 
@@ -3623,20 +3639,46 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
                 conn = _connect_sqlite(pinned_path, "ro")
                 return _run_inspection(conn)
             except sqlite3.OperationalError as exc:
-                if (
-                    not _is_sqlite_lock_error(exc)
-                    and not _is_sqlite_corruption_error(exc)
-                    and "unable to open" in str(exc).lower()
-                ):
+                if _is_sqlite_readonly_recovery_error(exc):
                     if conn is not None:
                         conn.close()
                         conn = None
+                    # Verify code-graph ownership via immutable read-only probe FIRST so a
+                    # corrupt file or foreign SQLite DB with a hot `-journal` is NEVER opened
+                    # read-write or mutated by SQLite rollback recovery.
+                    imm_conn = None
+                    try:
+                        imm_conn = _connect_sqlite(pinned_path, "ro", immutable=True)
+                        imm_conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+                        _verify_open_db_is_code_graph(imm_conn, db_path)
+                    except (
+                        ForeignDatabaseError,
+                        LockedDatabaseError,
+                        CorruptDatabaseError,
+                        sqlite3.DatabaseError,
+                    ) as imm_exc:
+                        return _classify_exc(imm_exc)
+                    finally:
+                        if imm_conn is not None:
+                            imm_conn.close()
                     if allow_rw_fallback:
-                        # Cleanly-closed or freshly serialized WAL databases without -shm
-                        # cannot open under ?mode=ro; retry read-only queries under lock.
+                        # Ownership verified: retry inspection under `?mode=rw` while locked
+                        # so SQLite can create WAL `-shm` or roll back a legacy hot journal.
                         try:
                             conn = _connect_sqlite(pinned_path, "rw")
                             return _run_inspection(conn)
+                        except sqlite3.OperationalError as rw_exc:
+                            if _is_sqlite_readonly_recovery_error(rw_exc):
+                                return DbInspection(
+                                    "foreign",
+                                    None,
+                                    False,
+                                    "",
+                                    f"SQLite database at {db_path} requires writable recovery "
+                                    f"(hot journal or WAL shm) but could not be opened read-write: {rw_exc}",
+                                    leaf_inode if _verify_still_same_inode() else None,
+                                )
+                            return _classify_exc(rw_exc)
                         except (ForeignDatabaseError, LockedDatabaseError, CorruptDatabaseError, sqlite3.DatabaseError) as rw_exc:
                             return _classify_exc(rw_exc)
                     return DbInspection("retry_under_lock", None, False, "", str(exc), leaf_inode)
