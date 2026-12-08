@@ -374,7 +374,7 @@ step 10), with nothing calling them for a run yet:
    `GROK_DISABLE_AUTOUPDATER`; they never replace `PATH` or the account
    folder variable, and they override the same name in Leverage's own
    environment. The schema refuses `PATH`, `HOME`, `TMPDIR`, `LANG`,
-   `USER` and any `LEVERAGE_` or `DYLD_` variable there, and a contract
+   `USER` and any `LEVERAGE_`, `DYLD_` or `LD_` variable there, and a contract
    test refuses the harness's key or account folder variable.
 2. `api/contract/openapi.json`: the harness in `HelperRequestParams`'s
    `harness` enum. Regenerate; the generated `Harness` enum gains the case.

@@ -446,13 +446,13 @@ class ProvidersContractTest < Minitest::Test
 
   # A harness's set_environment is fixed values for its tool, never one of
   # the variables Leverage itself sets or passes on: not the tool's PATH,
-  # HOME, TMPDIR, LANG or USER, no LEVERAGE_ or DYLD_ variable, and not the
+  # HOME, TMPDIR, LANG or USER, no LEVERAGE_, DYLD_ or LD_ variable, and not the
   # harness's own key or account folder variable.
   def test_the_schema_refuses_a_set_environment_variable_leverage_sets
     descriptor = harnesses.fetch("grok")
     assert_equal({ "GROK_DISABLE_AUTOUPDATER" => "1" }, descriptor.dig("tool", "set_environment"))
     %w[PATH HOME TMPDIR LANG USER LEVERAGE_HELPER_TOKEN LEVERAGE_SEAT_TOKEN DYLD_INSERT_LIBRARIES
-       DYLD_LIBRARY_PATH].each do |name|
+       DYLD_LIBRARY_PATH LD_PRELOAD LD_LIBRARY_PATH].each do |name|
       doctored = descriptor.merge("tool" => descriptor["tool"].merge("set_environment" => { name => "1" }))
       refute_empty meta_errors("harnesses", doctored), name
     end

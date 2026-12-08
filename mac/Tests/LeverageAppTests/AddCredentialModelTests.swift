@@ -783,17 +783,34 @@ struct AddCredentialModelTests {
             "curl -fsSL https://opencode.ai/v2/install | bash",
         ]
         let manuals = (ProviderCatalog.entries + ProviderCatalog.tokenEntries).compactMap { entry in
-            entry.installer.value.map { AddCredentialModel.ManualInstall(installer: $0, executable: entry.toolName) }
+            entry.installer.value.flatMap { AddCredentialModel.ManualInstall(installer: $0, executable: entry.toolName) }
         }
         #expect(Set(manuals.map(\.text)) == expected)
         #expect(manuals.allSatisfy { $0.copyLabel == .copyCommand })
+    }
+
+    @Test("a binary installer refuses to build a manual command when its manualScript is not permitted")
+    func manualBinaryInstallRefusesUnpermittedScript() {
+        let wrongHost = Installer(
+            kind: .binary(
+                binaryURL: "https://x.ai/cli/grok-{version}-macos-aarch64", installFolder: ".grok/bin",
+                signingTeam: "5Y6N3AJ54S", manualScript: URL(string: "https://evil.example.invalid/install.sh")!),
+            url: URL(string: "https://x.ai/cli/stable")!, allowedHosts: ["x.ai"])
+        #expect(AddCredentialModel.ManualInstall(installer: wrongHost, executable: "grok") == nil)
+
+        let plainHTTP = Installer(
+            kind: .binary(
+                binaryURL: "https://x.ai/cli/grok-{version}-macos-aarch64", installFolder: ".grok/bin",
+                signingTeam: "5Y6N3AJ54S", manualScript: URL(string: "http://x.ai/cli/install.sh")!),
+            url: URL(string: "https://x.ai/cli/stable")!, allowedHosts: ["x.ai"])
+        #expect(AddCredentialModel.ManualInstall(installer: plainHTTP, executable: "grok") == nil)
     }
 
     @Test("the clipboard command quotes URL metacharacters for zsh and sh without running the installer")
     func manualCommandShellSyntax() async throws {
         let url = try #require(URL(string: "https://download.example.invalid/install?channel=it's-safe&cpu=arm64"))
         let installer = Installer(kind: .script(shell: "/bin/sh"), url: url, allowedHosts: ["download.example.invalid"])
-        let manual = AddCredentialModel.ManualInstall(installer: installer, executable: "tool")
+        let manual = try #require(AddCredentialModel.ManualInstall(installer: installer, executable: "tool"))
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         #expect(manual.copy(to: board))
@@ -900,10 +917,10 @@ struct AddCredentialModelTests {
     }
 
     @Test("manual archive instructions copy a download URL")
-    func copiesArchiveLink() {
+    func copiesArchiveLink() throws {
         let url = URL(string: "https://archive.example.invalid/tool.tar.gz")!
         let archive = Installer(kind: .archive(program: "tool"), url: url, allowedHosts: ["archive.example.invalid"])
-        let manual = AddCredentialModel.ManualInstall(installer: archive, executable: "tool")
+        let manual = try #require(AddCredentialModel.ManualInstall(installer: archive, executable: "tool"))
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         #expect(manual.copy(to: board))

@@ -972,7 +972,8 @@ input. No token is in a process environment the app or the helper sets,
 since any process of the same user can read another's startup
 environment. A provider's
 tool gets `PATH`, `HOME`, `TMPDIR`, `LANG`, its account folder variable,
-and `USER` for Claude.
+`USER` for Claude, and any fixed variables its descriptor sets under
+`tool.set_environment` (`GROK_DISABLE_AUTOUPDATER=1` for Grok).
 
 ## Data
 
@@ -1453,7 +1454,7 @@ tool's default model (`probe`); Grok's has never run.
 | Claude | `claude -p <prompt> --output-format json --no-session-persistence --permission-mode dontAsk --strict-mcp-config --setting-sources user --tools ""` | `probe` |
 | Codex | `codex exec <prompt> --json --sandbox read-only --skip-git-repo-check --ephemeral -C <empty folder> -o <file>` | `probe` |
 | Gemini | `agy -p <prompt> --output-format json --print-timeout <n>s`, never `--mode plan` | `probe` |
-| Grok | `grok -p <prompt> --cwd <empty folder>` | `help` |
+| Grok | `grok -p <prompt> --cwd <empty folder> --output-format json` | `help` |
 
 The managing agent ran Claude Code 2.1.325 as a builder over MCP with
 `--mcp-config <file> --strict-mcp-config --allowedTools mcp__leverage`

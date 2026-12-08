@@ -28,6 +28,9 @@ struct ToolInstaller: Sendable {
         /// The program's code signature does not name the catalog's team,
         /// or Apple did not notarize it.
         case unsigned
+        /// The staged program failed its version check or did not report the
+        /// version the vendor named.
+        case badVersion
     }
 
     /// Fetches `address` into the folder given and returns the local file.
@@ -60,22 +63,17 @@ struct ToolInstaller: Sendable {
     /// The largest answer of a `binary` installer's version address.
     static let versionLimit = 64
 
-    /// A `binary` install: the version the vendor named and the program's
-    /// path, which the installed tool must then answer at.
-    struct Installed: Equatable, Sendable {
-        let version: String
-        let path: String
-    }
-
-    /// Installs the tool. For a `binary` installer it returns what it
-    /// installed, which is then checked where it was put.
+    /// Installs the tool. For a `binary` installer it verifies the program's
+    /// signature and version in a private staging folder before publishing it
+    /// into place, and returns the verified tool.
     @discardableResult
-    func install(_ entry: ProviderEntry, from installer: Installer) async throws -> Installed? {
+    func install(_ entry: ProviderEntry, from installer: Installer) async throws -> LocatedTool? {
         guard installer.permits(installer.url) else { throw Failure.refusedAddress }
         let files = FileManager.default
         let downloads = settings.supportFolder.appendingPathComponent(
             "downloads/\(UUID().uuidString.lowercased())", isDirectory: true)
-        try files.createDirectory(at: downloads, withIntermediateDirectories: true)
+        try files.createDirectory(
+            at: downloads, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? files.removeItem(at: downloads) }
 
         var limit = Self.downloadLimit
@@ -141,7 +139,8 @@ struct ToolInstaller: Sendable {
     }
 
     static func writeSudoGuard(in folder: URL) throws {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let sudo = folder.appendingPathComponent("sudo")
         try Data("#!/bin/sh\necho 'Leverage installs tools without administrator rights.' >&2\nexit 1\n".utf8)
             .write(to: sudo)
@@ -150,13 +149,14 @@ struct ToolInstaller: Sendable {
 
     /// A signed program: the version file names the version, the program is
     /// fetched from the catalog's address for it, its signature is checked
-    /// before anything runs it, and it replaces `<home>/<folder>/<tool>` in
-    /// one rename. Nothing else is written: no shell file, no completions,
+    /// before anything runs it, its version output is checked in a private
+    /// staging folder, and only then does it replace `<home>/<folder>/<tool>`
+    /// in one rename. Nothing else is written: no shell file, no completions,
     /// no other names.
     private func installBinary(
         _ entry: ProviderEntry, from installer: Installer, versionFile: URL, folder: String, team: String,
         downloads: URL
-    ) async throws -> Installed {
+    ) async throws -> LocatedTool {
         let text = (try? String(contentsOf: versionFile, encoding: .utf8)) ?? ""
         let version = text.split(whereSeparator: \.isNewline).first
             .map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
@@ -188,25 +188,55 @@ struct ToolInstaller: Sendable {
         let files = FileManager.default
         let target = URL(fileURLWithPath: home).appendingPathComponent(folder, isDirectory: true)
         let tool = target.appendingPathComponent(entry.toolName)
-        let staged = target.appendingPathComponent(".\(entry.toolName).\(UUID().uuidString.lowercased())")
+        let stageFolder = target.appendingPathComponent(
+            ".\(entry.toolName)-stage.\(UUID().uuidString.lowercased())", isDirectory: true)
+        let staged = stageFolder.appendingPathComponent(entry.toolName)
         do {
             try files.createDirectory(at: target, withIntermediateDirectories: true)
             Self.sweepStaged(in: target, tool: entry.toolName)
-            try files.moveItem(at: program, to: staged)
-            try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staged.path)
+            try files.createDirectory(
+                at: stageFolder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         } catch {
-            try? files.removeItem(at: staged)
             log.warning("Could not place \(entry.id) in \(folder); filesystem error \((error as NSError).code)")
             throw Failure.failed
         }
+        defer { try? files.removeItem(at: stageFolder) }
+        do {
+            try files.moveItem(at: program, to: staged)
+            try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staged.path)
+        } catch {
+            log.warning("Could not place \(entry.id) in \(folder); filesystem error \((error as NSError).code)")
+            throw Failure.failed
+        }
+
+        // Verify the staged program runs and reports the expected version
+        // before publishing it, so concurrent add checks never observe an
+        // unverified binary and any pre-existing file is untouched on failure.
+        log.info("Checking the staged version for \(entry.id)")
+        let locator = ToolLocator(settings: settings, timings: timings)
+        guard let located = await locator.locate(entry, at: staged.path) else {
+            log.warning("Staged tool for \(entry.id) failed its version check")
+            throw Failure.badVersion
+        }
+        guard Self.reports(located.version, version: version) else {
+            log.warning("Staged \(entry.id) does not report version \(version); discarded it")
+            throw Failure.badVersion
+        }
+        log.info("Staged executable for \(entry.id) passed its version check")
+
+        guard !Task.isCancelled else { throw Failure.failed }
+        guard Self.isRegularFile(staged) else {
+            log.warning("Refused \(entry.id) \(version): the staged program is not a regular file")
+            throw Failure.failed
+        }
         // rename(2) replaces the tool, or a link of that name, in one step.
-        guard Self.isRegularFile(staged), rename(staged.path, tool.path) == 0 else {
-            log.warning("Could not install \(entry.id) as \(folder)/\(entry.toolName); errno \(errno)")
-            try? files.removeItem(at: staged)
+        guard rename(staged.path, tool.path) == 0 else {
+            let code = errno
+            log.warning("Could not install \(entry.id) as \(folder)/\(entry.toolName); errno \(code)")
             throw Failure.failed
         }
         log.info("Installed \(entry.id) \(version) as ~/\(folder)/\(entry.toolName)")
-        return Installed(version: version, path: tool.path)
+        return LocatedTool(path: tool.path, version: located.version)
     }
 
     /// True when `file` itself, not what a link names, is a regular file.
@@ -215,13 +245,26 @@ struct ToolInstaller: Sendable {
         return lstat(file.path, &status) == 0 && (status.st_mode & S_IFMT) == S_IFREG
     }
 
-    /// Removes programs an earlier install staged in `folder` and never
-    /// renamed into place (`.<tool>.<uuid>`), when it was stopped.
-    static func sweepStaged(in folder: URL, tool: String) {
+    /// Age after which a leftover staging entry is considered abandoned.
+    static let staleStageAge: TimeInterval = 3600
+
+    /// Removes stale staging entries left in `folder` by an interrupted
+    /// install (`.<tool>-stage.<uuid>` or legacy `.<tool>.<uuid>`), leaving
+    /// recent entries untouched so a concurrent install is never disrupted.
+    static func sweepStaged(
+        in folder: URL, tool: String, now: Date = Date(), staleAfter: TimeInterval = staleStageAge
+    ) {
         let files = FileManager.default
-        for name in (try? files.contentsOfDirectory(atPath: folder.path)) ?? []
-        where name.hasPrefix(".\(tool).") && UUID(uuidString: String(name.dropFirst(tool.count + 2))) != nil {
-            try? files.removeItem(at: folder.appendingPathComponent(name))
+        let prefixes = [".\(tool)-stage.", ".\(tool)."]
+        for name in (try? files.contentsOfDirectory(atPath: folder.path)) ?? [] {
+            guard let prefix = prefixes.first(where: { name.hasPrefix($0) }),
+                  UUID(uuidString: String(name.dropFirst(prefix.count))) != nil
+            else { continue }
+            let item = folder.appendingPathComponent(name)
+            guard let modified = (try? files.attributesOfItem(atPath: item.path))?[.modificationDate] as? Date,
+                  now.timeIntervalSince(modified) >= staleAfter
+            else { continue }
+            try? files.removeItem(at: item)
         }
     }
 
@@ -271,7 +314,8 @@ struct ToolInstaller: Sendable {
         let folder = settings.supportFolder.appendingPathComponent("tools/\(entry.id)", isDirectory: true)
         let staging = folder.deletingLastPathComponent()
             .appendingPathComponent(".unpack-\(UUID().uuidString.lowercased())", isDirectory: true)
-        try files.createDirectory(at: staging, withIntermediateDirectories: true)
+        try files.createDirectory(
+            at: staging, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? files.removeItem(at: staging) }
 
         // tar refuses members that leave the folder (absolute paths, "..").
@@ -316,9 +360,9 @@ struct ToolInstaller: Sendable {
             log.info("Existing executable for \(entry.id) passed its version check")
             return installed(existing)
         }
-        let binary: Installed?
+        let verified: LocatedTool?
         do {
-            binary = try await install(entry, from: installer)
+            verified = try await install(entry, from: installer)
         } catch let failure as Failure {
             log.warning("Installer for \(entry.id) failed: \(failure)")
             switch failure {
@@ -326,28 +370,23 @@ struct ToolInstaller: Sendable {
             case .unreachable: return failed(.unreachable)
             case .failed: return failed(nil)
             case .timedOut: return failed(.timedOut)
+            case .badVersion: return failed(.noAnswer)
             }
         } catch {
             log.warning("Could not prepare or unpack installer files for \(entry.id)")
             return failed(nil)
         }
+        if let verified {
+            return installed(verified)
+        }
         log.info("Finding the executable for \(entry.id)")
-        // A program the helper put in place is checked there, never a tool
-        // of that name found earlier in the search.
-        guard let path = binary?.path ?? locator.find(entry) else {
+        guard let path = locator.find(entry) else {
             log.warning("Installer finished but \(entry.id)'s executable was not found")
             return failed(.notInstalled)
         }
         log.info("Checking the installed version for \(entry.id)")
         guard let tool = await locator.locate(entry, at: path) else {
             log.warning("Installed tool for \(entry.id) failed its version check")
-            if binary != nil { try? FileManager.default.removeItem(atPath: path) }
-            return failed(.noAnswer)
-        }
-        if let binary, !Self.reports(tool.version, version: binary.version) {
-            // Removed, so that a Retry cannot find it as an install already there.
-            log.warning("Installed \(entry.id) does not report version \(binary.version); removed it")
-            try? FileManager.default.removeItem(atPath: path)
             return failed(.noAnswer)
         }
         // The executable path and its version output can contain account data.
@@ -395,7 +434,7 @@ struct HTTPSDownload: Sendable {
         guard installer.permits(address) else { throw ToolInstaller.Failure.refusedAddress }
         var request = URLRequest(url: address)
         request.timeoutInterval = Self.downloadTimeout
-        let redirects = InstallerRedirects(installer: installer)
+        let redirects = InstallerRedirects(installer: installer, log: log)
         let data: Data
         let response: URLResponse
         do {
@@ -441,18 +480,22 @@ struct HTTPSDownload: Sendable {
 /// Refuse a redirect before sending a request to an unapproved endpoint.
 final class InstallerRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let installer: Installer
+    private let log: Log
     private let lock = NSLock()
     private var rejected = false
     var refused: Bool { lock.withLock { rejected } }
 
-    init(installer: Installer) { self.installer = installer }
+    init(installer: Installer, log: Log = Log(component: "helper")) {
+        self.installer = installer
+        self.log = log
+    }
 
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
         guard let url = request.url, HTTPSDownload.accepts(finalURL: url, for: installer) else {
-            Log(component: "helper").warning("Installer redirect address refused")
+            log.warning("Installer redirect address refused")
             lock.withLock { rejected = true }
             completionHandler(nil)
             return

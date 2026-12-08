@@ -29,10 +29,12 @@ import LeverageKit
 /// 0 is read: its standard error and the message of the tool's own error
 /// object. Grok's real limit words have not been seen (HD-8): the limit
 /// words are matched broadly and their replies invented. Only a line of
-/// standard error, or an error object's message, that begins with "You are
-/// not authenticated" (what `grok models` printed signed out) is a
+/// standard error, or the final error object's message, that begins with "You are
+/// not authenticated" followed by end of line or `.`, `:`, or `!` (what `grok models`
+/// printed signed out) is a
 /// sign-out; the same words inside another program's message, such as
-/// `gh: You are not authenticated`, and any other failure are left to the
+/// `gh: You are not authenticated` or `You are not authenticated with GitHub`,
+/// and any other failure are left to the
 /// sign-in probe. A failure no rule names is noted as "Grok stopped: <exit
 /// code>".
 ///
@@ -129,12 +131,13 @@ struct GrokTranslation: IsolatedHarnessTranslation {
     }
 
     /// The words `grok models` printed signed out on this Mac, matched only
-    /// at the start of a line of standard error or of an error object's
-    /// message, trimmed and in any case. Any other failure, a 401 from an
-    /// MCP server or another program's "You are not authenticated" inside a
-    /// longer message included, is a plain failure, after which the sign-in
-    /// probe (`grok models`) decides: with one Grok login per Mac a wrong
-    /// sign-out would stop all Grok work.
+    /// at the start of a line of standard error or of the final error object's
+    /// message, trimmed, in any case, and followed by end of line or `.`, `:`,
+    /// or `!`. Any other failure — a 401 from an MCP server, another program's
+    /// "You are not authenticated" inside a longer message, or a phrase like
+    /// "You are not authenticated with GitHub" — is a plain failure, after which
+    /// the sign-in probe (`grok models`) decides: with one Grok login per Mac a
+    /// wrong sign-out would stop all Grok work.
     static let signedOutStart = "you are not authenticated"
 
     func outcome(of evidence: RunEvidence, at now: Date) -> RunOutcome {
@@ -145,19 +148,30 @@ struct GrokTranslation: IsolatedHarnessTranslation {
     }
 
     /// True when a line of standard error, or the message of the tool's own
-    /// error object, begins with Grok's signed-out words.
+    /// final error object, begins with Grok's signed-out words followed by end
+    /// of line or `.`, `:`, or `!`.
     static func signedOut(_ run: ToolRunRecord) -> Bool {
         (run.errorText.split(whereSeparator: \.isNewline).map(String.init) + errorMessages(of: run)).contains {
-            $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix(signedOutStart)
+            Self.isSignedOutLine($0)
         }
     }
 
-    /// The messages of the tool's own error objects on standard output;
-    /// never the agent's answer.
+    static func isSignedOutLine(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard trimmed.hasPrefix(signedOutStart) else { return false }
+        let rest = trimmed.dropFirst(signedOutStart.count)
+        guard let next = rest.first else { return true }
+        return next == "." || next == ":" || next == "!" || next.isNewline
+    }
+
+    /// The message of the tool's own final error object on standard output;
+    /// never an earlier JSON line or the agent's answer.
     static func errorMessages(of run: ToolRunRecord) -> [String] {
-        ReplyReading.jsonObjects(in: run.outputText)
-            .filter { $0["type"] as? String == "error" }
-            .compactMap { HarnessTranslations.string($0["message"]) }
+        guard let last = ReplyReading.jsonObjects(in: run.outputText).last,
+              last["type"] as? String == "error",
+              let message = HarnessTranslations.string(last["message"])
+        else { return [] }
+        return [message]
     }
 
     /// Standard error and the message of the tool's own error object on

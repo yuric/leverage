@@ -70,16 +70,19 @@ final class AddCredentialModel {
         case vendorScript(String)
         case archive(URL, program: String, executable: String)
 
-        init(installer: Installer, executable: String) {
+        init?(installer: Installer, executable: String) {
             switch installer.kind {
             case .script(let shell):
+                guard installer.permits(installer.url) else { return nil }
                 let interpreter = Self.shellWord(URL(fileURLWithPath: shell).lastPathComponent)
                 let url = Self.shellWord(installer.url.absoluteString)
                 self = .command("curl -fsSL \(url) | \(interpreter)")
             case .binary(_, _, _, let script):
                 // By hand the owner runs the vendor's own script, which the helper does not.
+                guard installer.permits(script) else { return nil }
                 self = .vendorScript("curl -fsSL \(Self.shellWord(script.absoluteString)) | bash")
             case .archive(let program):
+                guard installer.permits(installer.url) else { return nil }
                 self = .archive(installer.url, program: program, executable: executable)
             }
         }

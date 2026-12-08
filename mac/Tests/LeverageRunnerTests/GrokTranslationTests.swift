@@ -87,8 +87,14 @@ struct GrokTranslationTests {
         #expect(error.entries == [.init(.note, "The tool reported an error: Couldn't start session")])
     }
 
-    @Test("Grok's own signed-out words are a sign-out, at the start of a line of standard error or of the tool's error message",
-          arguments: ["You are not authenticated.", "  you are NOT authenticated", "You are not authenticated. Run grok login"])
+    @Test("Grok's own signed-out words are a sign-out, at the start of a line of standard error or of the tool's final error message",
+          arguments: [
+              "You are not authenticated.",
+              "  you are NOT authenticated",
+              "You are not authenticated. Run grok login",
+              "You are not authenticated: run grok login",
+              "You are not authenticated!",
+          ])
     func signedOut(_ text: String) {
         let grok = GrokTranslation()
         #expect(grok.outcome(of: Self.failed(exit: 1, stderr: text), at: Date()) == .signedOut)
@@ -98,11 +104,14 @@ struct GrokTranslationTests {
         #expect(grok.outcome(of: Self.failed(exit: 1, stdout: object, stderr: ""), at: Date()) == .signedOut)
     }
 
-    @Test("another program's \"You are not authenticated\" inside a longer line is a plain failure, left to the sign-in probe",
+    @Test("another program's \"You are not authenticated\" inside a longer line or without a terminating boundary is a plain failure, left to the sign-in probe",
           arguments: [
               "gh: You are not authenticated",
               "Error: You are not authenticated.",
               "MCP server github failed: You are not authenticated with this server",
+              "You are not authenticated with GitHub",
+              "You are not authenticated to access this repository.",
+              "You are not authenticated, check your MCP token",
           ])
     func signedOutWordsElsewhereFail(_ text: String) {
         let grok = GrokTranslation()
@@ -112,6 +121,34 @@ struct GrokTranslationTests {
         let mcpError = #"{"type":"error","message":"tool call failed","error":{"message":"You are not authenticated"}}"#
         #expect(grok.outcome(of: Self.failed(exit: 1, stdout: mcpError, stderr: ""), at: Date()) == .failed,
                 "only the error object's own message is read")
+    }
+
+    @Test("only the final JSON object on stdout is read for error messages; earlier JSON error objects never trigger signedOut or limit")
+    func earlierErrorObjectsIgnored() {
+        let grok = GrokTranslation()
+        let earlierAuthThenOtherError = """
+            {"type":"error","message":"You are not authenticated."}
+            {"type":"error","message":"tool failed"}
+            """
+        #expect(grok.outcome(of: Self.failed(exit: 1, stdout: earlierAuthThenOtherError, stderr: ""), at: Date()) == .failed)
+
+        let earlierAuthThenAnswer = """
+            {"type":"error","message":"You are not authenticated."}
+            {"text":"partial answer"}
+            """
+        #expect(grok.outcome(of: Self.failed(exit: 1, stdout: earlierAuthThenAnswer, stderr: ""), at: Date()) == .failed)
+
+        let earlierLimitThenOtherError = """
+            {"type":"error","message":"You have reached your weekly usage limit."}
+            {"type":"error","message":"connection reset"}
+            """
+        #expect(grok.outcome(of: Self.failed(exit: 1, stdout: earlierLimitThenOtherError, stderr: ""), at: Date()) == .failed)
+
+        let earlierNoticeThenFinalAuth = """
+            {"type":"info","message":"starting"}
+            {"type":"error","message":"You are not authenticated."}
+            """
+        #expect(grok.outcome(of: Self.failed(exit: 1, stdout: earlierNoticeThenFinalAuth, stderr: ""), at: Date()) == .signedOut)
     }
 
     @Test("other auth words are a plain failure, left to the sign-in probe, so a stray 401 stops no Grok work",

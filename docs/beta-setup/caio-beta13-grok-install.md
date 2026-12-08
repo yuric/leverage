@@ -17,9 +17,9 @@ for that build; every other step there applies to beta.13 unchanged.
   x.ai is followed, and one to any other host is refused.
   It runs nothing until `codesign --verify --strict` accepts the program
   as signed by X.AI Corporation (team 5Y6N3AJ54S) and notarized by Apple.
-  Then it moves the program to `~/.grok/bin/grok` in one rename and checks
-  that `grok --version` names the version x.ai gave
-  (`mac/Sources/LeverageHelper/ToolInstaller.swift`).
+  Then it checks in a private staging folder that `grok --version` names
+  the version x.ai gave before moving the program to `~/.grok/bin/grok`
+  in one rename (`mac/Sources/LeverageHelper/ToolInstaller.swift`).
 - The helper writes only `~/.grok/bin/grok`. The copied manual command is
   still xAI's documented `curl -fsSL https://x.ai/cli/install.sh | bash`,
   which does more than Install; do not use it in this step.
@@ -49,10 +49,9 @@ Install".
      helper info: Downloading grok <version> from https://x.ai/cli/grok-<version>-macos-aarch64
      helper info: Downloaded https://x.ai/cli/grok-<version>-macos-aarch64: <bytes> bytes, sha256 <hex>
      helper info: grok <version> is signed by team 5Y6N3AJ54S and notarized
+     helper info: Checking the staged version for grok
+     helper info: Staged executable for grok passed its version check
      helper info: Installed grok <version> as ~/.grok/bin/grok
-     helper info: Finding the executable for grok
-     helper info: Checking the installed version for grok
-     helper info: Installed executable for grok passed its version check
      ```
 
    - Verified by, over SSH: `~/.grok/bin/grok` is a file, not a link;

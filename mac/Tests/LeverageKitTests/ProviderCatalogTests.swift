@@ -173,7 +173,7 @@ struct ProviderCatalogTests {
         #expect(gemini.installer.evidence == .documented)
     }
 
-    @Test("Grok: treated as one sign-in for the Mac, status from its text, the vendor's install script")
+    @Test("Grok: treated as one sign-in for the Mac, status from its text, signed binary installer")
     func grok() throws {
         let grok = try entry("grok")
         #expect(grok.accountFolderVariable == Evidenced(nil, .unverified))

@@ -200,8 +200,14 @@ struct ToolInstallerTests {
         try Data("old".utf8).write(to: old)
         try FileManager.default.createSymbolicLink(
             at: grok.bin.appendingPathComponent("grok"), withDestinationURL: old)
-        // A staging file an interrupted install left behind.
-        try Data("partial".utf8).write(to: grok.bin.appendingPathComponent(".grok.\(UUID().uuidString)"))
+        // Stale staging entries an interrupted earlier install left behind.
+        let staleTime = Date().addingTimeInterval(-(ToolInstaller.staleStageAge + 60))
+        let staleLegacy = grok.bin.appendingPathComponent(".grok.\(UUID().uuidString)")
+        try Data("partial".utf8).write(to: staleLegacy)
+        try FileManager.default.setAttributes([.modificationDate: staleTime], ofItemAtPath: staleLegacy.path)
+        let staleStage = grok.bin.appendingPathComponent(".grok-stage.\(UUID().uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: staleStage, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.modificationDate: staleTime], ofItemAtPath: staleStage.path)
         let answers = Answers([GrokInstall.stable: "1.0.106\n", GrokInstall.program: grok.program(reporting: "1.0.106")])
         let checked = Locked([String]())
         let captured = CapturedLog()
@@ -219,7 +225,7 @@ struct ToolInstallerTests {
         #expect(attributes[.type] as? FileAttributeType == .typeRegular, "the link is replaced, not followed")
         #expect(try String(contentsOf: old, encoding: .utf8) == "old")
         #expect(try FileManager.default.contentsOfDirectory(atPath: grok.bin.path) == ["grok"],
-                "no agent, no gork, nothing staged left, an earlier staging file swept")
+                "no agent, no gork, nothing staged left, earlier stale staging entries swept")
         for untouched in [".zshrc", ".bashrc", ".grok/completions", ".grok/config.toml", ".config/fish"] {
             #expect(!FileManager.default.fileExists(atPath: grok.rig.home.appendingPathComponent(untouched).path))
         }
@@ -228,7 +234,9 @@ struct ToolInstallerTests {
         #expect(log.contains(GrokInstall.stable))
         #expect(log.contains("Downloaded \(GrokInstall.program): \(body.count) bytes, sha256 \(SHA256Hasher.hex(body))"))
         #expect(log.contains("grok 1.0.106 is signed by team 5Y6N3AJ54S and notarized"))
-        #expect(log.contains("Installed grok 1.0.106 as ~/.grok/bin/grok"))
+        let stagedPassed = try #require(log.range(of: "Staged executable for grok passed its version check"))
+        let installedLog = try #require(log.range(of: "Installed grok 1.0.106 as ~/.grok/bin/grok"))
+        #expect(stagedPassed.lowerBound < installedLog.lowerBound, "version check passes in staging before rename")
     }
 
     @Test("a Grok program whose signature is refused is never run and never installed")
@@ -278,7 +286,7 @@ struct ToolInstallerTests {
         #expect(!FileManager.default.fileExists(atPath: grok.bin.appendingPathComponent("grok").path))
     }
 
-    @Test("a Grok program that reports another version than x.ai named fails its version check and is removed")
+    @Test("a Grok program that reports another version than x.ai named fails its version check in staging and is never published")
     func grokVersionMismatch() async throws {
         let grok = try GrokInstall()
         let answers = Answers([GrokInstall.stable: "1.0.106\n", GrokInstall.program: grok.program(reporting: "1.0.10")])
@@ -290,7 +298,119 @@ struct ToolInstallerTests {
         #expect(result.checks == [.init(check: .toolInstalled, passed: false, failure: .noAnswer)])
         #expect(!FileManager.default.fileExists(atPath: grok.bin.appendingPathComponent("grok").path),
                 "a Retry must not find it as an install already there")
-        #expect(captured.text.contains("does not report version 1.0.106; removed it"))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: grok.bin.path).isEmpty,
+                "staging folder is cleaned up on version mismatch")
+        #expect(captured.text.contains("does not report version 1.0.106; discarded it"))
+    }
+
+    @Test("a valid Grok binary is checked for signature and --version in a private 0700 staging folder before atomic publish")
+    func grokVerifiedInStagingBeforePublish() async throws {
+        let grok = try GrokInstall()
+        let observedPath = grok.rig.home.appendingPathComponent("observed-path")
+        let observedMode = grok.rig.home.appendingPathComponent("observed-mode")
+        let publishedEarly = grok.rig.home.appendingPathComponent("published-early")
+        let targetTool = grok.bin.appendingPathComponent("grok")
+        let script = """
+            #!/bin/sh
+            printf '%s' "$0" > '\(observedPath.path)'
+            stat -f '%Lp' "$(dirname "$0")" > '\(observedMode.path)'
+            if [ -e '\(targetTool.path)' ]; then
+                echo early > '\(publishedEarly.path)'
+            fi
+            printf '%s' "$GROK_DISABLE_AUTOUPDATER" > '\(grok.ran.path)'
+            echo 'grok 1.0.106'
+
+            """
+        let answers = Answers([GrokInstall.stable: "1.0.106\n", GrokInstall.program: script])
+        let checked = Locked([String]())
+
+        let result = await grok.installer(answers, signed: true, checked: checked)
+            .handle(helperRequest(.installTool, params: .init(provider: .grok)))
+
+        #expect(result.outcome == .finished)
+        #expect(result.toolVersion == "grok 1.0.106")
+        #expect(checked.value == ["grok-1.0.106-macos-aarch64 5Y6N3AJ54S ran:false"],
+                "codesign runs before --version")
+        #expect(!FileManager.default.fileExists(atPath: publishedEarly.path),
+                "~/.grok/bin/grok must not exist while --version runs in staging")
+        let ranAt = URL(fileURLWithPath: try String(contentsOf: observedPath, encoding: .utf8))
+        #expect(ranAt.lastPathComponent == "grok")
+        #expect(ranAt.deletingLastPathComponent().lastPathComponent.hasPrefix(".grok-stage."))
+        #expect(try String(contentsOf: observedMode, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) == "700")
+        #expect(FileManager.default.isExecutableFile(atPath: targetTool.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: grok.bin.path) == ["grok"])
+    }
+
+    @Test("a version-mismatched or failing binary never publishes to ~/.grok/bin/grok and never clobbers a pre-existing file")
+    func grokVersionMismatchNeverClobbersPreExisting() async throws {
+        let grok = try GrokInstall()
+        try FileManager.default.createDirectory(at: grok.bin, withIntermediateDirectories: true)
+        let targetTool = grok.bin.appendingPathComponent("grok")
+        let sentinel = "#!/bin/sh\n# pre-existing sentinel\nexit 1\n"
+        try Data(sentinel.utf8).write(to: targetTool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: targetTool.path)
+
+        let mismatched = Answers([GrokInstall.stable: "1.0.106\n", GrokInstall.program: grok.program(reporting: "1.0.10")])
+        let mismatchResult = await grok.installer(mismatched, signed: true, checked: Locked([String]()))
+            .handle(helperRequest(.installTool, params: .init(provider: .grok)))
+        #expect(mismatchResult.checks == [.init(check: .toolInstalled, passed: false, failure: .noAnswer)])
+        #expect(try String(contentsOf: targetTool, encoding: .utf8) == sentinel,
+                "pre-existing ~/.grok/bin/grok is untouched on version mismatch")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: grok.bin.path) == ["grok"])
+
+        let broken = Answers([GrokInstall.stable: "1.0.106\n", GrokInstall.program: "#!/bin/sh\nexit 42\n"])
+        let brokenResult = await grok.installer(broken, signed: true, checked: Locked([String]()))
+            .handle(helperRequest(.installTool, params: .init(provider: .grok)))
+        #expect(brokenResult.checks == [.init(check: .toolInstalled, passed: false, failure: .noAnswer)])
+        #expect(try String(contentsOf: targetTool, encoding: .utf8) == sentinel,
+                "pre-existing ~/.grok/bin/grok is untouched when staged --version exits non-zero")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: grok.bin.path) == ["grok"])
+    }
+
+    @Test("sweepStaged removes only stale staging entries and leaves recent concurrent staging entries untouched")
+    func sweepStagedRespectsAge() throws {
+        let rig = try HelperRig()
+        let folder = try rig.folder.folder("bin")
+        let now = Date()
+        let staleDate = now.addingTimeInterval(-(ToolInstaller.staleStageAge + 60))
+
+        let freshStage = folder.appendingPathComponent(".grok-stage.\(UUID().uuidString.lowercased())", isDirectory: true)
+        let staleStage = folder.appendingPathComponent(".grok-stage.\(UUID().uuidString.lowercased())", isDirectory: true)
+        let freshLegacy = folder.appendingPathComponent(".grok.\(UUID().uuidString.lowercased())")
+        let staleLegacy = folder.appendingPathComponent(".grok.\(UUID().uuidString.lowercased())")
+        try FileManager.default.createDirectory(at: freshStage, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: staleStage, withIntermediateDirectories: true)
+        try Data("fresh".utf8).write(to: freshLegacy)
+        try Data("stale".utf8).write(to: staleLegacy)
+        try FileManager.default.setAttributes([.modificationDate: staleDate], ofItemAtPath: staleStage.path)
+        try FileManager.default.setAttributes([.modificationDate: staleDate], ofItemAtPath: staleLegacy.path)
+
+        ToolInstaller.sweepStaged(in: folder, tool: "grok", now: now)
+
+        #expect(FileManager.default.fileExists(atPath: freshStage.path))
+        #expect(FileManager.default.fileExists(atPath: freshLegacy.path))
+        #expect(!FileManager.default.fileExists(atPath: staleStage.path))
+        #expect(!FileManager.default.fileExists(atPath: staleLegacy.path))
+    }
+
+    @Test("downloads and sudo guard directories are created with owner-only 0700 permissions")
+    func tempDirectoryPermissions() async throws {
+        let rig = try HelperRig()
+        let observedMode = Locked<Int?>(nil)
+        let script = rig.tools.installer
+        let fetch: ToolInstaller.Fetch = { _, folder in
+            let perms = try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int
+            observedMode.value = perms.map { $0 & 0o777 }
+            return script
+        }
+        let installer = ToolInstaller(settings: rig.settings, timings: fastTimings, fetch: fetch)
+        try await installer.install(claude, from: claude.installer.value!)
+        #expect(observedMode.value == 0o700)
+
+        let guardFolder = rig.folder.path("guard-perms")
+        try ToolInstaller.writeSudoGuard(in: guardFolder)
+        let guardPerms = try FileManager.default.attributesOfItem(atPath: guardFolder.path)[.posixPermissions] as? Int
+        #expect(guardPerms.map { $0 & 0o777 } == 0o700)
     }
 
     @Test("an installed Grok program is the one found afterwards, even with a broken grok in a shared folder")
@@ -489,7 +609,8 @@ struct ToolInstallerTests {
         let installer = Installer(kind: .script(shell: "/bin/sh"), url: source, allowedHosts: ["first-download.example.test"])
         let response = try #require(HTTPURLResponse(url: source, statusCode: 302,
             httpVersion: "HTTP/1.1", headerFields: ["Location": destination.absoluteString]))
-        let delegate = InstallerRedirects(installer: installer)
+        let captured = CapturedLog()
+        let delegate = InstallerRedirects(installer: installer, log: captured.log)
         let session = HTTPTransport.uncachedSession
         let task = session.dataTask(with: source)
         defer { task.cancel() } // Never started.
@@ -499,6 +620,7 @@ struct ToolInstallerTests {
         #expect(decisions.value.count == 1)
         #expect(decisions.value.first! == nil)
         #expect(delegate.refused)
+        #expect(captured.text.contains("Installer redirect address refused"))
     }
 
     #if canImport(Darwin)
