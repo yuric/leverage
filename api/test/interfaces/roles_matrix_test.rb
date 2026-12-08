@@ -62,7 +62,7 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     "start_action" => :action, "report_action_done" => :action,
     "heartbeat_review" => :review, "release_review" => :review, "acknowledge_review_briefing" => :review, "give_verdict" => :review,
     "submit_job_result" => :job,
-    "get_next" => :any, "get_join" => :any, "get_chat" => :any, "create_task" => :any,
+    "get_next" => :any, "get_join" => :any, "get_chat" => :any, "get_project_board" => :any, "create_task" => :any,
     "report_model" => :any, "declare_capabilities" => :any,
     "get_command" => :command,
     "start_mention" => :mention, "get_mention" => :mention, "reply_to_mention" => :mention, "report_mention_cost" => :mention,
@@ -89,6 +89,10 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
   # call succeeds (the criteria_incomplete answer of submit_task has a test
   # of its own below).
   STATE_REFUSED = {}.freeze
+  # The listed operations a server setting keeps off, refused forbidden to
+  # every seat while it is off, as it is here: the board read (FR-213,
+  # proposed), whose answers ProjectBoardTest checks with the setting on.
+  OFF_BY_SETTING = %w[get_project_board].freeze
 
   Target = Struct.new(:ids, :body, :query, keyword_init: true)
 
@@ -444,6 +448,8 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     if STATE_REFUSED.key?(operation_id)
       assert_equal 409, response.status, label
       assert_includes STATE_CAUSES, refusal_code, label
+    elsif OFF_BY_SETTING.include?(operation_id)
+      assert_equal [ 409, "forbidden" ], [ response.status, refusal_code ], label
     else
       assert_includes [ 200, 202 ], response.status, label
     end

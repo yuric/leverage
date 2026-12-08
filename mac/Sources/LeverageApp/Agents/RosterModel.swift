@@ -191,6 +191,8 @@ final class RosterModel {
     @ObservationIgnored private let testedProviders: [Provider]
     @ObservationIgnored private let tables: ProviderTables
     @ObservationIgnored private var seats: [UUID: Seat] = [:]
+    /// The last roster read's `board_read_offered`, which Connect and Change take.
+    @ObservationIgnored private(set) var boardReadOffered = false
     @ObservationIgnored private var credentials: [ConnectAgentModel.CredentialChoice] = []
     @ObservationIgnored private var workingTaskHolders: Set<UUID> = []
     @ObservationIgnored private var keys: [Action: IdempotencyKey] = [:]
@@ -267,6 +269,7 @@ final class RosterModel {
             guard mine == generation else { return }
             let at = now()
             let present = seats.seats.filter { $0.removedAt == nil }
+            boardReadOffered = seats.boardReadOffered
             self.seats = Dictionary(present.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             credentials = credentialChoices
             self.workingTaskHolders = workingTaskHolders
@@ -315,7 +318,7 @@ final class RosterModel {
             onChanged: { [weak self] in
                 self?.changing = nil
                 await self?.load()
-            }, tables: tables, offersManageAgents: offersManageAgents)
+            }, tables: tables, boardReadOffered: boardReadOffered, offersManageAgents: offersManageAgents)
     }
 
     /// The floor only carries full seat details for enabled agents. Read the

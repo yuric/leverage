@@ -207,6 +207,8 @@ class User < ApplicationRecord
         # until the hosting service confirms it (FR-185).
         HostingRequest.teardown(user)
         user.destroy!
+        # The record a database restore cannot take back.
+        AccountDeletionLog.record(user.id)
         :deleted
       end
     end

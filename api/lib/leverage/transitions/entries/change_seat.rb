@@ -41,6 +41,9 @@ module Leverage
       # - permissions: the whole set is applied together. Turning Deliver
       #   off releases the Working task and ends any provisional claim or
       #   pending submit, while the seat keeps its approved actions (UX-11a).
+      # - board_read (FR-213, proposed): Read the board and its projects,
+      #   the whole set, only while LEVERAGE_BOARD_READ_ENABLED is on;
+      #   refused invalid_state while it is off.
       #
       # A request that changes no field (an empty body, or every field set
       # to what it is) completes with no event and changes nothing.
@@ -92,6 +95,7 @@ module Leverage
             causes.concat(AgentManagement.limit_refusals(@manager, manager_fields, own: @seat.credential_id.nil?))
             causes.concat(AgentManagement.enable_refusals(@seat, @values))
           end
+          causes << Refusal.new(code: "invalid_state", reason: Reads::ProjectBoard::OFF) if board_read_off?
           causes.compact
         end
 
@@ -195,6 +199,7 @@ module Leverage
           fields = @values.slice(:role, :credential_id, :strength_rank)
           fields[:permissions] = Permissions.columns(@params.fetch("permissions")) if @params.key?("permissions")
           fields[:manage_agents] = @params["manage_agents"] if @params.key?("manage_agents")
+          fields[:board_read] = @params.key?("board_read")
           fields
         end
 
@@ -208,7 +213,16 @@ module Leverage
           values[:enabled] = @params["enabled"] if @params.key?("enabled")
           values.merge!(credential_id: @login.id, provider: @login.provider) if @login
           values.merge!(Permissions.columns(@params.fetch("permissions"))) if @params.key?("permissions")
+          if @params.key?("board_read") && !board_read_off?
+            values.merge!(Permissions.board_read_columns(@seat.workspace_id, @params.fetch("board_read")))
+          end
           values
+        end
+
+        # FR-213 (proposed): while the server setting is off, a change that
+        # names Read the board is refused invalid_state; what was set stays.
+        def board_read_off?
+          @params.key?("board_read") && !Reads::ProjectBoard.enabled?
         end
 
         def change_role(ctx, old_role, changed)

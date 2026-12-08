@@ -91,6 +91,33 @@ struct LiveAppRenameTests {
         #expect(!AppNamePrefix.isBlocked("pay-pa-2"))
     }
 
+    /// Each digit in a name is read as the letter it resembles or dropped,
+    /// each one either way: each blocked word, as written and with each
+    /// letter a digit resembles written as that digit, with one of those
+    /// digits, or all of them, before, between or after its letters, is
+    /// refused.
+    @Test("each digit is read as its letter or dropped")
+    func eachDigitReadOrDropped() {
+        let lookalike: [Character: Character] = [
+            "o": "0", "i": "1", "l": "1", "e": "3", "a": "4", "s": "5", "t": "7", "b": "8",
+        ]
+        let digits = ["0", "1", "3", "4", "5", "7", "8"]
+        for word in AppNamePrefix.leverageNames + AppNamePrefix.signInWords + AppNamePrefix.brands {
+            let letters = Array(word)
+            let written = [word] + letters.indices.compactMap { i in
+                lookalike[letters[i]].map { digit in String(letters[..<i]) + String(digit) + String(letters[(i + 1)...]) }
+            }
+            for form in written {
+                for extra in digits + [digits.joined()] {
+                    for i in 0...form.count {
+                        let name = String(form.prefix(i)) + extra + String(form.dropFirst(i))
+                        #expect(AppNamePrefix.isBlocked(name), "\(name)")
+                    }
+                }
+            }
+        }
+    }
+
     /// The shared cases of api/contract/app_names.json, which the API's and
     /// the hosting service's copies of the rule are checked against too.
     /// The owner can't allow a brand, so a case refused as `brand` is

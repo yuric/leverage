@@ -20,7 +20,7 @@ module Leverage
 
       Call = Data.define(:id, :method, :path)
 
-      Page = Data.define(:role, :seat_name, :address, :operations, :calls, :lease_seconds, :mcp_command, :permissions, :models, :enabled, :comments_renew_claim, :subagents_enabled, :manage_agents, :added) do
+      Page = Data.define(:role, :seat_name, :address, :operations, :calls, :lease_seconds, :mcp_command, :permissions, :models, :enabled, :comments_renew_claim, :subagents_enabled, :board_projects, :manage_agents, :added) do
         def article = role == "orchestrator" ? "an" : "a"
         def builds? = Roles.acts_as?(role, "builder")
         # FR-208 (proposed): an agent a seat added only builds.
@@ -34,6 +34,8 @@ module Leverage
         def may_work? = permissions.fetch("work")
         def may_deliver? = permissions.fetch("deliver")
         def may_create? = operations.include?("create_task")
+        def reads_board? = operations.include?("get_project_board")
+        def board_project_list = board_projects.empty? ? "none yet" : board_projects.map { |id| "`#{id}`" }.join(", ")
         def turned_off? = !enabled
         def may_run_subagents? = subagents_enabled && (builds? || reviews?)
         def mention_context = MENTION_CONTEXT
@@ -65,12 +67,25 @@ module Leverage
           calls: (http_calls(operations) if connection == "http"), lease_seconds: lease_seconds(seat),
           mcp_command: (mcp_command if connection == "mcp"), permissions: permissions, models: models,
           enabled: seat.enabled, comments_renew_claim: Leverage::Rules::Catalog.at(seat.workspace_id, "comment.added").any?,
-          subagents_enabled: Leverage::Subagents.enabled?,
+          subagents_enabled: Leverage::Subagents.enabled?, board_projects: seat.board_project_ids,
           manage_agents: AgentManagement.limits(seat), added: AgentManagement.added?(seat))
         source = Rails.root.join("config", template).read
         text = ERB.new(source, trim_mode: "-").result(page.get_binding)
         answer = { role: role, connection: connection, permissions: permissions, models: models, text: "#{text.strip}\n" }
-        answer.merge(management_fields(seat))
+        answer.merge!(management_fields(seat))
+        gated = gated_operations(seat)
+        gated.empty? ? answer : answer.merge(gated_operations: gated)
+      end
+
+      # The agent operations behind a server setting (`x-leverage-gated` in
+      # the interface schema), each with the check of its setting. While a
+      # setting is off its operation is absent from `gated_operations`, so
+      # the MCP server's tools are unchanged; the field is absent while
+      # every setting is off.
+      GATES = { "get_project_board" => -> { ProjectBoard.enabled? } }.freeze
+
+      def gated_operations(seat)
+        Roles::DEFINITIONS.fetch(seat.role).fetch("operations").select { |operation| GATES[operation]&.call }
       end
 
       # FR-207, FR-208 (proposed): only while the switch is on, the seat's
@@ -113,6 +128,9 @@ module Leverage
           # A seat the owner has turned off is refused the call (UX-13c).
           when "create_task" then seat.enabled && Permissions.creates?(seat)
           when "report_model" then seat.credential_id.nil?
+          # FR-213, FR-215 (proposed): listed only while the server setting
+          # is on, for an enabled seat with Read the board.
+          when "get_project_board" then seat.enabled && Permissions.reads_board?(seat)
           else true
           end
         end

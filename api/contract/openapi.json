@@ -8876,6 +8876,100 @@
         }
       }
     },
+    "/v1/board": {
+      "get": {
+        "operationId": "get_project_board",
+        "summary": "Read the board of the projects the owner named for this seat: each task's state, holder and whether it is held, and a count per project of listed Needs you items.",
+        "description": "Proposed (FR-213 to FR-215, ADR 0044), behind the server setting `LEVERAGE_BOARD_READ_ENABLED`, off unless it is `true`. The server checks in this order: the setting (off: 409 `forbidden` for every seat), the seat (a seat without Read the board, a disabled seat, or a `project_id` not on the seat's list: 409 `forbidden`, whether or not the project exists), the cursor (400 `malformed`, one message for every bad cursor), then the rate limit (429 `board_read_limit` after 30 reads in any 60 seconds, with `Retry-After`). A page holds at most 500 tasks, ordered by creation time and then id, and is one snapshot; it carries no position of the workspace's log. It writes no event, renews no lease and clears no `GET /v1/next` kind; the only row it writes is the read's own count.",
+        "tags": [
+          "agent"
+        ],
+        "x-leverage-caller": "any",
+        "x-leverage-command": [
+          "read"
+        ],
+        "x-leverage-gated": "LEVERAGE_BOARD_READ_ENABLED",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "description": "Narrows the answer to one of the seat's named projects.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "The `next_cursor` of the previous page, read with the same `project_id`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            }
+          }
+        ],
+        "security": [
+          {
+            "seatBearer": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "409": {
+            "description": "The read was refused: `forbidden`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "429": {
+            "description": "429 `board_read_limit`: the seat made 30 board reads in the last 60 seconds.",
+            "headers": {
+              "Retry-After": {
+                "required": true,
+                "description": "The number of whole seconds until the seat may read the board again.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransportError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/chat": {
       "get": {
         "operationId": "get_chat",
@@ -15019,7 +15113,7 @@
       "TransportError": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Transport errors (IF-3), outside the registry refusals: 400 malformed, 401 unauthenticated, 404 not_found, 422 key_reused (same key, different body) or invalid (a body that fails its schema, including a link or work reference carrying sign-in details). The list of agents a seat added returns 404 not_found, as a call that does not exist, while the agent management switch is off or the seat may not manage agents (FR-207, proposed). Hosted sign-in can also return 401 device_session_expired, 403 account_mismatch, 422 local_password_required, 429 local_password_rate_limited or 503 service_unavailable. A locked workspace returns 423 workspace_locked.",
+        "description": "Transport errors (IF-3), outside the registry refusals: 400 malformed, 401 unauthenticated, 404 not_found, 422 key_reused (same key, different body) or invalid (a body that fails its schema, including a link or work reference carrying sign-in details). The list of agents a seat added returns 404 not_found, as a call that does not exist, while the agent management switch is off or the seat may not manage agents (FR-207, proposed). Hosted sign-in can also return 401 device_session_expired, 403 account_mismatch, 422 local_password_required, 429 local_password_rate_limited or 503 service_unavailable. The board read (get_project_board) can return 429 board_read_limit, with Retry-After, after 30 reads in any 60 seconds. A locked workspace returns 423 workspace_locked.",
         "properties": {
           "error": {
             "type": "object",
@@ -15038,6 +15132,7 @@
                   "workspace_locked",
                   "local_password_required",
                   "local_password_rate_limited",
+                  "board_read_limit",
                   "service_unavailable"
                 ]
               },
@@ -19551,6 +19646,10 @@
           "permissions": {
             "$ref": "#/components/schemas/SeatPermissions"
           },
+          "board_read": {
+            "$ref": "#/components/schemas/BoardReadPermission",
+            "description": "Proposed (FR-213): Read the board and its projects. Present only while the server setting `LEVERAGE_BOARD_READ_ENABLED` is on."
+          },
           "manage_agents": {
             "anyOf": [
               {
@@ -19690,6 +19789,10 @@
           "permissions": {
             "$ref": "#/components/schemas/SeatPermissions"
           },
+          "board_read": {
+            "$ref": "#/components/schemas/BoardReadPermission",
+            "description": "Proposed (FR-213): omitted is off with no project. Refused `invalid_state` while the server setting `LEVERAGE_BOARD_READ_ENABLED` is off."
+          },
           "binding": {"$ref": "#/components/schemas/SolutionBinding"},
           "manage_agents": {
             "anyOf": [
@@ -19765,6 +19868,10 @@
           },
           "permissions": {
             "$ref": "#/components/schemas/SeatPermissions"
+          },
+          "board_read": {
+            "$ref": "#/components/schemas/BoardReadPermission",
+            "description": "Proposed (FR-213): the whole set. Refused `invalid_state` while the server setting `LEVERAGE_BOARD_READ_ENABLED` is off; turning the setting off keeps what was set."
           },
           "manage_agents": {
             "anyOf": [
@@ -24651,6 +24758,11 @@
               "$ref": "#/components/schemas/Seat"
             }
           },
+          "board_read_offered": {
+            "type": "boolean",
+            "const": true,
+            "description": "Proposed (FR-213): present, and true, only while the server setting `LEVERAGE_BOARD_READ_ENABLED` is on; then Connect and Change offer Read the board. Absent means off."
+          },
           "as_of_seq": {
             "type": "integer",
             "minimum": 0,
@@ -27202,6 +27314,18 @@
               "$ref": "#/components/schemas/CatalogModel"
             }
           },
+          "gated_operations": {
+            "type": "array",
+            "description": "Present only while a server setting that gates an agent operation (`x-leverage-gated`) is on: the gated operations the seat's role lists, which an MCP server adds to its tools. Absent while every such setting is off.",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "get_project_board"
+              ]
+            }
+          },
           "manage_agents": {
             "$ref": "#/components/schemas/ManageAgents",
             "description": "The seat's Manage agents limits, present only while the switch is on and the seat has Manage agents: the text then lists the calls of FR-208 and FR-209 (proposed)."
@@ -27241,6 +27365,234 @@
                 ]
               }
             ]
+          }
+        ]
+      },
+      "BoardReadPermission": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Proposed (FR-213, ADR 0044): Read the board, a seat permission off unless the owner turns it on, and the projects it may read. Set only while the server setting `LEVERAGE_BOARD_READ_ENABLED` is on; while it is off, Connect and Change refuse it with `invalid_state`. `project_ids` is the whole list, each a project of the workspace whose content has not been deleted, at most 100, none twice: 422 `invalid` otherwise.",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "project_ids": {
+            "type": "array",
+            "maxItems": 100,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": [
+          "on",
+          "project_ids"
+        ],
+        "examples": [
+          {
+            "on": true,
+            "project_ids": [
+              "00000000-0000-4000-8000-000000000901"
+            ]
+          }
+        ]
+      },
+      "BoardReadSeat": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A seat as the board read shows it: its id and its name as the owner set it, with any token-shaped text filtered (FR-215).",
+        "properties": {
+          "seat_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "seat_id",
+          "name"
+        ],
+        "examples": [
+          {
+            "seat_id": "00000000-0000-4000-8000-000000000902",
+            "name": "example"
+          }
+        ]
+      },
+      "BoardReadTask": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One task of a named project whose content has not been deleted (FR-214). `held` is true while the task has any open hold; no hold reason, hold time, lease due time or blocked flag is given. `state_changed_at` is when its state last changed, which a hold does not touch. `title` has token-shaped text filtered.",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ideas",
+              "backlog",
+              "ready",
+              "working",
+              "in_review",
+              "finishing",
+              "done",
+              "cancelled"
+            ]
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ]
+          },
+          "round": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "holder": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BoardReadSeat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "builder": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BoardReadSeat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state_changed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "held": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "task_id",
+          "project_id",
+          "title",
+          "state",
+          "priority",
+          "round",
+          "holder",
+          "builder",
+          "state_changed_at",
+          "held"
+        ],
+        "examples": [
+          {
+            "task_id": "00000000-0000-4000-8000-000000000903",
+            "project_id": "00000000-0000-4000-8000-000000000901",
+            "title": "example",
+            "state": "working",
+            "priority": "normal",
+            "round": 0,
+            "holder": {
+              "seat_id": "00000000-0000-4000-8000-000000000902",
+              "name": "example"
+            },
+            "builder": {
+              "seat_id": "00000000-0000-4000-8000-000000000902",
+              "name": "example"
+            },
+            "state_changed_at": "2026-01-01T00:00:00Z",
+            "held": false
+          }
+        ]
+      },
+      "BoardReadProject": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One named project of the answer and the count of open Needs you items whose subject is a task of that project and whose kind is Past the round limit, Access request or A task an agent added needs its contract (FR-214). No other kind is counted.",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "needs_you_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "project_id",
+          "needs_you_count"
+        ],
+        "examples": [
+          {
+            "project_id": "00000000-0000-4000-8000-000000000901",
+            "needs_you_count": 0
+          }
+        ]
+      },
+      "BoardRead": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Proposed (FR-214, FR-215): one page of the board of the seat's named projects, one snapshot, with no position of the workspace's log. `projects` lists every named project the page was read for (or the one `project_id` named), in the order the owner named them. `tasks` holds at most 500, by creation time and then id. `next_cursor` is null on the last page.",
+        "properties": {
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BoardReadProject"
+            }
+          },
+          "tasks": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "$ref": "#/components/schemas/BoardReadTask"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "projects",
+          "tasks",
+          "next_cursor"
+        ],
+        "examples": [
+          {
+            "projects": [
+              {
+                "project_id": "00000000-0000-4000-8000-000000000901",
+                "needs_you_count": 0
+              }
+            ],
+            "tasks": [],
+            "next_cursor": null
           }
         ]
       },

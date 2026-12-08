@@ -38,6 +38,7 @@ module Leverage
         "get_owner_command" => "v1/owner/commands#show",
         "list_events" => "v1/owner/events#index",
         "get_chat" => "v1/agent/chat#index",
+        "get_project_board" => "v1/agent/board#show",
         "get_owner_chat" => "v1/owner/chat#index",
         "post_chat_message" => "v1/owner/chat#create",
         "delete_chat_message" => "v1/owner/chat#delete_content",

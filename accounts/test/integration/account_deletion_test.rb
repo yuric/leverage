@@ -69,7 +69,8 @@ class AccountDeletionTest < ActionDispatch::IntegrationTest
     refute_includes log, EMAIL
     refute_includes log, PASSWORD
     refute_includes log, native
-    refute_includes log, original_id
+    # The one record of the deletion that outlives a database restore.
+    assert_includes log, "ACCOUNT_DELETED id=#{original_id} at="
     assert_includes log, "Account deleted"
 
     assert_empty User.all
@@ -102,6 +103,7 @@ class AccountDeletionTest < ActionDispatch::IntegrationTest
     assert_equal [EMAIL], mail.to
     assert_equal "Your Leverage account is deleted", mail.subject
     assert_match(/workspace stays locked/, mail.body.decoded)
+    assert_match(/write to info@ageoflever\.com/, mail.body.decoded)
     assert_empty AccountDeletionNotice.all
     refute AccountDeletionNotice.deliver_next
 

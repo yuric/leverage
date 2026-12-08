@@ -36,8 +36,9 @@ module Leverage
       # answer only (FR-209), as issue_landing_prompt gives them.
       #
       # Params: "name", "role", "provider", "model", "effort",
-      # "strength_rank", "credential_id", "permissions", "manage_agents";
-      # from a seat also "connection" and "address".
+      # "strength_rank", "credential_id", "permissions", "manage_agents",
+      # "board_read" (FR-213, proposed, only while LEVERAGE_BOARD_READ_ENABLED
+      # is on); from a seat also "connection" and "address".
       class ConnectSeat < Entry
         ROLES = Contract.list("seat_roles").freeze
 
@@ -60,6 +61,7 @@ module Leverage
 
           @model, @effort = params.values_at("model", "effort").map(&:to_s)
           @permissions = params.key?("permissions") ? Permissions.columns(params.fetch("permissions")) : {}
+          load_board_read(ctx, params["board_read"])
           params["credential_id"] ? load_login(ctx, params["credential_id"]) : load_own
           load_manage_agents(ctx, params)
         end
@@ -67,7 +69,7 @@ module Leverage
         def refusals(ctx)
           return [ @manager_refusal ] if @manager_refusal
 
-          causes = [ state_refusal(nil) ].compact
+          causes = [ state_refusal(nil), board_read_refusal ].compact
           return causes unless @manager
 
           causes + AgentManagement.limit_refusals(@manager, @manager_fields, own: @credential.nil?) +
@@ -95,10 +97,11 @@ module Leverage
             return
           end
 
-          permissions = @permissions.presence || Permissions::COLUMNS.values.index_with(true)
+          permissions = @permissions.slice(*Permissions::COLUMNS.values).presence ||
+            Permissions::COLUMNS.values.index_with(true)
           @manager_fields = { role: @role, credential_id: @credential&.id, provider: @provider,
                               permissions: permissions, strength_rank: @strength_rank,
-                              manage_agents: params["manage_agents"] }
+                              manage_agents: params["manage_agents"], board_read: params.key?("board_read") }
         end
 
         # FR-209: the agent's token and landing prompt, in this answer only.
@@ -109,6 +112,20 @@ module Leverage
           seat.update!(token_hash: Tokens.digest(token))
           @once = { "seat_token" => token, "connection" => connection,
                     "text" => Reads::LandingPrompt.call(address: address, token: token, connection: connection) }
+        end
+
+        # FR-213 (proposed): Read the board is set only while the server
+        # setting is on; while it is off a request that names it is
+        # refused invalid_state and changes nothing.
+        def load_board_read(ctx, set)
+          @board_read_off = !set.nil? && !Reads::ProjectBoard.enabled?
+          return if set.nil? || @board_read_off
+
+          @permissions = @permissions.merge(Permissions.board_read_columns(ctx.workspace.id, set))
+        end
+
+        def board_read_refusal
+          Refusal.new(code: "invalid_state", reason: Reads::ProjectBoard::OFF) if @board_read_off
         end
 
         def load_login(ctx, credential_id)

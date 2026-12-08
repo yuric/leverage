@@ -90,34 +90,41 @@ actor ToolCaller {
         return result
     }
 
-    /// What the seat's latest join instructions said of Manage agents
-    /// (FR-208, proposed): whether they carry its limits, and whether they
-    /// name the seat that added it. Neither until the agent reads them, so
-    /// the tools stay as they were before Manage agents. The session makes no
-    /// call of its own to learn them: the agent reads its join instructions.
+    /// What the seat's latest join instructions said that changes its tools:
+    /// the gated operations (`GatedAgentTools`, FR-215) they named in
+    /// `gated_operations`, whether they carry Manage agents limits, and
+    /// whether they name the seat that added it (FR-208). Nothing until they
+    /// say so, so the tools stay as they were while every setting is off. The
+    /// session makes no call of its own to learn it: the agent reads its join
+    /// instructions first.
     struct JoinFields: Equatable, Sendable {
+        var gatedOperations: Set<String> = []
         var managing = false
         var added = false
     }
 
     private(set) var joinFields = JoinFields()
-    private var joinFieldsChanged = false
+    private var toolListChanged = false
 
-    /// True once after the join fields change, when the tool list should be
-    /// listed again.
-    func takeJoinFieldsChange() -> Bool {
-        defer { joinFieldsChanged = false }
-        return joinFieldsChanged
+    /// The gated operations the latest join instructions named.
+    var gatedOperations: Set<String> { joinFields.gatedOperations }
+
+    /// True once after the join instructions change the tools, when the
+    /// server sends `notifications/tools/list_changed`.
+    func takeToolListChange() -> Bool {
+        defer { toolListChanged = false }
+        return toolListChanged
     }
 
     private func observeJoin(_ result: ToolResult) {
         guard !result.isError, let body = result.response?.body else { return }
         let fields = JoinFields(
+            gatedOperations: Set((body["gated_operations"]?.arrayValue ?? []).compactMap(\.stringValue)),
             managing: (body["manage_agents"]?.objectValue).map { !$0.isEmpty } ?? false,
             added: body["added_by_seat_id"]?.stringValue != nil)
         if fields != joinFields {
             joinFields = fields
-            joinFieldsChanged = true
+            toolListChanged = true
         }
     }
 

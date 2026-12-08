@@ -69,9 +69,12 @@ class JoinTest < ActionDispatch::IntegrationTest
         refute response.body.include?(seat.token_hash), "The response contains the token digest"
         refute_match(/<%|%>/, text)
 
-        # The calls of a seat with Manage agents are listed only while the
-        # server switch is on and the seat has it (FR-207, proposed).
-        allowed = entry.fetch("operations") - MANAGE_AGENTS
+        # Read the board is off for a new seat, and its server setting is
+        # off here, so the board read is never listed (FR-213, proposed;
+        # ProjectBoardTest lists it with both on). The calls of a seat with
+        # Manage agents are listed only while the server switch is on and
+        # the seat has it (FR-207).
+        allowed = entry.fetch("operations") - %w[get_project_board] - MANAGE_AGENTS
         if connection == "http"
           assert_includes text, seat.name
           assert_includes text, ADDRESS

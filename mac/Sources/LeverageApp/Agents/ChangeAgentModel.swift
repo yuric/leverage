@@ -49,6 +49,11 @@ final class ChangeAgentModel {
     var strengthRank: Int
     var enabled: Bool
     var permissions: SeatPermissions
+    /// The board read, prefilled from the seat; shown only while offered (FR-213).
+    var boardRead: BoardReadPermission
+    let boardReadOffered: Bool
+    /// The workspace's projects, read by `load()` while the board read is offered.
+    private(set) var boardProjects: [Project] = []
     /// Manage agents as the seat has it now, to change its limits or turn it off (FR-207).
     var manage: ManageAgentsDraft
     /// Whether the server's agent management switch is on; the form offers
@@ -71,8 +76,10 @@ final class ChangeAgentModel {
     init(
         api: any OwnerAPI, seat: Seat, credentials: [ConnectAgentModel.CredentialChoice], holdsTask: Bool = false,
         onChanged: @escaping @MainActor () async -> Void, tables: ProviderTables = .generated,
-        offersManageAgents: Bool = false
+        boardReadOffered: Bool = false, offersManageAgents: Bool = false
     ) {
+        self.boardReadOffered = boardReadOffered
+        boardRead = seat.boardRead ?? BoardReadPermission()
         self.offersManageAgents = offersManageAgents
         manage = ManageAgentsDraft(seat.manageAgents)
         self.api = api
@@ -90,6 +97,12 @@ final class ChangeAgentModel {
         let stored = seat.strengthRank.flatMap(AgentStrength.init(rawValue:)) ?? .standard
         originalStrengthRank = stored.rawValue
         strengthRank = stored.rawValue
+    }
+
+    /// Reads the projects the board read can name; nothing is read unless offered.
+    func load() async {
+        guard boardReadOffered, let list = try? await api.listProjects() else { return }
+        boardProjects = list.projects
     }
 
     var title: String { AgentsCopy.changeTitle.filled(["name": seat.name]) }
@@ -221,6 +234,7 @@ final class ChangeAgentModel {
             credentialID: login,
             enabled: enabled != seat.enabled ? enabled : nil,
             permissions: permissions != seat.permissions ? permissions : nil,
+            boardRead: boardReadOffered && boardRead != (seat.boardRead ?? BoardReadPermission()) ? boardRead : nil,
             manageAgents: manageSetting)
         return request == ChangeSeatRequest() ? nil : request
     }

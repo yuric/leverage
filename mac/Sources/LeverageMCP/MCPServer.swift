@@ -10,32 +10,18 @@ struct MCPServer: Sendable {
     private let stdio: StdioTransport
     private let caller: ToolCaller
     private let catalog: ToolCatalog
-    private let role: SeatRole?
     private let log: Log
     private let token: String
 
-    /// `role` filters the tools a join read adds or removes (FR-208); the
-    /// session never reads the join itself: the agent's own `get_join`
-    /// result says what to list, and changes the list with
-    /// notifications/tools/list_changed.
     init(
         input: FileHandle, output: FileHandle, caller: ToolCaller, catalog: ToolCatalog,
-        log: Log, token: String, role: SeatRole? = nil
+        log: Log, token: String
     ) {
         stdio = StdioTransport(input: input, output: output)
         self.caller = caller
         self.catalog = catalog
-        self.role = role
         self.log = log
         self.token = token
-    }
-
-    /// The tools as the agent's latest join instructions show them: the
-    /// catalog as given until they carry Manage agents or Added by.
-    private func currentCatalog() async -> ToolCatalog {
-        let fields = await caller.joinFields
-        guard fields != ToolCaller.JoinFields() else { return catalog }
-        return ToolCatalog(role: role, managing: fields.managing, added: fields.added)
     }
 
     func run() async throws {
@@ -63,12 +49,23 @@ struct MCPServer: Sendable {
             } else if let reply = await dispatch(value) {
                 try stdio.write(reply)
             }
-            // FR-208 (proposed): the join instructions said Manage agents or
-            // Added by changed, so the tools change.
-            if await caller.takeJoinFieldsChange() {
+            // FR-215, FR-208: the agent's join instructions named other gated
+            // operations, or said Manage agents or Added by changed, so the
+            // tools gain or lose them.
+            if await caller.takeToolListChange() {
                 try stdio.write(["jsonrpc": "2.0", "method": "notifications/tools/list_changed"] as JSONRPC.Object)
             }
         }
+    }
+
+    /// The tools as the agent's latest join instructions show them: the
+    /// catalog's, a gated tool only while they name it, the Manage agents
+    /// tools only while they carry its limits, and no review or job tool
+    /// while they name the seat that added it (FR-208). No call is made to
+    /// learn this.
+    private func currentCatalog() async -> ToolCatalog {
+        let fields = await caller.joinFields
+        return fields == ToolCaller.JoinFields() ? catalog : catalog.applying(fields)
     }
 
     private func dispatch(_ value: Any) async -> JSONRPC.Object? {
@@ -90,8 +87,7 @@ struct MCPServer: Sendable {
         case "tools/list":
             return JSONRPC.result(["tools": await currentCatalog().tools.map(\.wireValue)], id: id)
         case "tools/call":
-            let catalog = await currentCatalog()
-            guard let name = params?["name"] as? String, let tool = catalog.tool(named: name),
+            guard let name = params?["name"] as? String, let tool = await currentCatalog().tool(named: name),
                   let arguments = Self.arguments(params?["arguments"]) else {
                 await caller.recordActivity()
                 return JSONRPC.error(.invalidParams, id: id)
@@ -133,4 +129,3 @@ struct MCPServer: Sendable {
         return try? LeverageJSON.decoder().decode([String: JSONValue].self, from: data)
     }
 }
-

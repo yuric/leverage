@@ -106,7 +106,7 @@ struct ManageAgentsToolsTests {
             let server = MCPServer(
                 input: input.fileHandleForReading, output: output.fileHandleForWriting,
                 caller: ToolCaller(transport: transport), catalog: ToolCatalog(role: .general), log: log,
-                token: "fixture-seat-value", role: .general)
+                token: "fixture-seat-value")
             try await server.run()
         }
         _ = try client.initialize(protocolVersion: "2025-06-18")

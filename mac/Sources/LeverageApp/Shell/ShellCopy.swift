@@ -43,7 +43,7 @@ enum ShellCopy: OwnerFacingCopy {
 
     // One sentence for each transport error.
     case transportAccountMismatch, transportServiceUnavailable
-    case transportMalformed, transportUnauthenticated, transportNotFound, transportKeyReused, transportInvalid
+    case transportMalformed, transportUnauthenticated, transportNotFound, transportKeyReused, transportInvalid, transportBoardReadLimit
 
     // Anything else.
     case cannotReach, somethingWentWrong
@@ -195,6 +195,7 @@ enum ShellCopy: OwnerFacingCopy {
         case .transportUnauthenticated: "Your sign-in ended. Sign in again."
         case .transportNotFound: "That is no longer there."
         case .transportKeyReused: "That was already sent with different details. Try again."
+        case .transportBoardReadLimit: "Too many board reads. Wait a minute and try again."
         case .transportInvalid: "Something in that is not valid. Check it and try again."
         case .workspaceLocked: "Your workspace is temporarily locked. Try again in a moment."
         case .deviceSessionExpired: "Your workspace session expired. Connect to the internet to reopen it."
@@ -241,6 +242,7 @@ enum ShellCopy: OwnerFacingCopy {
         case .localPasswordRateLimited: .earlierPasswordRateLimited
         case .serviceUnavailable: .transportServiceUnavailable
         case .malformed: .transportMalformed
+        case .boardReadLimit: .transportBoardReadLimit
         case .unauthenticated: .transportUnauthenticated
         case .deviceSessionExpired: .deviceSessionExpired
         case .notFound: .transportNotFound

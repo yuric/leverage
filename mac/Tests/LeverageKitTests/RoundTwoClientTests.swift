@@ -88,3 +88,38 @@ struct RoundTwoClientTests {
                          "criteria": .array([.object(["text": .string("Review totals"), "kind": .string("review")])])])
     }
 }
+
+@Suite("Board read in the seat models (FR-213)")
+struct BoardReadModelTests {
+    private let project = UUID(uuidString: "00000000-0000-4000-8000-0000000004a1")!
+    private let seatJSON = """
+        {"id":"00000000-0000-4000-8000-000000000301","name":"Builder","provider":"claude",
+         "role":"builder","enabled":true,"paused":false,"wanted_running":false,
+         "permissions":{"work":true,"deliver":true,"create":true}
+        """
+
+    @Test("A roster decodes with and without the board read fields")
+    func decodesRoster() throws {
+        let without = Data("{\"seats\":[\(seatJSON)}],\"as_of_seq\":3}".utf8)
+        let absent = try LeverageJSON.decoder().decode(SeatsList.self, from: without)
+        #expect(!absent.boardReadOffered)
+        #expect(absent.seats[0].boardRead == nil)
+        let with = Data("""
+            {"seats":[\(seatJSON),"board_read":{"on":true,"project_ids":["\(project.uuidString.lowercased())"]}}],
+             "as_of_seq":3,"board_read_offered":true}
+            """.utf8)
+        let offered = try LeverageJSON.decoder().decode(SeatsList.self, from: with)
+        #expect(offered.boardReadOffered)
+        #expect(offered.seats[0].boardRead == BoardReadPermission(on: true, projectIDs: [project]))
+    }
+
+    @Test("Requests carry no board_read key unless one is given")
+    func requestBodies() {
+        #expect(FakeCall.json(ConnectSeatRequest(name: "Builder", role: .builder))?["board_read"] == nil)
+        #expect(FakeCall.json(ChangeSeatRequest(enabled: false))?["board_read"] == nil)
+        let expected: JSONValue = .object(["on": .bool(true), "project_ids": .array([.string(project.uuidString.lowercased())])])
+        let permission = BoardReadPermission(on: true, projectIDs: [project])
+        #expect(FakeCall.json(ConnectSeatRequest(name: "Builder", role: .builder, boardRead: permission))?["board_read"] == expected)
+        #expect(FakeCall.json(ChangeSeatRequest(boardRead: permission))?["board_read"] == expected)
+    }
+}

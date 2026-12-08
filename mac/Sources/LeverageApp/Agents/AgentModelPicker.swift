@@ -105,3 +105,43 @@ struct AgentPermissionsFields: View {
         }
     }
 }
+
+/// The board read: a toggle and, when on, the workspace's projects to pick
+/// from. Shown only while the server offers it (FR-213).
+struct AgentBoardReadFields: View {
+    @Binding var boardRead: BoardReadPermission
+    let projects: [Project]
+
+    var body: some View {
+        FormField(label: AgentsCopy.mayReadBoard.text) {
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle(AgentsCopy.mayReadBoard.text, isOn: $boardRead.on)
+                    .toggleStyle(.checkbox)
+                if boardRead.on {
+                    if projects.isEmpty {
+                        Text(AgentsCopy.boardNoProjects.text)
+                            .font(.system(size: Tokens.FontSize.small))
+                            .foregroundStyle(Tokens.Palette.text2)
+                    } else {
+                        Text(AgentsCopy.boardProjectsLabel.text)
+                            .font(.system(size: Tokens.FontSize.small))
+                            .foregroundStyle(Tokens.Palette.text2)
+                        ForEach(projects, id: \.id) { project in
+                            Toggle(isOn: selection(project.id)) { Text(verbatim: project.name) }
+                                .toggleStyle(.checkbox)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func selection(_ id: UUID) -> Binding<Bool> {
+        Binding(
+            get: { boardRead.projectIDs.contains(id) },
+            set: { chosen in
+                boardRead.projectIDs.removeAll { $0 == id }
+                if chosen { boardRead.projectIDs.append(id) }
+            })
+    }
+}

@@ -382,6 +382,29 @@ public struct ManageAgents: Codable, Equatable, Sendable {
     }
 }
 
+/// `BoardReadPermission`: whether a seat may read the board, and of which
+/// projects (FR-213). Present only while the server offers it.
+public struct BoardReadPermission: Codable, Equatable, Sendable {
+    public var on: Bool
+    public var projectIDs: [UUID]
+
+    public init(on: Bool = false, projectIDs: [UUID] = []) {
+        self.on = on
+        self.projectIDs = projectIDs
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case on
+        case projectIDs = "project_ids"
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(on, forKey: .on)
+        try container.encodeIDs(projectIDs, forKey: .projectIDs)
+    }
+}
+
 /// `Seat`: one agent seat.
 public struct Seat: Codable, Equatable, Sendable {
     public let id: UUID
@@ -409,6 +432,8 @@ public struct Seat: Codable, Equatable, Sendable {
     public let present: Bool?
     /// True for an automatic restart, false when its failure item is open.
     public let restartPending: Bool?
+    /// The seat's board read; nil when the server does not offer it.
+    public let boardRead: BoardReadPermission?
     /// Present only while the server's agent management switch is on (FR-207).
     public let manageAgents: ManageAgents?
     /// The seat that added this one (FR-208); nil when the owner did, or when
@@ -422,9 +447,10 @@ public struct Seat: Codable, Equatable, Sendable {
         strengthRank: Int? = nil, credentialID: UUID? = nil, enabled: Bool = true, paused: Bool = false,
         lastPolledAt: Date? = nil, runState: SeatRunState? = nil, removedAt: Date? = nil, wantedRunning: Bool = false,
         runCredentialID: UUID? = nil, runStopReason: RunStopReason? = nil, permissions: SeatPermissions = .init(),
-        present: Bool? = nil, restartPending: Bool? = nil, manageAgents: ManageAgents? = nil,
-        addedBySeatID: UUID? = nil, addedByName: String? = nil
+        present: Bool? = nil, restartPending: Bool? = nil, boardRead: BoardReadPermission? = nil,
+        manageAgents: ManageAgents? = nil, addedBySeatID: UUID? = nil, addedByName: String? = nil
     ) {
+        self.boardRead = boardRead
         self.manageAgents = manageAgents
         self.addedBySeatID = addedBySeatID
         self.addedByName = addedByName
@@ -460,6 +486,7 @@ public struct Seat: Codable, Equatable, Sendable {
         case runCredentialID = "run_credential_id"
         case runStopReason = "run_stop_reason"
         case restartPending = "restart_pending"
+        case boardRead = "board_read"
         case manageAgents = "manage_agents"
         case addedBySeatID = "added_by_seat_id"
         case addedByName = "added_by_name"
@@ -470,15 +497,33 @@ public struct Seat: Codable, Equatable, Sendable {
 public struct SeatsList: Codable, Equatable, Sendable {
     public let seats: [Seat]
     public let asOfSeq: Int
+    /// True only while the server offers the board read; absent means off.
+    public let boardReadOffered: Bool
 
-    public init(seats: [Seat], asOfSeq: Int) {
+    public init(seats: [Seat], asOfSeq: Int, boardReadOffered: Bool = false) {
         self.seats = seats
         self.asOfSeq = asOfSeq
+        self.boardReadOffered = boardReadOffered
     }
 
     enum CodingKeys: String, CodingKey {
         case seats
         case asOfSeq = "as_of_seq"
+        case boardReadOffered = "board_read_offered"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        seats = try container.decode([Seat].self, forKey: .seats)
+        asOfSeq = try container.decode(Int.self, forKey: .asOfSeq)
+        boardReadOffered = try container.decodeIfPresent(Bool.self, forKey: .boardReadOffered) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(seats, forKey: .seats)
+        try container.encode(asOfSeq, forKey: .asOfSeq)
+        if boardReadOffered { try container.encode(true, forKey: .boardReadOffered) }
     }
 }
 
@@ -546,6 +591,10 @@ public struct JoinInstructions: Codable, Equatable, Sendable {
     public let permissions: SeatPermissions
     /// The provider's models for a Prompt seat. Nil for a seat the app runs.
     public let models: [Model]?
+    /// The gated agent operations (`GatedAgentTools`) whose server setting
+    /// is on, for the MCP server to add to its tools. Nil, and absent from
+    /// the encoded value, while every such setting is off (FR-215).
+    public let gatedOperations: [String]?
     /// Present only while the agent management switch is on and the seat has
     /// Manage agents (FR-207).
     public let manageAgents: ManageAgents?
@@ -564,7 +613,7 @@ public struct JoinInstructions: Codable, Equatable, Sendable {
 
     public init(
         text: String, role: SeatRole, connection: LandingPromptConnection,
-        permissions: SeatPermissions = .init(), models: [Model]? = nil,
+        permissions: SeatPermissions = .init(), models: [Model]? = nil, gatedOperations: [String]? = nil,
         manageAgents: ManageAgents? = nil, addedBySeatID: UUID? = nil
     ) {
         self.manageAgents = manageAgents
@@ -574,10 +623,12 @@ public struct JoinInstructions: Codable, Equatable, Sendable {
         self.connection = connection
         self.permissions = permissions
         self.models = models
+        self.gatedOperations = gatedOperations
     }
 
     enum CodingKeys: String, CodingKey {
         case text, role, connection, permissions, models
+        case gatedOperations = "gated_operations"
         case manageAgents = "manage_agents"
         case addedBySeatID = "added_by_seat_id"
     }
@@ -589,6 +640,7 @@ public struct JoinInstructions: Codable, Equatable, Sendable {
         try container.encode(connection, forKey: .connection)
         try container.encode(permissions, forKey: .permissions)
         try container.encode(models, forKey: .models)
+        try container.encodeIfPresent(gatedOperations, forKey: .gatedOperations)
         try container.encodeIfPresent(manageAgents, forKey: .manageAgents)
         try container.encodeIfPresent(addedBySeatID, forKey: .addedBySeatID)
     }

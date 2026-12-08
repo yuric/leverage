@@ -51,7 +51,7 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
       assert_equal @names.fetch(key), @hosting.const_get(constant), "hosting's #{constant}"
       assert_equal @names.fetch(key), @api.const_get(constant), "the API's #{constant}"
     end
-    %w[ONE_LIKE DIGIT_READINGS LETTER_PAIRS].each do |table|
+    %w[ONE_LIKE EITHER_DIGITS LETTER_PAIRS].each do |table|
       assert_equal @hosting.const_get(table), @api.const_get(table), table
     end
   end
@@ -158,9 +158,10 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
   # Generated, so that a step of the rule changed on one side only shows:
   # for every blocked word of either copy, each letter replaced by each
   # digit (a lookalike digit added, or a digit no longer dropped) and by
-  # each letter pair, and each digit inserted at every position (digits
-  # dropped). Then every printable ASCII character before, between and
-  # after letters (the character class), and names at the rule's edges:
+  # each letter pair, and each digit inserted at every position of the
+  # word and of each of those forms with a digit (digits dropped). Then
+  # every printable ASCII character before, between and after letters
+  # (the character class), and names at the rule's edges:
   # each word alone, in a longer name, split by hyphens and digits, in
   # capitals; the hyphen, "xn--", anchor and length rules; ordinary names.
   # A few thousand names.
@@ -172,7 +173,9 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
         replaced = word.length.times.flat_map do |i|
           substitutes.map { |with| word[0...i] + with + word[(i + 1)..] }
         end
-        inserted = (0..word.length).flat_map { |i| ("0".."9").map { |digit| word.dup.insert(i, digit) } }
+        inserted = ([word] + replaced.grep(/\A[a-z]*[0-9][a-z]*\z/)).flat_map do |form|
+          (0..form.length).flat_map { |i| ("0".."9").map { |digit| form.dup.insert(i, digit) } }
+        end
         replaced + inserted + [
           word, word.upcase, "my-#{word}", "#{word}-shop", "x#{word}y", word.chars.join("-"), word.chars.join("1"),
           word.tr("oles", "0135"), word.tr("oles", "0135").upcase, word[0..-2], word[1..],
