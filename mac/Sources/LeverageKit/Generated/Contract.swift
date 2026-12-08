@@ -356,6 +356,7 @@ public enum RefusalCode: String, Codable, CaseIterable, Sendable {
     case credentialInUse = "credential_in_use"
     case duplicateName = "duplicate_name"
     case addTaskLimit = "add_task_limit"
+    case agentLimit = "agent_limit"
     case dependencyCycle = "dependency_cycle"
     case mentionLimit = "mention_limit"
     case workspaceLocked = "workspace_locked"
@@ -860,6 +861,7 @@ public enum OperationCaller: String, Codable, CaseIterable, Sendable {
     case owner
     case helper
     case `public`
+    case agentManager = "agent_manager"
 }
 
 /// registry.json `lists.operation_tags`.
@@ -1283,6 +1285,13 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case getAccessResponse = "get_access_response"
     case resolveTag = "resolve_tag"
     case downgradeTag = "downgrade_tag"
+    case connectAgent = "connect_agent"
+    case listAgents = "list_agents"
+    case changeAgent = "change_agent"
+    case pauseAgent = "pause_agent"
+    case resumeAgent = "resume_agent"
+    case removeAgent = "remove_agent"
+    case issueAgentLandingPrompt = "issue_agent_landing_prompt"
     case getAgentFloor = "get_agent_floor"
     case searchWorkspace = "search_workspace"
     case getOwnerChat = "get_owner_chat"
@@ -1465,6 +1474,13 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .getAccessResponse: return (.get, "/v1/tasks/{id}/access/{rid}", .askingSeat, .agent)
         case .resolveTag: return (.post, "/v1/tasks/{id}/tags/{tid}/resolve", .holder, .agent)
         case .downgradeTag: return (.post, "/v1/tasks/{id}/tags/{tid}/downgrade", .holder, .agent)
+        case .connectAgent: return (.post, "/v1/agents", .agentManager, .agent)
+        case .listAgents: return (.get, "/v1/agents", .agentManager, .agent)
+        case .changeAgent: return (.post, "/v1/agents/{id}/change", .agentManager, .agent)
+        case .pauseAgent: return (.post, "/v1/agents/{id}/pause", .agentManager, .agent)
+        case .resumeAgent: return (.post, "/v1/agents/{id}/resume", .agentManager, .agent)
+        case .removeAgent: return (.post, "/v1/agents/{id}/remove", .agentManager, .agent)
+        case .issueAgentLandingPrompt: return (.post, "/v1/agents/{id}/landing-prompt", .agentManager, .agent)
         case .getAgentFloor: return (.get, "/v1/owner/floor", .owner, .owner)
         case .searchWorkspace: return (.get, "/v1/owner/search", .owner, .owner)
         case .getOwnerChat: return (.get, "/v1/owner/chat", .owner, .owner)

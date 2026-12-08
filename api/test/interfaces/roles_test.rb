@@ -45,6 +45,10 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
   ROLE_INDEPENDENT = %w[get_join get_next get_command create_task report_model declare_capabilities report_cost
                         get_chat get_project_board get_mention start_mention reply_to_mention report_mention_cost fail_mention].freeze
   READS = { "get_task_briefing" => :task, "get_review_briefing" => :review }.freeze
+  # A seat with Manage agents, any role (FR-208, FR-209): covered
+  # by AgentManagementCallsTest and RolesMatrixTest, with the switch on.
+  AGENT_MANAGEMENT = %w[connect_agent list_agents change_agent pause_agent resume_agent remove_agent
+                        issue_agent_landing_prompt].freeze
 
   # Ranked no lower than forbidden in L548's order.
   HOLDER_CAUSES = %w[lease_expired task_cancelled not_holder forbidden].freeze
@@ -61,7 +65,7 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
       assert(ROLES.keys.any? { |role| ROLES.fetch(role).include?(operation_id) }, operation_id)
     end
     covered = BUILDER_CALLS + ACTION_CALLS.keys + REVIEW_CALLS + CLAIMS.values + READS.keys + JOB_CALLS + ROLE_INDEPENDENT +
-      %w[get_question get_access_response add_comment get_task_runs get_task_run_transcript record_transcript]
+      %w[get_question get_access_response add_comment get_task_runs get_task_run_transcript record_transcript] + AGENT_MANAGEMENT
     assert_equal SERVED_AGENT.sort, covered.sort
     ROLES.each { |role, operations| assert_empty ROLE_INDEPENDENT - operations, role }
     builder_only = BUILDER_CALLS + ACTION_CALLS.keys + %w[get_question get_access_response]
@@ -72,7 +76,7 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
     REVIEW_CALLS.each { |operation_id| refute_includes ROLES.fetch("builder"), operation_id }
     assert_equal %w[builder general reviewer], ROLES.keys.select { |role| ROLES.fetch(role).include?("add_comment") }.sort
     JOB_ROLES.each do |role|
-      assert_equal (JOB_CALLS + ROLE_INDEPENDENT).sort, (ROLES.fetch(role) & SERVED_AGENT).sort, role
+      assert_equal (JOB_CALLS + ROLE_INDEPENDENT + AGENT_MANAGEMENT).sort, (ROLES.fetch(role) & SERVED_AGENT).sort, role
     end
     JOB_CALLS.each { |operation_id| %w[builder reviewer].each { |role| refute_includes ROLES.fetch(role), operation_id } }
   end

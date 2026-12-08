@@ -28,19 +28,44 @@ struct ToolCatalog: Sendable {
     let capabilities: [SeatCapability] = [.mention, .proposeSolutions]
     private let role: SeatRole?
 
+    /// The seven calls of Manage agents (FR-208, FR-209). They are listed
+    /// only for a seat whose join read carries its limits.
+    static let agentManagementTools: Set<ContractOperation> = [
+        .connectAgent, .listAgents, .changeAgent, .pauseAgent, .resumeAgent, .removeAgent,
+        .issueAgentLandingPrompt,
+    ]
+
+    /// The calls a seat that another seat added never lists: it builds, and
+    /// takes no review and no job (FR-208).
+    static let reviewAndJobTools: Set<ContractOperation> = [
+        .claimNextReview, .heartbeatReview, .releaseReview, .getReviewBriefing,
+        .acknowledgeReviewBriefing, .giveVerdict, .claimNextJob, .submitJobResult,
+    ]
+
     /// The role's tools. A gated tool (`GatedAgentTools`: a whole operation
     /// behind a server setting that is off by default, marked
     /// `x-leverage-gated`) is added only when `gatedOperations`, from the
     /// agent's join instructions, names it, so the catalog is unchanged while
-    /// the setting is off (FR-215).
-    init(role: SeatRole? = nil, gatedOperations: Set<String> = []) {
+    /// the setting is off (FR-215). `managing`: the join instructions carry
+    /// Manage agents, which adds its seven calls; `added`: they name the seat
+    /// that added this one, which takes away every review and job call
+    /// (FR-208). All three empty or false is the list as it was before.
+    init(role: SeatRole? = nil, gatedOperations: Set<String> = [], managing: Bool = false, added: Bool = false) {
         self.role = role
         let entries = Self.all + Self.gated.filter { gatedOperations.contains($0.definition.name) }
-        if let role {
-            tools = entries.filter { $0.roles.contains(role) }.map(\.definition)
-        } else {
-            tools = entries.map(\.definition)
-        }
+        tools = entries
+            .filter { role == nil || $0.roles.contains(role!) }
+            .filter { managing || !Self.agentManagementTools.contains($0.definition.operation) }
+            .filter { !added || !Self.reviewAndJobTools.contains($0.definition.operation) }
+            .map(\.definition)
+    }
+
+    /// `join` is the seat's own join read. With none of its fields that
+    /// change the tools, the list is what it was before them.
+    init(role: SeatRole? = nil, join: JoinInstructions?) {
+        self.init(
+            role: role, gatedOperations: Set(join?.gatedOperations ?? []),
+            managing: join?.manageAgents != nil, added: join?.addedBySeatID != nil)
     }
 
     /// The tools to list: with the switch on, the fields it adds appear.
@@ -76,6 +101,12 @@ struct ToolCatalog: Sendable {
     /// instructions named.
     func adding(gated operations: Set<String>) -> ToolCatalog {
         ToolCatalog(role: role, gatedOperations: operations)
+    }
+
+    /// The same role's catalog as the latest join instructions show it.
+    func applying(_ fields: ToolCaller.JoinFields) -> ToolCatalog {
+        ToolCatalog(
+            role: role, gatedOperations: fields.gatedOperations, managing: fields.managing, added: fields.added)
     }
 
     func tool(named name: String) -> ToolDefinition? {

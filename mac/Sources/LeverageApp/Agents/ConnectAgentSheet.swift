@@ -27,7 +27,8 @@ struct ConnectAgentSheet: View {
                 planCheck: { [subscription = context.subscription] in await subscription.entitlementsForCount() },
                 sessionIsCurrent: { [subscription = context.subscription] in subscription.isCurrent },
                 agentActionsEnabled: agentActionsEnabled,
-                boardReadOffered: boardReadOffered)
+                boardReadOffered: boardReadOffered,
+                agentManagement: { [management = context.agentManagement] in await management.read() })
         }
         ConnectAgentForm(
             model: model,
@@ -198,6 +199,9 @@ struct ConnectAgentForm: View {
                 mayAddActions: model.offersAddActions ? $model.mayAddActions : nil)
             if model.boardReadOffered {
                 AgentBoardReadFields(boardRead: $model.boardRead, projects: model.boardProjects)
+            }
+            if model.offersManageAgents {
+                ManageAgentsFields(draft: $model.manage, credentials: model.manageCredentials, offersDefaults: true)
             }
         }
     }

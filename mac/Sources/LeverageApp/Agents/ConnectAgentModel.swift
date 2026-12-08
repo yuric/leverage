@@ -113,6 +113,11 @@ final class ConnectAgentModel {
     private(set) var boardReadOffered = false
     /// The workspace's projects, read only while the board read is offered.
     private(set) var boardProjects: [Project] = []
+    /// Manage agents, on with the default limits (FR-207, owner, 2026-12-08).
+    var manage = ManageAgentsDraft()
+    /// Whether the server's agent management switch is on: only then does the
+    /// form offer Manage agents. Read when the form loads.
+    private(set) var offersManageAgents = false
 
     private(set) var phase: Phase = .editing
     private(set) var loginRead: LoginRead = .loading
@@ -137,6 +142,8 @@ final class ConnectAgentModel {
     @ObservationIgnored private let sessionIsCurrent: @MainActor () -> Bool
     /// The roster read's `board_read_offered`, passed in by the presenter (FR-213).
     @ObservationIgnored private let offersBoardRead: Bool
+    /// Reads the server's agent management switch; off where nothing is given.
+    @ObservationIgnored private let agentManagement: @MainActor () async -> Bool
     @ObservationIgnored private var sent: (request: ConnectSeatRequest, key: IdempotencyKey)?
     @ObservationIgnored private let generalTestedProviders: [Provider]
     @ObservationIgnored private var finished = false
@@ -155,10 +162,12 @@ final class ConnectAgentModel {
         binding: SolutionBinding? = nil,
         planCheck: @escaping @MainActor () async -> PlanEntitlements? = { .unlimited },
         sessionIsCurrent: @escaping @MainActor () -> Bool = { true },
-        agentActionsEnabled: Bool = false, boardReadOffered offered: Bool = false
+        agentActionsEnabled: Bool = false, boardReadOffered offered: Bool = false,
+        agentManagement: @escaping @MainActor () async -> Bool = { false }
     ) {
         offersAddActions = agentActionsEnabled
         offersBoardRead = offered
+        self.agentManagement = agentManagement
         self.api = api
         self.tables = tables
         self.planCheck = planCheck
@@ -265,6 +274,7 @@ final class ConnectAgentModel {
     var canConnect: Bool {
         phase == .editing && !finished && !trimmedName.isEmpty
             && AgentStrength(rawValue: strengthRank) != nil
+            && (!offersManageAgents || manage.isComplete)
             && (mode == .connectsOnItsOwn || (loginRead == .loaded && isModelAvailable))
     }
 
@@ -296,6 +306,9 @@ final class ConnectAgentModel {
     func load() async {
         guard !finished, !Task.isCancelled else { return }
         loginRead = .loading
+        let switchIsOn = await agentManagement()
+        guard !finished, !Task.isCancelled else { return }
+        offersManageAgents = switchIsOn
         do {
             let list = try await api.credentials()
             guard !finished, !Task.isCancelled else { return }
@@ -331,8 +344,13 @@ final class ConnectAgentModel {
 
     // MARK: connecting
 
+    /// The credentials Manage agents may name: the ones that carry out work.
+    var manageCredentials: [CredentialChoice] { allCredentials }
+
     private func makeRequest() -> ConnectSeatRequest? {
         let typed = trimmedName
+        // Manage agents is on by default: nothing sent gives the default limits.
+        let manageAgents: Setting<ManageAgents> = offersManageAgents ? (manage.connectSetting ?? .keep) : .keep
         let effortText = effortChoices.contains { $0.value == effort } ? effort : ""
         switch mode {
         case .runOnLogin:
@@ -340,11 +358,13 @@ final class ConnectAgentModel {
             return ConnectSeatRequest(
                 name: typed, role: role, provider: login.provider, model: modelName, effort: effortText,
                 strengthRank: strengthRank, credentialID: login.id, permissions: permissions,
-                mayAddActions: offersAddActions ? mayAddActions : nil, boardRead: boardReadToSend)
+                mayAddActions: offersAddActions ? mayAddActions : nil, boardRead: boardReadToSend,
+                manageAgents: manageAgents)
         case .connectsOnItsOwn:
             return ConnectSeatRequest(
                 name: typed, role: role, provider: provider, strengthRank: strengthRank, permissions: permissions,
-                mayAddActions: offersAddActions ? mayAddActions : nil, boardRead: boardReadToSend)
+                mayAddActions: offersAddActions ? mayAddActions : nil, boardRead: boardReadToSend,
+                manageAgents: manageAgents)
         }
     }
 

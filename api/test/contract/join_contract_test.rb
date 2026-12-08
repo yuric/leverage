@@ -74,8 +74,10 @@ class JoinContractTest < Minitest::Test
     # FR-210: agent_actions_enabled is present only while the API's agent
     # actions switch is on, so it is never required. Read the board
     # (FR-215, proposed) adds `gated_operations`, optional and present
-    # only while a gated operation's server setting is on.
-    assert_equal %w[agent_actions_enabled connection gated_operations models permissions role text],
+    # only while a gated operation's server setting is on. Manage agents
+    # and who added the seat, only while the agent management switch is
+    # on (FR-207, FR-208): never required.
+    assert_equal %w[added_by_seat_id agent_actions_enabled connection gated_operations manage_agents models permissions role text],
       shape.fetch("properties").keys.sort
     assert_equal true, shape.dig("properties", "agent_actions_enabled", "const")
     assert_equal Leverage::Contract.list("seat_roles"), shape.dig("properties", "role", "enum")

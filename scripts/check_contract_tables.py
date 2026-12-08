@@ -122,6 +122,7 @@ SEAT_CALLERS = {
     "Job holder": "job_holder",
     "Task holder, reviewer or job holder": "cost_reporter",
     "Creator": "creator",
+    "Agent manager": "agent_manager",
 }
 
 

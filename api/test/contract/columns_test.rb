@@ -52,7 +52,12 @@ class ColumnsTest < Minitest::Test
     # seat's restart state and its open Needs you item (FR-050).
     # Read the board (FR-213, proposed) groups may_read_board and
     # board_project_ids, present only while LEVERAGE_BOARD_READ_ENABLED is on.
-    "Seat" => %w[permissions present restart_pending board_read],
+    # The adding seat's name, joined from it while the agent management
+    # switch is on (FR-208).
+    "Seat" => %w[permissions present restart_pending board_read added_by_name],
+    # Only while the agent management switch is on: the server's switch
+    # itself, read from its environment (FR-207).
+    "WorkspaceSettings" => %w[agent_management],
     # The short prompt with the token in it, and the connection it names
     # (GA-13). Nothing of it is stored.
     "LandingPromptIssued" => %w[text connection],

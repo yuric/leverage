@@ -68,6 +68,10 @@ final class SubscriptionModel {
     var plans: [SubscriptionPlanDetails] { planList?.plans ?? [] }
     /// A read of the plans has finished, whether or not it worked.
     private(set) var plansRead = false
+    /// Told when an answer of the service was shown, so what the plan allows
+    /// may have changed (FR-197): the plan's agents count goes to the server
+    /// from here while its agent management switch is on.
+    @ObservationIgnored var onEntitlementsChanged: (@MainActor () -> Void)?
     var offeredPlans: [SubscriptionPlanDetails] { plans.offered }
     var state: SubscriptionState { snapshot.state }
     var paymentMethod: SubscriptionPaymentMethod? { snapshot.paymentMethod }
@@ -179,6 +183,17 @@ final class SubscriptionModel {
         guard known else { return .unlimited }
         return PlanEntitlements.resolve(
             state: state, now: clock.now(), plans: planList, serviceAvailable: service.isAvailable)
+    }
+
+    /// What the plan allows, only once it is known (FR-207): nil
+    /// while the subscription or the plans are unread, or when the plan is
+    /// one the list lacks. Unlike `entitlements`, an unknown plan is never
+    /// read as unlimited; only a build with no subscription service is.
+    var knownEntitlements: PlanEntitlements? {
+        guard service.isAvailable else { return .unlimited }
+        guard known, planList != nil else { return nil }
+        let resolved = entitlements
+        return resolved.appliesLimits ? resolved : nil
     }
 
     /// The feature's name: the service's when it listed it, the app's own otherwise.
@@ -368,6 +383,7 @@ final class SubscriptionModel {
             return .failed
         }
         plansRead = true
+        onEntitlementsChanged?()
         return .shown
     }
 
@@ -428,6 +444,7 @@ final class SubscriptionModel {
             undecided = nil
             if updated != previousSnapshot || !persisted { updated = kept(updated) }
             snapshot = updated
+            onEntitlementsChanged?()
             return true
         }
         // Another payment than the one waiting: that question is over.
@@ -438,6 +455,7 @@ final class SubscriptionModel {
         let asks = undecided.map { $0.isNew == nil } ?? false
         if updated != previousSnapshot || !persisted || asks { updated = kept(updated) }
         snapshot = updated
+        onEntitlementsChanged?()
         if let notification = takeAnnouncement() { await notifier.post(notification) }
         return true
     }

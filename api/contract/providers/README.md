@@ -268,9 +268,9 @@ reply one of today's reader kinds reads (`anthropic_models`,
 
 1. `api/contract/registry.json`: a `credential_providers` entry with kind
    `api_token`, and its group in `lists.provider_groups` if new.
-2. `api/contract/openapi.json`: the name in the six provider enums
-   (`PathProvider`, `Seat`, `ConnectSeatRequest`, `Credential`,
-   `AddCredentialRequest`, `HelperRequestParams`).
+2. `api/contract/openapi.json`: the name in the seven provider enums
+   (`PathProvider`, `Seat`, `ConnectSeatRequest`, `ConnectAgentRequest`,
+   `Credential`, `AddCredentialRequest`, `HelperRequestParams`).
 3. `api/contract/readers.json`: its reader, in registry order.
 4. `api/contract/providers/<provider>.json`: `runs_work` false,
    `single_login` false, and `api`. A host not on the allow-list is a

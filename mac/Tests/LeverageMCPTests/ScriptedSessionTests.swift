@@ -58,7 +58,7 @@ struct ScriptedSessionTests {
     @Test("Read the board is listed and callable only after the agent's join instructions name it (FR-215)")
     func gatedToolFollowsTheAgentsJoinInstructions() async throws {
         let script = JoinScript(joins: [Self.join(gated: nil), Self.join(gated: ["get_project_board"]), Self.join(gated: nil)])
-        let general = AgentTools.all.filter { $0.roles.contains(.general) }.map(\.id)
+        let general = ToolCatalogTests.defaultTools.filter { $0.roles.contains(.general) }.map(\.id)
         try await withSession(transport: script.reply, role: .general) { client in
             _ = try client.initialize()
             #expect(try listedTools(client, id: 20) == general)
@@ -92,7 +92,7 @@ struct ScriptedSessionTests {
         try await withSession(transport: script.reply, role: .builder) { client in
             _ = try client.initialize()
             let started = ContinuousClock.now
-            #expect(try listedTools(client, id: 30) == AgentTools.all.filter { $0.roles.contains(.builder) }.map(\.id))
+            #expect(try listedTools(client, id: 30) == ToolCatalogTests.defaultTools.filter { $0.roles.contains(.builder) }.map(\.id))
             try client.send(request("ping", id: 31))
             #expect((try client.receive() as? [String: Any])?["id"] as? Int == 31)
             #expect(ContinuousClock.now - started < .seconds(5))

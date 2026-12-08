@@ -24,11 +24,15 @@ module Leverage
       # Params: "id" (the seat).
       class RemoveSeat < Entry
         def load(ctx)
-          @seat = Seat.find_by(id: ctx.request.params["id"], workspace_id: ctx.workspace.id, removed_at: nil)
-          raise NotFound, "No such seat" unless @seat
+          # FR-208: a seat with Manage agents acts only on its own.
+          @manager_refusal, @seat = AgentManagement.target(ctx)
         end
 
-        def refusals(_ctx) = [ state_refusal(nil) ].compact
+        def refusals(_ctx)
+          return [ @manager_refusal ] if @manager_refusal
+
+          [ state_refusal(nil) ].compact
+        end
 
         def perform(ctx)
           @seat.update!(removed_at: ctx.at)

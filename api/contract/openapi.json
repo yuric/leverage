@@ -9381,6 +9381,574 @@
         }
       }
     },
+    "/v1/agents": {
+      "get": {
+        "operationId": "list_agents",
+        "summary": "Lists the agents this seat added.",
+        "description": "The agents the seat added that are not removed, each as the roster shows it, and its limits now (FR-208). While the server switch is off it answers 404 `not_found`, as a path that does not exist.",
+        "tags": [
+          "agent"
+        ],
+        "x-leverage-caller": "agent_manager",
+        "x-leverage-command": [
+          "read"
+        ],
+        "security": [
+          {
+            "seatBearer": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentsList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "description": "404 `not_found`, as a call that does not exist, while the switch is off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransportError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The read was refused: `forbidden` (the seat is disabled, paused or lacks Manage agents).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "connect_agent",
+        "summary": "Connects an agent within this seat's limits.",
+        "description": "Runs connect_seat with the seat as actor, with the same checks, events and effects, and the seat's limits as added refusals (FR-208). An agent that connects on its own gets its token and landing prompt in this answer only (FR-209); an agent on a credential is started by the helper. While the server switch is off it answers 404 `not_found`, as a path that does not exist.",
+        "tags": [
+          "agent"
+        ],
+        "x-leverage-caller": "agent_manager",
+        "x-leverage-command": [
+          "connect_seat"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectAgentRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "seatBearer": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The command completed with the new agent; see AgentConnected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConnectedCompleted"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "description": "404 `not_found`: the server switch is off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransportError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The command was refused; the body names the cause: `forbidden` for a seat that is disabled, paused or lacks Manage agents, or for an agent outside its limits; `agent_limit` for Connect at its most at once, its 60-minute count, or the plan's agents count, or before the app has sent one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusedOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
+    "/v1/agents/{id}/change": {
+      "post": {
+        "operationId": "change_agent",
+        "summary": "Changes an agent this seat added.",
+        "description": "Runs change_seat with the seat as actor, within the limits then in force (FR-208). While the server switch is off it answers 404 `not_found`, as a path that does not exist.",
+        "tags": [
+          "agent"
+        ],
+        "x-leverage-caller": "agent_manager",
+        "x-leverage-command": [
+          "change_seat"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeSeatRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "seatBearer": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletedOutcome"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "description": "404 `not_found`: no agent this seat added by that id, removed or not its own, the seat itself included.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransportError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The command was refused; the body names the cause: `forbidden` for a seat that is disabled, paused or lacks Manage agents, or for an agent outside its limits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusedOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
+    "/v1/agents/{id}/pause": {
+      "post": {
+        "operationId": "pause_agent",
+        "summary": "Pauses an agent this seat added.",
+        "description": "Runs pause_seat with the seat as actor (FR-208). While the server switch is off it answers 404 `not_found`, as a path that does not exist.",
+        "tags": [
+          "agent"
+        ],
+        "x-leverage-caller": "agent_manager",
+        "x-leverage-command": [
+          "pause_seat"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "security": [
+          {
+            "seatBearer": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletedOutcome"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "description": "404 `not_found`: no agent this seat added by that id, removed or not its own, the seat itself included.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransportError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The command was refused; the body names the cause: `forbidden` for a seat that is disabled, paused or lacks Manage agents, or for an agent outside its limits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusedOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
+    "/v1/agents/{id}/resume": {
+      "post": {
+        "operationId": "resume_agent",
+        "summary": "Resumes an agent this seat added.",
+        "description": "Runs resume_seat with the seat as actor (FR-208). While the server switch is off it answers 404 `not_found`, as a path that does not exist.",
+        "tags": [
+          "agent"
+        ],
+        "x-leverage-caller": "agent_manager",
+        "x-leverage-command": [
+          "resume_seat"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "security": [
+          {
+            "seatBearer": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletedOutcome"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "description": "404 `not_found`: no agent this seat added by that id, removed or not its own, the seat itself included.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransportError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The command was refused; the body names the cause: `forbidden` for a seat that is disabled, paused or lacks Manage agents, or for an agent outside its limits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusedOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
+    "/v1/agents/{id}/remove": {
+      "post": {
+        "operationId": "remove_agent",
+        "summary": "Removes an agent this seat added.",
+        "description": "Runs remove_seat with the seat as actor (FR-208). The agents it added stay. While the server switch is off it answers 404 `not_found`, as a path that does not exist.",
+        "tags": [
+          "agent"
+        ],
+        "x-leverage-caller": "agent_manager",
+        "x-leverage-command": [
+          "remove_seat"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "security": [
+          {
+            "seatBearer": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletedOutcome"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "description": "404 `not_found`: no agent this seat added by that id, removed or not its own, the seat itself included.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransportError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The command was refused; the body names the cause: `forbidden` for a seat that is disabled, paused or lacks Manage agents, or for an agent outside its limits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusedOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
+    "/v1/agents/{id}/landing-prompt": {
+      "post": {
+        "operationId": "issue_agent_landing_prompt",
+        "summary": "Issues a new landing prompt for an agent this seat added.",
+        "description": "Runs issue_landing_prompt with the seat as actor: before the agent lands, a new token and prompt, in this answer only, which ends the earlier token (FR-209). While the server switch is off it answers 404 `not_found`, as a path that does not exist.",
+        "tags": [
+          "agent"
+        ],
+        "x-leverage-caller": "agent_manager",
+        "x-leverage-command": [
+          "issue_landing_prompt"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueLandingPromptRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "seatBearer": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The command completed; as issue_landing_prompt, the token and the prompt come in the first answer only, and a repeat of the key answers `repeated` true without them.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LandingPromptIssuedCompleted"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "description": "404 `not_found`: no agent this seat added by that id, removed or not its own, the seat itself included.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransportError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The command was refused; the body names the cause: `forbidden` for a seat that is disabled, paused or lacks Manage agents, or for an agent outside its limits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusedOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
     "/v1/owner/floor": {
       "get": {
         "operationId": "get_agent_floor",
@@ -14613,6 +15181,7 @@
               "credential_in_use",
               "duplicate_name",
               "add_task_limit",
+              "agent_limit",
               "dependency_cycle",
               "mention_limit",
               "workspace_locked",
@@ -14649,7 +15218,7 @@
       "TransportError": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Transport errors (IF-3), outside the registry refusals: 400 malformed, 401 unauthenticated, 404 not_found, 422 key_reused (same key, different body) or invalid (a body that fails its schema, including a link or work reference carrying sign-in details). Hosted sign-in can also return 401 device_session_expired, 403 account_mismatch, 422 local_password_required, 429 local_password_rate_limited or 503 service_unavailable. The board read (get_project_board) can return 429 board_read_limit, with Retry-After, after 30 reads in any 60 seconds. A locked workspace returns 423 workspace_locked.",
+        "description": "Transport errors (IF-3), outside the registry refusals: 400 malformed, 401 unauthenticated, 404 not_found, 422 key_reused (same key, different body) or invalid (a body that fails its schema, including a link or work reference carrying sign-in details). The list of agents a seat added returns 404 not_found, as a call that does not exist, while the agent management kill switch is off (FR-207). Hosted sign-in can also return 401 device_session_expired, 403 account_mismatch, 422 local_password_required, 429 local_password_rate_limited or 503 service_unavailable. The board read (get_project_board) can return 429 board_read_limit, with Retry-After, after 30 reads in any 60 seconds. A locked workspace returns 423 workspace_locked.",
         "properties": {
           "error": {
             "type": "object",
@@ -19038,6 +19607,27 @@
               "null"
             ],
             "minimum": 1
+          },
+          "agent_management": {
+            "type": "boolean",
+            "const": true,
+            "description": "Present unless the server's LEVERAGE_AGENT_MANAGEMENT_ENABLED kill switch is \"false\" (FR-207, ADR 0042); absent while it is off. Read only."
+          },
+          "plan_agents_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "The agents count of the owner's plan as the app last sent it; null for unlimited, or when none was sent (FR-208). Present unless the server's LEVERAGE_AGENT_MANAGEMENT_ENABLED kill switch is \"false\" (FR-207, ADR 0042); absent while it is off."
+          },
+          "plan_agents_count_sent_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the app last sent the plan's agents count, or null when it never has. Present unless the server's LEVERAGE_AGENT_MANAGEMENT_ENABLED kill switch is \"false\" (FR-207, ADR 0042); absent while it is off."
           }
         },
         "required": [
@@ -19095,6 +19685,14 @@
             ],
             "minimum": 60,
             "maximum": 86400
+          },
+          "plan_agents_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "The agents count of the owner's plan, which the app sends when it reads the plans (FR-197); null for unlimited, from a build with no subscription service. The server takes it as sent and does not check it with the subscription service. 422 `invalid` while LEVERAGE_AGENT_MANAGEMENT_ENABLED is \"false\" (FR-208)."
           }
         },
         "required": [],
@@ -19246,6 +19844,32 @@
           "board_read": {
             "$ref": "#/components/schemas/BoardReadPermission",
             "description": "Proposed (FR-213): Read the board and its projects. Present only while the server setting `LEVERAGE_BOARD_READ_ENABLED` is on."
+          },
+          "manage_agents": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManageAgents"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The seat's Manage agents limits now, the default ones included, or null while it is off: the owner turned it off, or a seat added this one and the owner gave it none. Present unless the server's LEVERAGE_AGENT_MANAGEMENT_ENABLED kill switch is \"false\" (FR-207, ADR 0042); absent while it is off."
+          },
+          "added_by_seat_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The seat that added this one, or null for a seat the owner connected (FR-208). Present unless the server's LEVERAGE_AGENT_MANAGEMENT_ENABLED kill switch is \"false\" (FR-207, ADR 0042); absent while it is off."
+          },
+          "added_by_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the seat that added this one, removed or not, or null. Present unless the server's LEVERAGE_AGENT_MANAGEMENT_ENABLED kill switch is \"false\" (FR-207, ADR 0042); absent while it is off."
           }
         },
         "required": [
@@ -19368,7 +19992,18 @@
             "$ref": "#/components/schemas/BoardReadPermission",
             "description": "Proposed (FR-213): omitted is off with no project. Refused `invalid_state` while the server setting `LEVERAGE_BOARD_READ_ENABLED` is off."
           },
-          "binding": {"$ref": "#/components/schemas/SolutionBinding"}
+          "binding": {"$ref": "#/components/schemas/SolutionBinding"},
+          "manage_agents": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManageAgents"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Manage agents, on by default: omitted gives the seat the default limits (Builder and General, the credentials the seat itself may run on, any provider (`claude`, `codex`, `gemini` or `grok`), 3 at once), read each time they are used; the limits set the owner's own; null turns it off. While the switch is off, the field is 422 `invalid`, even as null (FR-207)."
+          }
         },
         "required": [
           "name",
@@ -19440,6 +20075,17 @@
           "board_read": {
             "$ref": "#/components/schemas/BoardReadPermission",
             "description": "Proposed (FR-213): the whole set. Refused `invalid_state` while the server setting `LEVERAGE_BOARD_READ_ENABLED` is off; turning the setting off keeps what was set."
+          },
+          "manage_agents": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManageAgents"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sets the owner's own Manage agents limits, or with null turns it off; the owner's off stays until the owner sets limits again. Neither removes, pauses or changes an agent the seat added. While the switch is off, the field is 422 `invalid`, even as null (FR-207)."
           }
         },
         "required": [],
@@ -26909,6 +27555,15 @@
                 "get_project_board"
               ]
             }
+          },
+          "manage_agents": {
+            "$ref": "#/components/schemas/ManageAgents",
+            "description": "The seat's Manage agents limits, the default ones included, present only while the switch is on and the seat has Manage agents: the text then lists the calls of FR-208 and FR-209."
+          },
+          "added_by_seat_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The seat that added this one, present only while the switch is on and a seat added it. Such an agent only builds: the text lists no review or job calls (FR-208)."
           }
         },
         "required": [
@@ -27196,6 +27851,289 @@
             "work": true,
             "deliver": true,
             "create": true
+          }
+        ]
+      },
+      "ManageAgents": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Manage agents and its limits (FR-207, ADR 0042): the roles the seat may give, Builder or General, though an agent a seat adds only builds whatever its role; the credentials it may put an agent on; the providers an agent that connects on its own may name; and the most agents it may have at once. Manage agents is on by default with the default limits: Builder and General, the credentials the seat itself may run on, any provider (`claude`, `codex`, `gemini` or `grok`) and 3 at once; a seat another seat added never has the default.",
+        "properties": {
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "builder",
+                "general"
+              ]
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "credential_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "uniqueItems": true
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "gemini",
+                "grok"
+              ]
+            },
+            "uniqueItems": true
+          },
+          "most_at_once": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          }
+        },
+        "required": [
+          "roles",
+          "credential_ids",
+          "providers",
+          "most_at_once"
+        ],
+        "examples": [
+          {
+            "roles": [
+              "builder"
+            ],
+            "credential_ids": [
+              "00000000-0000-4000-8000-000000000231"
+            ],
+            "providers": [],
+            "most_at_once": 2
+          }
+        ]
+      },
+      "ConnectAgentRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "An agent a seat with Manage agents connects (FR-208): the fields of ConnectSeatRequest, checked as the owner's Connect checks them, and then against the seat's limits. `connection` is the landing prompt's, for an agent that connects on its own (`credential_id` null); omitted is `http`. `manage_agents` other than null is refused `forbidden`: only the owner gives Manage agents.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "builder",
+              "reviewer",
+              "planner",
+              "orchestrator",
+              "general"
+            ]
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "claude",
+              "codex",
+              "gemini",
+              "grok",
+              "claude_api",
+              "openai_api",
+              "gemini_api",
+              "grok_api",
+              "openrouter",
+              null
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "strength_rank": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 3
+          },
+          "credential_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/SeatPermissions"
+          },
+          "manage_agents": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManageAgents"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "connection": {
+            "type": "string",
+            "enum": [
+              "http",
+              "mcp"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "role"
+        ],
+        "examples": [
+          {
+            "name": "example",
+            "role": "builder",
+            "credential_id": "00000000-0000-4000-8000-000000000231"
+          },
+          {
+            "name": "example",
+            "role": "builder",
+            "provider": "claude",
+            "connection": "mcp"
+          }
+        ]
+      },
+      "AgentConnected": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The new agent (FR-208, FR-209). For an agent that connects on its own, the first answer for the key also carries its token and landing prompt, once, as issue_landing_prompt's does; a repeat of the key answers the seat id alone. An agent on a credential gets its token from the helper, so no token reaches the seat.",
+        "properties": {
+          "seat_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seat_token": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "connection": {
+            "type": "string",
+            "enum": [
+              "http",
+              "mcp"
+            ]
+          }
+        },
+        "required": [
+          "seat_id"
+        ],
+        "examples": [
+          {
+            "seat_id": "00000000-0000-4000-8000-000000000147"
+          }
+        ]
+      },
+      "AgentConnectedCompleted": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "200: the command completed. `result` is AgentConnected.",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "command": {
+            "$ref": "#/components/schemas/CommandName"
+          },
+          "outcome": {
+            "type": "string",
+            "const": "completed"
+          },
+          "result": {
+            "$ref": "#/components/schemas/AgentConnected"
+          },
+          "refusal": {
+            "type": "null"
+          }
+        },
+        "required": [
+          "key",
+          "command",
+          "outcome",
+          "result",
+          "refusal"
+        ],
+        "examples": [
+          {
+            "key": "example",
+            "command": "connect_seat",
+            "outcome": "completed",
+            "result": {
+              "seat_id": "00000000-0000-4000-8000-000000000147"
+            },
+            "refusal": null
+          }
+        ]
+      },
+      "AgentsList": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The agents the calling seat added that are not removed, in the order they were connected, with the seat's limits now (FR-208).",
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Seat"
+            }
+          },
+          "manage_agents": {
+            "$ref": "#/components/schemas/ManageAgents"
+          },
+          "as_of_seq": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "agents",
+          "manage_agents",
+          "as_of_seq"
+        ],
+        "examples": [
+          {
+            "agents": [],
+            "manage_agents": {
+              "roles": [
+                "builder"
+              ],
+              "credential_ids": [
+                "00000000-0000-4000-8000-000000000231"
+              ],
+              "providers": [],
+              "most_at_once": 2
+            },
+            "as_of_seq": 12
           }
         ]
       },

@@ -39,8 +39,9 @@ class ChangeWorkspaceSettingsTest < ActiveSupport::TestCase
   test "empty object completes with current settings and writes one empty workspace event" do
     before = settings
     key = new_key
+    expected = before.merge("agent_management" => true, "plan_agents_count" => nil, "plan_agents_count_sent_at" => nil)
     written = events_written do
-      assert_equal before, change({}, key: key).result
+      assert_equal expected, change({}, key: key).result
     end
     assert_equal [ "workspace.settings_changed" ], written.map(&:type)
     event = written.first

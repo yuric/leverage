@@ -130,6 +130,10 @@ module Leverage
     OTHER_TASK_OF = { "claim" => %w[check.finished], "claim_review" => %w[check.finished] }.freeze
     TERMINAL = %w[task.done task.cancelled].freeze
     REFUSED_MAY_WRITE = /\A(check|hold|inbox|job)\./
+    # A verdict refused not_eligible by the lineage rule gives the review
+    # back (FR-208; AgentManagement.after_refusal).
+    REFUSED_VERDICT_MAY_WRITE = /\A(check|hold|inbox|job)\.|\Areview\.released\z/
+    VERDICTS = %w[pass_review fail_review].freeze
     # What a command writes when it is sent and then waits (RE-3).
     WAITING_MAY_WRITE = REFUSED_MAY_WRITE
     JOB_TIMERS = %w[
@@ -466,6 +470,11 @@ module Leverage
       [ leases.values, own ]
     end
 
+    def refused_may_write(row)
+      verdict = VERDICTS.include?(row.command) && row.refusal.is_a?(Hash) && row.refusal["code"] == "not_eligible"
+      verdict ? REFUSED_VERDICT_MAY_WRITE : REFUSED_MAY_WRITE
+    end
+
     def command_findings(group, row, pending, states, audit, label)
       first = audit.fetch(:seen).add?([ group.command_id, row&.id ])
       findings = gate_findings(group, row, pending, audit, label)
@@ -474,7 +483,7 @@ module Leverage
 
       ran_now = pending && row && row.command != pending.command
       if (row&.outcome == "refused" && !ran_now) || (pending && row && row.command == pending.command)
-        allowed = row&.outcome == "refused" ? REFUSED_MAY_WRITE : WAITING_MAY_WRITE
+        allowed = row&.outcome == "refused" ? refused_may_write(row) : WAITING_MAY_WRITE
         own = group.events.map(&:type).grep_v(allowed)
         advance(group.events, states)
         verb = row&.outcome == "refused" ? "was refused" : "waited"

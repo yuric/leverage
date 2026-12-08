@@ -362,6 +362,39 @@ public struct SeatPermissions: Codable, Equatable, Sendable {
     }
 }
 
+/// `ManageAgents` (FR-207): the limits a seat with Manage agents works
+/// within. A seat with no limits of the owner's has the server's default
+/// ones, which the reads carry as these four.
+public struct ManageAgents: Codable, Equatable, Sendable {
+    /// The roles the seat may give: Builder or General, as the server enforces.
+    public var roles: [SeatRole]
+    public var credentialIDs: [UUID]
+    /// The providers an agent that connects on its own may name.
+    public var providers: [Provider]
+    public var mostAtOnce: Int
+
+    public init(roles: [SeatRole], credentialIDs: [UUID], providers: [Provider], mostAtOnce: Int) {
+        self.roles = roles
+        self.credentialIDs = credentialIDs
+        self.providers = providers
+        self.mostAtOnce = mostAtOnce
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case roles, providers
+        case credentialIDs = "credential_ids"
+        case mostAtOnce = "most_at_once"
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(roles, forKey: .roles)
+        try container.encodeIDs(credentialIDs, forKey: .credentialIDs)
+        try container.encode(providers, forKey: .providers)
+        try container.encode(mostAtOnce, forKey: .mostAtOnce)
+    }
+}
+
 /// `BoardReadPermission`: whether a seat may read the board, and of which
 /// projects (FR-213). Present only while the server offers it.
 public struct BoardReadPermission: Codable, Equatable, Sendable {
@@ -416,16 +449,28 @@ public struct Seat: Codable, Equatable, Sendable {
     public let mayAddActions: Bool?
     /// The seat's board read; nil when the server does not offer it.
     public let boardRead: BoardReadPermission?
+    /// The seat's limits now, the default ones included; nil while Manage
+    /// agents is off for it. Absent while the server's kill switch is off (FR-207).
+    public let manageAgents: ManageAgents?
+    /// The seat that added this one (FR-208); nil when the owner did, or when
+    /// the server's switch is off and the field is absent.
+    public let addedBySeatID: UUID?
+    /// The adding seat's name, kept after that seat is removed.
+    public let addedByName: String?
 
     public init(
         id: UUID, name: String, provider: Provider, model: String? = nil, effort: String? = nil, role: SeatRole,
         strengthRank: Int? = nil, credentialID: UUID? = nil, enabled: Bool = true, paused: Bool = false,
         lastPolledAt: Date? = nil, runState: SeatRunState? = nil, removedAt: Date? = nil, wantedRunning: Bool = false,
         runCredentialID: UUID? = nil, runStopReason: RunStopReason? = nil, permissions: SeatPermissions = .init(),
-        present: Bool? = nil, restartPending: Bool? = nil, mayAddActions: Bool? = nil, boardRead: BoardReadPermission? = nil
+        present: Bool? = nil, restartPending: Bool? = nil, mayAddActions: Bool? = nil, boardRead: BoardReadPermission? = nil,
+        manageAgents: ManageAgents? = nil, addedBySeatID: UUID? = nil, addedByName: String? = nil
     ) {
         self.mayAddActions = mayAddActions
         self.boardRead = boardRead
+        self.manageAgents = manageAgents
+        self.addedBySeatID = addedBySeatID
+        self.addedByName = addedByName
         self.id = id
         self.name = name
         self.provider = provider
@@ -460,6 +505,9 @@ public struct Seat: Codable, Equatable, Sendable {
         case restartPending = "restart_pending"
         case mayAddActions = "may_add_actions"
         case boardRead = "board_read"
+        case manageAgents = "manage_agents"
+        case addedBySeatID = "added_by_seat_id"
+        case addedByName = "added_by_name"
     }
 }
 
@@ -574,6 +622,11 @@ public struct JoinInstructions: Codable, Equatable, Sendable {
     /// is on, for the MCP server to add to its tools. Nil, and absent from
     /// the encoded value, while every such setting is off (FR-215).
     public let gatedOperations: [String]?
+    /// Present only while the agent management switch is on and the seat has
+    /// Manage agents (FR-207).
+    public let manageAgents: ManageAgents?
+    /// Present only while the switch is on and a seat added this one.
+    public let addedBySeatID: UUID?
 
     public struct Model: Codable, Equatable, Sendable {
         public let id: String
@@ -587,8 +640,11 @@ public struct JoinInstructions: Codable, Equatable, Sendable {
 
     public init(
         text: String, role: SeatRole, connection: LandingPromptConnection,
-        permissions: SeatPermissions = .init(), models: [Model]? = nil, agentActionsEnabled: Bool? = nil, gatedOperations: [String]? = nil
+        permissions: SeatPermissions = .init(), models: [Model]? = nil, agentActionsEnabled: Bool? = nil,
+        gatedOperations: [String]? = nil, manageAgents: ManageAgents? = nil, addedBySeatID: UUID? = nil
     ) {
+        self.manageAgents = manageAgents
+        self.addedBySeatID = addedBySeatID
         self.text = text
         self.role = role
         self.connection = connection
@@ -602,6 +658,8 @@ public struct JoinInstructions: Codable, Equatable, Sendable {
         case text, role, connection, permissions, models
         case agentActionsEnabled = "agent_actions_enabled"
         case gatedOperations = "gated_operations"
+        case manageAgents = "manage_agents"
+        case addedBySeatID = "added_by_seat_id"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -613,6 +671,8 @@ public struct JoinInstructions: Codable, Equatable, Sendable {
         try container.encode(models, forKey: .models)
         try container.encodeIfPresent(agentActionsEnabled, forKey: .agentActionsEnabled)
         try container.encodeIfPresent(gatedOperations, forKey: .gatedOperations)
+        try container.encodeIfPresent(manageAgents, forKey: .manageAgents)
+        try container.encodeIfPresent(addedBySeatID, forKey: .addedBySeatID)
     }
 }
 

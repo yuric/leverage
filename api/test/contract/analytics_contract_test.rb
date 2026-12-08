@@ -118,7 +118,7 @@ class AnalyticsContractTest < Minitest::Test
     assert_equal %w[building reviewing] + registry.fetch("job_kinds").map { |k| k.fetch("kind") } + %w[replying],
       enum_of("AnalyticsWorkSpend", "work")
     # A credential is named by its id and the owner's name; the provider
-    # guide's provider enums stay the six it lists.
+    # guide's provider enums stay the seven it lists.
     assert_equal %w[source credential_id name], schemas.fetch("AnalyticsCredentialRef").fetch("properties").keys
   end
 

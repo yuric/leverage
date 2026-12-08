@@ -71,7 +71,7 @@ struct ProcessTests {
         let result = try #require(reply["result"] as? [String: Any])
         let tools = try #require(result["tools"] as? [[String: Any]])
         #expect(tools.count == 41)
-        #expect(tools.compactMap { $0["name"] as? String } == AgentTools.all.map(\.id))
+        #expect(tools.compactMap { $0["name"] as? String } == ToolCatalogTests.defaultTools.map(\.id))
 
         try client.closeInput()
         #expect(try child.waitForExit() == 0)

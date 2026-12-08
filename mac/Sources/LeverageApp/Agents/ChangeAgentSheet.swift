@@ -89,6 +89,9 @@ struct ChangeAgentForm: View {
             if model.boardReadOffered {
                 AgentBoardReadFields(boardRead: $model.boardRead, projects: model.boardProjects)
             }
+            if model.offersManageAgents {
+                ManageAgentsFields(draft: $model.manage, credentials: model.manageCredentials)
+            }
         }
     }
 

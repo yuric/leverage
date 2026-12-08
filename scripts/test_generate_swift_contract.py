@@ -202,10 +202,11 @@ def check_agent_tools(cases, registry, openapi):
     agent = [op for op in registry["operations"] if op["tag"] == "agent"]
     plain = [op["operation_id"] for op in agent if not is_gated(openapi, op)]
     gated = [op["operation_id"] for op in agent if is_gated(openapi, op)]
-    cases.check("AgentTools.swift has all 41 ungated agent operations in registry order "
-                "(including add_comment, FR-047, and the run transcript operations, FR-201)",
+    cases.check("AgentTools.swift has all 48 ungated agent operations in registry order "
+                "(including add_comment, FR-047, the run transcript operations, FR-201, "
+                "and the agent management calls, FR-208 and FR-209)",
                 [json.loads(row[0]) for row in plain_rows] == plain
-                and len(plain_rows) == 41, f"found {len(plain_rows)} tool declarations")
+                and len(plain_rows) == 48, f"found {len(plain_rows)} tool declarations")
     cases.check("GatedAgentTools.swift has exactly the agent operations marked x-leverage-gated "
                 "(get_project_board, FR-215), and AgentTools.swift none of them",
                 [json.loads(row[0]) for row in gated_rows] == gated == ["get_project_board"],

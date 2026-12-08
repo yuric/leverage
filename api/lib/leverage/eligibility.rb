@@ -29,9 +29,23 @@ module Leverage
     # (issue #369). It holds what it read: build a new one for each
     # command.
     class ReviewFacts
-      def initialize(review)
+      def initialize(review, ignore_provider_rule: false, builders: nil, unjudgeable_seats: nil, task: nil, credentials: nil)
         @review = review
+        @ignore_provider_rule = ignore_provider_rule
         @allowed = {}
+        @builders = builders
+        @unjudgeable_seats = unjudgeable_seats
+        @task = task
+        @credentials = credentials
+      end
+
+      # A copy that treats different_provider_review as off while reusing
+      # everything already loaded, so ReviewerEligibility can check whether
+      # turning the provider rule off would make any seat eligible without
+      # extra database reads.
+      def without_provider_rule
+        self.class.new(@review, ignore_provider_rule: true, builders: @builders,
+          unjudgeable_seats: @unjudgeable_seats, task: @task, credentials: @credentials)
       end
 
       # Whether the seat was ever given a builder lease on the review's
@@ -42,7 +56,19 @@ module Leverage
         seat.workspace_id == @review.workspace_id && @builders.include?(seat.id)
       end
 
+      # FR-208: whether the judging rules let the seat judge the review's
+      # task. Reads the unjudgeable seats once per review, so the reviewers'
+      # count adds no statement under the workspace lock (issue #369).
+      def may_judge?(seat)
+        return false if AgentManagement.added?(seat)
+
+        @unjudgeable_seats ||= AgentManagement.unjudgeable_seat_ids(@review.workspace_id, @review.task_id)
+        !@unjudgeable_seats.include?(seat.id)
+      end
+
       def provider_allowed?(provider)
+        return true if @ignore_provider_rule
+
         @allowed.fetch(provider) do
           @allowed[provider] = Gating.provider_allowed?(task_id: @review.task_id, provider: provider)
         end
@@ -135,6 +161,8 @@ module Leverage
       return false unless seat && seat.enabled && !seat.paused && seat.removed_at.nil?
       return false unless kind == :review ? Permissions.works?(seat) : Permissions.builds?(seat)
       return false unless Roles.acts_as?(seat.role, kind == :review ? "reviewer" : "builder")
+      # FR-208: an agent a seat added only builds.
+      return false if kind == :review && AgentManagement.added?(seat)
       return claim_standing?(seat, task) && momentary?(seat, task, at: at) if task
       return false unless idle_for_claim?(seat, at: at)
 
@@ -310,6 +338,9 @@ module Leverage
       return false unless seat && Roles.acts_as?(seat.role, "reviewer") && seat.enabled && !seat.paused && seat.removed_at.nil?
       return false unless Permissions.works?(seat)
       return false if facts.built_by?(seat)
+      # FR-208: an added agent never reviews, and no seat reviews
+      # work of its own lineage.
+      return false unless facts.may_judge?(seat)
       return false if AgentActions.review_excluded?(seat, review.task_id)
       if check_give_back && (rule = Rules::Checkers::GiveBackExclusion.blocking(seat.workspace_id))
         return false if give_back?(seat, Task.find(review.task_id), review: review, rule: rule)
@@ -428,13 +459,16 @@ module Leverage
     # recorded (FR-173).
     def open_reviews(seat)
       reviews = unexcluded_reviews(seat)
-      reviews.joins("JOIN tasks ON tasks.id = reviews.task_id AND tasks.round = reviews.round")
+        .joins("JOIN tasks ON tasks.id = reviews.task_id AND tasks.round = reviews.round")
         .where(workspace_id: seat.workspace_id, verdict: nil, reviewer_seat_id: nil, tasks: { state: "in_review" })
         .where.not(task_id: open_hold_task_ids(seat.workspace_id))
         .where("reviews.snapshot_hash IS NOT NULL OR NOT EXISTS (SELECT 1 FROM actions WHERE actions.task_id = reviews.task_id " \
                "AND actions.kind = ? AND actions.state NOT IN (?))", HostedApps::DEPLOY, HostedApps::ENDED)
         .where.not(task_id: built_by(seat))
         .order("reviews.created_at", "reviews.id")
+      # FR-208: no review of work of the seat's lineage.
+      excluded = AgentManagement.unjudgeable_task_ids(seat)
+      excluded ? reviews.where.not(task_id: excluded) : reviews
     end
 
     # FR-211: while the switch of FR-210 is on, no seat is offered the

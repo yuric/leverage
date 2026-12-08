@@ -49,9 +49,9 @@ struct MCPServer: Sendable {
             } else if let reply = await dispatch(value) {
                 try stdio.write(reply)
             }
-            // FR-210, FR-215: the agent's join instructions changed the
-            // agent actions switch or the gated operations, so the tools
-            // changed: one notification, however many of them changed.
+            // FR-210, FR-215, FR-208: the agent's join instructions changed the
+            // agent actions switch, gated operations, Manage agents or Added by,
+            // so the tools changed: one notification, however many of them changed.
             if await caller.takeToolListChange() {
                 try stdio.write(["jsonrpc": "2.0", "method": "notifications/tools/list_changed"] as JSONRPC.Object)
             }
@@ -59,11 +59,13 @@ struct MCPServer: Sendable {
     }
 
     /// The tools as the agent's latest join instructions show them: the
-    /// catalog's, and a gated tool only while they name it. No call is made
-    /// to learn this.
+    /// catalog's, a gated tool only while they name it, the Manage agents
+    /// tools only while they carry its limits, and no review or job tool
+    /// while they name the seat that added it (FR-208). No call is made to
+    /// learn this.
     private func currentCatalog() async -> ToolCatalog {
-        let gated = await caller.gatedOperations
-        return gated.isEmpty ? catalog : catalog.adding(gated: gated)
+        let fields = await caller.joinFields
+        return fields == ToolCaller.JoinFields() ? catalog : catalog.applying(fields)
     }
 
     private func dispatch(_ value: Any) async -> JSONRPC.Object? {

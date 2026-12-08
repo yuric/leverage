@@ -456,4 +456,42 @@ class ReviewerEligibilityTest < ActiveSupport::TestCase
     assert Leverage::Eligibility.may_review?(dedicated, review)
     assert Leverage::Eligibility.next_review(dedicated)
   end
+
+  test "ReviewerEligibility does not blame different_provider_review when builder-lineage is the only reason no reviewer is eligible" do
+    boss = scenario.seat(role: "general", provider: "codex")
+    child = scenario.seat(role: "builder", provider: "claude", added_by_seat_id: boss.id)
+    lineage_task = scenario.task(state: "in_review", builder: child)
+    # Only boss is a reviewer, and boss is blocked by builder-lineage:
+    # turning different_provider_review off would still leave boss ineligible.
+    assert_empty reevaluate(task_ids: [ lineage_task.id ])
+    assert_empty InboxItem.where(workspace_id: scenario.workspace_id, about_id: lineage_task.id, kind: ITEM, state: "open")
+
+    # Once an independent same-provider reviewer exists, turning different_provider_review off
+    # WOULD make that independent reviewer eligible, so the item DOES open naming the provider rule.
+    scenario.seat(role: "reviewer", provider: "claude")
+    written = reevaluate(task_ids: [ lineage_task.id ])
+    assert_equal %w[inbox.opened job.queued], written.map(&:type)
+    item = InboxItem.find_by!(workspace_id: scenario.workspace_id, about_id: lineage_task.id, kind: ITEM, state: "open")
+    assert_equal @rule.id, item.facts["rule_id"]
+  end
+
+  test "a verdict refused not_eligible returns the review and re-evaluates ReviewerEligibility in the same command" do
+    boss = scenario.seat(role: "general", provider: "codex")
+    child = scenario.seat(role: "builder", provider: "claude", added_by_seat_id: boss.id)
+    independent_same_provider = scenario.seat(role: "reviewer", provider: "claude")
+    lineage_task = scenario.task(state: "in_review", builder: child)
+    review = scenario.review(lineage_task, reviewer: boss)
+    seat_command(boss, "acknowledge_review_briefing", { "id" => review.id,
+      "briefing_hash" => Leverage::Briefing.hash_for(lineage_task, seat: boss, review: review) })
+    assert independent_same_provider
+
+    written = events_written do
+      outcome = seat_command(boss, "pass_review", { "id" => review.id, "verdict" => "passed",
+        "failed_criteria" => [], "notes" => "Holds.", "tokens" => 1, "spend" => 0 })
+      assert_equal "not_eligible", outcome.refusal&.code
+    end
+    assert_includes written.map(&:type), "review.released"
+    assert_includes written.map(&:type), "inbox.opened"
+    assert InboxItem.exists?(workspace_id: scenario.workspace_id, about_id: lineage_task.id, kind: ITEM, state: "open")
+  end
 end

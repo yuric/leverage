@@ -74,6 +74,10 @@ module Leverage
           end
           codes.concat(@handler.refusals(@task))
           codes << state_refusal(nil)
+          # FR-208: an added agent takes no job, and no seat judges
+          # work of its own lineage, checked again at the result. The job is
+          # left to its run timeout, which queues it again.
+          codes << "not_eligible" unless AgentManagement.may_take_job?(@seat, @job)
           codes.compact
         end
 

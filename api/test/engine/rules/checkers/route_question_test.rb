@@ -49,6 +49,39 @@ module Leverage
         assert_empty evaluation.checks
         assert_empty evaluation.effects
       end
+
+      test "a question on a task built by an orchestrator's added builder routes to the owner" do
+        scenario.rule(key: "ask_orchestrator_first", origin: "shipped")
+        orchestrator = scenario.seat(role: "orchestrator")
+        added_builder = scenario.seat(role: "builder", added_by_seat_id: orchestrator.id)
+        task = scenario.task(state: "working", builder: added_builder)
+        question = scenario.question(task, asking_seat: added_builder, outcome: "open")
+
+        evaluation = Gating.evaluate(request_for(task, "question.asked", subject: question, params: { "text" => question.text }))
+        assert_equal [ "to_owner" ], evaluation.effects.map(&:effect)
+      end
+
+      test "an added agent changed to orchestrator does not intercept questions" do
+        scenario.rule(key: "ask_orchestrator_first", origin: "shipped")
+        boss = scenario.seat(role: "builder")
+        added_orchestrator = scenario.seat(role: "orchestrator", added_by_seat_id: boss.id)
+        assert_equal "orchestrator", added_orchestrator.role
+
+        assert_routed "to_owner"
+      end
+
+      test "a dedicated orchestrator that only created a task still receives questions when an independent builder builds it" do
+        scenario.rule(key: "ask_orchestrator_first", origin: "shipped")
+        orchestrator = scenario.seat(role: "orchestrator")
+        independent_builder = scenario.seat(role: "builder")
+        task = scenario.task(state: "working", builder: independent_builder)
+        scenario.append("task.created", task: task, actor_kind: "seat", actor_id: orchestrator.id,
+          payload: { state: "backlog", added_action_ids: [], imaginarium_entry: nil, added_criterion_ids: [], mention_id: nil })
+        question = scenario.question(task, asking_seat: independent_builder, outcome: "open")
+
+        evaluation = Gating.evaluate(request_for(task, "question.asked", subject: question, params: { "text" => question.text }))
+        assert_equal [ "to_orchestrator" ], evaluation.effects.map(&:effect)
+      end
     end
   end
 end

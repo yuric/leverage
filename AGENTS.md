@@ -41,6 +41,19 @@ Export Workspace writes format version 3 with each retained task's
 delegate, tags and labels, the workspace labels and views, retained chat
 messages, and each deploy action's app address and push grant ID. The
 Mac also reads versions 1 and 2.
+Agents that manage agents (FR-207 to FR-209 and
+[ADR 0042](docs/adr/0042-agents-manage-agents-inside-the-owners-grant.md),
+amended by the owner's decision of 2026-12-08) are on by default behind
+the API's kill switch `LEVERAGE_AGENT_MANAGEMENT_ENABLED`, which is on
+unless it is exactly `false`. Nothing in the app sets it, so it is on in
+public builds unless a release sets it to `false`; while it is `false`,
+nothing changes and `/v1/agents` answers 404. While it is on, every
+owner-connected seat gets Manage agents by default (Builder and General,
+the seat's own candidate credentials, any provider, at most 3 agents at
+once), and the owner can change limits or
+turn it off in Connect or Change; added agents never get Manage agents by
+default and only build, a seat sees only its own agents (404), and no seat
+judges work of its own lineage.
 The six checkpoints and Claude’s decisions are in
 [the implementation record](docs/IMPLEMENTATION.md#in-flight).
 

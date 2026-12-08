@@ -223,6 +223,24 @@ helper's rename `404`, which the card shows as a failed rename. The
 card's read of a renamed app (`read_app_name`) is not behind the switch,
 since an admin's rename can change an app's address while it is off.
 
+Agents that manage agents (FR-207 to FR-209;
+[ADR 0042](adr/0042-agents-manage-agents-inside-the-owners-grant.md)) are
+on by default (decided by the owner, 2026-12-08), with a kill switch of
+their own in the API: `LEVERAGE_AGENT_MANAGEMENT_ENABLED`, on unless it is
+exactly `false`; unset, empty or any other value is on. Setting it to
+`false` turns the whole feature off: no read carries Manage agents, who
+added a seat, or the plan's agents count, so the Mac shows none of them;
+the owner's Connect and Change refuse the Manage agents field with
+`invalid`, even as null; the seven agent calls under `/v1/agents` answer
+404, as paths that do not exist; and the join instructions offer no agent
+tool. The judging rules still keep an agent a seat added while it was on
+from reviewing or taking jobs, and each seat's stored Manage agents
+setting is kept for when it is on again. A source build turns it off with
+`LEVERAGE_AGENT_MANAGEMENT_ENABLED=false` in `.env`, which `compose.yaml`
+passes to the API. The public app's native workspace never sets it, so it
+is on in every public build; turning it off there takes a release whose
+native workspace sets it to `false`.
+
 Outward actions an agent adds (FR-210 to FR-212, proposed in
 [ADR 0043](adr/0043-outward-actions-an-agent-adds.md)) have a switch of
 their own in the API: `LEVERAGE_AGENT_ACTIONS_ENABLED`, off unless it is

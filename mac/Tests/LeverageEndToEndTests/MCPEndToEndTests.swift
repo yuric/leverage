@@ -129,7 +129,7 @@ struct MCPEndToEndTests {
         #expect(catalog["jsonrpc"] as? String == "2.0" && catalog["id"] as? String == "catalog")
         let tools = ((catalog["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []
         let names = tools.compactMap { $0["name"] as? String }
-        let expected = AgentTools.all.filter { $0.roles.contains(.builder) }.map(\.id)
+        let expected = AgentTools.all.filter { $0.roles.contains(.builder) && !["connect_agent", "list_agents", "change_agent", "pause_agent", "resume_agent", "remove_agent", "issue_agent_landing_prompt"].contains($0.id) }.map(\.id)
         #expect(names.sorted() == expected.sorted())
 
         let join = try session.call("get_join")
