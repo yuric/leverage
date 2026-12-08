@@ -2459,7 +2459,9 @@ export function boot() {}
                     cw.execute("COMMIT")
                     wal_db_bytes = src_wal.read_bytes()
                     wal_side_bytes = Path(str(src_wal) + "-wal").read_bytes()
+                    wal_shm_bytes = Path(str(src_wal) + "-shm").read_bytes()
                     self.assertGreater(len(wal_side_bytes), 0)
+                    self.assertGreater(len(wal_shm_bytes), 0)
                 finally:
                     cw.close()
                 # Test BOTH missing `-shm` AND stale non-empty `-shm` alongside non-empty `-wal`:
@@ -2524,6 +2526,59 @@ export function boot() {}
                     for suf in ("", "-wal", "-shm", "-journal", ".lock"):
                         Path(str(ro_wal_db) + suf).unlink(missing_ok=True)
                     ro_wal_dir.rmdir()
+
+                # Read-only media with a non-empty read-only `-shm` alongside DB + `-wal`:
+                # `ensure_fresh(..., refresh=False)`, `open_db()`, and `CodeGraphQuery(..., refresh=False)`
+                # MUST succeed strictly read-only without disk writes; if `-shm` is writable (`0o644`)
+                # in a `0o555` dir, they MUST still fail closed to avoid uncoordinated writes.
+                ro_healthy_dir = self.root / ".code-graph" / "ro-healthy-wal-dir"
+                ro_healthy_dir.mkdir(parents=True, exist_ok=True)
+                ro_healthy_db = ro_healthy_dir / "ro-healthy.sqlite"
+                try:
+                    ro_healthy_db.write_bytes(wal_db_bytes)
+                    Path(str(ro_healthy_db) + "-wal").write_bytes(wal_side_bytes)
+                    Path(str(ro_healthy_db) + "-shm").write_bytes(wal_shm_bytes)
+                    for suf in ("", "-wal", "-shm"):
+                        os.chmod(str(ro_healthy_db) + suf, 0o444)
+                    os.chmod(ro_healthy_dir, 0o555)
+                    if os.geteuid() != 0:
+                        res_ro_healthy = CG.ensure_fresh(self.root, ro_healthy_db, refresh=False)
+                        self.assertEqual(res_ro_healthy["action"], "skipped")
+                        c_ro_healthy = CG.open_db(ro_healthy_db)
+                        try:
+                            self.assertEqual(
+                                c_ro_healthy.execute(
+                                    "SELECT value FROM meta WHERE key = 'wal_sentinel'"
+                                ).fetchone()[0],
+                                "in_wal_only",
+                            )
+                        finally:
+                            c_ro_healthy.close()
+                        with CG.CodeGraphQuery(self.root, db_path=ro_healthy_db, refresh=False) as g_ro_wal:
+                            self.assertEqual(
+                                g_ro_wal.conn.execute(
+                                    "SELECT value FROM meta WHERE key = 'wal_sentinel'"
+                                ).fetchone()[0],
+                                "in_wal_only",
+                            )
+                        # Writable `-shm` (`0o644`) in a `0o555` dir must still fail closed.
+                        os.chmod(ro_healthy_dir, 0o755)
+                        os.chmod(str(ro_healthy_db) + "-shm", 0o644)
+                        os.chmod(ro_healthy_dir, 0o555)
+                        with self.assertRaises(ValueError) as rw_shm_open_ctx:
+                            CG.open_db(ro_healthy_db)
+                        self.assertIn("wal recovery", str(rw_shm_open_ctx.exception).lower())
+                        with self.assertRaises(ValueError) as rw_shm_nr_ctx:
+                            CG.ensure_fresh(self.root, ro_healthy_db, refresh=False)
+                        self.assertIn("wal recovery", str(rw_shm_nr_ctx.exception).lower())
+                finally:
+                    os.chmod(ro_healthy_dir, 0o755)
+                    for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                        p = Path(str(ro_healthy_db) + suf)
+                        if p.exists():
+                            os.chmod(p, 0o644)
+                            p.unlink(missing_ok=True)
+                    ro_healthy_dir.rmdir()
 
                 # Interrupted checkpoint: main DB's `meta` root page fails `quick_check(1)` alone
                 # while DB + `-wal` (which carries the valid committed replacement page) is valid!
@@ -4255,6 +4310,43 @@ struct SwiftTestingSampleTests {
         try:
             # Tracked `120000` symlinks MUST be excluded from `git_tracked_files` (even under core.symlinks=false).
             self.assertNotIn("api/lib/leverage/base_link.rb", CG.git_tracked_files(self.root))
+            # Newly staged `120000` symlink materialized as a regular file on disk (core.symlinks=false)
+            # MUST NOT be reported in `unresolved` or `deleted_files`.
+            link_blob_sha = subprocess.run(
+                ["git", "-C", str(self.root), "hash-object", "-w", "--stdin"],
+                input=b"widget_test.rb",
+                capture_output=True,
+                check=True,
+            ).stdout.decode("ascii").strip()
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(self.root),
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    f"120000,{link_blob_sha},api/lib/leverage/staged_nosym_link.rb",
+                ],
+                check=True,
+            )
+            _write(self.root, "api/lib/leverage/staged_nosym_link.rb", "widget_test.rb")
+            try:
+                with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g_nosym:
+                    ci_nosym = g_nosym.changed_impact(base=base_with_link)
+                    self.assertTrue(ci_nosym["found"])
+                    self.assertIn("api/lib/leverage/staged_nosym_link.rb", ci_nosym["changed_files"])
+                    self.assertNotIn("api/lib/leverage/staged_nosym_link.rb", ci_nosym.get("deleted_files", []))
+                    self.assertNotIn(
+                        "api/lib/leverage/staged_nosym_link.rb",
+                        (ci_nosym.get("impact") or {}).get("unresolved", []),
+                    )
+            finally:
+                subprocess.run(
+                    ["git", "-C", str(self.root), "rm", "-qf", "api/lib/leverage/staged_nosym_link.rb"],
+                    check=True,
+                )
+                (self.root / "api/lib/leverage/staged_nosym_link.rb").unlink(missing_ok=True)
             (self.root / "api/lib/leverage/base_link.rb").unlink()
             _write(self.root, "api/lib/leverage/base_link.rb", "module Leverage; end\n")
             subprocess.run(["git", "-C", str(self.root), "add", "api/lib/leverage/base_link.rb"], check=True)

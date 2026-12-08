@@ -3717,7 +3717,32 @@ def _verify_hot_journal_recovery_on_copy(dst_fd, db_name, expected_inode, db_pat
     _verify_sidecar_recovery_on_copy(dst_fd, db_name, expected_inode, db_path_display, "-journal")
 
 
-def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
+def _has_readonly_nonempty_shm(dst_fd, db_name):
+    """Return True iff `db_name + '-shm'` is a non-empty regular non-hardlinked file that cannot be opened for write."""
+    shm_name = db_name + "-shm"
+    try:
+        shm_st = os.stat(shm_name, dir_fd=dst_fd, follow_symlinks=False)
+    except OSError:
+        return False
+    if not stat.S_ISREG(shm_st.st_mode) or shm_st.st_size <= 0 or shm_st.st_nlink > 1:
+        return False
+    if os.access(shm_name, os.W_OK, dir_fd=dst_fd, follow_symlinks=False):
+        return False
+    flags = os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(shm_name, flags, dir_fd=dst_fd)
+    except OSError as exc:
+        return exc.errno in (errno.EACCES, errno.EROFS, errno.EPERM)
+    try:
+        fst = os.fstat(fd)
+        shm_inode = (fst.st_dev, fst.st_ino)
+    except OSError:
+        shm_inode = (shm_st.st_dev, shm_st.st_ino)
+    _safe_close_repo_fd(fd, shm_inode)
+    return False
+
+
+def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None, allow_readonly_media_wal=False):
     """Inspect an existing DB pinned to its parent directory fd and exact `(st_dev, st_ino)`.
 
     Returns a typed `DbInspection(status, meta, schema_ok, journal_mode, error, inode)`
@@ -3922,15 +3947,16 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
                         leaf_inode,
                     )
                 if not allow_rw_fallback:
-                    return DbInspection(
-                        "retry_under_lock",
-                        None,
-                        False,
-                        "wal_recovery",
-                        f"Unrecovered WAL sidecar {db_name}-wal requires exclusive recovery",
-                        leaf_inode,
-                    )
-                if not _is_verified_open_db_inode(leaf_inode):
+                    if not (allow_readonly_media_wal and _has_readonly_nonempty_shm(dst_fd, db_name)):
+                        return DbInspection(
+                            "retry_under_lock",
+                            None,
+                            False,
+                            "wal_recovery",
+                            f"Unrecovered WAL sidecar {db_name}-wal requires exclusive recovery",
+                            leaf_inode,
+                        )
+                elif not _is_verified_open_db_inode(leaf_inode):
                     try:
                         copy_res = _verify_sidecar_recovery_on_copy(dst_fd, db_name, leaf_inode, db_path, "-wal")
                     except (
@@ -4961,7 +4987,9 @@ def _register_search_udfs(conn):
     )
 
 
-def _open_verified_conn_under_lock(db_path, dst_fd, parent_real, allow_rw_fallback):
+def _open_verified_conn_under_lock(
+    db_path, dst_fd, parent_real, allow_rw_fallback, allow_readonly_media_wal=False
+):
     """Validate and open `db_path` while holding `LOCK_SH` or `LOCK_EX` on `dst_fd`.
 
     Returns `(conn, None)` on success or `(None, "wal_recovery")` when `allow_rw_fallback=False`
@@ -4996,7 +5024,12 @@ def _open_verified_conn_under_lock(db_path, dst_fd, parent_real, allow_rw_fallba
                 )
         except FileNotFoundError:
             pass
-    insp = _inspect_existing_db_readonly(db_path, allow_rw_fallback=allow_rw_fallback, dst_fd=dst_fd)
+    insp = _inspect_existing_db_readonly(
+        db_path,
+        allow_rw_fallback=allow_rw_fallback,
+        dst_fd=dst_fd,
+        allow_readonly_media_wal=allow_readonly_media_wal,
+    )
     if insp.status == "missing":
         raise sqlite3.OperationalError(f"unable to open database file: {db_path}")
     if insp.status == "locked":
@@ -5013,14 +5046,7 @@ def _open_verified_conn_under_lock(db_path, dst_fd, parent_real, allow_rw_fallba
             )
         return None, "wal_recovery"
     conn = None
-    try:
-        conn = _connect_sqlite(pinned_path, "rw")
-        conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
-        conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
-    except sqlite3.OperationalError:
-        if conn is not None:
-            conn.close()
-            conn = None
+    if allow_readonly_media_wal:
         conn = _connect_sqlite(pinned_path, "ro")
         try:
             conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
@@ -5028,10 +5054,26 @@ def _open_verified_conn_under_lock(db_path, dst_fd, parent_real, allow_rw_fallba
         except Exception:
             conn.close()
             raise
-    except Exception:
-        if conn is not None:
-            conn.close()
-        raise
+    else:
+        try:
+            conn = _connect_sqlite(pinned_path, "rw")
+            conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
+            conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+        except sqlite3.OperationalError:
+            if conn is not None:
+                conn.close()
+                conn = None
+            conn = _connect_sqlite(pinned_path, "ro")
+            try:
+                conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
+                conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+            except Exception:
+                conn.close()
+                raise
+        except Exception:
+            if conn is not None:
+                conn.close()
+            raise
     try:
         post_dir_st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
         post_path_st = os.lstat(pinned_path)
@@ -5083,19 +5125,36 @@ def open_db(db_path):
                 break
 
     if need_exclusive_wal:
-        try:
-            with _acquire_db_exclusive_lock_pinned(db_path) as (ex_dst_fd, ex_parent_real):
-                conn, _ = _open_verified_conn_under_lock(
-                    db_path, ex_dst_fd, ex_parent_real, allow_rw_fallback=True
-                )
-                return conn
-        except OSError as exc:
-            if exc.errno in (errno.EACCES, errno.EROFS, errno.EPERM):
-                raise ValueError(
-                    f"Database at {db_path} requires exclusive WAL recovery, which cannot run in a "
-                    f"read-only directory ({exc.strerror or exc})."
-                ) from exc
-            raise
+        with contextlib.ExitStack() as lock_stack:
+            try:
+                ex_dst_fd, ex_parent_real = lock_stack.enter_context(_acquire_db_exclusive_lock_pinned(db_path))
+            except OSError as exc:
+                if exc.errno in (errno.EACCES, errno.EROFS, errno.EPERM):
+                    with _acquire_db_shared_lock_if_present(db_path, require_db_exists=True) as (
+                        ro_dst_fd,
+                        ro_parent_real,
+                        _ro_has_lock,
+                        ro_db_exists,
+                    ):
+                        if ro_dst_fd is not None and ro_parent_real is not None and ro_db_exists:
+                            conn, _ = _open_verified_conn_under_lock(
+                                db_path,
+                                ro_dst_fd,
+                                ro_parent_real,
+                                allow_rw_fallback=False,
+                                allow_readonly_media_wal=True,
+                            )
+                            if conn is not None:
+                                return conn
+                    raise ValueError(
+                        f"Database at {db_path} requires exclusive WAL recovery, which cannot run in a "
+                        f"read-only directory ({exc.strerror or exc})."
+                    ) from exc
+                raise
+            conn, _ = _open_verified_conn_under_lock(
+                db_path, ex_dst_fd, ex_parent_real, allow_rw_fallback=True
+            )
+            return conn
     raise ValueError(f"Unable to open graph database at {db_path}")
 
 
@@ -5253,6 +5312,29 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
             dst_fd = lock_stack.enter_context(_acquire_db_lock(root, db_path))
         except OSError as exc:
             if need_wal_recovery and not refresh and not force and exc.errno in (errno.EACCES, errno.EROFS, errno.EPERM):
+                with _acquire_db_shared_lock_if_present(db_path, require_db_exists=True) as (
+                    ro_dst_fd,
+                    _ro_parent_real,
+                    _ro_has_lock,
+                    ro_db_exists,
+                ):
+                    if ro_dst_fd is not None and ro_db_exists:
+                        _check_no_pending_publication_pinned(ro_dst_fd, db_path.name, db_path)
+                        ro_insp = _inspect_existing_db_readonly(
+                            db_path,
+                            allow_rw_fallback=False,
+                            dst_fd=ro_dst_fd,
+                            allow_readonly_media_wal=True,
+                        )
+                        if ro_insp.status == "ok":
+                            _check_schema_compatible_for_query(db_path, ro_insp.meta, ro_insp.schema_ok)
+                            return {"action": "skipped", "db": str(db_path)}
+                        if ro_insp.status == "corrupt":
+                            raise CorruptDatabaseError(_format_corrupt_db_message(db_path, ro_insp.error))
+                        if ro_insp.status == "locked":
+                            raise LockedDatabaseError(ro_insp.error)
+                        if ro_insp.status == "foreign":
+                            raise ForeignDatabaseError(ro_insp.error)
                 raise ValueError(
                     f"Database at {db_path} requires exclusive WAL recovery, which cannot run in a "
                     f"read-only directory ({exc.strerror or exc})."
@@ -6079,7 +6161,7 @@ class CodeGraphQuery:
                 )
                 if is_deleted:
                     deleted_files.append(rel)
-                elif not has_node and disk_states.get(rel) == "regular":
+                elif not has_node and rel in tracked_regular_now and disk_states.get(rel) == "regular":
                     unresolved_files.append(rel)
 
             # For deleted files no longer in the live graph, infer still-present graph seeds
