@@ -39,7 +39,21 @@ public struct HostedUser: Decodable, Sendable {
 public struct HostedLogin: Decodable, Sendable, HidesToken {
     public let token: String
     public let user: HostedUser
+    /// The device token the service returns with every sign-in. It is saved
+    /// for the next sign-in, never shown, and absent when the reply has none.
+    /// Anything but a non-empty string of at most 1024 bytes reads as absent.
+    public let deviceToken: String?
     public var fieldsWithoutToken: [(String, String)] { [] }
+
+    enum CodingKeys: String, CodingKey { case token, user, deviceToken = "device_token" }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        token = try values.decode(String.self, forKey: .token)
+        user = try values.decode(HostedUser.self, forKey: .user)
+        let sent = try? values.decodeIfPresent(String.self, forKey: .deviceToken)
+        deviceToken = sent.flatMap { !$0.isEmpty && $0.utf8.count <= 1024 ? $0 : nil }
+    }
 }
 
 public struct HostedSessionClient: Sendable {
@@ -78,8 +92,24 @@ public struct HostedSessionClient: Sendable {
         accountEndpoint.deletingLastPathComponent().appending(path: "registration")
     }
 
-    public func signIn(_ credentials: SignInRequest) async throws -> HostedLogin {
-        let data = try await request("POST", status: 201, body: JSONEncoder().encode(["session": credentials]))
+    /// `deviceToken` is the one the last sign-in on this Mac returned: it
+    /// exempts this Mac from the per-account limit on wrong passwords.
+    /// It is left out of the body when the Mac holds none.
+    public func signIn(_ credentials: SignInRequest, deviceToken: String? = nil) async throws -> HostedLogin {
+        struct Body: Encodable {
+            let session: Session
+            struct Session: Encodable {
+                let emailAddress: String
+                let password: String
+                let deviceToken: String?
+                enum CodingKeys: String, CodingKey {
+                    case emailAddress = "email_address", password, deviceToken = "device_token"
+                }
+            }
+        }
+        let body = Body(session: .init(emailAddress: credentials.emailAddress, password: credentials.password,
+                                       deviceToken: deviceToken))
+        let data = try await request("POST", status: 201, body: JSONEncoder().encode(body))
         let login = try JSONDecoder().decode(HostedLogin.self, from: data)
         guard login.user.emailVerified, !login.token.isEmpty else { throw HostedSessionError.rejected }
         return login
@@ -101,8 +131,20 @@ public struct HostedSessionClient: Sendable {
     /// requires the current password: the bearer alone cannot delete it.
     /// `gate` is the gate of the session the deletion is asked in: the
     /// request does not start once it is closed (`GatedSend.Refused`).
-    public func deleteAccount(_ token: String, password: String, while gate: SessionGate? = nil) async throws {
-        let body = try JSONEncoder().encode(["account_deletion": ["password": password, "confirmation": "delete"]])
+    public func deleteAccount(_ token: String, password: String, deviceToken: String? = nil,
+                              while gate: SessionGate? = nil) async throws {
+        struct Body: Encodable {
+            let accountDeletion: Deletion
+            struct Deletion: Encodable {
+                let password: String
+                let confirmation: String
+                let deviceToken: String?
+                enum CodingKeys: String, CodingKey { case password, confirmation, deviceToken = "device_token" }
+            }
+            enum CodingKeys: String, CodingKey { case accountDeletion = "account_deletion" }
+        }
+        let body = try JSONEncoder().encode(Body(accountDeletion: .init(
+            password: password, confirmation: "delete", deviceToken: deviceToken)))
         _ = try await request("POST", token: token, status: 204, url: deletionEndpoint, body: body, while: gate)
     }
 

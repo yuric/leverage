@@ -201,6 +201,9 @@ public final class HostedAccountAccess {
     /// The hosted session of the open workspace, for whatever sends with it.
     public nonisolated let openSession: OpenHostedSession
     private let leases: any SessionStoring
+    /// This Mac's device token (see `HostedSessionClient.signIn`). It belongs
+    /// to the device, so a sign-out keeps it; a deleted account clears it.
+    private let deviceTokens: (any SessionStoring)?
     private let now: @Sendable () -> Date
     private let elapsed: @Sendable () -> TimeInterval
     private let boot: UUID
@@ -241,16 +244,19 @@ public final class HostedAccountAccess {
     /// support folder; nil keeps the record in memory.
     public nonisolated convenience init(client: HostedSessionClient = .init(), sessions: any SessionStoring,
                                        leases: any SessionStoring, revocationMarkers: URL? = nil,
+                                       deviceTokens: (any SessionStoring)? = nil,
                                        log: Log = Log(component: "hosted-access")) {
         self.init(client: client, sessions: sessions, leases: leases, now: { Date() },
                   elapsed: HostedLeaseClock.elapsed, boot: HostedLeaseClock.bootID,
-                  revocationMarkers: revocationMarkers, log: log)
+                  revocationMarkers: revocationMarkers, deviceTokens: deviceTokens, log: log)
     }
 
     nonisolated init(client: HostedSessionClient, sessions: any SessionStoring, leases: any SessionStoring,
                      now: @escaping @Sendable () -> Date, elapsed: @escaping @Sendable () -> TimeInterval,
                      boot: UUID = UUID(), revocationMarkers: URL? = nil,
+                     deviceTokens: (any SessionStoring)? = nil,
                      log: Log = Log(component: "hosted-access")) {
+        self.deviceTokens = deviceTokens
         self.client = client
         self.sessions = sessions
         self.openSession = OpenHostedSession(sessions: sessions)
@@ -654,7 +660,8 @@ public final class HostedAccountAccess {
             throw HostedSessionError.onlineRequired
         }
         do {
-            try await client.deleteAccount(token, password: password, while: opening.gate)
+            try await client.deleteAccount(token, password: password, deviceToken: heldDeviceToken(),
+                                           while: opening.gate)
         } catch is GatedSend.Refused {
             throw CancellationError()
         } catch HostedSessionError.rejected {
@@ -667,6 +674,13 @@ public final class HostedAccountAccess {
         // A confirmed deletion is of the account, not of the opening it
         // was asked in nor of the hosted session it was sent with.
         revokeDeleted(opening.accountID, localToken: opening.localToken, bearer: token)
+        try? deviceTokens?.clear()
+    }
+
+    /// The stored device token; a failed read is no token.
+    private func heldDeviceToken() -> String? {
+        guard let held = try? deviceTokens?.load(), !held.isEmpty else { return nil }
+        return held
     }
 
     /// The account service confirmed that `account` is deleted: all of
@@ -917,7 +931,9 @@ public final class HostedAccountAccess {
         try await finishRevocation(using: revoking)
         let expected = generation
         let clock = currentClock()
-        let login = try await client.signIn(request)
+        let login = try await client.signIn(request, deviceToken: heldDeviceToken())
+        // A failed save leaves the earlier token and never fails the sign-in.
+        if let issued = login.deviceToken { try? deviceTokens?.save(issued) }
         do {
             let local: OwnerSession
             do {

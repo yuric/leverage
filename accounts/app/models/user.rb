@@ -59,6 +59,11 @@ class User < ApplicationRecord
     link_state
   end
 
+  # ADR 0050 (DeviceToken): a password reset ends every earlier token.
+  generates_token_for :device, expires_in: DeviceToken::LIFETIME do
+    password_salt
+  end
+
   def link_state
     state = [email_address, password_salt, verified_at?]
     # Returning to a previous address cannot revive its links or coalesce its mail.

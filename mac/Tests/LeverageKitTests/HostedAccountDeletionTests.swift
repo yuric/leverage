@@ -12,6 +12,8 @@ struct HostedAccountDeletionTests {
     private let accountStore = FakeSessionStore()
     private let localStore = FakeSessionStore()
 
+    private let deviceStore = FakeSessionStore()
+
     private func access(answer: StubURLProtocol.Answer) throws -> (HostedAccountAccess, String) {
         let host = "account-deletion-\(UUID()).test"
         let lease = HostedWorkspaceLease(accountID: UUID(), localToken: token, validatedAt: start,
@@ -21,7 +23,8 @@ struct HostedAccountDeletionTests {
         let session = StubURLProtocol.session(host: host, answer: answer)
         let account = HostedAccountAccess(
             client: .init(session: session, accountEndpoint: URL(string: "https://\(host)/session")!),
-            sessions: accountStore, leases: localStore, now: { [start] in start }, elapsed: { 0 })
+            sessions: accountStore, leases: localStore, now: { [start] in start }, elapsed: { 0 },
+            deviceTokens: deviceStore)
         account.opened(lease, onEnding: {})
         return (account, host)
     }
@@ -40,6 +43,29 @@ struct HostedAccountDeletionTests {
         #expect(revoked == [token])
         #expect(localStore.token.value == nil)
         #expect(StubURLProtocol.requests(host: host).map { $0.url?.path } == ["/account_deletion"])
+    }
+
+    @Test("a deleted account sends this Mac's device token and then forgets it")
+    func deviceTokenOnDeletion() async throws {
+        let (account, host) = try access(answer: .init(status: 204, json: ""))
+        try deviceStore.save("made-up-device")
+        try await account.deleteAccount(password: "made-up")
+        let body = try JSONDecoder().decode([String: [String: String]].self,
+            from: #require(StubURLProtocol.requests(host: host).first?.body))
+        #expect(body["account_deletion"]?["device_token"] == "made-up-device")
+        #expect(deviceStore.token.value == nil)
+    }
+
+    @Test("a refused deletion keeps the device token, and none stored sends none")
+    func deviceTokenKeptOnRefusal() async throws {
+        let (account, host) = try access(answer: .init(status: 403, json: #"{"error":"Check your password."}"#))
+        await #expect(throws: (any Error).self) { try await account.deleteAccount(password: "made-up") }
+        let body = try JSONDecoder().decode([String: [String: String]].self,
+            from: #require(StubURLProtocol.requests(host: host).first?.body))
+        #expect(body["account_deletion"]?["device_token"] == nil)
+        try deviceStore.save("made-up-device")
+        await #expect(throws: (any Error).self) { try await account.deleteAccount(password: "made-up") }
+        #expect(deviceStore.token.value == "made-up-device")
     }
 
     @Test("an ended hosted session also locks this Mac, and the account is not reported deleted")

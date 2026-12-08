@@ -298,13 +298,18 @@ class AccountsTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "a different client can sign in after failures targeting the same email" do
+  # ADR 0050: past the account's limit, a client signs in with the account's
+  # device token (PasswordLimitsTest covers the limit itself).
+  test "a different client with a device token can sign in after failures targeting the same email" do
     User.create!(email_address: EMAIL, password: PASSWORD, verified_at: Time.current)
+    native_login
+    device_token = response.parsed_body.fetch("device_token")
+    submit_form "/session/new", "/session", session: { email_address: EMAIL, password: PASSWORD }
     10.times do
       native_login("bad", email: " #{EMAIL.upcase} ", headers: OTHER_CLIENT)
       assert_response :unauthorized
     end
-    native_login
+    post "/session", params: { session: { email_address: EMAIL, password: PASSWORD, device_token: device_token } }, as: :json
     assert_response :created
     submit_form "/session/new", "/session", session: { email_address: EMAIL, password: PASSWORD }
     assert_redirected_to "/account"
