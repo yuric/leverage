@@ -5331,10 +5331,29 @@ class LiveRepositoryCodeGraphTests(unittest.TestCase):
         hb_ins = self.graph.inspect("op:heartbeat_task")
         te_edges = [e for e in hb_ins["outbound"].get("uses_schema", []) if e["id"] == "schema:TransportError"]
         self.assertEqual(len(te_edges), 1)
-        # HelperRequestKind.startSeat must not false-match HTTP op:start_seat
+        # HelperRequestKind.startSeat must not false-match HTTP op:start_seat (including InterruptionReporterTests)
         start_op = self.graph.trace_operation("start_seat")
         self.assertTrue(start_op["found"])
         self.assertNotIn("file:mac/Tests/LeverageHelperTests/LauncherTests.swift", start_op["tests"])
+        self.assertNotIn("file:mac/Tests/LeverageHelperTests/InterruptionReporterTests.swift", start_op["tests"])
+        # Cross-caller / cross-service Swift scoping regressions (H2)
+        add_comment_op = self.graph.trace_operation("add_comment")
+        self.assertTrue(add_comment_op["found"])
+        self.assertNotIn("file:mac/Sources/LeverageKit/OwnerClient.swift", add_comment_op["downstream_swift_callers"])
+        self.assertNotIn("file:mac/Sources/LeverageApp/TaskPage/TaskPageModel.swift", add_comment_op["downstream_swift_callers"])
+        list_creds_op = self.graph.trace_operation("list_credentials")
+        self.assertTrue(list_creds_op["found"])
+        self.assertNotIn("file:mac/Sources/LeverageKit/HelperClient.swift", list_creds_op["downstream_swift_callers"])
+        self.assertNotIn("file:mac/Sources/LeverageHelper/StartupCredentialSweep.swift", list_creds_op["downstream_swift_callers"])
+        remove_agent_op = self.graph.trace_operation("remove_agent")
+        self.assertTrue(remove_agent_op["found"])
+        self.assertNotIn("file:mac/Sources/LeverageApp/Chat/MentionComposer.swift", remove_agent_op["downstream_swift_callers"])
+        sign_in_op = self.graph.trace_operation("sign_in_again")
+        self.assertTrue(sign_in_op["found"])
+        self.assertNotIn("file:mac/Sources/LeverageHelper/AddChecks.swift", sign_in_op["downstream_swift_callers"])
+        remove_app_op = self.graph.trace_operation("remove_app")
+        self.assertTrue(remove_app_op["found"])
+        self.assertNotIn("file:mac/Sources/LeverageKit/HostingClient.swift", remove_app_op["downstream_swift_callers"])
         # get_health must retain fallback tests even though LeverageClient is a hub
         health_op = self.graph.trace_operation("get_health")
         self.assertTrue(health_op["found"])
@@ -5368,7 +5387,24 @@ class LiveRepositoryCodeGraphTests(unittest.TestCase):
             _write(
                 root,
                 "api/lib/leverage/rescue_only.rb",
-                "module Leverage\n  def self.run\n    raise 'x'\n  rescue Task => err\n    err\n  end\nend\n",
+                (
+                    "module Leverage\n"
+                    "  def self.run\n"
+                    "    # Task => comment must not match\n"
+                    "    msg = 'Task => literal must not match'\n"
+                    "    raise msg\n"
+                    "  rescue  Task => err\n"
+                    "    err\n"
+                    "  rescue StandardError, Task => err\n"
+                    "    err\n"
+                    "  end\n"
+                    "end\n"
+                ),
+            )
+            _write(
+                root,
+                "api/lib/leverage/top_level_const_map.rb",
+                "module Leverage\n  MAP = { ::Task => :primary }\nend\n",
             )
             subprocess.run(["git", "-C", str(root), "add", "."], check=True, capture_output=True)
             subprocess.run(["git", "-C", str(root), "commit", "-q", "-m", "null contract edge cases"], check=True, capture_output=True)
@@ -5379,6 +5415,7 @@ class LiveRepositoryCodeGraphTests(unittest.TestCase):
                 self.assertTrue(tbl["found"])
                 api_tasks = next(t for t in tbl["tables"] if t["table"]["id"] == "table:api:tasks")
                 self.assertNotIn("file:api/lib/leverage/rescue_only.rb", api_tasks["referenced_by"])
+                self.assertIn("file:api/lib/leverage/top_level_const_map.rb", api_tasks["referenced_by"])
 
 
 if __name__ == "__main__":

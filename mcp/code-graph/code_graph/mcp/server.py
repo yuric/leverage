@@ -1,5 +1,7 @@
 """MCP 2025-06-18 JSON-RPC 2.0 request router for the Leverage code graph."""
 
+import copy
+
 SERVER_INFO = {
     "name": "leverage-code-graph",
     "title": "Leverage Code & Contract Graph",
@@ -28,18 +30,20 @@ def _supports_2025_03_26(version):
 
 
 def _project_tool(tool, version):
-    if _supports_2025_06_18(version):
-        return tool
-    out = {k: v for k, v in tool.items() if k not in ("title", "outputSchema")}
+    out = copy.deepcopy(tool)
+    if not _supports_2025_06_18(version):
+        out.pop("title", None)
+        out.pop("outputSchema", None)
     if not _supports_2025_03_26(version):
         out.pop("annotations", None)
     return out
 
 
 def _project_named_item(item, version):
-    if _supports_2025_06_18(version):
-        return item
-    return {k: v for k, v in item.items() if k != "title"}
+    out = copy.deepcopy(item)
+    if not _supports_2025_06_18(version):
+        out.pop("title", None)
+    return out
 
 
 def handle_request(

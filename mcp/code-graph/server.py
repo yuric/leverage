@@ -18,9 +18,11 @@ import sys
 sys.dont_write_bytecode = True
 import os  # noqa: E402
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
+_RAW_HERE = os.path.dirname(os.path.abspath(__file__))
+_HERE = os.path.dirname(os.path.realpath(__file__))
+_STRIP_DIRS = {os.path.realpath(_RAW_HERE), os.path.realpath(_HERE)}
 sys.path[:] = [
-    p for p in sys.path if os.path.realpath(p or os.curdir) != os.path.realpath(_HERE)
+    p for p in sys.path if os.path.realpath(p or os.curdir) not in _STRIP_DIRS
 ]
 
 import argparse  # noqa: E402

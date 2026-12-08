@@ -19,7 +19,7 @@ Leverage workspace).
 Project-level MCP configuration files are checked in at the repository root and
 verified for parity by [test_mcp_server.py](code-graph/tests/test_mcp_server.py):
 
-- [`.mcp.json`](../.mcp.json) — Claude Code and standard `.mcp.json` clients
+- [`.mcp.json`](../.mcp.json) — Claude Code (uses Claude's `${CLAUDE_PROJECT_DIR:-.}` project-root expansion)
 - [`opencode.json`](../opencode.json) — OpenCode
 - [`.cursor/mcp.json`](../.cursor/mcp.json) — Cursor
 - [`.vscode/mcp.json`](../.vscode/mcp.json) — VS Code / GitHub Copilot

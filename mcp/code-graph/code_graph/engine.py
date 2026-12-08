@@ -1592,6 +1592,58 @@ def swift_blanked_lines(text):
     return "".join(out).split("\n")
 
 
+def _ruby_non_rescue_code(text):
+    """Strip Ruby `#` comments, string literals, and `rescue` lines for safe `Model =>` matching."""
+    out_lines = []
+    for raw_line in text.splitlines():
+        if re.match(r"^\s*rescue\b", raw_line):
+            continue
+        buf = []
+        i = 0
+        n = len(raw_line)
+        while i < n:
+            ch = raw_line[i]
+            if ch == "#":
+                break
+            if ch in ("'", '"'):
+                quote = ch
+                i += 1
+                while i < n:
+                    if raw_line[i] == "\\" and i + 1 < n:
+                        i += 2
+                        continue
+                    if raw_line[i] == quote:
+                        i += 1
+                        break
+                    i += 1
+                buf.append(" ")
+                continue
+            buf.append(ch)
+            i += 1
+        out_lines.append("".join(buf))
+    return "\n".join(out_lines)
+
+
+def _allowed_op_tags_for_swift(unit, norm_rel):
+    """Return registry operation tags compatible with a Swift file for indirect op inference."""
+    base = PurePosixPath(norm_rel).name
+    if base.startswith("HostingClient"):
+        return set()
+    if base in ("OwnerClient.swift", "OwnerAPI.swift", "BoardWorkspaceClient.swift", "FakeOwnerAPI.swift"):
+        return {"owner", "infrastructure"}
+    if base in ("AgentClient.swift", "AgentAPI.swift", "FakeAgentAPI.swift"):
+        return {"agent", "infrastructure"}
+    if base in ("HelperClient.swift", "HelperAPI.swift"):
+        return {"helper", "infrastructure"}
+    if unit in ("LeverageApp", "LeverageAppServices", "LeverageAppTests"):
+        return {"owner", "infrastructure"}
+    if unit in ("LeverageRunner", "LeverageMCP", "LeverageRunnerTests", "LeverageMCPTests"):
+        return {"agent", "infrastructure"}
+    if unit in ("LeverageHelper", "LeverageHelperTests"):
+        return {"helper", "infrastructure"}
+    return {"owner", "agent", "helper", "infrastructure"}
+
+
 def markdown_section(text, heading, level=2):
     prefix = "#" * level + " "
     lines = text.splitlines()
@@ -2794,14 +2846,18 @@ class GraphBuilder:
 
         # Table references via ActiveRecord model names in transitions/reads/lib
         if role == "source" and not is_model:
+            non_rescue_code = _ruby_non_rescue_code(text)
             for (svc, tname), tid in self.known_tables.items():
                 if svc != service:
                     continue
                 model_cls = snake_to_pascal(singularize_simple(tname))
-                if len(model_cls) >= 3 and re.search(
-                    rf"(?:\b{re.escape(model_cls)}\.(?:(?:where|find|find_by|create|insert|update|delete|destroy|lock|joins|select|count|order|first|last|all|pluck|upsert|includes|new)\b|exists\?(?!\w))|(?<!rescue\s)(?<!::)\b{re.escape(model_cls)}\s*=>)",
+                if len(model_cls) < 3:
+                    continue
+                esc = re.escape(model_cls)
+                if re.search(
+                    rf"\b{esc}\.(?:(?:where|find|find_by|create|insert|update|delete|destroy|lock|joins|select|count|order|first|last|all|pluck|upsert|includes|new)\b|exists\?(?!\w))",
                     text,
-                ):
+                ) or re.search(rf"(?<!\w::)\b{esc}\s*=>", non_rescue_code):
                     self.add_edge(file_node, tid, "references_table", file=rel)
 
     def _extract_swift(self, file_node, rel, text, unit, role):
@@ -2902,7 +2958,7 @@ class GraphBuilder:
                 type_stack.pop()
 
         # Also catch explicit Operation.<case>, ToolRequest(operation: .<case>), multi-line
-        # transport calls, and downstream client method calls (api.heartbeatTask(...))
+        # transport calls, and caller-scoped downstream Swift client calls (api.heartbeatTask(...))
         norm_rel = _strip_non_utf8_prefix(rel)
         if not norm_rel.startswith("mac/Sources/LeverageKit/Generated/"):
             joined_blanked = "\n".join(blanked)
@@ -2916,10 +2972,19 @@ class GraphBuilder:
                 if op_id:
                     direct_ops.add(op_id)
                     self.add_edge(file_node, f"op:{op_id}", "calls_operation", file=rel)
+
+            allowed_tags = _allowed_op_tags_for_swift(unit, norm_rel)
+
+            def _op_tag_allowed(op_id):
+                if not allowed_tags:
+                    return False
+                op_meta = self.known_operations.get(op_id) or {}
+                tag = op_meta.get("tag")
+                return (tag is None) or (tag in allowed_tags)
+
             # In MCP/Kit files and test files referencing HTTP/MCP contract types, bare
             # enum-case checks (e.g. case .heartbeatTask, == .heartbeatTask) directly
-            # reference ContractOperation cases. Gate on HTTP/MCP contract types so
-            # unrelated enums like HelperRequestKind.startSeat or CommandName.stopAction don't collide.
+            # reference ContractOperation cases when compatible with the unit's caller tag.
             has_contract_op_context = bool(
                 re.search(
                     r"\b(?:ContractOperation|HTTPTransport|AgentClient|OwnerClient|ToolRequest|ToolCatalog|HeldWork|AgentTools|FakeAgentAPI|FakeOwnerAPI|RunnerTestHarness|BuilderFlow)\b",
@@ -2929,14 +2994,20 @@ class GraphBuilder:
             if unit in ("LeverageMCP", "LeverageKit") or (role == "test" and has_contract_op_context):
                 for m_ev in SWIFT_ENUM_CASE_RE.finditer(joined_blanked):
                     op_id = self.camel_to_op.get(m_ev.group(1))
-                    if op_id and op_id not in direct_ops:
+                    if op_id and op_id not in direct_ops and _op_tag_allowed(op_id):
                         edge_kind = "calls_operation" if unit == "LeverageMCP" else "uses_operation"
                         self.add_edge(file_node, f"op:{op_id}", edge_kind, file=rel)
-            # Downstream Swift client method calls & protocol declarations (e.g. api.heartbeatTask(...))
-            for m_call in re.finditer(r"(?:(?<=\.)|\bfunc\s+)([a-z][A-Za-z0-9]*)\s*\(", joined_blanked):
-                op_id = self.camel_to_op.get(m_call.group(1))
-                if op_id and op_id not in direct_ops:
-                    self.add_edge(file_node, f"op:{op_id}", "uses_operation", file=rel)
+
+            # Downstream Swift client method calls & protocol declarations (e.g. api.heartbeatTask(...)).
+            # Concrete LeverageKit transport clients (which call transport.command/read directly)
+            # already emit exact calls_operation edges, so skip heuristic method-name matching on them
+            # (prevents e.g. OwnerClient.addComment -> add_task_comment from matching agent op add_comment).
+            is_concrete_transport_client = (unit == "LeverageKit" and bool(direct_ops))
+            if allowed_tags and not is_concrete_transport_client:
+                for m_call in re.finditer(r"(?:(?<=\.)|\bfunc\s+)([a-z][A-Za-z0-9]*)\s*\(", joined_blanked):
+                    op_id = self.camel_to_op.get(m_call.group(1))
+                    if op_id and op_id not in direct_ops and _op_tag_allowed(op_id):
+                        self.add_edge(file_node, f"op:{op_id}", "uses_operation", file=rel)
             # Detect event string literals in Swift (e.g. "task.claimed")
             for ev in RUBY_EVENT_STR_RE.findall(text):
                 if ev in self.known_events:
@@ -5934,7 +6005,7 @@ class CodeGraphQuery:
             add_rows(like_rows)
         return results
 
-    def resolve_target(self, target, preferred_kinds=None):
+    def resolve_target(self, target, preferred_kinds=None, allow_fuzzy=True):
         """Resolve a user/agent string (ID, path, op, req, symbol) to matching node IDs."""
         if not isinstance(target, str) or not target:
             return []
@@ -6018,6 +6089,9 @@ class CodeGraphQuery:
                 if op_rows:
                     return [r["id"] for r in op_rows]
 
+            if not allow_fuzzy:
+                return []
+
             # Fallback: top search hit (skip when query exceeds distinct-term cap)
             try:
                 hits = self.search(t, limit=5)
@@ -6027,9 +6101,9 @@ class CodeGraphQuery:
                 hits.sort(key=lambda n: 0 if n["kind"] in preferred_kinds else 1)
             return [h["id"] for h in hits[:1]]
 
-    def inspect(self, target):
+    def inspect(self, target, allow_fuzzy=True):
         with self._read_snapshot():
-            ids = self.resolve_target(target)
+            ids = self.resolve_target(target) if allow_fuzzy else self.resolve_target(target, allow_fuzzy=False)
             if not ids:
                 try:
                     suggestions = [n["id"] for n in self.search(target, limit=5)]
@@ -6463,7 +6537,7 @@ class CodeGraphQuery:
                     if raw.startswith(b"mcp/"):
                         parts = raw.split(b"/")
                         if len(parts) >= 3:
-                            pkg_tests_prefix = f"file:{parts[0].decode('ascii', 'ignore')}/{parts[1].decode('ascii', 'ignore')}/tests/test_"
+                            pkg_tests_prefix = f"file:{_encode_git_path(parts[0] + b'/' + parts[1] + b'/tests/test_')}"
                             for r in self.conn.execute(
                                 "SELECT id FROM nodes WHERE kind = 'file' AND id LIKE ? ESCAPE '\\'",
                                 (f"{_escape_like(pkg_tests_prefix)}%.py",),
@@ -6500,9 +6574,13 @@ class CodeGraphQuery:
             out["deleted_files"] = deleted_files
         return out
 
-    def trace_operation(self, target):
+    def trace_operation(self, target, allow_fuzzy=True):
         with self._read_snapshot():
-            ids = self.resolve_target(target, preferred_kinds={"operation"})
+            ids = (
+                self.resolve_target(target, preferred_kinds={"operation"})
+                if allow_fuzzy
+                else self.resolve_target(target, preferred_kinds={"operation"}, allow_fuzzy=False)
+            )
             op_id = next((i for i in ids if i.startswith("op:")), None)
             if not op_id:
                 return {"found": False, "target": target}
@@ -6619,7 +6697,7 @@ class CodeGraphQuery:
             reqs = set()
             tests = set(direct_op_tests)
             skipped_hub_tests = []
-            for rf in related_files:
+            for rf in sorted(related_files):
                 for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'cites_requirement'", (rf,)):
                     reqs.add(r["dst"])
                 rf_tests = [
@@ -6634,13 +6712,13 @@ class CodeGraphQuery:
                 if not is_swift_hub:
                     tests.update(rf_tests)
                 elif rf_tests:
-                    skipped_hub_tests.append(rf_tests)
+                    skipped_hub_tests.append(sorted(rf_tests))
                 f_row = self.conn.execute("SELECT role, path FROM files WHERE path = ?", (rf.removeprefix("file:"),)).fetchone()
                 if f_row and f_row["role"] == "test":
                     tests.add(rf)
             # Fallback if skipping Swift hubs left an operation (e.g. get_health) with zero tests
             if not tests and skipped_hub_tests:
-                skipped_hub_tests.sort(key=len)
+                skipped_hub_tests.sort(key=lambda xs: (len(xs), xs))
                 tests.update(skipped_hub_tests[0])
 
         return {
@@ -6662,9 +6740,13 @@ class CodeGraphQuery:
             "tests": sorted(tests),
         }
 
-    def trace_requirement(self, req):
+    def trace_requirement(self, req, allow_fuzzy=True):
         with self._read_snapshot():
-            ids = self.resolve_target(req, preferred_kinds={"requirement"})
+            ids = (
+                self.resolve_target(req, preferred_kinds={"requirement"})
+                if allow_fuzzy
+                else self.resolve_target(req, preferred_kinds={"requirement"}, allow_fuzzy=False)
+            )
             req_id = next((i for i in ids if i.startswith("req:")), None)
             if not req_id:
                 return {"found": False, "target": req}
@@ -6729,9 +6811,13 @@ class CodeGraphQuery:
             "related_untagged_tests": sorted(related_untagged_tests),
         }
 
-    def trace_event(self, event_name):
+    def trace_event(self, event_name, allow_fuzzy=True):
         with self._read_snapshot():
-            ids = self.resolve_target(event_name, preferred_kinds={"event"})
+            ids = (
+                self.resolve_target(event_name, preferred_kinds={"event"})
+                if allow_fuzzy
+                else self.resolve_target(event_name, preferred_kinds={"event"}, allow_fuzzy=False)
+            )
             ev_id = next((i for i in ids if i.startswith("event:")), None)
             if not ev_id:
                 return {"found": False, "target": event_name}
@@ -6768,9 +6854,13 @@ class CodeGraphQuery:
             "tests": sorted(set(tests)),
         }
 
-    def trace_table(self, table_name):
+    def trace_table(self, table_name, allow_fuzzy=True):
         with self._read_snapshot():
-            ids = self.resolve_target(table_name, preferred_kinds={"table"})
+            ids = (
+                self.resolve_target(table_name, preferred_kinds={"table"})
+                if allow_fuzzy
+                else self.resolve_target(table_name, preferred_kinds={"table"}, allow_fuzzy=False)
+            )
             t_ids = [i for i in ids if i.startswith("table:")]
             if not t_ids:
                 return {"found": False, "target": table_name}

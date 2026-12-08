@@ -137,15 +137,15 @@ def read_resource(cg, root, db_path, uri):
             return {"contents": [{"uri": uri, "mimeType": "application/json", "text": text}]}
 
         if key == "op":
-            data = g.trace_operation(target)
+            data = g.trace_operation(target, allow_fuzzy=False)
         elif key == "req":
-            data = g.trace_requirement(target)
+            data = g.trace_requirement(target, allow_fuzzy=False)
         elif key == "event":
-            data = g.trace_event(target)
+            data = g.trace_event(target, allow_fuzzy=False)
         elif key == "table":
-            data = g.trace_table(target)
+            data = g.trace_table(target, allow_fuzzy=False)
         else:
-            data = g.inspect(target)
+            data = g.inspect(target, allow_fuzzy=False)
 
     if not isinstance(data, dict) or not data.get("found"):
         raise ResourceNotFoundError(uri, f"Graph target not found for resource {uri}")

@@ -6,6 +6,7 @@ limits, and deterministic JSON nesting-depth bounds before parsing.
 """
 
 import json
+import os
 import re
 import sys
 
@@ -58,10 +59,14 @@ def _check_json_depth(text, max_depth=MAX_JSON_DEPTH):
                 depth -= 1
 
 
+def _reject_json_constant(token):
+    raise ValueError(f"Non-standard JSON constant not allowed: {token}")
+
+
 def _loads_bounded(decoded, framing):
     try:
         _check_json_depth(decoded)
-        return json.loads(decoded)
+        return json.loads(decoded, parse_constant=_reject_json_constant)
     except (ValueError, RecursionError) as exc:
         raise FrameError(f"Parse error: {exc}", code=-32700, framing=framing) from exc
 
@@ -194,13 +199,27 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
 
 
 def write_message(stream, payload, framing="jsonl"):
-    encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    encoded = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
     if framing == "lsp":
         header = f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii")
         stream.write(header + encoded)
     else:
         stream.write(encoded + b"\n")
     stream.flush()
+
+
+def _silence_broken_stdout(out_stream):
+    """Redirect fd 1 to os.devnull so CPython shutdown never flushes a broken pipe."""
+    if out_stream is not sys.stdout.buffer:
+        return
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, sys.stdout.fileno())
+        finally:
+            os.close(devnull)
+    except OSError:
+        pass
 
 
 def serve_loop(request_handler, stdin=None, stdout=None, max_frame_bytes=MAX_FRAME_BYTES):
@@ -217,6 +236,7 @@ def serve_loop(request_handler, stdin=None, stdout=None, max_frame_bytes=MAX_FRA
                     framing=exc.framing,
                 )
             except BrokenPipeError:
+                _silence_broken_stdout(out_stream)
                 break
             if exc.fatal:
                 break
@@ -228,4 +248,5 @@ def serve_loop(request_handler, stdin=None, stdout=None, max_frame_bytes=MAX_FRA
             try:
                 write_message(out_stream, reply, framing=framing)
             except BrokenPipeError:
+                _silence_broken_stdout(out_stream)
                 break

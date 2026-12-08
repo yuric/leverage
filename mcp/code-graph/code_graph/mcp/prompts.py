@@ -80,8 +80,14 @@ PROMPTS = [
 PROMPTS_BY_NAME = {p["name"]: p for p in PROMPTS}
 
 
+_FORBIDDEN_UNICODE_LINE_BREAKS = frozenset({"\u0085", "\u2028", "\u2029"})
+
+
 def _has_forbidden_prompt_chars(val):
-    return any(ord(c) < 0x20 or ord(c) == 0x7F or c == "`" for c in val)
+    return any(
+        ord(c) < 0x20 or ord(c) == 0x7F or c == "`" or c in _FORBIDDEN_UNICODE_LINE_BREAKS
+        for c in val
+    )
 
 
 def get_prompt(name, arguments=None):

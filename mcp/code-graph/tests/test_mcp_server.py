@@ -221,18 +221,61 @@ class MCPServerProtocolTests(unittest.TestCase):
         self.assertNotIn("structuredContent", r_03[2]["result"])
 
     def test_broken_pipe_exits_serve_cleanly(self):
+        # Real-pipe subprocess teardown must exit rc=0 with empty stderr (no CPython BufferedWriter traceback)
+        proc = subprocess.Popen(
+            [sys.executable, "-I", str(SERVER_SCRIPT), "--root", str(self.root), "--db", str(self.db)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+        proc.stdout.close()
+        req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "graph_summary", "arguments": {}}}) + "\n"
+        try:
+            proc.stdin.write(req.encode("utf-8"))
+            proc.stdin.flush()
+        except BrokenPipeError:
+            pass
+        proc.stdin.close()
+        stderr = proc.stderr.read()
+        rc = proc.wait(timeout=15)
+        proc.stderr.close()
+        self.assertEqual(rc, 0, f"Expected clean exit on BrokenPipeError, got rc={rc}, stderr={stderr!r}")
+        self.assertEqual(stderr, b"", f"Unexpected stderr on BrokenPipeError: {stderr!r}")
+
+    def test_symlinked_server_and_cli_launch_cleanly(self):
+        with tempfile.TemporaryDirectory() as td:
+            sym_server = Path(td) / "symlink_server.py"
+            sym_cli = Path(td) / "symlink_cli.py"
+            os.symlink(str(SERVER_SCRIPT), str(sym_server))
+            os.symlink(str(CLI_SCRIPT), str(sym_cli))
+            r_srv = subprocess.run([sys.executable, "-I", str(sym_server), "--help"], capture_output=True, text=True, check=False)
+            self.assertEqual(r_srv.returncode, 0, r_srv.stderr)
+            r_cli = subprocess.run([sys.executable, "-I", str(sym_cli), "--help"], capture_output=True, text=True, check=False)
+            self.assertEqual(r_cli.returncode, 0, r_cli.stderr)
+
+    def test_non_standard_json_constants_and_catalog_non_aliasing(self):
         import io
 
-        class BrokenStdout:
-            def write(self, _data):
-                raise BrokenPipeError("client closed pipe")
+        # L3: NaN / Infinity rejected with -32700 Parse error
+        for bad_json in (
+            '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":NaN}}\n',
+            '{"jsonrpc":"2.0","id":2,"method":"ping","params":{"x":Infinity}}\n',
+        ):
+            out = io.BytesIO()
+            MCP.serve(self.root, self.db, stdin=io.BytesIO(bad_json.encode("utf-8")), stdout=out)
+            reply = json.loads(out.getvalue().decode("utf-8").strip())
+            self.assertEqual(reply["error"]["code"], -32700)
 
-            def flush(self):
-                pass
-
-        in_buf = io.BytesIO((json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}) + "\n").encode("utf-8"))
-        # Must return cleanly without raising BrokenPipeError
-        MCP.serve(self.root, self.db, stdin=in_buf, stdout=BrokenStdout())
+        # L4: 2025-06-18 catalog responses must not alias global dicts
+        tools_copy = self._req("tools/list")["result"]["tools"]
+        self.assertIsNot(tools_copy[0], MCP.TOOLS[0])
+        tools_copy[0]["title"] = "MUTATED"
+        self.assertNotEqual(MCP.TOOLS[0]["title"], "MUTATED")
+        res_copy = self._req("resources/list")["result"]["resources"]
+        self.assertIsNot(res_copy[0], MCP.RESOURCES[0])
+        prompts_copy = self._req("prompts/list")["result"]["prompts"]
+        self.assertIsNot(prompts_copy[0], MCP.PROMPTS[0])
 
     def test_all_tools_have_readonly_annotations_and_valid_structured_content(self):
         tools_res = self._req("tools/list")["result"]["tools"]
@@ -262,6 +305,10 @@ class MCPServerProtocolTests(unittest.TestCase):
             ("graph_trace_event", {"target": "task.claimed"}),
             ("graph_trace_table", {"target": "tasks"}),
             ("graph_path", {"source": "op:claim_next_task", "target": "table:api:tasks"}),
+            ("graph_path", {"source": "zzz_never_exists_xyz", "target": "op:claim_next_task"}),
+            ("graph_path", {"source": "op:claim_next_task", "target": "zzz_never_exists_xyz"}),
+            ("graph_path", {"source": "op:claim_next_task", "target": "op:claim_next_task"}),
+            ("graph_path", {"source": "op:claim_next_task", "target": "table:api:tasks", "max_depth": 1}),
             ("graph_unit_deps", {}),
         ]
         for tool_name, args in calls:
@@ -336,9 +383,14 @@ class MCPServerProtocolTests(unittest.TestCase):
             body = json.loads(r["result"]["contents"][0]["text"])
             self.assertTrue(body["found"], f"Expected found=True for {uri}")
 
-        # Missing target & unknown scheme return -32002 with data.uri
+        # Missing target, partial prefix (exact-only, no FTS5 fuzzy fallback), & unknown scheme return -32002 with data.uri
         for bad_uri in (
             "leverage-graph://op/nonexistent_op",
+            "leverage-graph://op/claim_next_tas",
+            "leverage-graph://req/FR-00",
+            "leverage-graph://event/task.claime",
+            "leverage-graph://table/task",
+            "leverage-graph://node/a",
             "leverage-graph://unknown/foo",
             "file:///etc/passwd",
             "leverage-graph://",
@@ -394,6 +446,9 @@ class MCPServerProtocolTests(unittest.TestCase):
             {"name": "trace-operation", "arguments": {}},
             {"name": "trace-operation", "arguments": {"operation": "   "}},
             {"name": "trace-operation", "arguments": {"operation": "foo\nbar"}},
+            {"name": "trace-operation", "arguments": {"operation": "foo\u2028bar"}},
+            {"name": "trace-operation", "arguments": {"operation": "foo\u2029bar"}},
+            {"name": "trace-operation", "arguments": {"operation": "foo\u0085bar"}},
             {"name": "trace-operation", "arguments": {"operation": "foo`bar"}},
             {"name": "trace-operation", "arguments": {"operation": "x", "extra": "y"}},
             {"name": "blast-radius", "arguments": {"target": "tasks", "depth": "99"}},

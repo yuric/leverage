@@ -215,7 +215,7 @@ that list, with an ADR, in the same pull request.
   [allowed dependency directions](#allowed-dependency-directions) and fails
   when a Swift file imports a code unit its own unit may not import, when a
   Ruby file loads a file outside its unit's folder, or when a Swift or Ruby
-  file outside `docs/`, `scripts/`, `.github/`, and `.agents/` is in no listed
+  file outside `docs/`, `scripts/`, `mcp/`, `.github/`, and `.agents/` is in no listed
   unit (`mac/Package.swift`, the package manifest, excepted). Because the
   list is in the Components section, changing it also needs an ADR under
   rule AR-003.
