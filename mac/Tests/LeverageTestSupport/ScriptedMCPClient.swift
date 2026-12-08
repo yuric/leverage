@@ -91,11 +91,19 @@ public final class ScriptedMCPClient {
         let id = nextID
         nextID += 1
         try send(["jsonrpc": "2.0", "id": id, "method": method, "params": params])
-        guard let reply = try receive() as? [String: Any],
-              reply["jsonrpc"] as? String == "2.0", reply["id"] as? Int == id else {
-            throw Failure.unexpectedReply
+        while true {
+            guard let message = try receive() as? [String: Any],
+                  message["jsonrpc"] as? String == "2.0" else {
+                throw Failure.unexpectedReply
+            }
+            if message["id"] == nil, message["method"] is String {
+                continue
+            }
+            guard message["id"] as? Int == id else {
+                throw Failure.unexpectedReply
+            }
+            return message
         }
-        return reply
     }
 
     private func writeLine(_ line: Data) throws {
