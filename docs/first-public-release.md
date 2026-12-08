@@ -304,12 +304,13 @@ journey of the Launch decision, so those still hold the first invitation.
   `accounts/test/integration/account_deletion_test.rb` (account deletion)
   and `scripts/e2e_credentials.sh` with `scripts/secret_scan.py` (secret
   scans of stand-in runs, with no scan of exports). Opening the pages
-  from the real signup entry, help without GitHub and a verified deletion of a disposable identity end
-  to end have no automated evidence, and no manual receipt is recorded.
+  from the real signup entry, help without GitHub and a verified deletion
+  of a disposable identity end to end have no automated evidence, and no
+  manual receipt is recorded.
 
 The table above says these gates need evidence before the invitation. The
-owner's acceptance replaces the manual receipts for these four gates, and the gaps
-listed with each gate stay untested.
+owner's acceptance replaces the manual receipts for these four gates, and
+the gaps listed with each gate stay untested.
 
 Mac release packaging runs [the bundle access check](../scripts/check_release_bundle_access.sh)
 before creating the disk image. It checks the hosted sign-in markers, that the
