@@ -2438,6 +2438,75 @@ export function boot() {}
                     CG.open_db(foreign_hot)
             self.assertEqual(rw_calls_on_foreign, [])
             self.assertEqual(f_journal.read_bytes(), hot_j_bytes)
+
+            # (e) Crashed WAL (non-empty `-wal`, no `-shm`) and SQLITE_READONLY_RECOVERY
+            # MUST NOT run WAL recovery or open `?mode=rw` under LOCK_SH in open_db() or
+            # ensure_fresh(..., refresh=False), and recover cleanly under LOCK_EX on refresh=True.
+            crashed_wal = self.root / ".code-graph" / "crashed-wal-recovery.sqlite"
+            src_wal = self.root / ".code-graph" / "src-wal-recovery.sqlite"
+            try:
+                CG.ensure_fresh(self.root, src_wal, force=True)
+                cw = sqlite3.connect(str(src_wal), isolation_level=None)
+                try:
+                    cw.execute("PRAGMA wal_autocheckpoint = 0")
+                    cw.execute("BEGIN IMMEDIATE")
+                    cw.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('wal_sentinel', 'in_wal_only')")
+                    cw.execute("COMMIT")
+                    wal_db_bytes = src_wal.read_bytes()
+                    wal_side_bytes = Path(str(src_wal) + "-wal").read_bytes()
+                    self.assertGreater(len(wal_side_bytes), 0)
+                finally:
+                    cw.close()
+                crashed_wal.write_bytes(wal_db_bytes)
+                Path(str(crashed_wal) + "-wal").write_bytes(wal_side_bytes)
+                Path(str(crashed_wal) + ".lock").write_bytes(b"")
+                rw_calls_on_wal = []
+
+                def spy_connect_wal(db_p, mode, *a, **kw):
+                    if mode == "rw" and str(crashed_wal.name) in str(db_p):
+                        rw_calls_on_wal.append((db_p, mode))
+                    return orig_connect(db_p, mode, *a, **kw)
+
+                with unittest.mock.patch.object(CG, "_connect_sqlite", side_effect=spy_connect_wal):
+                    with self.assertRaises(ValueError) as wal_open_ctx:
+                        CG.open_db(crashed_wal)
+                    self.assertIn("wal recovery", str(wal_open_ctx.exception).lower())
+                    with self.assertRaises(ValueError) as wal_nr_ctx:
+                        CG.ensure_fresh(self.root, crashed_wal, refresh=False)
+                    self.assertIn("wal recovery", str(wal_nr_ctx.exception).lower())
+                self.assertEqual(rw_calls_on_wal, [])
+                self.assertFalse(Path(str(crashed_wal) + "-shm").exists())
+
+                # Recover cleanly via ensure_fresh(..., refresh=True) under LOCK_EX!
+                res_wal_rec = CG.ensure_fresh(self.root, crashed_wal, refresh=True)
+                self.assertIn(res_wal_rec["action"], ("up_to_date", "rebuilt"))
+
+                # Also verify SQLITE_READONLY_RECOVERY (264) on `mode=ro` fails closed in open_db()
+                # without falling through to `_connect_sqlite(..., "rw")`.
+                rw_calls_ro_rec = []
+
+                def spy_ro_recovery(db_p, mode, *a, **kw):
+                    if str(crashed_wal.name) in str(db_p):
+                        if mode == "ro" and not kw.get("immutable"):
+                            err = sqlite3.OperationalError("attempt to write a readonly database")
+                            try:
+                                err.sqlite_errorcode = 264  # SQLITE_READONLY_RECOVERY
+                            except Exception:
+                                pass
+                            raise err
+                        if mode == "rw":
+                            rw_calls_ro_rec.append((db_p, mode))
+                    return orig_connect(db_p, mode, *a, **kw)
+
+                with unittest.mock.patch.object(CG, "_connect_sqlite", side_effect=spy_ro_recovery):
+                    with self.assertRaises(ValueError) as ro_rec_ctx:
+                        CG.open_db(crashed_wal)
+                    self.assertIn("wal recovery", str(ro_rec_ctx.exception).lower())
+                self.assertEqual(rw_calls_ro_rec, [])
+            finally:
+                for p_w in (src_wal, crashed_wal):
+                    for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                        Path(str(p_w) + suf).unlink(missing_ok=True)
         finally:
             for p in (src_hot, valid_hot, spilled_hot, corrupt_hot, foreign_hot):
                 for suf in ("", "-wal", "-shm", "-journal", ".lock"):
@@ -3827,10 +3896,29 @@ struct SwiftTestingSampleTests {
             self.assertGreater(len(g.search(" ".join(sixteen))), 0)
             # 17th distinct term 'absent!' MUST NOT be silently discarded.
             self.assertEqual(g.search(" ".join(sixteen + ["absent!"])), [])
-            # Queries exceeding MAX_SEARCH_TERMS distinct terms raise ValueError instead of truncating.
+            # Queries exceeding MAX_SEARCH_TERMS distinct terms raise SearchTermLimitError (subclass of ValueError).
             over_limit_q = " ".join(f"w{i}" for i in range(CG.MAX_SEARCH_TERMS + 1))
-            with self.assertRaises(ValueError):
+            with self.assertRaises(CG.SearchTermLimitError):
                 g.search(over_limit_q)
+
+        # Damaged node metadata_json MUST surface json.JSONDecodeError from inspect() instead
+        # of being swallowed into a false `found: False` result.
+        bad_json_db = self.root / ".code-graph" / "bad-metadata-json.sqlite"
+        try:
+            CG.ensure_fresh(self.root, bad_json_db, force=True)
+            c_bj = sqlite3.connect(str(bad_json_db), isolation_level=None)
+            try:
+                c_bj.execute(
+                    "UPDATE nodes SET metadata_json = '{damaged' WHERE file = 'scripts/many_terms.py'"
+                )
+            finally:
+                c_bj.close()
+            with CG.CodeGraphQuery(self.root, db_path=bad_json_db, refresh=False) as g_bj:
+                with self.assertRaises(json.JSONDecodeError):
+                    g_bj.inspect("tok01")
+        finally:
+            for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                Path(str(bad_json_db) + suf).unlink(missing_ok=True)
 
         # MCP rejects over-limit search queries with -32602 before opening SQLite.
         unused_db = self.root / ".code-graph" / "unused-search-cap.sqlite"
@@ -4234,6 +4322,23 @@ struct SwiftTestingSampleTests {
             self.assertIn("api/test/byte_ctrl_controller_test.rb", ci["impact"]["tests_to_run"])
             self.assertIn("mac/Tests/LeverageKitTests/ByteDirWidgetTests.swift", ci["impact"]["tests_to_run"])
 
+        # Tracked PRD.md inside a non-UTF-8 directory under docs/ MUST still extract requirements.
+        prd_nonutf8 = "non-utf8://docs/topic_%FE/PRD.md"
+        builder_prd = CG.GraphBuilder(self.root)
+        prd_bytes = {
+            prd_nonutf8: b"# Topic PRD\n\n| ID | Requirement |\n|---|---|\n| FR-999 | Non-UTF-8 topic requirement |\n",
+        }
+        _, _, prd_nodes, _ = builder_prd.build_full(
+            tracked=[prd_nonutf8],
+            file_stats={prd_nonutf8: (1, len(prd_bytes[prd_nonutf8]))},
+            files_fp="fp_prd",
+            full_fp="fullfp_prd",
+            head_sha="0" * 40,
+            file_bytes=prd_bytes,
+        )
+        prd_node_ids = {n["id"] for n in prd_nodes}
+        self.assertIn("req:FR-999", prd_node_ids)
+
     def test_round5_mcp_rejects_whitespace_before_header_colon(self):
         ping_body = b'{"jsonrpc":"2.0","id":77,"method":"ping"}'
         # Duplicate malformed header `Content-Length : 10` alongside valid Content-Length must be fatal (-32700).
@@ -4268,17 +4373,19 @@ struct SwiftTestingSampleTests {
         self.assertEqual(err_reply["error"]["code"], -32700)
         self.assertIs(next_reply, MCP._EOF)
 
-        # Malformed `Content-Length` without a colon (e.g. `Content-Length 42`) MUST fail
-        # fatally as an LSP frame so the trailing body never reaches the JSONL dispatcher.
-        bad_no_colon = b"Content-Length 42\r\n\r\n" + ping_body + b"\n"
-        out_nc = io.BytesIO()
-        MCP.serve(self.root, self.db, stdin=io.BytesIO(bad_no_colon), stdout=out_nc)
-        reader_nc = io.BytesIO(out_nc.getvalue())
-        nc_reply, nc_framing = MCP.read_message(reader_nc)
-        nc_next, _ = MCP.read_message(reader_nc)
-        self.assertEqual(nc_framing, "lsp")
-        self.assertEqual(nc_reply["error"]["code"], -32700)
-        self.assertIs(nc_next, MCP._EOF)
+        # Malformed `Content-Length` without a colon (including compact `Content-Length42`,
+        # `Content-Length 42`, and `Content-Length=42`) MUST fail fatally as an LSP frame so
+        # the trailing body never reaches the JSONL dispatcher.
+        for bad_hdr_line in (b"Content-Length 42", b"Content-Length42", b"Content-Length=42"):
+            bad_no_colon = bad_hdr_line + b"\r\n\r\n" + ping_body + b"\n"
+            out_nc = io.BytesIO()
+            MCP.serve(self.root, self.db, stdin=io.BytesIO(bad_no_colon), stdout=out_nc)
+            reader_nc = io.BytesIO(out_nc.getvalue())
+            nc_reply, nc_framing = MCP.read_message(reader_nc)
+            nc_next, _ = MCP.read_message(reader_nc)
+            self.assertEqual(nc_framing, "lsp")
+            self.assertEqual(nc_reply["error"]["code"], -32700)
+            self.assertIs(nc_next, MCP._EOF)
 
         # Oversized NUL- or DEL-prefixed LSP header MUST report fatal LSP framing, not JSONL.
         for ctrl_prefix in (b"\x00", b"\x7f"):

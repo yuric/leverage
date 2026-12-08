@@ -126,6 +126,10 @@ class CorruptDatabaseError(ValueError):
     """Existing SQLite file triggered an explicit SQLite corruption error."""
 
 
+class SearchTermLimitError(ValueError):
+    """Search query exceeded MAX_SEARCH_TERMS distinct terms."""
+
+
 # Process-wide singleton registry stored in sys.modules via atomic setdefault so
 # concurrent or repeated module loads (embedded MCP + direct callers) always share
 # one lock/inode/deferred-close table.
@@ -1757,7 +1761,11 @@ class GraphBuilder:
                 )
 
     def extract_requirements(self, tracked):
-        prd_files = [p for p in tracked if p == "docs/PRD.md" or (p.startswith("docs/") and p.endswith("/PRD.md"))]
+        prd_files = []
+        for p in tracked:
+            raw = _decode_repo_rel_path(p)
+            if raw == b"docs/PRD.md" or (raw.startswith(b"docs/") and raw.endswith(b"/PRD.md")):
+                prd_files.append(p)
         for rel in prd_files:
             text = self._read_repo_file(rel)
             if not text:
@@ -3757,8 +3765,65 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
                 return DbInspection("foreign", None, False, "", f"Refusing to overwrite unrecognized database at {db_path}: {exc}", inode_out)
             return DbInspection("foreign", None, False, "", str(exc), inode_out)
 
+        def _probe_immutable_code_graph():
+            imm_conn = None
+            try:
+                imm_conn = _connect_sqlite(pinned_path, "ro", immutable=True)
+                imm_conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+                _verify_open_db_is_code_graph(imm_conn, db_path)
+                imm_qc = imm_conn.execute("PRAGMA quick_check(1)").fetchall()
+                if not imm_qc or str(imm_qc[0][0]).lower() != "ok":
+                    detail = str(imm_qc[0][0]) if imm_qc else "empty quick_check result"
+                    raise CorruptDatabaseError(
+                        f"Corrupted SQLite database at {db_path}: PRAGMA quick_check failed ({detail})"
+                    )
+            except (
+                ForeignDatabaseError,
+                LockedDatabaseError,
+                CorruptDatabaseError,
+                sqlite3.DatabaseError,
+            ) as imm_exc:
+                return _classify_exc(imm_exc)
+            finally:
+                if imm_conn is not None:
+                    imm_conn.close()
+            return None
+
+        def _has_nonempty_wal():
+            try:
+                w_st = os.stat(db_name + "-wal", dir_fd=dst_fd, follow_symlinks=False)
+                return stat.S_ISREG(w_st.st_mode) and w_st.st_size > 0
+            except FileNotFoundError:
+                return False
+
+        def _has_nonempty_shm():
+            try:
+                s_st = os.stat(db_name + "-shm", dir_fd=dst_fd, follow_symlinks=False)
+                return stat.S_ISREG(s_st.st_mode) and s_st.st_size > 0
+            except FileNotFoundError:
+                return False
+
         conn = None
         try:
+            # Under LOCK_SH, never trigger WAL index recovery when a non-empty `-wal`
+            # exists without a live `-shm` (e.g. after a cooperative writer crash).
+            if not allow_rw_fallback:
+                try:
+                    needs_wal_rec = _has_nonempty_wal() and not _has_nonempty_shm()
+                except OSError as wal_exc:
+                    return DbInspection("foreign", None, False, "", str(wal_exc), None)
+                if needs_wal_rec:
+                    probe_err = _probe_immutable_code_graph()
+                    if probe_err is not None:
+                        return probe_err
+                    return DbInspection(
+                        "retry_under_lock",
+                        None,
+                        False,
+                        "wal_recovery",
+                        f"Unrecovered WAL sidecar {db_name}-wal requires exclusive recovery",
+                        leaf_inode,
+                    )
             try:
                 conn = _connect_sqlite(pinned_path, "ro")
                 return _run_inspection(conn)
@@ -3837,31 +3902,24 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
                         ) as copy_exc:
                             return _classify_exc(copy_exc)
                     else:
-                        # No hot journal (e.g. cleanly-closed WAL without `-shm`): verify
+                        # No hot journal (e.g. cleanly-closed WAL without `-shm`, or
+                        # SQLITE_READONLY_RECOVERY on a WAL needing recovery): verify
                         # ownership and quick_check(1) via immutable probe first.
-                        imm_conn = None
-                        try:
-                            imm_conn = _connect_sqlite(pinned_path, "ro", immutable=True)
-                            imm_conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
-                            _verify_open_db_is_code_graph(imm_conn, db_path)
-                            imm_qc = imm_conn.execute("PRAGMA quick_check(1)").fetchall()
-                            if not imm_qc or str(imm_qc[0][0]).lower() != "ok":
-                                detail = str(imm_qc[0][0]) if imm_qc else "empty quick_check result"
-                                raise CorruptDatabaseError(
-                                    f"Corrupted SQLite database at {db_path}: PRAGMA quick_check failed ({detail})"
-                                )
-                        except (
-                            ForeignDatabaseError,
-                            LockedDatabaseError,
-                            CorruptDatabaseError,
-                            sqlite3.DatabaseError,
-                        ) as imm_exc:
-                            return _classify_exc(imm_exc)
-                        finally:
-                            if imm_conn is not None:
-                                imm_conn.close()
+                        probe_err = _probe_immutable_code_graph()
+                        if probe_err is not None:
+                            return probe_err
                         if not allow_rw_fallback:
-                            return DbInspection("retry_under_lock", None, False, "", str(exc), leaf_inode)
+                            exc_code = getattr(exc, "sqlite_errorcode", None)
+                            is_ro_recovery = (
+                                (isinstance(exc_code, int) and (exc_code & 0xFF) == 8)
+                                or "readonly" in str(exc).lower()
+                            )
+                            try:
+                                has_wal_data = _has_nonempty_wal()
+                            except OSError as wal_exc:
+                                return DbInspection("foreign", None, False, "", str(wal_exc), None)
+                            mode_tag = "wal_recovery" if (is_ro_recovery or has_wal_data) else "wal_no_shm"
+                            return DbInspection("retry_under_lock", None, False, mode_tag, str(exc), leaf_inode)
 
                     # Ownership and copy-recovery verified under LOCK_EX: retry `?mode=rw`.
                     try:
@@ -4787,9 +4845,14 @@ def open_db(db_path):
             raise CorruptDatabaseError(_format_corrupt_db_message(db_path, insp.error))
         if insp.status == "foreign":
             raise ForeignDatabaseError(insp.error)
-        if insp.status == "retry_under_lock" and insp.journal_mode == "hot_journal":
+        if insp.status == "retry_under_lock" and insp.journal_mode != "wal_no_shm":
+            if insp.journal_mode == "hot_journal":
+                raise ValueError(
+                    f"Database at {db_path} has an unrecovered hot rollback journal; "
+                    f"run `build` or `ensure_fresh` to recover under exclusive lock before calling open_db()."
+                )
             raise ValueError(
-                f"Database at {db_path} has an unrecovered hot rollback journal; "
+                f"Database at {db_path} requires exclusive WAL recovery; "
                 f"run `build` or `ensure_fresh` to recover under exclusive lock before calling open_db()."
             )
         conn = None
@@ -4927,9 +4990,14 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
                     raise LockedDatabaseError(insp.error)
                 elif insp.status == "foreign":
                     raise ForeignDatabaseError(insp.error)
-                elif insp.status == "retry_under_lock" and insp.journal_mode == "hot_journal" and not refresh and not force:
+                elif insp.status == "retry_under_lock" and insp.journal_mode in ("hot_journal", "wal_recovery") and not refresh and not force:
+                    if insp.journal_mode == "hot_journal":
+                        raise ValueError(
+                            f"Database at {db_path} has an unrecovered hot rollback journal; "
+                            f"re-run without --no-refresh to recover under exclusive lock."
+                        )
                     raise ValueError(
-                        f"Database at {db_path} has an unrecovered hot rollback journal; "
+                        f"Database at {db_path} requires exclusive WAL recovery; "
                         f"re-run without --no-refresh to recover under exclusive lock."
                     )
                 # insp.status in ("missing", "retry_under_lock") falls through to LOCK_EX
@@ -5197,7 +5265,7 @@ class CodeGraphQuery:
             return []
         distinct_terms = list(dict.fromkeys(tok for tok in q.split() if tok))
         if len(distinct_terms) > MAX_SEARCH_TERMS:
-            raise ValueError(
+            raise SearchTermLimitError(
                 f"Search query exceeds maximum of {MAX_SEARCH_TERMS} distinct terms "
                 f"(got {len(distinct_terms)})"
             )
@@ -5371,7 +5439,7 @@ class CodeGraphQuery:
             # Fallback: top search hit (skip when query exceeds distinct-term cap)
             try:
                 hits = self.search(t, limit=5)
-            except ValueError:
+            except SearchTermLimitError:
                 return []
             if preferred_kinds:
                 hits.sort(key=lambda n: 0 if n["kind"] in preferred_kinds else 1)
@@ -5383,7 +5451,7 @@ class CodeGraphQuery:
             if not ids:
                 try:
                     suggestions = [n["id"] for n in self.search(target, limit=5)]
-                except ValueError:
+                except SearchTermLimitError:
                     suggestions = []
                 return {"found": False, "target": target, "suggestions": suggestions}
             node_id = ids[0]

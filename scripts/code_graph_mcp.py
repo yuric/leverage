@@ -66,7 +66,7 @@ _LSP_HEADER_RE = re.compile(rb"^([!#$%&'*+\-.^_`|~0-9A-Za-z]+):")
 # on the known `Content-Length` framing header so they fail fatally as LSP frames
 # instead of falling through to recoverable JSONL parsing.
 _MALFORMED_LSP_HEADER_RE = re.compile(rb"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+\s+:")
-_MALFORMED_CL_NO_COLON_RE = re.compile(rb"^content-length(?:$|[^:!#$%&'*+\-.^_`|~0-9A-Za-z])", re.IGNORECASE)
+_MALFORMED_CL_NO_COLON_RE = re.compile(rb"^content-length(?![:A-Za-z-])", re.IGNORECASE)
 
 
 class FrameError(Exception):
