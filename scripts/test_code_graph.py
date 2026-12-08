@@ -3048,6 +3048,39 @@ struct SwiftTestingSampleTests {
         wal_path3.unlink(missing_ok=True)
         self.db.unlink(missing_ok=True)
 
+        # If main DB was concurrently replaced AFTER WAL was quarantined and -shm check hits EIO,
+        # the predecessor WAL MUST NOT be restored beside the replacement DB!
+        self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
+        corrupt_st4 = os.lstat(self.db)
+        corrupt_inode4 = (corrupt_st4.st_dev, corrupt_st4.st_ino)
+        wal_path4 = Path(str(self.db) + "-wal")
+        shm_path4 = Path(str(self.db) + "-shm")
+        wal_path4.write_bytes(b"old predecessor wal")
+        shm_path4.write_bytes(b"old predecessor shm")
+        rep_db4 = self.root / ".code-graph" / "replacement_db4.sqlite"
+        rep_db4.write_bytes(b"new replacement db bytes")
+
+        def replace_main_and_eio_on_shm_q(path, *args, **kwargs):
+            if str(path).startswith(f".{self.db.name}-shm.recover-"):
+                os.replace(rep_db4, self.db)
+                raise OSError(errno.EIO, "Transient I/O error on shm quarantine check")
+            return orig_stat_rec(path, *args, **kwargs)
+
+        dst_fd4 = CG._open_parent_dir_fd(self.db.parent)
+        try:
+            with unittest.mock.patch.object(os, "stat", side_effect=replace_main_and_eio_on_shm_q):
+                with self.assertRaises(OSError) as eio_ctx4:
+                    CG._unlink_corrupt_cache_and_sidecars_pinned(dst_fd4, self.db.name, corrupt_inode4, self.db)
+            self.assertEqual(eio_ctx4.exception.errno, errno.EIO)
+        finally:
+            os.close(dst_fd4)
+        self.assertEqual(self.db.read_bytes(), b"new replacement db bytes")
+        self.assertFalse(wal_path4.exists())
+        for suf in ("", "-wal", "-shm", "-journal"):
+            Path(str(self.db) + suf).unlink(missing_ok=True)
+        for leftover in self.db.parent.glob(f".{self.db.name}*.recover-*"):
+            leftover.unlink(missing_ok=True)
+
         # (b) Explicit non-corruption sqlite_errorcode (e.g. SQLITE_ERROR=1) with "malformed"
         # in message text MUST NOT be classified as corrupt or deleted by --force.
         fake_err = sqlite3.DatabaseError("malformed database schema (bad_view)")

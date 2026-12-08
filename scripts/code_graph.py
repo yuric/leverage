@@ -3230,6 +3230,17 @@ def _unlink_corrupt_cache_and_sidecars_pinned(dst_fd, db_name, expected_inode, d
     quarantined = []
     sidecar_quarantined = []
 
+    def _restore_sidecars_if_same_main(entries):
+        """Restore predecessor sidecars ONLY if `db_name` still holds `expected_inode`."""
+        if not entries:
+            return
+        try:
+            still_st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
+            if stat.S_ISREG(still_st.st_mode) and (still_st.st_dev, still_st.st_ino) == expected_inode:
+                _restore_quarantined_entries(dst_fd, entries)
+        except OSError:
+            pass
+
     # Step 1: Quarantine all existing regular sidecars first and verify every moved inode.
     for suffix in ("-wal", "-shm", "-journal"):
         sidecar_name = db_name + suffix
@@ -3239,14 +3250,14 @@ def _unlink_corrupt_cache_and_sidecars_pinned(dst_fd, db_name, expected_inode, d
         except FileNotFoundError:
             continue
         except OSError as exc:
-            _restore_quarantined_entries(dst_fd, quarantined)
+            _restore_sidecars_if_same_main(quarantined)
             raise OSError(
                 exc.errno,
                 f"Failed to inspect sidecar {sidecar_display} during recovery: {exc.strerror}",
                 sidecar_display,
             ) from exc
         if not stat.S_ISREG(sst.st_mode):
-            _restore_quarantined_entries(dst_fd, quarantined)
+            _restore_sidecars_if_same_main(quarantined)
             raise ValueError(f"Refusing to unlink non-regular sidecar during recovery: {sidecar_display}")
         expected_s_inode = (sst.st_dev, sst.st_ino)
         q_sidecar = f".{sidecar_name}.recover-{token}"
@@ -3255,21 +3266,21 @@ def _unlink_corrupt_cache_and_sidecars_pinned(dst_fd, db_name, expected_inode, d
         except FileNotFoundError:
             pass
         except OSError as exc:
-            _restore_quarantined_entries(dst_fd, quarantined)
+            _restore_sidecars_if_same_main(quarantined)
             raise OSError(
                 exc.errno,
                 f"Failed to check quarantine name for sidecar {sidecar_display}: {exc.strerror}",
                 sidecar_display,
             ) from exc
         else:
-            _restore_quarantined_entries(dst_fd, quarantined)
+            _restore_sidecars_if_same_main(quarantined)
             raise RuntimeError(f"Recovery quarantine name collision for {sidecar_display}")
         try:
             os.rename(sidecar_name, q_sidecar, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
         except FileNotFoundError:
             continue
         except OSError as exc:
-            _restore_quarantined_entries(dst_fd, quarantined)
+            _restore_sidecars_if_same_main(quarantined)
             raise OSError(
                 exc.errno,
                 f"Failed to quarantine sidecar {sidecar_display} during recovery: {exc.strerror}",
@@ -3278,7 +3289,7 @@ def _unlink_corrupt_cache_and_sidecars_pinned(dst_fd, db_name, expected_inode, d
         try:
             qs_st = os.stat(q_sidecar, dir_fd=dst_fd, follow_symlinks=False)
         except OSError as exc:
-            _restore_quarantined_entries(dst_fd, quarantined + [(sidecar_name, q_sidecar, None)])
+            _restore_sidecars_if_same_main(quarantined + [(sidecar_name, q_sidecar, None)])
             raise OSError(
                 exc.errno,
                 f"Failed to verify quarantined sidecar {sidecar_display}: {exc.strerror}",
@@ -3286,7 +3297,8 @@ def _unlink_corrupt_cache_and_sidecars_pinned(dst_fd, db_name, expected_inode, d
             ) from exc
         qs_inode = (qs_st.st_dev, qs_st.st_ino)
         if not stat.S_ISREG(qs_st.st_mode) or qs_inode != expected_s_inode:
-            _restore_quarantined_entries(dst_fd, quarantined + [(sidecar_name, q_sidecar, qs_inode)])
+            _restore_quarantined_entries(dst_fd, [(sidecar_name, q_sidecar, qs_inode)])
+            _restore_sidecars_if_same_main(quarantined)
             raise ValueError(
                 f"Refusing recovery: sidecar at {sidecar_display} changed identity during quarantine"
             )
@@ -3300,38 +3312,20 @@ def _unlink_corrupt_cache_and_sidecars_pinned(dst_fd, db_name, expected_inode, d
     except FileNotFoundError:
         pass
     except OSError as exc:
-        try:
-            still_st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
-            if stat.S_ISREG(still_st.st_mode) and (still_st.st_dev, still_st.st_ino) == expected_inode:
-                _restore_quarantined_entries(dst_fd, quarantined)
-        except OSError:
-            pass
+        _restore_sidecars_if_same_main(quarantined)
         raise OSError(
             exc.errno,
             f"Failed to check quarantine name for corrupt database {db_path_display}: {exc.strerror}",
             str(db_path_display),
         ) from exc
     else:
-        try:
-            still_st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
-            if stat.S_ISREG(still_st.st_mode) and (still_st.st_dev, still_st.st_ino) == expected_inode:
-                _restore_quarantined_entries(dst_fd, quarantined)
-        except OSError:
-            pass
+        _restore_sidecars_if_same_main(quarantined)
         raise RuntimeError(f"Recovery quarantine name collision for {db_path_display}")
 
     try:
         os.rename(db_name, q_main, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
     except OSError as exc:
-        # Only restore quarantined sidecars if the original main DB is positively
-        # confirmed still present with expected_inode (never restore orphan sidecars
-        # after ENOENT or onto a replacement database).
-        try:
-            still_st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
-            if stat.S_ISREG(still_st.st_mode) and (still_st.st_dev, still_st.st_ino) == expected_inode:
-                _restore_quarantined_entries(dst_fd, quarantined)
-        except OSError:
-            pass
+        _restore_sidecars_if_same_main(quarantined)
         raise OSError(
             exc.errno,
             f"Failed to quarantine corrupt database {db_path_display}: {exc.strerror}",
