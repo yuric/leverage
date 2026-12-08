@@ -54,7 +54,11 @@ module ExpectedSchema
         "last_seq" => col("bigint", default: "0"),
         # DB-53: the workspace's Imaginarium project, known by its id.
         "imaginarium_project_id" => uuid(null: true),
-        "default_views_seeded_at" => time
+        "default_views_seeded_at" => time,
+        # FR-208: the plan's agents count the owner's app sent,
+        # null for unlimited, and when it was sent.
+        "plan_agents_count" => int(null: true),
+        "plan_agents_count_sent_at" => time
       ).merge(STAMPS),
       indexes: [],
       foreign_keys: [ fk("imaginarium_project_id", "projects") ]
@@ -185,10 +189,17 @@ module ExpectedSchema
         # FR-213 (ADR 0044, proposed): Read the board, off by default, and
         # the projects it may read.
         "may_read_board" => bool("false"),
-        "board_project_ids" => col("uuid[]", default: "'{}'::uuid[]")
+        "board_project_ids" => col("uuid[]", default: "'{}'::uuid[]"),
+        # FR-211 (proposed): Add outward actions, off for every seat.
+        "may_add_actions" => bool("false"),
+        # FR-207 to FR-209 (ADR 0042): Manage agents (null for the default
+        # limits, false for off, or custom limits) and the seat that added
+        # this one.
+        "manage_agents" => jsonb(null: true),
+        "added_by_seat_id" => uuid(null: true)
       ).merge(STAMPS),
-      indexes: [ idx("workspace_id"), idx("credential_id"), idx("token_hash", unique: true) ],
-      foreign_keys: [ fk("workspace_id", "workspaces"), fk("credential_id", "credentials") ]
+      indexes: [ idx("workspace_id"), idx("credential_id"), idx("token_hash", unique: true), idx("added_by_seat_id") ],
+      foreign_keys: [ fk("workspace_id", "workspaces"), fk("credential_id", "credentials"), fk("added_by_seat_id", "seats") ]
     },
     "helper_requests" => {
       columns: OWNED.merge(
@@ -299,7 +310,9 @@ module ExpectedSchema
         "extra_rounds" => int(default: "0"),
         "credential_id" => uuid(null: true),
         "resume_pending_since" => time,
-        "content_deleted_at" => time
+        "content_deleted_at" => time,
+        # FR-211 (proposed): the task an agent's task was added from.
+        "added_from_task_id" => uuid(null: true)
       ).merge(STAMPS),
       indexes: [
         idx("workspace_id"),
@@ -460,7 +473,12 @@ module ExpectedSchema
         # and, from its receipt, the app's address.
         "image_digest" => text(null: true),
         "grant_id" => text(null: true),
-        "app_address" => text(null: true)
+        "app_address" => text(null: true),
+        # FR-211, FR-212 (proposed): the seat that added the action, its
+        # advisory condition and the builder's evidence of its latest start.
+        "added_by_seat_id" => uuid(null: true),
+        "condition" => text(null: true),
+        "start_evidence" => jsonb(null: true)
       ),
       indexes: [ idx("workspace_id"), idx("task_id", "position", unique: true), idx("approval_job_id") ],
       foreign_keys: [ fk("workspace_id", "workspaces"), fk("task_id", "tasks"), fk("approval_job_id", "jobs") ]

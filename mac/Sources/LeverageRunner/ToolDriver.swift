@@ -350,6 +350,7 @@ struct ProcessToolDriver: ToolDriver {
         case .answered(let answer): answer.transcript
         case .failed(_, .process(let record)?):
             translation.transcript(standardOutput: record.standardOutput, outputFile: nil)
+                .noting(translation.stoppedNote(record))
         case .failed: nil
         }
     }

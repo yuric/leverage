@@ -122,6 +122,7 @@ SEAT_CALLERS = {
     "Job holder": "job_holder",
     "Task holder, reviewer or job holder": "cost_reporter",
     "Creator": "creator",
+    "Agent manager": "agent_manager",
 }
 
 
@@ -170,6 +171,7 @@ CHOICE_PHRASES = (
     (r"\btry the build again\b", "retry_build"),
     (r"\btry the deploy again\b", "retry_deploy"),
     (r"\btry the teardown again\b", "remove_app"),
+    (r"\bremove the wait\b", "remove_wait"),
 )
 NAVIGATION_PHRASES = (
     (r"\bopen agents\b", "open_agents"),

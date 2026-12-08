@@ -25,7 +25,7 @@ class DirectingTablesTest < Minitest::Test
       registry["lists"]["delegate_clearing_reasons"]
     order = registry["refusals"].filter_map { |row| row["code"] if row["precedence"] }
     assert_equal %w[briefing_changed unblock_first criteria_incomplete], order[order.index("briefing_changed"), 3]
-    assert_equal %w[add_task_limit dependency_cycle mention_limit], order[order.index("add_task_limit"), 3]
+    assert_equal %w[add_task_limit agent_limit dependency_cycle mention_limit], order[order.index("add_task_limit"), 4]
     assert_includes registry["release_reasons"], { "reason" => "blocked", "chosen_by" => "seat" }
   end
 
@@ -143,7 +143,8 @@ class DirectingTablesTest < Minitest::Test
       codes = commands.fetch(name).fetch("refusal_guards").map { |guard| guard.fetch("refusal") }.uniq
       assert_equal %w[invalid_state not_eligible], codes, name
     end
-    assert_equal %w[claim claim_review claim_job set_delegate post_chat_message],
+    # A verdict and a job result too, under the judging rules (FR-208).
+    assert_equal %w[claim claim_review claim_job set_delegate post_chat_message pass_review fail_review submit_job_result],
       registry.fetch("refusals").find { |entry| entry["code"] == "not_eligible" }.fetch("commands")
   end
 

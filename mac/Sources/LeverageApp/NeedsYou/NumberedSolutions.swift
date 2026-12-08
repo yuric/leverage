@@ -364,6 +364,7 @@ extension NeedsYouModel {
         case .stop: return command(.stopAction, action)
         case .waive: return command(.waiveAction, action)
         case .markDone: return command(.markActionDone, action)
+        case .removeWait: return command(.removeWait, task)
         case .offerAgain: return command(.offerTaskAgain, task)
         case .allowAnotherRound: return command(.allowAnotherRound, task)
         case .draftContract: return command(.draftContract, task)

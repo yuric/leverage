@@ -64,6 +64,7 @@
         "version_arguments": {"$ref": "#/$defs/arguments"},
         "account_folder_variable": {"description": "The variable that selects an account's settings folder; null for a tool with one sign-in for the Mac.", "oneOf": [{"$ref": "#/$defs/variable"}, {"type": "null"}]},
         "key_variable": {"description": "The variable that carries a provider token in the tool's own environment, and nowhere else (FR-069, ADR 0024 item 8). Present exactly when the harness accepts a token wire family.", "$ref": "#/$defs/variable"},
+        "set_environment": {"description": "Variables every run of the tool is given with these values, never a secret, such as one that turns the tool's own updater off. They never replace PATH or the account folder variable, and never name a variable of Leverage's own (LEVERAGE_), of the dynamic loader (DYLD_ or LD_) or one the tool's environment takes from its parent (PATH, HOME, TMPDIR, LANG, USER).", "type": "object", "minProperties": 1, "propertyNames": {"allOf": [{"$ref": "#/$defs/variable"}, {"not": {"enum": ["PATH", "HOME", "TMPDIR", "LANG", "USER"]}}, {"not": {"pattern": "^(LEVERAGE_|DYLD_|LD_)"}}]}, "additionalProperties": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$"}},
         "status": {
           "description": "How the helper tells whether an account is signed in.",
           "oneOf": [
@@ -93,6 +94,9 @@
              "properties": {"kind": {"const": "script"}, "shell": {"type": "string", "pattern": "^/[A-Za-z0-9/_-]+$"}, "url": {"$ref": "#/$defs/https"}, "allowed_hosts": {"$ref": "#/$defs/hosts"}}},
             {"type": "object", "additionalProperties": false, "required": ["kind", "program", "url", "allowed_hosts"],
              "properties": {"kind": {"const": "archive"}, "program": {"type": "string", "minLength": 1}, "url": {"$ref": "#/$defs/https"}, "allowed_hosts": {"$ref": "#/$defs/hosts"}}},
+            {"description": "A signed program the helper installs itself, with no vendor script: url answers the current version, binary_url with {version} replaced is the program, which runs only after its code signature names signing_team and Apple notarized it, and which is installed as <home>/<install_folder>/<tool name>. manual_script is the vendor's own installer, offered as the command to run by hand.",
+             "type": "object", "additionalProperties": false, "required": ["kind", "url", "binary_url", "allowed_hosts", "signing_team", "install_folder", "manual_script"],
+             "properties": {"kind": {"const": "binary"}, "url": {"$ref": "#/$defs/https"}, "binary_url": {"type": "string", "pattern": "^https://[a-z0-9.-]+/[^\\s{}]*\\{version\\}[^\\s{}]*$"}, "allowed_hosts": {"$ref": "#/$defs/hosts"}, "signing_team": {"type": "string", "pattern": "^[A-Z0-9]{10}$"}, "install_folder": {"$ref": "#/$defs/home_folder"}, "manual_script": {"$ref": "#/$defs/https"}}},
             {"type": "null"}
           ]
         },

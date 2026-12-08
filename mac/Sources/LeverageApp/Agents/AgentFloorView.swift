@@ -37,9 +37,15 @@ struct AgentFloorContent: View {
             roster.pendingRemoval?.title ?? "", isPresented: removing, titleVisibility: .visible
         ) {
             Button(AgentsCopy.removeConfirm.text, role: .destructive) { Task { await roster.confirmRemoval() } }
+            if roster.pendingRemoval?.addedLine != nil {
+                Button(AgentsCopy.removeWithAdded.text, role: .destructive) {
+                    Task { await roster.confirmRemoval(includingAdded: true) }
+                }
+            }
             Button(AgentsCopy.cancel.text, role: .cancel) { roster.cancelRemoval() }
         } message: {
-            Text(verbatim: roster.pendingRemoval?.message ?? "")
+            Text(verbatim: [roster.pendingRemoval?.message, roster.pendingRemoval?.addedLine]
+                .compactMap { $0 }.joined(separator: "\n\n"))
         }
     }
 
@@ -176,6 +182,7 @@ private struct AgentFloorCardView: View {
             }
             secondary(row.lastPolledLine)
             secondary(row.permissionsLine)
+            if let line = row.addedByLine { secondary(line) }
             if let note = row.notTestedNote {
                 Text(verbatim: note).foregroundStyle(Tokens.Tone.wait.foreground)
             }

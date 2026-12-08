@@ -16,7 +16,7 @@ class CallerInterfacesTest < ActionDispatch::IntegrationTest
   # the seat roles' (roles.json); public needs no token.
   INTERFACES = {
     "any" => :seat, "builder" => :seat, "holder" => :seat, "reviewer" => :seat, "job_claimer" => :seat, "creator" => :seat,
-    "asking_seat" => :seat, "job_holder" => :seat, "cost_reporter" => :seat, "worker" => :seat,
+    "asking_seat" => :seat, "job_holder" => :seat, "cost_reporter" => :seat, "worker" => :seat, "agent_manager" => :seat,
     "owner" => :owner, "helper" => :helper, "public" => :public
   }.freeze
 
@@ -38,7 +38,10 @@ class CallerInterfacesTest < ActionDispatch::IntegrationTest
     @scenario = Scenario.new
     @seat = @scenario.seat(role: "builder")
     @tokens = { seat: @scenario.token_for(@seat), owner: @scenario.owner_token, helper: @scenario.helper_token }
+    @switch = ENV.fetch(Leverage::AgentManagement::SWITCH, nil)
   end
+
+  teardown { ENV[Leverage::AgentManagement::SWITCH] = @switch }
 
   test "every served operation's caller belongs to one interface" do
     SERVED.each { |operation_id| assert self.class.interface(operation_id), operation_id }
@@ -57,6 +60,10 @@ class CallerInterfacesTest < ActionDispatch::IntegrationTest
     next if interface == :public
 
     test "#{operation_id}: only the #{interface}'s token gets past sign-in" do
+      # The agent management calls answer 404 before sign-in while their
+      # kill switch is "false" (FR-207); it is on by default, and set on here
+      # for them, so that sign-in is checked whatever the environment says.
+      ENV[Leverage::AgentManagement::SWITCH] = "true" if HttpCalls.operation(operation_id).fetch("caller") == "agent_manager"
       before = counts
       (%i[seat owner helper] - [ interface ]).each do |other|
         send_with(operation_id, @tokens.fetch(other))

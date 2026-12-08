@@ -7,7 +7,7 @@
 #   LEVERAGE_REAL_PROVIDER=<p> scripts/real_rule_check.sh <p>
 #   LEVERAGE_REAL_PROVIDER=gemini scripts/real_rule_check.sh gemini --through-app
 #
-#   <p>             claude, codex or gemini (the tool agy)
+#   <p>             claude, codex, gemini (the tool agy) or grok
 #   --through-app   Gemini only: the orchestrator is a seat the helper starts
 #                   on a Gemini login added through Add credential, as
 #                   scripts/real_gemini_through_app.sh adds it (Antigravity
@@ -70,7 +70,7 @@ refuse() {
   exit 2
 }
 usage="usage: LEVERAGE_REAL_PROVIDER=<p> scripts/real_rule_check.sh <p> [--through-app],"
-usage="$usage where <p> is claude, codex or gemini (--through-app: gemini only)"
+usage="$usage where <p> is claude, codex, gemini or grok (--through-app: gemini only)"
 
 if [ -n "${CI:-}" ]; then
   refuse "CI is set; this check never runs in CI"
@@ -84,6 +84,7 @@ case "$provider" in
   claude) program=claude ;;
   codex) program=codex ;;
   gemini) program=agy ;;
+  grok) program=grok ;;
   *) refuse "unknown provider '$provider'; $usage" ;;
 esac
 through_app=0

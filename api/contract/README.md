@@ -1396,6 +1396,56 @@ does (PRD Rules for steps, rule 7; FR-157).
   for a task added straight to Backlog. A reader that finds it absent
   counts idea steps as Time in Ideas. No other shape changed.
 
+## What outward actions an agent adds added
+
+Outward actions an agent adds (PRD FR-210 to FR-212, proposed;
+[ADR 0043](../../docs/adr/0043-outward-actions-an-agent-adds.md),
+Proposed) are built behind the API's `LEVERAGE_AGENT_ACTIONS_ENABLED`
+switch, off unless it is exactly `true`. Every field below is optional,
+and none is read or written while the switch is off for a task or seat
+that has none.
+
+- `openapi.json`: `ActionInput` gains `id`, naming an existing action of
+  the task in Complete or Edit contract, and `condition`, up to 500
+  characters. `CreateTaskRequest` gains `actions`. `Action` gains
+  `condition`, `added_by_seat_id` and `start_evidence`. `Seat`,
+  `ConnectSeatRequest` and `ChangeSeatRequest` gain `may_add_actions`, a
+  seat column beside `permissions`, so the registry's `seat_permissions`
+  list and `SeatPermissions` are unchanged. `SeatsList`, `RulesList` and
+  `TaskPage` gain `agent_actions_enabled`, present only while the switch
+  is on.
+  `start_action` takes `StartActionRequest`, whose `evidence` an action
+  with a condition requires while the switch is on; while it is off the
+  call takes no body, as before. `JoinInstructions` gains
+  `agent_actions_enabled`, present only while the switch is on.
+- The fields an agent's tools gain are marked `x-leverage-switch` in
+  `openapi.json` (`CreateTaskRequest.actions`, `ActionInput.id`,
+  `ActionInput.condition` and `start_action`'s request body), and
+  `x-leverage-switch-description` holds a description for the switch on.
+  `scripts/generate_swift_contract.py` writes each agent tool's schema
+  without them, as it was before the switch, and the schema with them as
+  `agentActionsInputSchema` where it differs. The bundled MCP server lists
+  the second only after the seat's join instructions say the switch is on,
+  and then sends `notifications/tools/list_changed`; its `initialize`
+  declares `tools.listChanged` whether the switch is on or off, since it
+  answers before any join instructions are read. The mark's value names
+  the switch (`agent_actions`), so a later switch can reuse it; the API
+  reads a mark that names a switch it does not know as off. While the
+  switch is off the API checks request bodies against the document
+  without the marked properties, so a body that names one is refused with
+  the words it was refused with before the switch. `ActionInput.id` and
+  `ActionInput.condition` also carry `x-leverage-switch-requests: kept`:
+  the API keeps them in its request check, so that the owner's contract
+  form can send back an action that kept a mark or a condition from while
+  the switch was on, and the agents' tools still leave them out.
+- No payload changed: `action.started` stays at version 1, and the
+  builder's evidence stays on the action row, since a payload holds no
+  free text. Who added an action is the actor of the
+  `task.contract_changed` that lists it in `added_action_ids`.
+- `structure.sql`: `seats.may_add_actions`, `actions.added_by_seat_id`,
+  `actions.condition`, `actions.start_evidence` and
+  `tasks.added_from_task_id`.
+
 ## What Read the board adds
 
 Read the board (FR-213 to FR-215, ADR 0044, proposed), built behind the

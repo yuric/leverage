@@ -49,8 +49,9 @@ struct MCPServer: Sendable {
             } else if let reply = await dispatch(value) {
                 try stdio.write(reply)
             }
-            // FR-215: the agent's join instructions named other gated
-            // operations, so the tools gain or lose them.
+            // FR-210, FR-215, FR-208: the agent's join instructions changed the
+            // agent actions switch, gated operations, Manage agents or Added by,
+            // so the tools changed: one notification, however many of them changed.
             if await caller.takeToolListChange() {
                 try stdio.write(["jsonrpc": "2.0", "method": "notifications/tools/list_changed"] as JSONRPC.Object)
             }
@@ -58,11 +59,13 @@ struct MCPServer: Sendable {
     }
 
     /// The tools as the agent's latest join instructions show them: the
-    /// catalog's, and a gated tool only while they name it. No call is made
-    /// to learn this.
+    /// catalog's, a gated tool only while they name it, the Manage agents
+    /// tools only while they carry its limits, and no review or job tool
+    /// while they name the seat that added it (FR-208). No call is made to
+    /// learn this.
     private func currentCatalog() async -> ToolCatalog {
-        let gated = await caller.gatedOperations
-        return gated.isEmpty ? catalog : catalog.adding(gated: gated)
+        let fields = await caller.joinFields
+        return fields == ToolCaller.JoinFields() ? catalog : catalog.applying(fields)
     }
 
     private func dispatch(_ value: Any) async -> JSONRPC.Object? {
@@ -82,9 +85,12 @@ struct MCPServer: Sendable {
         case "ping":
             return JSONRPC.result([:], id: id)
         case "tools/list":
-            return JSONRPC.result(["tools": await currentCatalog().tools.map(\.wireValue)], id: id)
+            let agentActions = await caller.agentActionsEnabled
+            return JSONRPC.result(["tools": await currentCatalog().tools(agentActions: agentActions).map(\.wireValue)],
+                                  id: id)
         case "tools/call":
-            guard let name = params?["name"] as? String, let tool = await currentCatalog().tool(named: name),
+            guard let name = params?["name"] as? String,
+                  let tool = await currentCatalog().tool(named: name)?.switched(agentActions: caller.agentActionsEnabled),
                   let arguments = Self.arguments(params?["arguments"]) else {
                 await caller.recordActivity()
                 return JSONRPC.error(.invalidParams, id: id)
@@ -113,7 +119,10 @@ struct MCPServer: Sendable {
         }
         return [
             "protocolVersion": Self.revisions.contains(revision) ? revision : Self.defaultRevision,
-            "capabilities": ["tools": JSONRPC.Object()],
+            // The tool list changes when get_join reports the API's agent
+            // actions switch (FR-210). initialize comes before any get_join,
+            // so the server declares it whether the switch is on or off.
+            "capabilities": ["tools": ["listChanged": true] as JSONRPC.Object],
             "serverInfo": ["name": "leverage", "version": leverageMacVersion]
         ]
     }

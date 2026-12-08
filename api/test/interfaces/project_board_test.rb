@@ -85,9 +85,10 @@ class ProjectBoardTest < CommittingTestCase
       text = response.parsed_body.fetch("text")
       refute_match(/board/i, text)
       refute_includes text, @project.id
-      # The MCP server adds a gated tool only when this field names it, so
-      # its catalog is unchanged while the setting is off.
-      assert_equal %w[connection models permissions role text], response.parsed_body.keys.sort
+      # The MCP server adds a gated tool only when gated_operations names it, so
+      # its catalog is unchanged while the setting is off. Manage agents is on
+      # by default (FR-207), so manage_agents is present.
+      assert_equal %w[connection manage_agents models permissions role text], response.parsed_body.keys.sort
     end
   end
 

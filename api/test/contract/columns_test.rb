@@ -44,14 +44,20 @@ class ColumnsTest < Minitest::Test
     "AccessRequest" => %w[description responses],
     # Text made from the seat's role, the connection, the contract and a
     # template (GA-12, GA-14), the seat's permissions and its provider's
-    # model catalog entries (UX-9, UX-10). A read with no table behind it.
-    "JoinInstructions" => %w[text role connection permissions models],
+    # model catalog entries (UX-9, UX-10), and whether the agent actions
+    # switch is on (FR-210). A read with no table behind it.
+    "JoinInstructions" => %w[text role connection permissions models agent_actions_enabled],
     # SeatPermissions groups may_work, may_deliver and may_create (UX-10).
     # Presence comes from the last poll. Restart status comes from the
     # seat's restart state and its open Needs you item (FR-050).
     # Read the board (FR-213, proposed) groups may_read_board and
     # board_project_ids, present only while LEVERAGE_BOARD_READ_ENABLED is on.
-    "Seat" => %w[permissions present restart_pending board_read],
+    # The adding seat's name, joined from it while the agent management
+    # switch is on (FR-208).
+    "Seat" => %w[permissions present restart_pending board_read added_by_name],
+    # Only while the agent management switch is on: the server's switch
+    # itself, read from its environment (FR-207).
+    "WorkspaceSettings" => %w[agent_management],
     # The short prompt with the token in it, and the connection it names
     # (GA-13). Nothing of it is stored.
     "LandingPromptIssued" => %w[text connection],

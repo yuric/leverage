@@ -5,7 +5,8 @@
   "supported_providers": [
     "claude",
     "codex",
-    "gemini"
+    "gemini",
+    "grok"
   ],
   "bar": {
     "minimum_correct": 25,

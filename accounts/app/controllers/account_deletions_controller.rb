@@ -1,5 +1,6 @@
 class AccountDeletionsController < ApplicationController
   include BillingRequestLimits
+  include PasswordLimits
 
   CONFIRMATION = "delete".freeze
   NO_PORTAL = "Leverage has no Stripe billing for this account to open.".freeze
@@ -14,7 +15,9 @@ class AccountDeletionsController < ApplicationController
 
   # A session alone cannot delete the account: the request also carries the
   # current password and an explicit confirmation. Wrong passwords share the
-  # sign-in failure allowance, so a stolen session cannot guess faster. A
+  # sign-in failure allowances, the address's and, without the account's
+  # device token, the account's (PasswordLimits), so a session cannot guess
+  # faster than sign-in. A
   # right one starts a deletion that may ask Stripe, so it counts against
   # the account's billing allowance first.
   def create
@@ -31,7 +34,10 @@ class AccountDeletionsController < ApplicationController
     # The rate limit's counter lock covers the password check only: the
     # deletion may wait on Stripe, and must not hold a lock meanwhile.
     digest = false
-    return unless throttle("sign-in/failures", 10) { digest = User.confirm_password(user_session.user, password) }
+    device_token = presented_device_token(:account_deletion)
+    return unless limit_password_attempt(user_session.user.email_address, device_token) do
+      digest = User.confirm_password(user_session.user, password)
+    end
     if digest && Billing.configured? && !billing_request_allowed?(STRIPE_SCOPE, STRIPE_LIMIT, user_session.user)
       return refuse_billing_request(STRIPE_SCOPE, user_session.user)
     end
@@ -67,6 +73,7 @@ class AccountDeletionsController < ApplicationController
       head :no_content
     else
       reset_session
+      cookies.delete(COOKIE, secure: Rails.env.production?)
       redirect_to new_session_path, notice: "Your Leverage account is deleted. A confirmation is on its way to your email.",
         status: :see_other
     end

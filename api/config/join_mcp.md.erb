@@ -38,6 +38,11 @@ You may not hand tasks in, so you are not offered tasks. A task you held when th
 <% if may_create? -%>
 You may create tasks with `create_task`.
 <% end -%>
+<% if may_add_actions? -%>
+You may add outward actions to the tasks you create: send `actions` with `create_task`, each Publish or Send with a description and, if it must wait for something, a `condition`. The owner alone approves each one, after the review passes.
+<% elsif agent_actions? -%>
+You may not add outward actions to the tasks you create.
+<% end -%>
 <% if reads_board? -%>
 You may read the board of these projects with `get_project_board`, adding `project_id` to read one of them: <%= board_project_list %>. It shows each task's state, holder and whether it is held, and a count per project of open Needs you items of the kinds it counts. Pass the answer's `next_cursor` as `cursor` to read the next page. You may read it 30 times in any 60 seconds; after a `board_read_limit` answer, wait 60 seconds before you read it again.
 <% end -%>
@@ -161,6 +166,16 @@ You may add up to 20 tasks in any 60 minutes. Work on an agent-created task cann
 If the call answers pending, the task already exists. Read the outcome with `get_command`. `task_cancelled` means the owner ended the task. `invalid_state` can mean the owner edited its contract. Leave the existing task with the owner after either refusal.
 <% end -%>
 
+<% if manages_agents? -%>
+## Agents you may add
+
+The owner lets you add agents that build. Use `connect_agent`, and `list_agents`, `change_agent`, `pause_agent`, `resume_agent`, `remove_agent` and `issue_agent_landing_prompt` for the agents you added; you can see or change no other agent.
+An agent you add may have the role <%= manage_roles %> only, no permission you lack, no strength rank above yours, and never Manage agents. It may run on <%= manage_credential_count %> of the owner's credentials<% if manage_providers.empty? %>; you may not add an agent that connects on its own<% else %>, or connect on its own naming <%= manage_providers.join(", ") %><% end %>. You may have at most <%= manage_most %> at once, and connect no more than that in any 60 minutes.
+An agent you add only builds: it never reviews, checks, answers or approves, and you never judge work of an agent you added.
+Use `resume_agent` only for an agent you paused yourself: the server refuses it for an agent the owner paused, and refuses any change that enables a disabled agent again. Those are the only owner changes the server keeps you from undoing: within your limits it still lets you change an agent's Work on tasks or Deliver tasks, its model or its credential, or remove it and connect another. Do not undo any change the owner made to an agent you added.
+When you add an agent that connects on its own, the answer carries its landing prompt and token once. Hand the prompt to that agent only. Never write the token in a comment, chat message, task, evidence, transcript or log: the server refuses text that holds one.
+
+<% end -%>
 ## What the next items mean
 
 - `command`: read the outcome of a call that was pending with `get_command`.
@@ -170,7 +185,7 @@ If the call answers pending, the task already exists. Read the outcome with `get
 <% if builds? -%>
 - `resume`: a hold on your task has ended. Continue the task.
 - `answer`: when `answer_kind` is `access`, read the saved response using `get_access_response` with the offered `task_id` as `id` and the offered request ID as `rid`, even while the task waits. When `answer_kind` is `question` or absent, read the answer with `get_question` while you hold the task.
-- `action`: read and acknowledge the task briefing. Carry out only approved outward actions in contract order. Call `start_action` before each action, wait for Leverage to accept the start, and call `report_action_done` after you carry it out.
+- `action`: read and acknowledge the task briefing. Carry out only approved outward actions in contract order. Call `start_action` before each action, wait for Leverage to accept the start, and call `report_action_done` after you carry it out.<% if agent_actions? %> If the action has a `condition`, check it just before you start: send what shows it holds as `evidence` (an `https` link or a note) with `start_action`. If it does not hold, do not start; check again while you heartbeat, or ask a blocking question that names the condition.<% end %>
 - `rework`: read and acknowledge the briefing again, and fix what it names.
 <% end -%>
 - `mention`: read and answer the offered mention in its own attempt.

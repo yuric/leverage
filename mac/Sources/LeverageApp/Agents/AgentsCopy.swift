@@ -19,7 +19,7 @@ enum AgentsCopy: OwnerFacingCopy {
     case stateNotRunning, stateWaitingFor, chipNotRunning, pausedNote
     case pause, resume, change, pausing, resuming, pausedWord
     case changeTitle, changeNote, changeEnabledLabel, turnOffNote, turnOnNote, changeSave, changeSaving
-    case removeTitle, removeMessage, removeConfirm, cancel
+    case removeTitle, removeMessage, removeConfirm, removeAddedAgents, removeWithAdded, cancel
 
     // The live floor.
     case noEnabledAgents, disabledAgents, agentActions, agentAction, effortUnavailable, effortNotReported
@@ -37,7 +37,8 @@ enum AgentsCopy: OwnerFacingCopy {
     // A token that carries out work, offered with its model (ADR 0024 item 7).
     case loginOrTokenLabel, tokenChoice
     case modelLabel, effortLabel, clearEffort, promptModelHint, reportedModel, notReported, notOffered, needsNewerTool
-    case permissionHeading, mayWork, mayDeliver, mayCreate, mayReadBoard, boardProjectsLabel, boardNoProjects, mayList, mayNothing, deliverOffNote
+    case permissionHeading, mayWork, mayDeliver, mayCreate, mayAddActions, mayAddActionsHelp, mayReadBoard,
+        boardProjectsLabel, boardNoProjects, mayList, mayNothing, deliverOffNote
     case strengthLabel, strengthStandard, strengthStronger, strengthStrongest
     case connectionLabel, connectionMCP, connectionHTTP
     case notTestedForChecking
@@ -45,6 +46,11 @@ enum AgentsCopy: OwnerFacingCopy {
     case copy
     case landingTitle, landingNote, landingLoading, landingRetry
     case done
+    // Manage agents (FR-207), on by default and shown unless the server's kill switch is off, and Added by (FR-208).
+    case manageAgentsLabel, manageAgentsNote, manageRolesLabel, manageRolesNote, manageCredentialsLabel, manageNoCredentials
+    case manageProvidersLabel, manageProvidersNote, manageMostLabel, manageMostChoose, manageChooseNote, manageChooseRoleNote
+    case manageLimitsLabel, manageLimitsDefault, manageLimitsChoose, manageDefaultsNote
+    case addedBy
 
     var text: String {
         switch self {
@@ -150,6 +156,8 @@ enum AgentsCopy: OwnerFacingCopy {
         case .removeTitle: "Remove {name}?"
         case .removeMessage: "Its token stops working at once, and anything it is working on goes back to waiting."
         case .removeConfirm: "Remove"
+        case .removeAddedAgents: "It added {names}. They stay unless you remove them too."
+        case .removeWithAdded: "Remove it and the agents it added"
         case .cancel: "Cancel"
 
         case .connectTitle: "Connect agent"
@@ -178,6 +186,9 @@ enum AgentsCopy: OwnerFacingCopy {
         case .mayWork: "Work on tasks"
         case .mayDeliver: "Deliver tasks"
         case .mayCreate: "Create tasks"
+        case .mayAddActions: "Add outward actions"
+        case .mayAddActionsHelp:
+            "Lets this agent name Publish and Send actions in the tasks it adds. You approve each one yourself."
         case .mayReadBoard: "Read the board"
         case .boardProjectsLabel: "Projects it may read"
         case .boardNoProjects: "There are no projects yet."
@@ -199,6 +210,24 @@ enum AgentsCopy: OwnerFacingCopy {
         case .landingLoading: "Getting the landing prompt…"
         case .landingRetry: "Try again"
         case .done: "Done"
+        case .manageAgentsLabel: "Manage agents"
+        case .manageAgentsNote: "May connect, change, pause, resume and remove agents, within the limits below."
+        case .manageRolesLabel: "Agents it adds"
+        case .manageRolesNote: "Whatever their role, they only build. They never review, check, answer or approve."
+        case .manageCredentialsLabel: "Logins and tokens it may put an agent on"
+        case .manageNoCredentials: "No login or token that runs work is added yet."
+        case .manageProvidersLabel: "Tools an agent that connects on its own may name"
+        case .manageProvidersNote: "Pick none and it adds no agent that connects on its own."
+        case .manageMostLabel: "Most agents at once"
+        case .manageMostChoose: "Choose a number"
+        case .manageChooseNote: "Choose the most agents it may have at once."
+        case .manageChooseRoleNote: "Choose at least one role."
+        case .manageLimitsLabel: "Limits"
+        case .manageLimitsDefault: "Default"
+        case .manageLimitsChoose: "Choose my own"
+        case .manageDefaultsNote:
+            "Builder or General agents, on the logins and tokens this agent may use itself, or connecting on their own with any tool. At most 3 at once. They only build."
+        case .addedBy: "Added by {name}"
         }
     }
 

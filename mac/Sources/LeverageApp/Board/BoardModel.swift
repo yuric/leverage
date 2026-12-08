@@ -169,6 +169,8 @@ struct BoardCard: Identifiable, Equatable, Sendable {
     let lastChangedAt: Date?
     let waitingOnYou: Bool
     let tagLines: [String]
+    /// "Waiting for {n} tasks" while open Wait tags hold the task (FR-223).
+    let waitingLine: String?
     var projectID: UUID? { task.projectID }
     var title: String { task.title }
     var priority: Priority { task.priority }
@@ -215,6 +217,8 @@ struct BoardCard: Identifiable, Equatable, Sendable {
         blockers = (task.tags ?? []).filter { $0.tag.blocksWork }.map {
             TaskTagCopy.label(kind: $0.tag.kind, title: $0.relatedTask?.title, statement: $0.tag.statement)
         }
+        let waits = (task.tags ?? []).filter { $0.tag.isWaiting }.count
+        waitingLine = waits == 0 ? nil : TaskTagCopy.waiting(waits)
         unblocking = blockers.isEmpty ? nil : task.task.holderSeatID.map { TaskTagCopy.unblocking(seatNames[$0] ?? BoardCopy.anAgent.text) }
         lane = BoardLane.lane(for: task)
         statusLine = content.statusLine

@@ -847,11 +847,15 @@ public struct HarnessTool: Equatable, Sendable {
     /// The one variable of the tool's environment that holds a provider
     /// token (FR-069); nil for a tool that runs no token.
     public let keyVariable: Evidenced<String>?
+    /// Variables every run of the tool is given with these values, such as
+    /// one that turns the tool's own updater off; nil for none.
+    public let setEnvironment: Evidenced<[String: String]>?
 
     public init(
         name: String, accountFolderVariable: Evidenced<String?>, version: Evidenced<[String]>,
         status: Evidenced<StatusCheck>, signIn: Evidenced<SignIn>, installer: Evidenced<Installer?>,
-        environment: Evidenced<[String]>, extraSearchFolders: Evidenced<[String]>, keyVariable: Evidenced<String>? = nil
+        environment: Evidenced<[String]>, extraSearchFolders: Evidenced<[String]>, keyVariable: Evidenced<String>? = nil,
+        setEnvironment: Evidenced<[String: String]>? = nil
     ) {
         self.name = name
         self.accountFolderVariable = accountFolderVariable
@@ -862,6 +866,7 @@ public struct HarnessTool: Equatable, Sendable {
         self.environment = environment
         self.extraSearchFolders = extraSearchFolders
         self.keyVariable = keyVariable
+        self.setEnvironment = setEnvironment
     }
 }
 
@@ -1097,8 +1102,15 @@ def harness_swift(descriptor):
     if installer is None:
         installer_text = "nil"
     else:
-        kind = (".script(shell: " + swift_string(installer["shell"]) + ")" if installer["kind"] == "script"
-                else ".archive(program: " + swift_string(installer["program"]) + ")")
+        if installer["kind"] == "script":
+            kind = ".script(shell: " + swift_string(installer["shell"]) + ")"
+        elif installer["kind"] == "binary":
+            kind = (".binary(binaryURL: " + swift_string(installer["binary_url"])
+                    + ", installFolder: " + swift_string(installer["install_folder"])
+                    + ", signingTeam: " + swift_string(installer["signing_team"])
+                    + ", manualScript: " + swift_url(installer["manual_script"]) + ")")
+        else:
+            kind = ".archive(program: " + swift_string(installer["program"]) + ")"
         installer_text = ("Installer(kind: " + kind + ", url: " + swift_url(installer["url"])
                           + ", allowedHosts: " + swift_strings(installer["allowed_hosts"]) + ")")
     variable = tool["account_folder_variable"]
@@ -1115,6 +1127,10 @@ def harness_swift(descriptor):
                                                "tool.extra_search_folders")),
         ("keyVariable", "nil" if "key_variable" not in tool
          else swift_evidenced(swift_string(tool["key_variable"]), descriptor, "tool.key_variable")),
+        ("setEnvironment", "nil" if "set_environment" not in tool
+         else swift_evidenced("[" + ", ".join(f"{swift_string(name)}: {swift_string(value)}"
+                                              for name, value in sorted(tool["set_environment"].items())) + "]",
+                              descriptor, "tool.set_environment")),
     ]
     tool_text = "HarnessTool(" + ", ".join(f"{label}: {value}" for label, value in tool_fields) + ")"
     return swift_call("HarnessDescriptor", fields + [("tool", tool_text), key_hidden_swift(descriptor),
@@ -1237,7 +1253,42 @@ def resolve_references(node, document, chain=()):
     return resolved | fields
 
 
-def tool_input_schema(openapi, path, operation):
+SWITCH = "x-leverage-switch"
+SWITCH_DESCRIPTION = "x-leverage-switch-description"
+SWITCH_REQUESTS = "x-leverage-switch-requests"
+
+
+def switched(node, on):
+    """The schema as an agent sees it with the API's agent actions switch
+    off or on (FR-210): while off, a property marked x-leverage-switch is
+    left out, so the schema is what it was before the switch existed; while
+    on, x-leverage-switch-description replaces the description. No
+    x-leverage-switch marker is kept; x-leverage-switch-requests, which
+    tells the API's own request check to keep a property while off, does
+    not change what an agent sees."""
+    if isinstance(node, list):
+        return [switched(item, on) for item in node]
+    if not isinstance(node, dict):
+        return node
+    replaced = on and SWITCH_DESCRIPTION in node
+    fields = {}
+    for key, value in node.items():
+        if key == SWITCH or key == SWITCH_REQUESTS or (key == "description" and replaced):
+            continue
+        if key == SWITCH_DESCRIPTION:
+            if on:
+                fields["description"] = value
+            continue
+        if key == "properties" and not on and isinstance(value, dict):
+            value = {name: schema for name, schema in value.items()
+                     if not (isinstance(schema, dict) and schema.get(SWITCH))}
+        fields[key] = switched(value, on)
+    if not on and isinstance(fields.get("properties"), dict) and "required" in fields:
+        fields["required"] = [name for name in fields["required"] if name in fields["properties"]]
+    return fields
+
+
+def tool_input_schema(openapi, path, operation, on=False):
     path_item = openapi["paths"][path]
     parameters = {}
     required = []
@@ -1249,7 +1300,10 @@ def tool_input_schema(openapi, path, operation):
             if parameter.get("required", False):
                 required.append(name)
 
-    body = resolve_references(operation.get("requestBody", {}), openapi)
+    body = operation.get("requestBody", {})
+    if body.get(SWITCH) and not on:
+        body = {}
+    body = switched(resolve_references(body, openapi), on)
     schema = body["content"]["application/json"]["schema"] if body else {
         "type": "object", "additionalProperties": False}
     if schema.get("type") != "object":
@@ -1295,11 +1349,12 @@ def tool_rows(registry, openapi, roles, gated):
                                if tool_id in role["operations"])
         if not tool_roles:
             raise Problem(f"roles.json: no role lists {tool_id}")
-        schema = json.dumps(tool_input_schema(openapi, path, operation), separators=(",", ":"),
-                            ensure_ascii=False)
+        schema, switched_on = (json.dumps(tool_input_schema(openapi, path, operation, on), separators=(",", ":"),
+                                          ensure_ascii=False) for on in (False, True))
+        extra = f", agentActionsInputSchema: {swift_string(switched_on)}" if switched_on != schema else ""
         lines.append(f"        .init(id: {swift_string(tool_id)}, method: .{method}, "
                      f"path: {swift_string(path)}, summary: {swift_string(operation['summary'])}, "
-                     f"inputSchema: {swift_string(schema)}, roles: [{tool_roles}]),")
+                     f"inputSchema: {swift_string(schema)}, roles: [{tool_roles}]{extra}),")
     return lines
 
 
@@ -1318,6 +1373,9 @@ public struct AgentTool: Sendable {
     public let summary: String
     public let inputSchema: String
     public let roles: [SeatRole]
+    /// The input schema while the API's agent actions switch is on, when
+    /// it differs (FR-210); `inputSchema` is the schema while it is off.
+    public var agentActionsInputSchema: String? = nil
 }
 
 public enum AgentTools {

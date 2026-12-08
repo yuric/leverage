@@ -102,6 +102,15 @@ final class TaskPageModel {
         return !isContentDeleted && ![.done, .cancelled].contains(page.task.state)
     }
     var allowsBlockedTag: Bool { page.map { TagDraft.allowsBlocked($0.task.state) } ?? false }
+    var allowsWaitTag: Bool { page.map(TagDraft.allowsWait) ?? false }
+
+    /// The kinds a tag can be changed to now. An open Wait tag can always be
+    /// changed away from Wait, whether or not new Wait tags are offered.
+    func changeTargets(for tag: TaskTag) -> [TagKind] {
+        TagDraft.kindChoices(
+            current: tag.kind, namesTask: tag.targetTaskID != nil, allowsBlocked: allowsBlockedTag, allowsWait: allowsWaitTag
+        ).filter { $0 != tag.kind }
+    }
 
     func updateTag(_ action: OwnerTagAction) async {
         guard canManageTags, !isBusy else { return }
@@ -330,7 +339,10 @@ final class TaskPageModel {
             TaskActionRow(
                 id: action.id, kind: TaskPageCopy.actionKind(action.kind).text, description: action.description,
                 state: TaskPageCopy.actionState(action.state).text,
-                approvedBy: Self.actorName(action.approvedByKind, action.approvedByID, names: names))
+                approvedBy: Self.actorName(action.approvedByKind, action.approvedByID, names: names),
+                condition: nonEmpty(action.condition),
+                addedBy: action.addedBySeatID.map { names[$0] ?? TaskPageCopy.anAgent.text },
+                builderReport: action.startEvidence.map(TaskActionReport.init))
         }
     }
 
@@ -852,8 +864,17 @@ final class TaskPageModel {
 }
 
 extension TaskPage {
+    /// The task's actions as read. An action with a condition or an agent's
+    /// mark goes back with its id and condition, so the server keeps its row
+    /// and its mark (FR-211); any other is sent as before, and the server
+    /// matches it by kind, description and condition.
     var contractActions: [ActionInput] {
-        actions.sorted { $0.position < $1.position }.map { ActionInput(kind: $0.kind, description: $0.description) }
+        actions.sorted { $0.position < $1.position }.map { action in
+            let identified = action.condition != nil || action.addedBySeatID != nil
+            return ActionInput(
+                kind: action.kind, description: action.description, id: identified ? action.id : nil,
+                condition: action.condition)
+        }
     }
 
     /// The details form edits the written contract and leaves these fields as

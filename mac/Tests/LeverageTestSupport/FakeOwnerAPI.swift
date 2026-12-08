@@ -264,6 +264,9 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
         public var updateTag: @Sendable (UUID, OwnerTagAction, IdempotencyKey) async throws -> PlainOutcome = {
             _, action, _ in throw FakeAPIError.notScripted(action.operation)
         }
+        public var removeWait: @Sendable (UUID, IdempotencyKey) async throws -> PlainOutcome = {
+            _, _ in throw FakeAPIError.notScripted(.removeWait)
+        }
         public var offerTaskAgain: @Sendable (UUID, IdempotencyKey) async throws -> PlainOutcome = {
             _, _ in throw FakeAPIError.notScripted(.offerTaskAgain)
         }
@@ -772,6 +775,10 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
     public func updateTag(taskID: UUID, _ action: OwnerTagAction, key: IdempotencyKey) async throws -> PlainOutcome {
         try await record(action.operation, action.path(taskID: taskID), key: key, body: action)
             .updateTag(taskID, action, key)
+    }
+
+    public func removeWait(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.removeWait, Self.id(taskID), key: key).removeWait(taskID, key)
     }
 
     public func offerTaskAgain(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {

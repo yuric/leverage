@@ -219,6 +219,8 @@ public protocol OwnerAPI: Sendable {
     func updateTag(taskID: UUID, _ action: OwnerTagAction, key: IdempotencyKey) async throws -> PlainOutcome
 
     func offerTaskAgain(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    /// `remove_wait`: removes the task's Wait tags that name cancelled tasks (FR-224).
+    func removeWait(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
     /// `grant_access`.
     func grantAccess(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
     /// `delete_task_content`.

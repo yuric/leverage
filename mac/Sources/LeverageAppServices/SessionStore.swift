@@ -19,6 +19,19 @@ public enum SessionStores {
     }
 }
 
+extension SessionStores {
+    /// Where this Mac's device token is kept (it outlasts a sign-out): memory
+    /// when `LEVERAGE_SESSION_STORE=memory`, else an app-only Keychain item.
+    public static func makeDeviceToken(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> any SessionStoring {
+        if environment[EnvironmentKeys.sessionStore] == "memory" { return MemorySessionStore() }
+        let suffix = SupportFolder(environment: environment, home: home).isolationSuffix.map { "-\($0)" } ?? ""
+        return KeychainSessionStore(account: "owner-device-token\(suffix)", appOnly: true)
+    }
+}
+
 /// The session in memory only: it ends with the app. For the smoke run;
 /// tests use LeverageTestSupport's `FakeSessionStore` or this.
 public final class MemorySessionStore: SessionStoring, @unchecked Sendable {

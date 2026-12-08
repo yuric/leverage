@@ -31,6 +31,7 @@ module Leverage
           CredentialUse.release(ctx, @credential)
           removed = ctx.emit("credential.removed", subject: @credential, payload: {})
           @credential.destroy!
+          AgentManagement.scrub_removed_credential(ctx.workspace.id, @credential.id)
           Handoff.reevaluate(ctx, cause: removed, choice: CHOICE)
         end
       end

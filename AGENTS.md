@@ -41,6 +41,19 @@ Export Workspace writes format version 3 with each retained task's
 delegate, tags and labels, the workspace labels and views, retained chat
 messages, and each deploy action's app address and push grant ID. The
 Mac also reads versions 1 and 2.
+Agents that manage agents (FR-207 to FR-209 and
+[ADR 0042](docs/adr/0042-agents-manage-agents-inside-the-owners-grant.md),
+amended by the owner's decision of 2026-12-08) are on by default behind
+the API's kill switch `LEVERAGE_AGENT_MANAGEMENT_ENABLED`, which is on
+unless it is exactly `false`. Nothing in the app sets it, so it is on in
+public builds unless a release sets it to `false`; while it is `false`,
+nothing changes and `/v1/agents` answers 404. While it is on, every
+owner-connected seat gets Manage agents by default (Builder and General,
+the seat's own candidate credentials, any provider, at most 3 agents at
+once), and the owner can change limits or
+turn it off in Connect or Change; added agents never get Manage agents by
+default and only build, a seat sees only its own agents (404), and no seat
+judges work of its own lineage.
 The six checkpoints and Claude’s decisions are in
 [the implementation record](docs/IMPLEMENTATION.md#in-flight).
 
@@ -295,9 +308,9 @@ research, and the following code and checks.
   specific details" (24 made-up cases, the bar, and the run record);
 - `evals/approves-actions/`: the outward action approval eval suite, with
   30 main cases, a 10-case held-out set, and the run record. On the
-  current cases of both suites, Claude Code, Codex and Antigravity met the
-  bar in Orchestrator and General mode (Claude Code on 2026-12-04, no
-  held-out run); results on the earlier cases are in each
+  current cases of both suites, Claude Code, Codex, Antigravity and Grok met
+  the bar in Orchestrator and General mode (Claude Code on 2026-12-04, Grok
+  on 2026-12-08, no held-out run); results on the earlier cases are in each
   suite's `history/`. Each suite's `prompt-frame.txt` is the check or
   approval prompt the runner renders with the case text as placeholders
   (`LeverageRunner eval frame --suite <suite>`); each run records its hash
@@ -764,8 +777,8 @@ never in CI, each with its switch set by hand (`LEVERAGE_EVAL_REAL=1`,
 LEVERAGE_EVAL=specific-details LEVERAGE_EVAL_REAL=1 scripts/eval_rule.sh specific-details
 LEVERAGE_EVAL=approves-actions LEVERAGE_EVAL_REAL=1 scripts/eval_rule.sh approves-actions
 LEVERAGE_REAL_MCP=1 LEVERAGE_REAL_PROVIDER=claude scripts/real_mcp_run.sh claude
-LEVERAGE_REAL_PROVIDER=claude scripts/real_approval_check.sh claude   # or codex, gemini
-LEVERAGE_REAL_PROVIDER=claude scripts/real_rule_check.sh claude   # or codex, gemini; gemini --through-app
+LEVERAGE_REAL_PROVIDER=claude scripts/real_approval_check.sh claude   # or codex, gemini, grok
+LEVERAGE_REAL_PROVIDER=claude scripts/real_rule_check.sh claude   # or codex, gemini, grok; gemini --through-app
 LEVERAGE_REAL_PROVIDER=claude scripts/real_harness_facts.sh claude    # can_run_commands, can_act, can_review
 ```
 

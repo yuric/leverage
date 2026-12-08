@@ -58,9 +58,19 @@ module Leverage
 
         def load(ctx)
           @params = ctx.request.params
-          @report = ctx.request.caller_kind == "seat"
-          id = @report ? ctx.request.caller_id : @params["id"]
-          @seat = Seat.find_by(id: id, workspace_id: ctx.workspace.id, removed_at: nil)
+          # FR-208: a seat with Manage agents changes an agent it
+          # added (change_agent, which names it); report_model names none.
+          @manager = AgentManagement.manager(ctx)
+          @manager_refusal = @manager && AgentManagement.call_refusal(@manager)
+          return if @manager_refusal
+
+          @report = ctx.request.caller_kind == "seat" && !@manager
+          if @manager
+            @seat = AgentManagement.own_agent!(ctx, @manager, @params["id"])
+          else
+            id = @report ? ctx.request.caller_id : @params["id"]
+            @seat = Seat.find_by(id: id, workspace_id: ctx.workspace.id, removed_at: nil)
+          end
           raise NotFound, "No such seat" unless @seat
 
           if @report
@@ -71,14 +81,20 @@ module Leverage
           end
 
           @values = changes
+          @values[:manage_agents] = AgentManagement.owner_value(ctx, @params["manage_agents"]) if owner_manage_change?
           validate_model
         end
 
         def refusals(_ctx)
+          return [ @manager_refusal ] if @manager_refusal
           return [ Refusal.new(code: "forbidden") ] if @report_forbidden
 
           causes = [ state_refusal(nil) ]
           causes << Refusal.new(code: Contract.state_machine.fetch("unlisted_pair_refusal")) if role_change_refused?
+          if @manager
+            causes.concat(AgentManagement.limit_refusals(@manager, manager_fields, own: @seat.credential_id.nil?))
+            causes.concat(AgentManagement.enable_refusals(@seat, @values))
+          end
           causes << Refusal.new(code: "invalid_state", reason: Reads::ProjectBoard::OFF) if board_read_off?
           causes.compact
         end
@@ -173,6 +189,21 @@ module Leverage
         end
 
         # The columns the request sets.
+        # The owner's Manage agents change (FR-207). A seat never
+        # sets it: its limit refusals forbid any value but null.
+        def owner_manage_change? = !@manager && !@report && @params.key?("manage_agents")
+
+        # What a seat's change of its agent sets, which its limits are
+        # checked against (FR-208): each field the request sets.
+        def manager_fields
+          fields = @values.slice(:role, :credential_id, :strength_rank)
+          fields[:permissions] = Permissions.columns(@params.fetch("permissions")) if @params.key?("permissions")
+          fields[:manage_agents] = @params["manage_agents"] if @params.key?("manage_agents")
+          fields[:board_read] = @params.key?("board_read")
+          fields[:may_add_actions] = @params["may_add_actions"] == true if @params.key?("may_add_actions")
+          fields
+        end
+
         def changes
           values = {}
           values[:name] = @params["name"] if @params.key?("name")
@@ -183,6 +214,7 @@ module Leverage
           values[:enabled] = @params["enabled"] if @params.key?("enabled")
           values.merge!(credential_id: @login.id, provider: @login.provider) if @login
           values.merge!(Permissions.columns(@params.fetch("permissions"))) if @params.key?("permissions")
+          values[:may_add_actions] = add_actions if @params.key?("may_add_actions")
           if @params.key?("board_read") && !board_read_off?
             values.merge!(Permissions.board_read_columns(@seat.workspace_id, @params.fetch("board_read")))
           end
@@ -193,6 +225,17 @@ module Leverage
         # names Read the board is refused invalid_state; what was set stays.
         def board_read_off?
           @params.key?("board_read") && !Reads::ProjectBoard.enabled?
+        end
+
+        # FR-210, FR-211: Add outward actions. Left out, it stays as it was;
+        # while the switch is off, only a change from off to on is refused.
+        def add_actions
+          wanted = @params["may_add_actions"] == true
+          if wanted && !@seat.may_add_actions && !AgentActions.enabled?
+            raise Invalid, "Add outward actions is off on this server."
+          end
+
+          wanted
         end
 
         def change_role(ctx, old_role, changed)

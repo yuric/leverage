@@ -312,7 +312,7 @@ struct CopyTests {
         // "harnesses": the harnesses with an image tool, from their descriptors (FR-038).
         let known: Set<String> = [
             "account", "task", "provider", "count", "time", "harnesses",
-            "action", "agent", "amount", "assumption", "choice", "description", "project", "verb", "when", "who",
+            "action", "agent", "amount", "assumption", "cancelled", "choice", "description", "project", "verb", "when", "who",
         ]
         let regex = try NSRegularExpression(pattern: #"\{(\w+)\}"#)
         for text in NeedsYouCopy.allTexts {

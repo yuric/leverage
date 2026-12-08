@@ -130,6 +130,10 @@ module Leverage
     OTHER_TASK_OF = { "claim" => %w[check.finished], "claim_review" => %w[check.finished] }.freeze
     TERMINAL = %w[task.done task.cancelled].freeze
     REFUSED_MAY_WRITE = /\A(check|hold|inbox|job)\./
+    # A verdict refused not_eligible by the lineage rule gives the review
+    # back (FR-208; AgentManagement.after_refusal).
+    REFUSED_VERDICT_MAY_WRITE = /\A(check|hold|inbox|job)\.|\Areview\.released\z/
+    VERDICTS = %w[pass_review fail_review].freeze
     # What a command writes when it is sent and then waits (RE-3).
     WAITING_MAY_WRITE = REFUSED_MAY_WRITE
     JOB_TIMERS = %w[
@@ -466,6 +470,11 @@ module Leverage
       [ leases.values, own ]
     end
 
+    def refused_may_write(row)
+      verdict = VERDICTS.include?(row.command) && row.refusal.is_a?(Hash) && row.refusal["code"] == "not_eligible"
+      verdict ? REFUSED_VERDICT_MAY_WRITE : REFUSED_MAY_WRITE
+    end
+
     def command_findings(group, row, pending, states, audit, label)
       first = audit.fetch(:seen).add?([ group.command_id, row&.id ])
       findings = gate_findings(group, row, pending, audit, label)
@@ -474,7 +483,7 @@ module Leverage
 
       ran_now = pending && row && row.command != pending.command
       if (row&.outcome == "refused" && !ran_now) || (pending && row && row.command == pending.command)
-        allowed = row&.outcome == "refused" ? REFUSED_MAY_WRITE : WAITING_MAY_WRITE
+        allowed = row&.outcome == "refused" ? refused_may_write(row) : WAITING_MAY_WRITE
         own = group.events.map(&:type).grep_v(allowed)
         advance(group.events, states)
         verb = row&.outcome == "refused" ? "was refused" : "waited"
@@ -946,6 +955,8 @@ module Leverage
           InboxItem.exists?(workspace_id: event.workspace_id, about_kind: "task", about_id: event.task_id,
             id: opener.subject_id, kind: opener.payload["kind"])
       end
+      return wait_cancelled_revision?(event, events) if event.type == "inbox.revised"
+      return wait_cancelled_withdrawal?(event, events) if event.type == "job.withdrawn" && wait_cancelled_job?(event)
       return Directing.automatic_resolution?(event, events, states) if Directing.automatic_resolution_event?(event)
       return project_pause_hold?(event, events) if event.type == "hold.opened"
 
@@ -964,6 +975,32 @@ module Leverage
         hold.task_id == event.task_id && hold.project_id == event.project_id && event.seq < hold.seq &&
           project_pause_hold?(hold, events, before: withdrawal.seq)
       end
+    end
+
+    # A cancel revises the waiting task's wait_cancelled item (ADR 0047). Only
+    # that item, and only when this group's task.cancelled caused the revision.
+    def wait_cancelled_revision?(event, events)
+      return false unless event.subject_kind == "inbox_item" && event.subject_id
+
+      cause = events.find { |other| other.id == event.cause_id }
+      cause&.type == "task.cancelled" && cause.command_id == event.command_id && cause.seq < event.seq &&
+        InboxItem.exists?(workspace_id: event.workspace_id, id: event.subject_id, about_kind: "task",
+          about_id: event.task_id, kind: WaitCancelled::ITEM)
+    end
+
+    def wait_cancelled_job?(event)
+      event.subject_kind == "job" && event.subject_id &&
+        Job.exists?(workspace_id: event.workspace_id, id: event.subject_id, kind: SolutionJobs::KIND,
+          target_kind: "inbox_item", task_id: event.task_id)
+    end
+
+    # The withdrawal of that item's solution job, caused by the revision.
+    def wait_cancelled_withdrawal?(event, events)
+      revision = events.find { |other| other.id == event.cause_id }
+      return false unless revision&.type == "inbox.revised" && revision.seq < event.seq &&
+        wait_cancelled_revision?(revision, events)
+
+      Job.exists?(workspace_id: event.workspace_id, id: event.subject_id, target_id: revision.subject_id)
     end
 
     def claim_withdrawal?(event)

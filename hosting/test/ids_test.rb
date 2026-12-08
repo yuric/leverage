@@ -124,6 +124,110 @@ class IdsTest < Minitest::Test
     end
   end
 
+  # --- The full readings tables (HA-28) -----------------------------------
+  #
+  # How a person may read a name: i and l read as one letter (ONE_LIKE),
+  # each of EITHER_DIGITS reads as its letter or is dropped, and rn and vv
+  # read as m and w (LETTER_PAIRS). The API's prefix_problem test holds the
+  # same tables: keep them equal.
+
+  # The letters EITHER_DIGITS reads each digit as, but 1, which is spelled
+  # with i and l below.
+  DIGIT_LETTERS = { "0" => "o", "3" => "e", "4" => "a", "5" => "s", "7" => "t", "8" => "b" }.freeze
+
+  # Each word of the shared lists (LEVERAGE_NAMES, SIGN_IN_WORDS, BRANDS,
+  # which the account service's cross-check holds to
+  # api/contract/app_names.json), spelled each way a reading allows, is
+  # refused as the word itself is.
+  def test_each_listed_word_is_refused_in_each_reading
+    {
+      "leverage" => Hosting::Ids::LEVERAGE_NAMES, "sign_in" => Hosting::Ids::SIGN_IN_WORDS, "brand" => Hosting::Ids::BRANDS
+    }.each do |refusal, words|
+      words.each do |word|
+        spellings = %w[1 i l].map { |one| word.tr("il", one * 2) }
+        spellings += DIGIT_LETTERS.filter_map { |digit, letter| word.tr(letter, digit) if word.include?(letter) }
+        spellings << word.gsub("m", "rn") << word.gsub("w", "vv")
+        (spellings.uniq - [word]).each do |name|
+          assert_equal [refusal], [Hosting::Ids.word_refusal(name)], "#{name} (#{word})"
+          refute Hosting::Ids.rename_prefix?(name), name
+        end
+      end
+    end
+  end
+
+  # Lookalikes, each with the check that refuses it: 1 reads as l or i, 4 as
+  # a, 8 as b, 7 as t ("s7ripe"), and rn and vv as m and w. Each of
+  # EITHER_DIGITS reads as its letter or is dropped independently ("log4in",
+  # "sign7in", "amaz8on", "lever-4-age", "b0ank", "bank1", "0paypal",
+  # "l0everage"), including when one is read as a letter and another is
+  # dropped in the same part ("l0gin4", "s3cure7", "5ecure8", "b4nk4",
+  # "b4nk7", "8ank8", "le7ver4ge", "p4y7pal"); 1, i and l mixed in one word
+  # ("1og1n", "iogin"); a word whose own letter pairs with a neighbour
+  # ("ageoflevern"); and two digits read as letters together ("4cc0unt").
+  LOOKALIKES = {
+    "s1gn1n" => "sign_in", "l0g1n" => "sign_in", "ver1fy" => "sign_in", "b4nk" => "sign_in", "8ank" => "sign_in",
+    "4ccount" => "sign_in", "4cc0unt" => "sign_in", "vvallet" => "sign_in", "s1gnin" => "sign_in", "53cure" => "sign_in",
+    "my-1ogin" => "sign_in", "v-verify" => "sign_in", "1og1n" => "sign_in", "iog1n" => "sign_in", "iogin" => "sign_in",
+    "1ogln" => "sign_in", "slgnin" => "sign_in", "verlfy" => "sign_in", "log4in" => "sign_in", "sign7in" => "sign_in",
+    "my-l0g1n-page" => "sign_in", "l0gin4" => "sign_in", "s3cure7" => "sign_in", "5ecure8" => "sign_in",
+    "b4nk4" => "sign_in", "b4nk7" => "sign_in", "8ank8" => "sign_in", "4ccount4" => "sign_in", "w4llet7" => "sign_in",
+    "7b4nk" => "sign_in", "b4n7k" => "sign_in", "b0ank" => "sign_in", "bank1" => "sign_in", "w0allet" => "sign_in",
+    "str1pe" => "brand", "s7ripe" => "brand", "5tr1p3" => "brand", "p4ypal" => "brand", "4pple" => "brand",
+    "4pplesauce" => "brand", "my-4pple" => "brand", "4mazon" => "brand", "amaz8on" => "brand", "rnicrosoft" => "brand",
+    "rnicrosoft-tips" => "brand", "arnazon" => "brand", "mlcrosoft" => "brand", "paypa1" => "brand", "g00gle" => "brand",
+    "p4y7pal" => "brand", "am4z8on" => "brand", "4pp7le" => "brand", "0paypal" => "brand", "1apple" => "brand",
+    "s0tripe" => "brand",
+    "lever4ge" => "leverage", "l3v3r4g3" => "leverage", "ieverage" => "leverage", "lever-4-age" => "leverage",
+    "ageoflevern" => "leverage", "ageoflever-n" => "leverage", "le7ver4ge" => "leverage", "l0everage" => "leverage"
+  }.freeze
+
+  # Lookalikes that pass: a reading never makes a name refused that its
+  # letters would not be. Since D51b a sign-in word's spelling inside a
+  # longer part passes ("vverify", "vvvallet", "mylog1n", "b4nking"), and a
+  # brand's past the start of a part ("pine4pple").
+  LOOKALIKES_PASSING = %w[pocket-to-do birthday-sam banjo 4-you 8-ball 7-up barn vivid vverify vvvallet mylog1n 8anking
+                          b4nking pine4pple rnybank].freeze
+
+  def test_the_lookalikes_table
+    LOOKALIKES.each do |name, refusal|
+      assert_equal [refusal], [Hosting::Ids.word_refusal(name)], name
+      refute Hosting::Ids.rename_prefix?(name), name
+    end
+    LOOKALIKES_PASSING.each do |name|
+      assert_equal [nil], [Hosting::Ids.word_refusal(name)], name
+      assert Hosting::Ids.rename_prefix?(name), name
+    end
+  end
+
+  # A drawn suffix that a reading makes refused, by the Leverage-name or
+  # the sign-in check (four characters cannot start a brand), is drawn
+  # again; it is kept when the name is not checked. The draws: r, n
+  # ("ageofleve-rn" reads "ageoflever"); r ("age-of-leve-r", the whole
+  # name read, not its last parts); e, v, e, r ("ageofi-ever", i as l); 4,
+  # g, 3, 1 ("lever-4g31"); 8, a, n, k, b, 4, n, k and 8, 4, n, k (the part
+  # reads "bank").
+  def test_a_drawn_suffix_a_reading_makes_refused_is_drawn_again
+    {
+      ["ageofleve", [17, 13, 0, 0]] => "ageofleve-rnaa", ["age-of-leve", [17, 0, 0, 0]] => "age-of-leve-raaa",
+      ["ageofi", [4, 21, 4, 17]] => "ageofi-ever", ["lever", [30, 6, 29, 27]] => "lever-4g31",
+      ["app", [34, 0, 13, 10]] => "app-8ank", ["app", [1, 30, 13, 10]] => "app-b4nk", ["app", [34, 30, 13, 10]] => "app-84nk"
+    }.each do |(prefix, draw), drawn|
+      assert_equal drawn, Hosting::Ids.app_name(prefix, Draws.new(draw)), drawn
+      assert_equal "#{prefix}-aaaa", Hosting::Ids.app_name(prefix, Draws.new(draw + [0, 0, 0, 0]), check_words: true), drawn
+    end
+  end
+
+  # A prefix the check refuses, by any of the three checks, makes every
+  # draw refused when the name is checked: no draw is kept.
+  def test_a_refused_prefix_refuses_every_draw
+    %w[my-bank apple leverage].each do |prefix|
+      error = assert_raises(ArgumentError, prefix) do
+        Hosting::Ids.app_name(prefix, Draws.new([0] * 4 * Hosting::Ids::NAME_ATTEMPTS), check_words: true)
+      end
+      assert_equal "no free or allowed name drawn", error.message, prefix
+    end
+  end
+
   # The four drawn characters of a new or a renamed app's name never
   # complete a blocked word when asked to check (check_words: true): that
   # draw is drawn again.
@@ -148,7 +252,9 @@ class IdsTest < Minitest::Test
                  Hosting::Ids.app_name("apple", Draws.new([1, 0, 13, 10, 0, 0, 0, 0]), check_words: true, allow_brand: true)
   end
 
-  def test_the_error_when_no_draw_is_free_or_allowed
+  # A blocked draw is drawn again; when every draw is refused, the error
+  # says so rather than naming only reserved names.
+  def test_every_draw_refused_names_both_causes
     error = assert_raises(ArgumentError) do
       Hosting::Ids.app_name("lever", Draws.new([0, 6, 4, 27] * Hosting::Ids::NAME_ATTEMPTS), check_words: true)
     end

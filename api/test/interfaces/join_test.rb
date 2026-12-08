@@ -69,7 +69,8 @@ class JoinTest < ActionDispatch::IntegrationTest
 
         # Read the board is off for a new seat, and its server setting is
         # off here, so the board read is never listed (FR-213, proposed;
-        # ProjectBoardTest lists it with both on).
+        # ProjectBoardTest lists it with both on). Manage agents is on by
+        # default, so its calls are listed for every new seat (FR-207).
         allowed = entry.fetch("operations") - %w[get_project_board]
         if connection == "http"
           assert_includes text, seat.name
@@ -106,7 +107,7 @@ class JoinTest < ActionDispatch::IntegrationTest
 
         Leverage::Contract.registry.fetch("operations").select { |operation| operation.fetch("tag") == "agent" }.each do |operation|
           id = operation.fetch("operation_id")
-          refute_includes text, "`#{id}`" unless entry.fetch("operations").include?(id)
+          refute_includes text, "`#{id}`" unless allowed.include?(id)
         end
         assert_role_instructions(text, entry, connection)
       end

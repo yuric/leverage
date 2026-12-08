@@ -868,7 +868,16 @@ def grok(argv):
         if refused is not None:
             return refused
         text = answer(prompt, option(argv, "--cwd") or os.getcwd())
-        print(text)
+        if option(argv, "--output-format") == "json":
+            # The headless guide's json object (grok-build 2bdd1d6): the
+            # text, the session and the run's usage; no cost for a login.
+            print(json.dumps({"text": text + "\n", "stopReason": "end_turn", "sessionId": "standin-session",
+                              "num_turns": 1,
+                              "usage": {"input_tokens": 70, "cache_read_input_tokens": 5,
+                                        "cache_creation_input_tokens": 0, "output_tokens": 15,
+                                        "reasoning_tokens": 0, "total_tokens": 90}}))
+        else:
+            print(text)
         return 0
     print(f"grok stand-in: unknown arguments {argv}", file=sys.stderr)
     return 2

@@ -48,7 +48,7 @@ struct SubscriptionContent: View {
         .task(id: isWaiting) {
             if isWaiting { await model.waitForPayment() }
         }
-        .onChange(of: model.subscription.snapshot) { _, _ in model.noteSubscription() }
+        .onChange(of: model.subscription.snapshot, initial: true) { _, _ in model.noteSubscription() }
         .task(id: model.receiptsKey) { await model.loadReceipts() }
     }
 
@@ -64,17 +64,53 @@ struct SubscriptionFailureLine: View {
     let failure: SubscriptionCopy
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(failure.text)
-                .foregroundStyle(Tokens.Tone.stop.foreground)
-                .fixedSize(horizontal: false, vertical: true)
-            if model.canRetry {
-                Button(SubscriptionCopy.tryAgain.text) { Task { await model.retry() } }
-                    .buttonStyle(.link)
-                    .disabled(model.isWorking)
+        Group {
+            if model.offersPaymentFix {
+                VStack(alignment: .leading, spacing: 6) {
+                    message
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        if model.prefersPayInvoiceFirst {
+                            payInvoiceButton
+                            updatePaymentMethodButton
+                        } else {
+                            updatePaymentMethodButton
+                            payInvoiceButton
+                        }
+                    }
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    message
+                    if model.canRetry {
+                        Button(SubscriptionCopy.tryAgain.text) { Task { await model.retry() } }
+                            .buttonStyle(.link)
+                            .disabled(model.isWorking)
+                    }
+                }
             }
         }
         .font(.system(size: Tokens.FontSize.body))
+    }
+
+    private var message: some View {
+        Text(failure.text)
+            .foregroundStyle(Tokens.Tone.stop.foreground)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var updatePaymentMethodButton: some View {
+        Button(SubscriptionCopy.updatePaymentMethod.text) { Task { await model.updatePaymentMethod() } }
+            .buttonStyle(.link)
+            .disabled(model.isWorking)
+    }
+
+    @ViewBuilder
+    private var payInvoiceButton: some View {
+        if model.invoiceURL != nil {
+            Button(SubscriptionCopy.payOnStripe.text) { model.payInvoice() }
+                .buttonStyle(.link)
+                .disabled(model.isWorking)
+        }
     }
 }
 
@@ -654,7 +690,14 @@ struct SubscriptionSheet: View {
                 note(SubscriptionCopy.renewsAgain.filled(["date": SubscriptionCopy.date(terms.periodEndsAt, clock: clock)]))
             }
             let adjustment = SubscriptionCopy.money(cents: terms.adjustmentCents, currency: terms.currency, clock: clock)
-            note(SubscriptionCopy.estimatedAdjustment.filled(["amount": adjustment]))
+            if terms.chargedNow == true {
+                note(SubscriptionCopy.chargedNow.filled(["amount": adjustment]))
+            } else if terms.adjustmentCents < 0 {
+                let credit = SubscriptionCopy.money(cents: -terms.adjustmentCents, currency: terms.currency, clock: clock)
+                note(SubscriptionCopy.creditedNextPayment.filled(["amount": credit]))
+            } else {
+                note(SubscriptionCopy.estimatedAdjustment.filled(["amount": adjustment]))
+            }
         }
     }
 

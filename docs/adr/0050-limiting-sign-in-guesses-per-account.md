@@ -1,10 +1,11 @@
 # 0050. Limiting sign-in guesses per account
 
-Status: Proposed
+Status: Accepted
+
+The owner approved it on 2026-12-08.
 
 Proposed on 7 December 2026, in a delegated run, by the orchestrator under
-the owner's delegation. It waits for the owner: the orchestrator rules on
-it overnight under that delegation, and the owner has yet to confirm it.
+the owner's delegation, and approved by the owner on 2026-12-08.
 
 ## Context
 
@@ -25,7 +26,7 @@ tell the owner's device from any other client.
 
 ## Decision
 
-Proposed: limit wrong passwords per account, and exempt the owner's devices
+Limit wrong passwords per account, and exempt the owner's devices
 from that limit with a device token.
 
 - A successful sign-in, or a completed password reset, issues a device
@@ -59,11 +60,9 @@ tests on both sides. It adds no dependency and no service.
 
 ## Consequences
 
-- Until this is decided and built, sign-in stays limited per address only,
-  and the risk stays open at Low.
-- Once built, wrong passwords for one account are limited however many
-  addresses they come from, and an owner on a device that has signed in
-  before is not affected by that limit.
+- Wrong passwords for one account are limited however many addresses they
+  come from, and an owner on a device that has signed in before is not
+  affected by that limit.
 - An owner whose first sign-in on a new device falls while the limit is in
   force resets the password, which depends on the reset mail as it does
   today.

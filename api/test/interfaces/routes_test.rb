@@ -79,6 +79,10 @@ class RoutesTest < ActiveSupport::TestCase
   # Run transcripts (FR-199 to FR-204).
   RUN_TRANSCRIPTS = %w[get_task_runs get_task_run_transcript record_transcript get_owner_task_run_transcript].freeze
 
+  # A seat with Manage agents (FR-208, FR-209).
+  AGENT_MANAGEMENT = %w[connect_agent list_agents change_agent pause_agent resume_agent remove_agent
+                        issue_agent_landing_prompt].freeze
+
   DIRECTING_VIEWS = %w[list_labels create_label change_label remove_label set_task_labels list_views save_view
                        get_view_tasks remove_view].freeze
 
@@ -94,8 +98,8 @@ class RoutesTest < ActiveSupport::TestCase
       MILESTONE_7.keys +
       %w[add_comment add_task_comment get_agent_floor search_workspace add_inbox_note get_inbox_navigation
         get_access_response save_access_response declare_capabilities add_tag change_tag remove_tag resolve_task_tag
-        offer_blocked_task_again resolve_tag downgrade_tag get_project_board] + HOSTED_APPS + DIRECTING_CHAT + DIRECTING_VIEWS +
-      RUN_TRANSCRIPTS
+        offer_blocked_task_again resolve_tag downgrade_tag get_project_board remove_wait] + HOSTED_APPS + DIRECTING_CHAT + DIRECTING_VIEWS +
+      RUN_TRANSCRIPTS + AGENT_MANAGEMENT
     assert_equal (expected + %w[get_owner_identity exchange_hosted_session get_imaginarium_catalog get_workspace_export
       list_helper_credentials]).sort, RouteTable::ROUTES.keys.sort
     assert_equal operations.keys.sort, RouteTable::ROUTES.keys.sort
@@ -121,7 +125,7 @@ class RoutesTest < ActiveSupport::TestCase
   end
 
   test "each controller is one of the plans', under v1/agent, v1/owner, v1/helper or the health check" do
-    allowed = %r{\Av1/(agent/(actions|questions|join|next|commands|tasks|criteria|reviews|jobs|seats|chat|board|mentions)|owner/(analytics|actions|questions|projects|decisions|direction|exports|settings|setup|sessions|commands|events|board|imaginarium_catalogs|tasks|seats|credentials|tools|helpers|helper_requests|health|inbox|rules|rule_checks|chat|mentions|labels|views)|helper/(next|requests|seats|credentials|tasks|actions)|health)\z}
+    allowed = %r{\Av1/(agent/(actions|questions|join|next|commands|tasks|criteria|reviews|jobs|seats|chat|board|mentions|agents)|owner/(analytics|actions|questions|projects|decisions|direction|exports|settings|setup|sessions|commands|events|board|imaginarium_catalogs|tasks|seats|credentials|tools|helpers|helper_requests|health|inbox|rules|rule_checks|chat|mentions|labels|views)|helper/(next|requests|seats|credentials|tasks|actions)|health)\z}
     RouteTable::ROUTES.each_value { |target| assert_match allowed, target.split("#").first }
   end
 

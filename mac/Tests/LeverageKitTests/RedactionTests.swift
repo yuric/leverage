@@ -189,6 +189,7 @@ struct LogTests {
              #"{"client_id": "made-up.apps.example.invalid", "client_secret": "[removed]", "refresh_token": "[removed]", "type": "authorized_user"}"#,
              #"{"client_id": "made-up.apps.example.invalid", "client_secret": "[x]", "refresh_token": "[x]", "type": "authorized_user"}"#)
         both(#"{"password": "hunter2"}"#, #"{"password": "[removed]"}"#, #"{"password": "[x]"}"#)
+        both(#"{"device_token": "made-up-device-token"}"#, #"{"device_token": "[removed]"}"#, #"{"device_token": "[x]"}"#)
         untouched([#"{"password": ""}"#, #"{"refresh_token": null}"#, "the refresh_token is stored elsewhere"])
     }
 

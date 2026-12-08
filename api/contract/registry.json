@@ -156,10 +156,11 @@
     {"code": "credential_in_use", "precedence": 13, "claims_only": false, "owner_only": true},
     {"code": "duplicate_name", "precedence": 14, "claims_only": false, "owner_only": true},
     {"code": "add_task_limit", "precedence": 15, "claims_only": false, "owner_only": false},
-    {"code": "dependency_cycle", "precedence": 16, "claims_only": false, "owner_only": false},
-    {"code": "mention_limit", "precedence": 17, "claims_only": false, "owner_only": false},
+    {"code": "agent_limit", "precedence": 16, "claims_only": false, "owner_only": false},
+    {"code": "dependency_cycle", "precedence": 17, "claims_only": false, "owner_only": false},
+    {"code": "mention_limit", "precedence": 18, "claims_only": false, "owner_only": false},
     {"code": "workspace_locked", "precedence": null, "claims_only": false, "owner_only": false},
-    {"code": "not_eligible", "precedence": null, "claims_only": false, "owner_only": false, "commands": ["claim", "claim_review", "claim_job", "set_delegate", "post_chat_message"]}
+    {"code": "not_eligible", "precedence": null, "claims_only": false, "owner_only": false, "commands": ["claim", "claim_review", "claim_job", "set_delegate", "post_chat_message", "pass_review", "fail_review", "submit_job_result"]}
   ],
   "check_results": ["passed", "failed", "not_applicable", "applied", "error", "withdrawn"],
   "release_reasons": [
@@ -208,7 +209,8 @@
     "build_unavailable",
     "deploy_failed",
     "app_change_failed",
-    "no_image_tool"
+    "no_image_tool",
+    "wait_cancelled"
   ],
   "hooks": [
     "task.before_ready", "task.before_claim", "task.before_submit", "task.before_done",
@@ -356,6 +358,7 @@
     "save_view",
     "remove_view",
     "offer_blocked_task_again",
+    "remove_wait",
     "install_default_views",
     "mark_access_response_read",
     "report_mention_limit",
@@ -511,6 +514,13 @@
     {"operation_id": "get_access_response", "method": "GET", "path": "/v1/tasks/{id}/access/{rid}", "caller": "asking_seat", "commands": ["read"], "tag": "agent"},
     {"operation_id": "resolve_tag", "method": "POST", "path": "/v1/tasks/{id}/tags/{tid}/resolve", "caller": "holder", "commands": ["resolve_tag"], "tag": "agent"},
     {"operation_id": "downgrade_tag", "method": "POST", "path": "/v1/tasks/{id}/tags/{tid}/downgrade", "caller": "holder", "commands": ["downgrade_tag"], "tag": "agent"},
+    {"operation_id": "connect_agent", "method": "POST", "path": "/v1/agents", "caller": "agent_manager", "commands": ["connect_seat"], "tag": "agent"},
+    {"operation_id": "list_agents", "method": "GET", "path": "/v1/agents", "caller": "agent_manager", "commands": ["read"], "tag": "agent"},
+    {"operation_id": "change_agent", "method": "POST", "path": "/v1/agents/{id}/change", "caller": "agent_manager", "commands": ["change_seat"], "tag": "agent"},
+    {"operation_id": "pause_agent", "method": "POST", "path": "/v1/agents/{id}/pause", "caller": "agent_manager", "commands": ["pause_seat"], "tag": "agent"},
+    {"operation_id": "resume_agent", "method": "POST", "path": "/v1/agents/{id}/resume", "caller": "agent_manager", "commands": ["resume_seat"], "tag": "agent"},
+    {"operation_id": "remove_agent", "method": "POST", "path": "/v1/agents/{id}/remove", "caller": "agent_manager", "commands": ["remove_seat"], "tag": "agent"},
+    {"operation_id": "issue_agent_landing_prompt", "method": "POST", "path": "/v1/agents/{id}/landing-prompt", "caller": "agent_manager", "commands": ["issue_landing_prompt"], "tag": "agent"},
     {"operation_id": "get_agent_floor", "method": "GET", "path": "/v1/owner/floor", "caller": "owner", "commands": ["read"], "tag": "owner"},
     {"operation_id": "search_workspace", "method": "GET", "path": "/v1/owner/search", "caller": "owner", "commands": ["read"], "tag": "owner"},
     {"operation_id": "get_owner_chat", "method": "GET", "path": "/v1/owner/chat", "caller": "owner", "commands": ["read"], "tag": "owner"},
@@ -539,6 +549,7 @@
     {"operation_id": "remove_view", "method": "POST", "path": "/v1/owner/views/{id}/remove", "caller": "owner", "commands": ["remove_view"], "tag": "owner"},
     {"operation_id": "get_inbox_navigation", "method": "GET", "path": "/v1/owner/inbox/{id}/navigation", "caller": "owner", "commands": ["read"], "tag": "owner"},
     {"operation_id": "offer_blocked_task_again", "method": "POST", "path": "/v1/owner/tasks/{id}/offer-blocked-again", "caller": "owner", "commands": ["offer_blocked_task_again"], "tag": "owner"},
+    {"operation_id": "remove_wait", "method": "POST", "path": "/v1/owner/tasks/{id}/remove-wait", "caller": "owner", "commands": ["remove_wait"], "tag": "owner"},
     {"operation_id": "record_work_snapshot", "method": "POST", "path": "/v1/helper/tasks/{id}/snapshot", "caller": "helper", "commands": ["record_work_snapshot"], "tag": "helper"},
     {"operation_id": "report_snapshot_failed", "method": "POST", "path": "/v1/helper/tasks/{id}/snapshot-failed", "caller": "helper", "commands": ["report_snapshot_failed"], "tag": "helper"},
     {"operation_id": "record_image_digest", "method": "POST", "path": "/v1/helper/actions/{id}/image", "caller": "helper", "commands": ["record_image_digest"], "tag": "helper"},
@@ -781,7 +792,7 @@
   "lists": {
     "seat_capabilities": ["mention", "propose_solutions", "image_tool"],
     "delegate_clearing_reasons": ["owner_cleared", "seat_removed", "seat_disabled", "cannot_build", "gave_back", "escalated"],
-    "tag_kinds": ["blocked", "warning"],
+    "tag_kinds": ["blocked", "warning", "wait"],
     "tag_states": ["open", "resolved"],
     "tag_resolution_sources": ["holder", "owner", "named_task_done"],
     "mention_states": ["waiting", "started", "replied", "withdrawn"],
@@ -835,7 +846,7 @@
     "caller_kinds": ["seat", "owner", "helper"],
     "operation_callers": [
       "any", "builder", "holder", "reviewer", "worker", "job_claimer", "job_holder", "cost_reporter", "creator", "asking_seat", "owner",
-      "helper", "public"
+      "helper", "public", "agent_manager"
     ],
     "operation_tags": ["agent", "owner", "helper", "infrastructure"],
     "event_subject_kinds": [
@@ -897,7 +908,8 @@
       "reply",
       "dismiss",
       "other",
-      "try_again"],
+      "try_again",
+      "remove_wait"],
     "helper_request_kinds": [
       "start_seat", "stop_seat", "run_add_checks", "verify", "install_tool", "open_sign_in",
       "read_usage", "snapshot_work", "build_image", "deploy_app", "set_share", "remove_app",
@@ -909,12 +921,14 @@
     "orchestrator_tested_providers": [
       "claude",
       "codex",
-      "gemini"
+      "gemini",
+      "grok"
     ],
     "general_tested_providers": [
       "claude",
       "codex",
-      "gemini"
+      "gemini",
+      "grok"
     ],
     "snapshot_failure_causes": ["no_helper_running", "work_reference_not_a_folder", "copy_failed"],
     "build_unavailable_causes": ["docker_not_running", "docker_not_installed", "docker_unsupported", "no_helper_running", "bundled_image_tools_unavailable"],

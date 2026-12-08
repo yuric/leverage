@@ -89,6 +89,20 @@ public struct Installer: Equatable, Sendable {
         /// A release archive, unpacked into `<support folder>/tools/<provider>/`;
         /// `program` is the file inside it that becomes the tool.
         case archive(program: String)
+        /// A signed program the helper installs itself, with no vendor
+        /// script: `url` answers the current version, and `binaryURL`
+        /// with `{version}` replaced is the program. It runs only after its
+        /// code signature names `signingTeam` and Apple notarized it, and
+        /// is installed as `<home>/<installFolder>/<tool name>`.
+        /// `manualScript` is the vendor's own installer, which the owner
+        /// may run by hand instead.
+        case binary(binaryURL: String, installFolder: String, signingTeam: String, manualScript: URL)
+    }
+
+    /// The program's address for `version`, for a `binary` installer.
+    public func binaryAddress(version: String) -> URL? {
+        guard case .binary(let template, _, _, _) = kind else { return nil }
+        return URL(string: template.replacingOccurrences(of: "{version}", with: version))
     }
 
     public let kind: Kind
@@ -137,6 +151,9 @@ public struct ProviderEntry: Equatable, Sendable {
     /// The variables the tool gets besides `ProviderCatalog.baseEnvironment`
     /// and its account folder variable, each without a secret (CL-10).
     public let environment: Evidenced<[String]>
+    /// Variables every run of the tool is given with these values, such as
+    /// Grok's `GROK_DISABLE_AUTOUPDATER=1` (CL-10).
+    public let setEnvironment: [String: String]
     /// The login tool's model settings from the shared catalog.
     private var modelSettings: ProviderModels? {
         Provider(rawValue: id).flatMap(ModelCatalog.entry(for:))
@@ -154,7 +171,7 @@ public struct ProviderEntry: Equatable, Sendable {
         id: String, displayName: String, toolDisplayName: String, toolName: String,
         accountFolderVariable: Evidenced<String?>, version: Evidenced<[String]>,
         status: Evidenced<StatusCheck>, signIn: Evidenced<SignIn>, installer: Evidenced<Installer?>,
-        environment: Evidenced<[String]>
+        environment: Evidenced<[String]>, setEnvironment: [String: String] = [:]
     ) {
         self.id = id
         self.displayName = displayName
@@ -166,6 +183,7 @@ public struct ProviderEntry: Equatable, Sendable {
         self.signIn = signIn
         self.installer = installer
         self.environment = environment
+        self.setEnvironment = setEnvironment
     }
 }
 
@@ -271,24 +289,36 @@ public enum ProviderCatalog {
             id: provider.rawValue, displayName: provider.descriptor.displayName,
             toolDisplayName: harness.displayName, toolName: tool.name,
             accountFolderVariable: tool.accountFolderVariable, version: tool.version, status: tool.status,
-            signIn: tool.signIn, installer: tool.installer, environment: tool.environment)
+            signIn: tool.signIn, installer: tool.installer, environment: tool.environment,
+            setEnvironment: tool.setEnvironment?.value ?? [:])
     }
 
     /// Where a provider's tool is looked for, in order (PV-3): only
-    /// `toolDir` when it is set (the stand-ins in tests); otherwise where
-    /// Leverage installs an archive, then the folders the vendors' installers
-    /// and package managers use, then its own harness's extra search folders
-    /// under `home` (harnesses/<id>.json `tool.extra_search_folders`), which
-    /// no other tool's search or `PATH` holds.
+    /// `toolDir` when it is set (the stand-ins in tests); otherwise, for a
+    /// tool the helper installs as a signed program, its install folder
+    /// first, so that the program whose signature was checked is the one
+    /// every later search finds; then where Leverage installs an archive,
+    /// the folders the vendors' installers and package managers use, then
+    /// its own harness's extra search folders under `home`
+    /// (harnesses/<id>.json `tool.extra_search_folders`), which no other
+    /// tool's search or `PATH` holds. No folder is listed twice.
     public static func searchFolders(
         for id: String, home: String, supportFolder: String, toolDir: String?
     ) -> [String] {
         if let toolDir, !toolDir.isEmpty { return [toolDir] }
-        let extras = Provider(rawValue: id)
-            .flatMap { ProviderTables.generated.harness(for: $0)?.tool?.extraSearchFolders.value } ?? []
-        return [
+        let tool = Provider(rawValue: id).flatMap { ProviderTables.generated.harness(for: $0)?.tool }
+        var first: [String] = []
+        if case .binary(_, let installFolder, _, _) = tool?.installer.value?.kind {
+            first.append("\(home)/\(installFolder)")
+        }
+        let extras = tool?.extraSearchFolders.value ?? []
+        var folders: [String] = []
+        for folder in first + [
             "\(supportFolder)/tools/\(id)", "\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin",
-        ] + extras.map { "\(home)/\($0)" }
+        ] + extras.map({ "\(home)/\($0)" }) where !folders.contains(folder) {
+            folders.append(folder)
+        }
+        return folders
     }
 
     /// The whole environment of a provider's tool (CL-10): `PATH` is the
@@ -315,6 +345,8 @@ public enum ProviderCatalog {
         if let variable = entry.accountFolderVariable.value, let accountFolder {
             setting[variable] = accountFolder
         }
+        // Never in place of PATH or the account folder variable.
+        setting.merge(entry.setEnvironment) { kept, _ in kept }
         return Subprocess.environment(
             allowing: baseEnvironment.filter { $0 != EnvironmentKeys.path } + entry.environment.value,
             from: parent,

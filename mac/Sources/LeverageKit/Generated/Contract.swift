@@ -146,6 +146,7 @@ public enum CommandName: String, Codable, CaseIterable, Sendable {
     case saveView = "save_view"
     case removeView = "remove_view"
     case offerBlockedTaskAgain = "offer_blocked_task_again"
+    case removeWait = "remove_wait"
     case installDefaultViews = "install_default_views"
     case markAccessResponseRead = "mark_access_response_read"
     case reportMentionLimit = "report_mention_limit"
@@ -355,6 +356,7 @@ public enum RefusalCode: String, Codable, CaseIterable, Sendable {
     case credentialInUse = "credential_in_use"
     case duplicateName = "duplicate_name"
     case addTaskLimit = "add_task_limit"
+    case agentLimit = "agent_limit"
     case dependencyCycle = "dependency_cycle"
     case mentionLimit = "mention_limit"
     case workspaceLocked = "workspace_locked"
@@ -461,6 +463,7 @@ public enum NeedsYouItem: String, Codable, CaseIterable, Sendable {
     case deployFailed = "deploy_failed"
     case appChangeFailed = "app_change_failed"
     case noImageTool = "no_image_tool"
+    case waitCancelled = "wait_cancelled"
 }
 
 /// registry.json `credential_providers`.
@@ -762,6 +765,7 @@ public enum InboxChoice: String, Codable, CaseIterable, Sendable {
     case dismiss
     case other
     case tryAgain = "try_again"
+    case removeWait = "remove_wait"
 }
 
 /// registry.json `lists.inbox_states`.
@@ -857,6 +861,7 @@ public enum OperationCaller: String, Codable, CaseIterable, Sendable {
     case owner
     case helper
     case `public`
+    case agentManager = "agent_manager"
 }
 
 /// registry.json `lists.operation_tags`.
@@ -1019,6 +1024,7 @@ public enum StepSubjectKind: String, Codable, CaseIterable, Sendable {
 public enum TagKind: String, Codable, CaseIterable, Sendable {
     case blocked
     case warning
+    case wait
 }
 
 /// registry.json `lists.tag_resolution_sources`.
@@ -1130,9 +1136,9 @@ public enum RuleHook: String, Codable, CaseIterable, Sendable {
 /// registry.json `lists` that name values of another list.
 public enum ContractLists {
     /// registry.json `lists.orchestrator_tested_providers`. The login providers whose tool's default model passed the eval suite (RV-5). It refuses nothing: the app says "Not tested for checking tasks." beside every other choice.
-    public static let orchestratorTestedProviders: [Provider] = [.claude, .codex, .gemini]
+    public static let orchestratorTestedProviders: [Provider] = [.claude, .codex, .gemini, .grok]
     /// registry.json `lists.general_tested_providers`. The login providers whose tool's default model passed both eval suites run as a General seat (GA-11). It refuses nothing: the app says "Not tested for checking tasks." beside a General seat of every other provider.
-    public static let generalTestedProviders: [Provider] = [.claude, .codex, .gemini]
+    public static let generalTestedProviders: [Provider] = [.claude, .codex, .gemini, .grok]
     /// registry.json `lists.important_event_types`. The event types shown by the Important filter in Activity.
     public static let importantEventTypes: [EventType] = [.taskCreated, .taskClaimed, .taskSubmitted, .taskReassigned, .taskReturnedForRework, .taskDone, .taskCancelled, .reviewPassed, .reviewFailed, .actionApproved, .actionStopped, .actionStarted, .actionReportedDone, .actionMarkedDone, .actionWaived, .actionWithdrawn, .actionRevoked, .actionOverturnRecorded, .actionBuildRequested, .actionImageRecorded, .appShareSet, .appRemoved, .appRenamed, .questionAnswered, .questionOverturned, .inboxOpened, .checkOverridden, .credentialLimitReached, .credentialSignedOut, .credentialSwitched, .projectCreated, .projectPaused, .projectResumed, .projectBudgetChanged, .ruleChanged, .ruleEnabled, .ruleDisabled, .ruleReverted, .ruleRemoved, .seatConnected, .seatRemoved, .workspaceSettingsChanged, .contentDeleted]
 }
@@ -1279,6 +1285,13 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case getAccessResponse = "get_access_response"
     case resolveTag = "resolve_tag"
     case downgradeTag = "downgrade_tag"
+    case connectAgent = "connect_agent"
+    case listAgents = "list_agents"
+    case changeAgent = "change_agent"
+    case pauseAgent = "pause_agent"
+    case resumeAgent = "resume_agent"
+    case removeAgent = "remove_agent"
+    case issueAgentLandingPrompt = "issue_agent_landing_prompt"
     case getAgentFloor = "get_agent_floor"
     case searchWorkspace = "search_workspace"
     case getOwnerChat = "get_owner_chat"
@@ -1307,6 +1320,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case removeView = "remove_view"
     case getInboxNavigation = "get_inbox_navigation"
     case offerBlockedTaskAgain = "offer_blocked_task_again"
+    case removeWait = "remove_wait"
     case recordWorkSnapshot = "record_work_snapshot"
     case reportSnapshotFailed = "report_snapshot_failed"
     case recordImageDigest = "record_image_digest"
@@ -1460,6 +1474,13 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .getAccessResponse: return (.get, "/v1/tasks/{id}/access/{rid}", .askingSeat, .agent)
         case .resolveTag: return (.post, "/v1/tasks/{id}/tags/{tid}/resolve", .holder, .agent)
         case .downgradeTag: return (.post, "/v1/tasks/{id}/tags/{tid}/downgrade", .holder, .agent)
+        case .connectAgent: return (.post, "/v1/agents", .agentManager, .agent)
+        case .listAgents: return (.get, "/v1/agents", .agentManager, .agent)
+        case .changeAgent: return (.post, "/v1/agents/{id}/change", .agentManager, .agent)
+        case .pauseAgent: return (.post, "/v1/agents/{id}/pause", .agentManager, .agent)
+        case .resumeAgent: return (.post, "/v1/agents/{id}/resume", .agentManager, .agent)
+        case .removeAgent: return (.post, "/v1/agents/{id}/remove", .agentManager, .agent)
+        case .issueAgentLandingPrompt: return (.post, "/v1/agents/{id}/landing-prompt", .agentManager, .agent)
         case .getAgentFloor: return (.get, "/v1/owner/floor", .owner, .owner)
         case .searchWorkspace: return (.get, "/v1/owner/search", .owner, .owner)
         case .getOwnerChat: return (.get, "/v1/owner/chat", .owner, .owner)
@@ -1488,6 +1509,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .removeView: return (.post, "/v1/owner/views/{id}/remove", .owner, .owner)
         case .getInboxNavigation: return (.get, "/v1/owner/inbox/{id}/navigation", .owner, .owner)
         case .offerBlockedTaskAgain: return (.post, "/v1/owner/tasks/{id}/offer-blocked-again", .owner, .owner)
+        case .removeWait: return (.post, "/v1/owner/tasks/{id}/remove-wait", .owner, .owner)
         case .recordWorkSnapshot: return (.post, "/v1/helper/tasks/{id}/snapshot", .helper, .helper)
         case .reportSnapshotFailed: return (.post, "/v1/helper/tasks/{id}/snapshot-failed", .helper, .helper)
         case .recordImageDigest: return (.post, "/v1/helper/actions/{id}/image", .helper, .helper)
@@ -1739,7 +1761,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canDisableFileAndShellTools: false,
                 allowsBestEffortIsolation: true,
                 hasImageTool: true,
-                tool: HarnessTool(name: "agy", accountFolderVariable: Evidenced(nil, .help), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://antigravity.google/cli/install.sh")!, allowedHosts: ["antigravity.google"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
+                tool: HarnessTool(name: "agy", accountFolderVariable: Evidenced(nil, .help), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://antigravity.google/cli/install.sh")!, allowedHosts: ["antigravity.google"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil, setEnvironment: nil),
                 keyHiddenFromCommands: nil,
                 subagents: SubagentFacts(usageRead: Evidenced(.unknown, .unverified), usageReadVersion: nil, off: Evidenced(.noneKnown, .unverified), offVersion: nil))
         case .claudeCode: return HarnessDescriptor(
@@ -1754,7 +1776,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canDisableFileAndShellTools: false,
                 allowsBestEffortIsolation: true,
                 hasImageTool: false,
-                tool: HarnessTool(name: "claude", accountFolderVariable: Evidenced("CLAUDE_CONFIG_DIR", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["auth", "status"], reading: .jsonField("loggedIn")), .probe), signIn: Evidenced(SignIn(arguments: ["auth", "login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://claude.ai/install.sh")!, allowedHosts: ["claude.ai", "downloads.claude.ai"]), .documented), environment: Evidenced(["USER"], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
+                tool: HarnessTool(name: "claude", accountFolderVariable: Evidenced("CLAUDE_CONFIG_DIR", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["auth", "status"], reading: .jsonField("loggedIn")), .probe), signIn: Evidenced(SignIn(arguments: ["auth", "login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://claude.ai/install.sh")!, allowedHosts: ["claude.ai", "downloads.claude.ai"]), .documented), environment: Evidenced(["USER"], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil, setEnvironment: nil),
                 keyHiddenFromCommands: nil,
                 subagents: SubagentFacts(usageRead: Evidenced(.unknown, .unverified), usageReadVersion: nil, off: Evidenced(.noneKnown, .unverified), offVersion: nil))
         case .codex: return HarnessDescriptor(
@@ -1769,7 +1791,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canDisableFileAndShellTools: false,
                 allowsBestEffortIsolation: true,
                 hasImageTool: true,
-                tool: HarnessTool(name: "codex", accountFolderVariable: Evidenced("CODEX_HOME", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["login", "status"], reading: .signedOutText("Not logged in")), .probe), signIn: Evidenced(SignIn(arguments: ["login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/sh"), url: URL(string: "https://chatgpt.com/codex/install.sh")!, allowedHosts: ["chatgpt.com", "releases.openai.com"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
+                tool: HarnessTool(name: "codex", accountFolderVariable: Evidenced("CODEX_HOME", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["login", "status"], reading: .signedOutText("Not logged in")), .probe), signIn: Evidenced(SignIn(arguments: ["login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/sh"), url: URL(string: "https://chatgpt.com/codex/install.sh")!, allowedHosts: ["chatgpt.com", "releases.openai.com"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil, setEnvironment: nil),
                 keyHiddenFromCommands: nil,
                 subagents: SubagentFacts(usageRead: Evidenced(.unknown, .unverified), usageReadVersion: nil, off: Evidenced(.noneKnown, .unverified), offVersion: nil))
         case .grok: return HarnessDescriptor(
@@ -1784,9 +1806,9 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canDisableFileAndShellTools: false,
                 allowsBestEffortIsolation: true,
                 hasImageTool: false,
-                tool: HarnessTool(name: "grok", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")), .probe), signIn: Evidenced(SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(nil, .unverified), environment: Evidenced([], .unverified), extraSearchFolders: Evidenced([".grok/bin"], .unverified), keyVariable: nil),
+                tool: HarnessTool(name: "grok", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")), .probe), signIn: Evidenced(SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .binary(binaryURL: "https://x.ai/cli/grok-{version}-macos-aarch64", installFolder: ".grok/bin", signingTeam: "5Y6N3AJ54S", manualScript: URL(string: "https://x.ai/cli/install.sh")!), url: URL(string: "https://x.ai/cli/stable")!, allowedHosts: ["x.ai"]), .documented), environment: Evidenced([], .unverified), extraSearchFolders: Evidenced([".grok/bin"], .documented), keyVariable: nil, setEnvironment: Evidenced(["GROK_DISABLE_AUTOUPDATER": "1"], .documented)),
                 keyHiddenFromCommands: nil,
-                subagents: SubagentFacts(usageRead: Evidenced(.no, .unverified), usageReadVersion: nil, off: Evidenced(.noneKnown, .unverified), offVersion: nil))
+                subagents: SubagentFacts(usageRead: Evidenced(.no, .documented), usageReadVersion: nil, off: Evidenced(.noneKnown, .unverified), offVersion: nil))
         case .opencode: return HarnessDescriptor(
                 harness: .opencode,
                 displayName: "OpenCode",
@@ -1799,7 +1821,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canDisableFileAndShellTools: false,
                 allowsBestEffortIsolation: true,
                 hasImageTool: false,
-                tool: HarnessTool(name: "opencode", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .unverified), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .unverified), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .no, readsFromTerminal: .no), .documented), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://opencode.ai/v2/install")!, allowedHosts: ["opencode.ai", "registry.npmjs.org"]), .documented), environment: Evidenced(["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_CONTENT", "OPENCODE_DB", "OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_AUTOUPDATE"], .unverified), extraSearchFolders: Evidenced([".opencode/bin"], .unverified), keyVariable: Evidenced("LEVERAGE_OPENCODE_API_KEY", .unverified)),
+                tool: HarnessTool(name: "opencode", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .unverified), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .unverified), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .no, readsFromTerminal: .no), .documented), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://opencode.ai/v2/install")!, allowedHosts: ["opencode.ai", "registry.npmjs.org"]), .documented), environment: Evidenced(["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_CONTENT", "OPENCODE_DB", "OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_AUTOUPDATE"], .unverified), extraSearchFolders: Evidenced([".opencode/bin"], .unverified), keyVariable: Evidenced("LEVERAGE_OPENCODE_API_KEY", .unverified), setEnvironment: nil),
                 keyHiddenFromCommands: Evidenced(false, .unverified),
                 subagents: SubagentFacts(usageRead: Evidenced(.unknown, .unverified), usageReadVersion: nil, off: Evidenced(.buildAgentDenyRule, .documented), offVersion: "2.4.3"))
         }
@@ -1900,11 +1922,15 @@ public struct HarnessTool: Equatable, Sendable {
     /// The one variable of the tool's environment that holds a provider
     /// token (FR-069); nil for a tool that runs no token.
     public let keyVariable: Evidenced<String>?
+    /// Variables every run of the tool is given with these values, such as
+    /// one that turns the tool's own updater off; nil for none.
+    public let setEnvironment: Evidenced<[String: String]>?
 
     public init(
         name: String, accountFolderVariable: Evidenced<String?>, version: Evidenced<[String]>,
         status: Evidenced<StatusCheck>, signIn: Evidenced<SignIn>, installer: Evidenced<Installer?>,
-        environment: Evidenced<[String]>, extraSearchFolders: Evidenced<[String]>, keyVariable: Evidenced<String>? = nil
+        environment: Evidenced<[String]>, extraSearchFolders: Evidenced<[String]>, keyVariable: Evidenced<String>? = nil,
+        setEnvironment: Evidenced<[String: String]>? = nil
     ) {
         self.name = name
         self.accountFolderVariable = accountFolderVariable
@@ -1915,6 +1941,7 @@ public struct HarnessTool: Equatable, Sendable {
         self.environment = environment
         self.extraSearchFolders = extraSearchFolders
         self.keyVariable = keyVariable
+        self.setEnvironment = setEnvironment
     }
 }
 

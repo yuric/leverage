@@ -17,6 +17,8 @@ struct ScriptedSessionTests {
             #expect(result["protocolVersion"] as? String == (revision == "2099-01-01" ? "2025-06-18" : revision))
             let capabilities = try #require(result["capabilities"] as? [String: Any])
             #expect(Set(capabilities.keys) == ["tools"])
+            let tools = try #require(capabilities["tools"] as? [String: Any])
+            #expect(tools["listChanged"] as? Bool == true)
             let server = try #require(result["serverInfo"] as? [String: Any])
             #expect(server["name"] as? String == "leverage")
         }
@@ -56,7 +58,7 @@ struct ScriptedSessionTests {
     @Test("Read the board is listed and callable only after the agent's join instructions name it (FR-215)")
     func gatedToolFollowsTheAgentsJoinInstructions() async throws {
         let script = JoinScript(joins: [Self.join(gated: nil), Self.join(gated: ["get_project_board"]), Self.join(gated: nil)])
-        let general = AgentTools.all.filter { $0.roles.contains(.general) }.map(\.id)
+        let general = ToolCatalogTests.defaultTools.filter { $0.roles.contains(.general) }.map(\.id)
         try await withSession(transport: script.reply, role: .general) { client in
             _ = try client.initialize()
             #expect(try listedTools(client, id: 20) == general)
@@ -90,7 +92,7 @@ struct ScriptedSessionTests {
         try await withSession(transport: script.reply, role: .builder) { client in
             _ = try client.initialize()
             let started = ContinuousClock.now
-            #expect(try listedTools(client, id: 30) == AgentTools.all.filter { $0.roles.contains(.builder) }.map(\.id))
+            #expect(try listedTools(client, id: 30) == ToolCatalogTests.defaultTools.filter { $0.roles.contains(.builder) }.map(\.id))
             try client.send(request("ping", id: 31))
             #expect((try client.receive() as? [String: Any])?["id"] as? Int == 31)
             #expect(ContinuousClock.now - started < .seconds(5))
@@ -270,6 +272,59 @@ struct ScriptedSessionTests {
         }
         await caller.heartbeat()
         #expect(await api.requests.map(\.operation) == [.declareCapabilities, .claimNextTask])
+    }
+
+    @Test func toolsListGainsTheSwitchFieldsOnlyAfterJoinSaysItIsOn() async throws {
+        for enabled in [false, true] {
+            let join = JSONValue.object([
+                "text": .string("Join."), "role": .string("general"), "connection": .string("mcp"),
+                "permissions": .object(["work": .bool(true), "deliver": .bool(true), "create": .bool(true)]),
+                "models": .null
+            ].merging(enabled ? ["agent_actions_enabled": .bool(true)] : [:]) { first, _ in first })
+            let requests = RecordingTransport([completed(), ToolResponse(status: 200, body: join)])
+            try await withSession(transport: requests.send) { client in
+                _ = try client.initialize()
+                #expect(try createTaskProperties(client, id: 20)["actions"] == nil)
+                _ = try client.call(name: "get_join", arguments: [:])
+                if enabled {
+                    let notice = try #require(try client.receive() as? [String: Any])
+                    #expect(notice["method"] as? String == "notifications/tools/list_changed")
+                    #expect(notice["id"] == nil)
+                }
+                #expect((try createTaskProperties(client, id: 21)["actions"] != nil) == enabled)
+            }
+            let seen = await requests.requests
+            #expect(seen.map(\.operation) == [.declareCapabilities, .getJoin])
+        }
+    }
+
+    @Test("A join that turns on both the agent actions switch and a gated tool sends one notification (FR-210, FR-215)")
+    func oneNotificationForBothChanges() async throws {
+        guard case .object(var fields) = Self.join(gated: ["get_project_board"]) else { return }
+        fields["agent_actions_enabled"] = .bool(true)
+        let script = JoinScript(joins: [.object(fields)])
+        try await withSession(transport: script.reply, role: .general) { client in
+            _ = try client.initialize()
+            #expect(try createTaskProperties(client, id: 40)["actions"] == nil)
+            _ = try client.call(name: "get_join")
+            #expect(try isToolListChanged(client.receive()))
+            // The next message is the ping's reply: no second notification.
+            try client.send(request("ping", id: 41))
+            #expect((try client.receive() as? [String: Any])?["id"] as? Int == 41)
+            #expect(try createTaskProperties(client, id: 42)["actions"] != nil)
+            #expect(try listedTools(client, id: 43).contains("get_project_board"))
+        }
+    }
+
+    private func createTaskProperties(_ client: ScriptedMCPClient, id: Int) throws -> [String: Any] {
+        try client.send(["jsonrpc": "2.0", "id": id, "method": "tools/list"])
+        let response = try #require(try client.receive() as? [String: Any])
+        #expect(response["id"] as? Int == id)
+        let result = try #require(response["result"] as? [String: Any])
+        let tools = try #require(result["tools"] as? [[String: Any]])
+        let create = try #require(tools.first { $0["name"] as? String == "create_task" })
+        let schema = try #require(create["inputSchema"] as? [String: Any])
+        return try #require(schema["properties"] as? [String: Any])
     }
 
     private func request(_ method: String, id: Int, params: [String: Any] = [:]) -> [String: Any] {

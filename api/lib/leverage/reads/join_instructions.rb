@@ -20,14 +20,25 @@ module Leverage
 
       Call = Data.define(:id, :method, :path)
 
-      Page = Data.define(:role, :seat_name, :address, :operations, :calls, :lease_seconds, :mcp_command, :permissions, :models, :enabled, :comments_renew_claim, :subagents_enabled, :board_projects) do
+      Page = Data.define(:role, :seat_name, :address, :operations, :calls, :lease_seconds, :mcp_command, :permissions, :models, :enabled, :comments_renew_claim, :subagents_enabled,
+        :add_actions, :board_projects, :manage_agents, :added) do
         def article = role == "orchestrator" ? "an" : "a"
         def builds? = Roles.acts_as?(role, "builder")
-        def reviews? = Roles.acts_as?(role, "reviewer")
-        def works_on_jobs? = Roles.acts_as?(role, "orchestrator") || Roles.acts_as?(role, "planner")
+        # FR-208: an agent a seat added only builds.
+        def reviews? = !added && Roles.acts_as?(role, "reviewer")
+        def works_on_jobs? = !added && (Roles.acts_as?(role, "orchestrator") || Roles.acts_as?(role, "planner"))
+        def manages_agents? = !manage_agents.nil?
+        def manage_roles = manage_agents.fetch("roles").map(&:capitalize).join(" or ")
+        def manage_providers = manage_agents.fetch("providers")
+        def manage_credential_count = manage_agents.fetch("credential_ids").size
+        def manage_most = manage_agents.fetch("most_at_once")
         def may_work? = permissions.fetch("work")
         def may_deliver? = permissions.fetch("deliver")
         def may_create? = operations.include?("create_task")
+        # FR-210, FR-211: nil while the switch is off, when the text says
+        # nothing of Add outward actions.
+        def agent_actions? = !add_actions.nil?
+        def may_add_actions? = may_create? && add_actions == true
         def reads_board? = operations.include?("get_project_board")
         def board_project_list = board_projects.empty? ? "none yet" : board_projects.map { |id| "`#{id}`" }.join(", ")
         def turned_off? = !enabled
@@ -53,7 +64,8 @@ module Leverage
         end
 
         role = seat.role
-        operations = allowed_operations(seat)
+        limits = AgentManagement.limits(seat)
+        operations = allowed_operations(seat, limits: limits)
         permissions = permissions(seat)
         models = ModelCatalog.reportable_models(seat.provider) unless seat.credential_id
         seat_name = seat.name.gsub(LEVERAGE_TOKEN_IN_TEXT, "[FILTERED]") if connection == "http"
@@ -61,12 +73,17 @@ module Leverage
           calls: (http_calls(operations) if connection == "http"), lease_seconds: lease_seconds(seat),
           mcp_command: (mcp_command if connection == "mcp"), permissions: permissions, models: models,
           enabled: seat.enabled, comments_renew_claim: Leverage::Rules::Catalog.at(seat.workspace_id, "comment.added").any?,
-          subagents_enabled: Leverage::Subagents.enabled?, board_projects: seat.board_project_ids)
+          subagents_enabled: Leverage::Subagents.enabled?, add_actions: (seat.may_add_actions if AgentActions.enabled?),
+          board_projects: seat.board_project_ids, manage_agents: limits, added: AgentManagement.added?(seat))
         source = Rails.root.join("config", template).read
         text = ERB.new(source, trim_mode: "-").result(page.get_binding)
         answer = { role: role, connection: connection, permissions: permissions, models: models, text: "#{text.strip}\n" }
+        answer.merge!(management_fields(seat, limits: limits))
         gated = gated_operations(seat)
-        gated.empty? ? answer : answer.merge(gated_operations: gated)
+        answer = answer.merge(gated_operations: gated) unless gated.empty?
+        # FR-210: the bundled MCP server lists the switch's tool fields only
+        # when this says the switch is on; while off the read is as before.
+        AgentActions.enabled? ? answer.merge(agent_actions_enabled: true) : answer
       end
 
       # The agent operations behind a server setting (`x-leverage-gated` in
@@ -80,8 +97,33 @@ module Leverage
         Roles::DEFINITIONS.fetch(seat.role).fetch("operations").select { |operation| GATES[operation]&.call }
       end
 
-      def allowed_operations(seat)
+      # FR-207, FR-208: only while the switch is on, the seat's Manage
+      # agents limits, the default ones included, and the seat that added it.
+      def management_fields(seat, limits: AgentManagement.limits(seat))
+        return {} unless AgentManagement.enabled?
+
+        fields = {}
+        fields[:manage_agents] = limits if limits
+        fields[:added_by_seat_id] = seat.added_by_seat_id if seat.added_by_seat_id
+        fields
+      end
+
+      # The calls of FR-208 and FR-209, offered only while the switch and
+      # the seat's Manage agents are both on.
+      MANAGE_OPERATIONS = %w[
+        connect_agent list_agents change_agent pause_agent resume_agent remove_agent issue_agent_landing_prompt
+      ].freeze
+      # The calls an agent a seat added is never offered: it only builds.
+      JUDGING_OPERATIONS = %w[
+        claim_next_review heartbeat_review release_review get_review_briefing acknowledge_review_briefing give_verdict
+        claim_next_job submit_job_result
+      ].freeze
+
+      def allowed_operations(seat, limits: AgentManagement.limits(seat))
         Roles::DEFINITIONS.fetch(seat.role).fetch("operations").select do |operation|
+          next limits.present? if MANAGE_OPERATIONS.include?(operation)
+          next false if AgentManagement.added?(seat) && JUDGING_OPERATIONS.include?(operation)
+
           case operation
           when "claim_next_task" then Permissions.builds?(seat)
           # Submit reads Deliver alone, as the server does: with Work off

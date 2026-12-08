@@ -23,11 +23,19 @@ module Leverage
         Costs.report(ctx, task: task, subject: job, tokens: tokens, spend: spend)
         contract = answer.slice("title", "details", "criteria")
         contract["details"] = task.details if contract["details"].blank?
-        stored = { "actions" => Actions.for_task(task).map { |action| action.attributes.slice("kind", "description") },
-                   "work_reference" => task.work_reference, "minimum_strength_rank" => task.minimum_strength_rank,
-                   "budget_cap" => task.budget_cap&.to_f }
+        stored = { "actions" => stored_actions(task), "work_reference" => task.work_reference,
+                   "minimum_strength_rank" => task.minimum_strength_rank, "budget_cap" => task.budget_cap&.to_f }
         Transitions.run_as(ctx, "complete_contract", requester: seat, key: ctx.request.key,
           params: contract.merge(stored).merge("id" => task.id))
+      end
+
+      # The task's actions as they are. Each goes back with its id and
+      # condition, so that it keeps its row and who added it (FR-211), once
+      # either may exist; until then as before the switch existed (FR-210).
+      def stored_actions(task)
+        identity = AgentActions.columns? && (AgentActions.enabled? || AgentActions.marked?(task))
+        fields = identity ? %w[id kind description condition] : %w[kind description]
+        Actions.for_task(task).map { |action| action.attributes.slice(*fields).compact }
       end
     end
   end

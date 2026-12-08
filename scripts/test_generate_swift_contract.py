@@ -187,7 +187,8 @@ def tool_declarations(path):
     quoted = r'("(?:[^"\\]|\\.)*")'
     return re.findall(
         rf"^        \.init\(id: {quoted}, method: \.(get|post), path: {quoted}, "
-        rf"summary: {quoted}, inputSchema: {quoted}, roles: \[([^\]]*)\]\),$",
+        rf"summary: {quoted}, inputSchema: {quoted}, roles: \[([^\]]*)\]"
+        rf"(?:, agentActionsInputSchema: {quoted})?\),$",
         text, re.MULTILINE)
 
 
@@ -201,10 +202,11 @@ def check_agent_tools(cases, registry, openapi):
     agent = [op for op in registry["operations"] if op["tag"] == "agent"]
     plain = [op["operation_id"] for op in agent if not is_gated(openapi, op)]
     gated = [op["operation_id"] for op in agent if is_gated(openapi, op)]
-    cases.check("AgentTools.swift has all 41 ungated agent operations in registry order "
-                "(including add_comment, FR-047, and the run transcript operations, FR-201)",
+    cases.check("AgentTools.swift has all 48 ungated agent operations in registry order "
+                "(including add_comment, FR-047, the run transcript operations, FR-201, "
+                "and the agent management calls, FR-208 and FR-209)",
                 [json.loads(row[0]) for row in plain_rows] == plain
-                and len(plain_rows) == 41, f"found {len(plain_rows)} tool declarations")
+                and len(plain_rows) == 48, f"found {len(plain_rows)} tool declarations")
     cases.check("GatedAgentTools.swift has exactly the agent operations marked x-leverage-gated "
                 "(get_project_board, FR-215), and AgentTools.swift none of them",
                 [json.loads(row[0]) for row in gated_rows] == gated == ["get_project_board"],
@@ -212,6 +214,8 @@ def check_agent_tools(cases, registry, openapi):
     rows = plain_rows + gated_rows
     operations = agent
     roles = load(ROLES)["roles"]
+    check_switched_schemas(cases, rows)
+    rows = [row[:6] for row in rows]
     for raw_id, method, raw_path, raw_summary, raw_schema, role_list in rows:
         tool_id = json.loads(raw_id)
         path = json.loads(raw_path)
@@ -252,6 +256,32 @@ def check_agent_tools(cases, registry, openapi):
                         "id" in schema.get("required", []) and len(result.get("oneOf", [])) == 5
                         and {"outcome", "answer", "basis"} in [
                             set(alternative.get("required", [])) for alternative in result["oneOf"]])
+
+
+def check_switched_schemas(cases, rows):
+    """While the API's agent actions switch is off an agent's tools are what
+    they were before it existed; the fields it adds appear only in the
+    schema for the switch on (FR-210, FR-211, FR-212)."""
+    off = {json.loads(row[0]): json.loads(json.loads(row[4])) for row in rows}
+    on = {json.loads(row[0]): json.loads(json.loads(row[6])) for row in rows if row[6]}
+    cases.check("only create_task, start_action and submit_job_result change with the switch",
+                sorted(on) == ["create_task", "start_action", "submit_job_result"], sorted(on))
+    cases.check("no tool schema keeps a switch marker",
+                not any("x-leverage-switch" in json.dumps(schema) for schema in [*off.values(), *on.values()]))
+    create_off, create_on = off.get("create_task", {}), on.get("create_task", {})
+    cases.check("create_task names actions only with the switch on",
+                "actions" not in create_off.get("properties", {})
+                and "actions" in create_on.get("properties", {})
+                and "No outward actions" in create_off.get("description", "")
+                and "No outward actions" not in create_on.get("description", ""))
+    action_on = create_on.get("properties", {}).get("actions", {}).get("items", {})
+    cases.check("an action input has an id and a condition only with the switch on",
+                {"id", "condition"} <= set(action_on.get("properties", {}))
+                and '"condition"' not in json.dumps(off.get("submit_job_result", {}))
+                and '"condition"' in json.dumps(on.get("submit_job_result", {})))
+    cases.check("start_action takes evidence only with the switch on",
+                "evidence" not in off.get("start_action", {}).get("properties", {})
+                and "evidence" in on.get("start_action", {}).get("properties", {}))
 
 
 def check_role_facts(cases):

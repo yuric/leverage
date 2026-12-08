@@ -113,20 +113,27 @@ struct AddCredentialForm: View {
 
     private func providerButtons(for kind: CredentialKind) -> some View {
         ForEach(model.providers.filter { $0.kind == kind }) { choice in
-            Button {
-                model.pick(choice.provider)
-            } label: {
-                HStack {
-                    Text(verbatim: choice.name)
-                    Spacer(minLength: 0)
-                    if choice.isAdded {
-                        Text(CredentialsCopy.added.text)
-                            .foregroundStyle(Tokens.Palette.text2)
+            VStack(alignment: .leading, spacing: 2) {
+                Button {
+                    model.pick(choice.provider)
+                } label: {
+                    HStack {
+                        Text(verbatim: choice.name)
+                        Spacer(minLength: 0)
+                        if choice.isAdded {
+                            Text(CredentialsCopy.added.text)
+                                .foregroundStyle(Tokens.Palette.text2)
+                        }
                     }
+                    .frame(maxWidth: .infinity, minHeight: 28)
                 }
-                .frame(maxWidth: .infinity, minHeight: 28)
+                .disabled(choice.isAdded)
+                if let note = choice.addedNote {
+                    Text(verbatim: note)
+                        .font(.caption)
+                        .foregroundStyle(Tokens.Palette.text2)
+                }
             }
-            .disabled(choice.isAdded)
         }
     }
 

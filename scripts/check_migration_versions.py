@@ -55,7 +55,33 @@ ACCEPTED_THROUGH = "b7085327cb17b6c9f6f29891354c55d585dd5fb6"
 # checking that the migration gives the same schema whether it runs before or
 # after the newer migrations already on main; add a removal only after checking
 # what a database that ran it needs.
-ACCEPTED_STEPS = ()
+ACCEPTED_STEPS = (
+    # #458 merged main into its branch: main's board read migration arrives in
+    # that merge, and the Wait migration, which never reached main, moved to
+    # 20261207130000 above it (it creates no table the board read touches).
+    ("api/db/migrate/20261207120000_add_board_read_to_seats.rb", "c9f4f20105e7e32925a0a8f6645f35fe745117cc"),
+    ("api/db/migrate/20261207120000_allow_wait_task_tags.rb", "c9f4f20105e7e32925a0a8f6645f35fe745117cc"),
+    # PR #470 renumbered its own migration above #472's while merging main into
+    # its branch; the old version never reached main, so no database built from
+    # main ran it.
+    ("api/db/migrate/20261207092238_add_agent_outward_actions.rb", "118302463d72ee4e0490402354d0b7672c5fce97"),
+    # PR #470 merged main (#458, Wait tags) into its branch and renumbered its
+    # own migration to 20261207140000 above main's 20261207130000 Wait
+    # migration; the old 20261207130000_add_agent_outward_actions.rb never
+    # reached main, and the two migrations touch disjoint tables.
+    ("api/db/migrate/20261207130000_allow_wait_task_tags.rb", "e16cc03abaaa25bdc156fb8aafb9451fe7ebe95f"),
+    ("api/db/migrate/20261207130000_add_agent_outward_actions.rb", "e16cc03abaaa25bdc156fb8aafb9451fe7ebe95f"),
+    # PR #476 merged main (#472, board read) into its branch and renumbered its
+    # own migration from 20261207120420 to 20261207140000, then to 20261207150000
+    # above #458 (130000) and #470 (140000), then merged main (#458, #470) into
+    # its branch; none of the earlier branch versions reached main, and the
+    # migrations touch disjoint columns and constraints.
+    ("api/db/migrate/20261207120000_add_board_read_to_seats.rb", "825d8337272130b46c5203cfc78e8f6de23db1cf"),
+    ("api/db/migrate/20261207120420_add_agent_management.rb", "825d8337272130b46c5203cfc78e8f6de23db1cf"),
+    ("api/db/migrate/20261207140000_add_agent_management.rb", "ab2a653266a1dc2a15a2b91091d8b843c0241e50"),
+    ("api/db/migrate/20261207130000_allow_wait_task_tags.rb", "9a21eb6d6c60b541cb674e8ba3770b3573f0b4c4"),
+    ("api/db/migrate/20261207140000_add_agent_outward_actions.rb", "9a21eb6d6c60b541cb674e8ba3770b3573f0b4c4"),
+)
 CHANGE = "this change"
 
 

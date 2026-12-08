@@ -17,8 +17,16 @@ module Leverage
     # binding_mismatch and leave the reserved place with no action to take
     # it down (hosting-api.md, push grants). Descriptions and positions
     # live on rows, never in events, so replay is unchanged.
-    def create_for(task, inputs)
+    #
+    # Once an action may carry an agent's mark or a condition (the switch
+    # of FR-210 is on, or the task already has one), actions are matched by
+    # identity instead (FR-211, by_identity), and each new action records
+    # added_by, the seat of an agent's Add task (AgentActions.added_by).
+    def create_for(task, inputs, added_by: nil)
+      inputs = AgentActions.normalize(inputs)
       existing = for_task(task).to_a
+      return by_identity(task, existing, inputs, added_by) if identity?(existing, inputs, added_by)
+
       deploy = kept_deploy(task, existing, inputs)
       previous = existing.excluding(deploy).index_by(&:position)
       # Out of the way of the positions written below (unique per task).
@@ -28,7 +36,7 @@ module Leverage
       inputs.each_with_index do |input, index|
         position = index + 1
         old = previous.delete(position)
-        fields = input.to_h.symbolize_keys.slice(:kind, :description)
+        fields = input.symbolize_keys.slice(:kind, :description)
         next if old && old.kind == fields[:kind] && old.description == fields[:description]
 
         removed << remove_definition(old) if old
@@ -41,6 +49,90 @@ module Leverage
       removed.concat(previous.values.map { |action| remove_definition(action) })
       DefinitionChanges.new(added_ids: added, removed_ids: removed)
     end
+
+    # The existing action each input names (FR-211), by input index: an
+    # input with an id names that action; then each input with no id takes
+    # the first existing action not otherwise matched with the same kind,
+    # description and condition, in contract order. The kept deploy is
+    # matched by kind alone (kept_deploy), so it is left out here.
+    def match(existing, inputs, except: nil)
+      pool = existing.excluding(except)
+      by_id = pool.index_by(&:id)
+      matched = {}
+      inputs.each_with_index { |input, index| matched[index] = by_id[input["id"]] if input["id"] && by_id[input["id"]] }
+      taken = matched.values
+      inputs.each_with_index do |input, index|
+        next if input["id"]
+
+        found = pool.find do |action|
+          !taken.include?(action) && action.kind == input["kind"] && action.description == input["description"] &&
+            action.condition == input["condition"]
+        end
+        next unless found
+
+        matched[index] = found
+        taken << found
+      end
+      # An agent's action keeps its mark when only its condition changed
+      # (FR-211, ADR 0043 decision 4), also when the contract sends it with
+      # no id: then an input left unmatched takes the first marked action
+      # not otherwise matched with the same kind and description.
+      inputs.each_with_index do |input, index|
+        next if input["id"] || matched.key?(index)
+
+        found = pool.find do |action|
+          !taken.include?(action) && action.has_attribute?(:added_by_seat_id) && action.added_by_seat_id &&
+            same?(action, input)
+        end
+        next unless found
+
+        matched[index] = found
+        taken << found
+      end
+      matched
+    end
+
+    # Matching by identity once a mark or a condition may exist; until then
+    # the positional matching stays exactly as it was (FR-210: nothing
+    # changes while the switch is off). A seat's contract that writes the
+    # first actions of a task with none, as an agent's Add task does, also
+    # after the switch was turned off, takes it so that they carry the
+    # seat's mark; a planner's draft of a task that has actions sends them
+    # back as they are and takes the positional path while the switch is off.
+    def identity?(existing, inputs, added_by)
+      return false unless AgentActions.columns?
+
+      AgentActions.enabled? || existing.any? { |action| action.added_by_seat_id || action.condition } ||
+        (added_by.present? && existing.empty? && inputs.any?)
+    end
+
+    # FR-211: a matched action keeps its row, state and mark, at its new
+    # position and with the condition sent, unless the contract changed its
+    # kind or description: then it is removed, and the action sent is new
+    # and the writer's. Every existing action no input matched is removed.
+    def by_identity(task, existing, inputs, added_by)
+      deploy = kept_deploy(task, existing, inputs)
+      kept = match(existing, inputs, except: deploy).select { |index, action| same?(action, inputs[index]) }
+      removed = existing.excluding(deploy, *kept.values).map { |action| remove_definition(action) }
+      # Out of the way of the positions written below (unique per task).
+      [ deploy, *kept.values ].compact.each { |action| action.update!(position: -action.position) }
+      added = []
+      inputs.each_with_index do |input, index|
+        position = index + 1
+        if (old = kept[index])
+          old.update!(position: position, condition: input["condition"])
+        elsif deploy && input["kind"] == HostedApps::DEPLOY
+          deploy.update!(position: position, description: input["description"])
+        else
+          added << Action.create!(workspace_id: task.workspace_id, task_id: task.id, position: position,
+            kind: input["kind"], description: input["description"], condition: input["condition"],
+            added_by_seat_id: added_by).id
+        end
+      end
+      DefinitionChanges.new(added_ids: added, removed_ids: removed)
+    end
+
+    def same?(action, input) = action.kind == input["kind"] && action.description == input["description"]
 
     # The task's Deploy a live app that keeps its row, when the new
     # contract still has a deploy, or nil: an open one, or a waived one,
@@ -132,8 +224,9 @@ module Leverage
 
     # The builder's start, or the helper's of a deploy with its push grant,
     # which the receipt must name (FR-177, FR-178).
-    def start(ctx, action, grant_id: nil)
+    def start(ctx, action, grant_id: nil, evidence: nil)
       fields = HostedApps.deploy?(action) ? { grant_id: grant_id } : {}
+      fields[:start_evidence] = evidence if evidence
       move(ctx, action, "action.started", command: "start_action", fields: fields, payload: { grant_id: grant_id })
     end
 
@@ -297,6 +390,6 @@ module Leverage
     end
 
     private_class_method :transitions, :eligible, :transition!, :move, :remove_definition, :task_of, :unconfirmed_holds,
-      :kept_deploy, :unresolved
+      :kept_deploy, :identity?, :by_identity, :same?, :unresolved
   end
 end

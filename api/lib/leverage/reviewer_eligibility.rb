@@ -141,6 +141,18 @@ module Leverage
       eligible = ->(seat) { Eligibility.may_review?(seat, review, at: at, check_give_back: false, facts: facts) }
       return if others.any?(&eligible)
       return give_back.rule if released.any?(&eligible)
+      return unless provider
+
+      # Never blame different_provider_review when builder-lineage excludes
+      # reviewers and turning different_provider_review off would still leave
+      # no reviewer eligible.
+      if others.any? { |seat| Permissions.works?(seat) && !facts.built_by?(seat) && !facts.may_judge?(seat) }
+        without_provider = facts.without_provider_rule
+        unblocked = others.any? do |seat|
+          Eligibility.may_review?(seat, review, at: at, check_give_back: false, facts: without_provider)
+        end
+        return unless unblocked
+      end
 
       provider
     end
@@ -190,8 +202,8 @@ module Leverage
     end
 
     def reviewers(workspace_id)
-      Seat.where(workspace_id: workspace_id, role: Roles.roles_acting_as("reviewer"), enabled: true, paused: false, removed_at: nil)
-        .order(:created_at, :id).to_a
+      AgentManagement.not_added(Seat.where(workspace_id: workspace_id, role: Roles.roles_acting_as("reviewer"), enabled: true,
+        paused: false, removed_at: nil)).order(:created_at, :id).to_a
     end
 
     def open_item(ctx, review, rule, cause)

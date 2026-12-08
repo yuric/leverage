@@ -148,7 +148,16 @@ module Leverage
       end
 
       def covered?(version)
+        return false if approval_policy?(version) && agent_added_action?
+
         Scope.covers?(version, @task, @request.inputs, project_id: @request.project_id)
+      end
+
+      # FR-212: the approval policy never runs for an action an agent added,
+      # which always waits for the owner, as Deploy a live app does (Scope).
+      def agent_added_action?
+        @request.subject_kind == "action" && AgentActions.columns? &&
+          Action.where(workspace_id: @request.workspace_id, id: @request.subject_id).where.not(added_by_seat_id: nil).exists?
       end
 
       def approval_policy?(version) = version.hook == ACTION_HOOK && version.kind == "policy"

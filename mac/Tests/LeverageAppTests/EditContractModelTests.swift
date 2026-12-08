@@ -378,4 +378,72 @@ extension EditContractModelTests {
         let sent = try #require(owner.calls.first { $0.operation == .editContract }?.body?["criteria"]?.arrayValue)
         #expect(sent.compactMap { $0["text"]?.stringValue } == [first.text, typed, AddTaskCopy.reviewCriterion.text])
     }
+
+    // MARK: Wait tags (FR-222)
+
+    private func waitEntry(open: Bool = true, state: String = "backlog") throws -> OwnerTaskTag {
+        try LeverageJSON.decoder().decode(OwnerTaskTag.self, from: Data("""
+            {"tag":{"id":"\(UUID())","task_id":"\(taskID)","kind":"wait","target_task_id":"\(UUID())",
+            "state":"\(open ? "open" : "resolved")","revision":2,
+            "added_by_kind":"owner","added_at":"2026-12-01T00:00:00Z"},
+            "related_task":{"title":"Write the schema","state":"\(state)"},
+            "source_task":{"title":"Fix the totals","state":"backlog"}}
+            """.utf8))
+    }
+
+    private func waitPage(offered: Bool, state: TaskState = .backlog) throws -> TaskPage {
+        var page = page(state)
+        page.tags = [try waitEntry()]
+        page.waitTagsOffered = offered
+        return page
+    }
+
+    @Test("with Wait tags not offered, an open Wait tag still shows with Resolve, Remove and Change, and Wait is not offered for a new tag")
+    func waitTagsNotOffered() async throws {
+        let page = try waitPage(offered: false)
+        let model = EditContractModel(page: page, api: owner(), onSaved: {})
+        #expect(model.draft.tags.count == 1)
+        #expect(!model.allowsWaitTag)
+        let existing = try #require(model.draft.tags.first)
+        #expect(model.kindChoices(for: existing).contains(.wait))
+        #expect(model.kindChoices(for: existing).contains(.warning))
+        #expect(model.newTagKindChoices(namingTask: true) == [.warning, .blocked])
+
+        let api = owner()
+        api.script { $0.task = { _ in page } }
+        let task = TaskPageModel(taskID: taskID, api: api, noteRead: { _ in })
+        await task.load()
+        #expect(task.allows(.resolveTag))
+        #expect(task.allows(.removeTag))
+        #expect(task.allows(.changeTag))
+        #expect(!task.allowsWaitTag)
+    }
+
+    @Test("with Wait tags offered, Wait is a choice for a new tag that names a task and for a tag changed to Wait")
+    func waitTagsOffered() throws {
+        let page = try waitPage(offered: true)
+        let model = EditContractModel(page: page, api: owner(), onSaved: {})
+        #expect(model.allowsWaitTag)
+        #expect(model.newTagKindChoices(namingTask: true) == [.warning, .blocked, .wait])
+        #expect(model.newTagKindChoices(namingTask: false) == [.warning, .blocked])
+        let statement = TagDraft(kind: .warning, statement: "Careful")
+        #expect(!model.kindChoices(for: statement).contains(.wait))
+        let naming = TagDraft(kind: .warning, taskID: UUID(), title: "Other")
+        #expect(model.kindChoices(for: naming).contains(.wait))
+    }
+
+    @Test("Wait is not offered for a task that is working, in review, finishing, done or cancelled, or that has a holder")
+    func waitOnlyBeforeWork() throws {
+        for state in [TaskState.working, .inReview, .finishing, .done, .cancelled] {
+            let model = EditContractModel(page: try waitPage(offered: true, state: state), api: owner(), onSaved: {})
+            #expect(!model.allowsWaitTag, "\(state)")
+        }
+        for state in [TaskState.ideas, .backlog, .ready] {
+            let model = EditContractModel(page: try waitPage(offered: true, state: state), api: owner(), onSaved: {})
+            #expect(model.allowsWaitTag, "\(state)")
+        }
+        var held = Fixtures.page(Fixtures.summary(.ready, id: taskID, title: "Fix the totals", holder: UUID(), builder: UUID()))
+        held.waitTagsOffered = true
+        #expect(!EditContractModel(page: held, api: owner(), onSaved: {}).allowsWaitTag)
+    }
 }

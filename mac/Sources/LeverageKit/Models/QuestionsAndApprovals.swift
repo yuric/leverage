@@ -166,11 +166,23 @@ public struct WorkspaceSettings: Codable, Equatable, Sendable {
     public let maximumRounds: Int
     public let rerunLimit: Int
     public let recoveryTimeCeilingSeconds: Int?
+    /// True only while the server's agent management switch is on (FR-207);
+    /// the field is absent otherwise, and the app then shows and sends nothing
+    /// of Manage agents.
+    public let agentManagement: Bool
+    /// The plan's agents count the server last heard (nil: unlimited or not
+    /// sent yet). Read only while the switch is on.
+    public let planAgentsCount: Int?
+    public let planAgentsCountSentAt: Date?
 
     public init(
         leaseLengthSeconds: Int, checkQueueTimeoutSeconds: Int, checkRunTimeoutSeconds: Int,
-        maximumRounds: Int, rerunLimit: Int, recoveryTimeCeilingSeconds: Int? = nil
+        maximumRounds: Int, rerunLimit: Int, recoveryTimeCeilingSeconds: Int? = nil,
+        agentManagement: Bool = false, planAgentsCount: Int? = nil, planAgentsCountSentAt: Date? = nil
     ) {
+        self.agentManagement = agentManagement
+        self.planAgentsCount = planAgentsCount
+        self.planAgentsCountSentAt = planAgentsCountSentAt
         self.leaseLengthSeconds = leaseLengthSeconds
         self.checkQueueTimeoutSeconds = checkQueueTimeoutSeconds
         self.checkRunTimeoutSeconds = checkRunTimeoutSeconds
@@ -186,6 +198,37 @@ public struct WorkspaceSettings: Codable, Equatable, Sendable {
         case maximumRounds = "maximum_rounds"
         case rerunLimit = "rerun_limit"
         case recoveryTimeCeilingSeconds = "recovery_time_ceiling_seconds"
+        case agentManagement = "agent_management"
+        case planAgentsCount = "plan_agents_count"
+        case planAgentsCountSentAt = "plan_agents_count_sent_at"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        leaseLengthSeconds = try container.decode(Int.self, forKey: .leaseLengthSeconds)
+        checkQueueTimeoutSeconds = try container.decode(Int.self, forKey: .checkQueueTimeoutSeconds)
+        checkRunTimeoutSeconds = try container.decode(Int.self, forKey: .checkRunTimeoutSeconds)
+        maximumRounds = try container.decode(Int.self, forKey: .maximumRounds)
+        rerunLimit = try container.decode(Int.self, forKey: .rerunLimit)
+        recoveryTimeCeilingSeconds = try container.decodeIfPresent(Int.self, forKey: .recoveryTimeCeilingSeconds)
+        agentManagement = try container.decodeIfPresent(Bool.self, forKey: .agentManagement) ?? false
+        planAgentsCount = try container.decodeIfPresent(Int.self, forKey: .planAgentsCount)
+        planAgentsCountSentAt = try container.decodeIfPresent(Date.self, forKey: .planAgentsCountSentAt)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(leaseLengthSeconds, forKey: .leaseLengthSeconds)
+        try container.encode(checkQueueTimeoutSeconds, forKey: .checkQueueTimeoutSeconds)
+        try container.encode(checkRunTimeoutSeconds, forKey: .checkRunTimeoutSeconds)
+        try container.encode(maximumRounds, forKey: .maximumRounds)
+        try container.encode(rerunLimit, forKey: .rerunLimit)
+        try container.encode(recoveryTimeCeilingSeconds, forKey: .recoveryTimeCeilingSeconds)
+        if agentManagement {
+            try container.encode(true, forKey: .agentManagement)
+            try container.encode(planAgentsCount, forKey: .planAgentsCount)
+            try container.encode(planAgentsCountSentAt, forKey: .planAgentsCountSentAt)
+        }
     }
 }
 
@@ -197,11 +240,16 @@ public struct ChangeWorkspaceSettingsRequest: Encodable, Equatable, Sendable {
     public var maximumRounds: Int?
     public var rerunLimit: Int?
     public var recoveryTimeCeilingSeconds: Setting<Int>
+    /// The plan's agents count (FR-207): `.clear` is unlimited. Sent only
+    /// while the settings read says agent management is on.
+    public var planAgentsCount: Setting<Int>
 
     public init(
         leaseLengthSeconds: Int? = nil, checkQueueTimeoutSeconds: Int? = nil, checkRunTimeoutSeconds: Int? = nil,
-        maximumRounds: Int? = nil, rerunLimit: Int? = nil, recoveryTimeCeilingSeconds: Setting<Int> = .keep
+        maximumRounds: Int? = nil, rerunLimit: Int? = nil, recoveryTimeCeilingSeconds: Setting<Int> = .keep,
+        planAgentsCount: Setting<Int> = .keep
     ) {
+        self.planAgentsCount = planAgentsCount
         self.leaseLengthSeconds = leaseLengthSeconds
         self.checkQueueTimeoutSeconds = checkQueueTimeoutSeconds
         self.checkRunTimeoutSeconds = checkRunTimeoutSeconds
@@ -218,5 +266,6 @@ public struct ChangeWorkspaceSettingsRequest: Encodable, Equatable, Sendable {
         try container.encodeIfPresent(maximumRounds, forKey: .maximumRounds)
         try container.encodeIfPresent(rerunLimit, forKey: .rerunLimit)
         try recoveryTimeCeilingSeconds.write(to: &container, forKey: .recoveryTimeCeilingSeconds)
+        try planAgentsCount.write(to: &container, forKey: .planAgentsCount)
     }
 }

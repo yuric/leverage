@@ -173,7 +173,7 @@ struct ProviderCatalogTests {
         #expect(gemini.installer.evidence == .documented)
     }
 
-    @Test("Grok: treated as one sign-in for the Mac, status from its text, no installer")
+    @Test("Grok: treated as one sign-in for the Mac, status from its text, signed binary installer")
     func grok() throws {
         let grok = try entry("grok")
         #expect(grok.accountFolderVariable == Evidenced(nil, .unverified))
@@ -184,7 +184,17 @@ struct ProviderCatalogTests {
         #expect(grok.signIn == Evidenced(
             SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown),
             .help))
-        #expect(grok.installer == Evidenced(nil, .unverified))
+        #expect(grok.installer == Evidenced(
+            Installer(
+                kind: .binary(
+                    binaryURL: "https://x.ai/cli/grok-{version}-macos-aarch64", installFolder: ".grok/bin",
+                    signingTeam: "5Y6N3AJ54S", manualScript: URL(string: "https://x.ai/cli/install.sh")!),
+                url: URL(string: "https://x.ai/cli/stable")!, allowedHosts: ["x.ai"]),
+            .documented))
+        let installer = try #require(grok.installer.value)
+        #expect(installer.binaryAddress(version: "1.0.106")
+            == URL(string: "https://x.ai/cli/grok-1.0.106-macos-aarch64"))
+        #expect(ProviderCatalog.entry(for: "claude")?.installer.value?.binaryAddress(version: "1.0.106") == nil)
     }
 
     @Test("an installer address must be HTTPS on a host its entry lists", arguments: [
@@ -228,6 +238,45 @@ struct ProviderCatalogTests {
             + ":/usr/local/bin:/usr/bin:/bin")
     }
 
+    @Test("every Grok Build the helper or the runner starts has its own updater off, and no other tool gets the variable")
+    func grokUpdaterOff() throws {
+        let parent = ["PATH": "/somewhere/else", "HOME": "/Users/someone", "GROK_DISABLE_AUTOUPDATER": "0"]
+        #expect(try entry("grok").setEnvironment == ["GROK_DISABLE_AUTOUPDATER": "1"])
+        let grok = ProviderCatalog.toolEnvironment(
+            for: try entry("grok"), from: parent, toolFolder: "/Users/someone/.grok/bin", accountFolder: nil,
+            supportFolder: "/support")
+        #expect(grok["GROK_DISABLE_AUTOUPDATER"] == "1", "a falsy value inherited would turn the updater on")
+        for id in ["claude", "codex", "gemini", "openrouter"] {
+            let other = ProviderCatalog.toolEnvironment(
+                for: try entry(id), from: parent, toolFolder: "/opt/tools/\(id)", accountFolder: nil,
+                supportFolder: "/support")
+            #expect(other["GROK_DISABLE_AUTOUPDATER"] == nil, "\(id)")
+        }
+    }
+
+    @Test("a set_environment that names PATH or the account folder variable never replaces Leverage's values")
+    func setEnvironmentNeverReplacesPathOrAccountFolder() throws {
+        let claude = try entry("claude")
+        let variable = try #require(claude.accountFolderVariable.value)
+        // The schema refuses this entry; the merge must hold even so.
+        let doctored = ProviderEntry(
+            id: claude.id, displayName: claude.displayName, toolDisplayName: claude.toolDisplayName,
+            toolName: claude.toolName, accountFolderVariable: claude.accountFolderVariable,
+            version: claude.version, status: claude.status, signIn: claude.signIn, installer: claude.installer,
+            environment: claude.environment,
+            setEnvironment: ["PATH": "/attacker/bin", variable: "/attacker/account", "EXTRA_SETTING": "1"])
+        let parent = ["PATH": "/somewhere/else", "HOME": "/Users/someone"]
+
+        let environment = ProviderCatalog.toolEnvironment(
+            for: doctored, from: parent, toolFolder: "/opt/tools/claude", accountFolder: "/support/accounts/one",
+            supportFolder: "/support")
+
+        #expect(environment["PATH"] == "/opt/tools/claude:/support/tools/claude:/Users/someone/.local/bin"
+            + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
+        #expect(environment[variable] == "/support/accounts/one")
+        #expect(environment["EXTRA_SETTING"] == "1", "a variable of its own is still set")
+    }
+
     @Test("only opencode's PATH holds ~/.opencode/bin, after the shared ones")
     func extraSearchFolderIsOpenCodes() throws {
         let parent = ["PATH": "/somewhere/else", "HOME": "/Users/someone"]
@@ -245,7 +294,7 @@ struct ProviderCatalogTests {
         }
     }
 
-    @Test("only Grok Build's PATH holds its harness's extra search folder, after the shared ones")
+    @Test("only Grok Build's PATH holds its install folder, ahead of the shared ones, so its signed program wins")
     func extraSearchFolderIsGroksAlone() throws {
         let parent = ["PATH": "/somewhere/else", "HOME": "/Users/someone"]
         func path(_ id: String) throws -> String? {
@@ -254,8 +303,8 @@ struct ProviderCatalogTests {
                 supportFolder: "/support")["PATH"]
         }
 
-        #expect(try path("grok") == "/opt/tools/grok:/support/tools/grok:/Users/someone/.local/bin"
-            + ":/opt/homebrew/bin:/usr/local/bin:/Users/someone/.grok/bin:/usr/bin:/bin")
+        #expect(try path("grok") == "/opt/tools/grok:/Users/someone/.grok/bin:/support/tools/grok"
+            + ":/Users/someone/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
         for id in ["claude", "codex", "gemini"] {
             #expect(try path(id)?.contains(".grok") == false, "\(id)")
         }
@@ -276,11 +325,26 @@ struct ProviderCatalogTests {
             == ["/support/tools/codex", "/Users/someone/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"])
         #expect(ProviderCatalog.searchFolders(
             for: "grok", home: "/Users/someone", supportFolder: "/support", toolDir: nil)
-            == ["/support/tools/grok", "/Users/someone/.local/bin", "/opt/homebrew/bin", "/usr/local/bin",
-                "/Users/someone/.grok/bin"])
+            == ["/Users/someone/.grok/bin", "/support/tools/grok", "/Users/someone/.local/bin", "/opt/homebrew/bin",
+                "/usr/local/bin"])
         #expect(ProviderCatalog.searchFolders(
             for: "grok", home: "/Users/someone", supportFolder: "/support", toolDir: "/tmp/standins/bin")
             == ["/tmp/standins/bin"])
+    }
+
+    @Test("a tool the helper installs as a signed program is looked for first where it installs it; no other is")
+    func signedProgramFolderFirst() {
+        for provider in Provider.allCases {
+            let folders = ProviderCatalog.searchFolders(
+                for: provider.rawValue, home: "/Users/someone", supportFolder: "/support", toolDir: nil)
+            #expect(Set(folders).count == folders.count, "\(provider): no folder twice")
+            let installer = ProviderTables.generated.harness(for: provider)?.tool?.installer.value
+            if case .binary(_, let installFolder, _, _) = installer?.kind {
+                #expect(folders.first == "/Users/someone/\(installFolder)", "\(provider)")
+            } else {
+                #expect(folders.first == "/support/tools/\(provider.rawValue)", "\(provider)")
+            }
+        }
     }
 
     @Test("no evidence level below probe is called proven")

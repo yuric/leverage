@@ -15,7 +15,8 @@ struct RosterView: View {
     var body: some View {
         let model = rosterBox.model {
             RosterModel(
-                api: context.owner, noteRead: { [feed = context.feed] in feed.noteRead(asOfSeq: $0) })
+                api: context.owner, noteRead: { [feed = context.feed] in feed.noteRead(asOfSeq: $0) },
+                agentManagement: { [management = context.agentManagement] in await management.read() })
         }
         let floor = floorBox.model { AgentFloorModel(api: context.owner) }
         AgentFloorContent(
@@ -43,6 +44,7 @@ struct RosterView: View {
         }) {
             ConnectAgentSheet(
                 boardReadOffered: model.boardReadOffered,
+                agentActionsEnabled: model.agentActionsEnabled == true,
                 connected: {},
                 finish: { isConnecting = false },
                 addLogin: {

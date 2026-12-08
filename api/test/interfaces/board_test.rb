@@ -245,6 +245,47 @@ class BoardReadTest < CommittingTestCase
     assert_equal false, card(working)["waits_for_stronger_agent"]
   end
 
+  test "an added general agent does not count as a reviewer or suppress reviewer AccountWaits" do
+    boss = scenario.seat(role: "builder", provider: "claude")
+    scenario.seat(role: "general", provider: "codex", added_by_seat_id: boss.id)
+    task = scenario.task(state: "in_review", builder: boss)
+
+    assert_equal false, board["reviewer_seat_exists"]
+    assert_equal false, card(task)["reviewer_seat_exists"]
+    assert_equal false, page(task)["reviewer_seat_exists"]
+
+    # Adding a real reviewer whose credential is limited must still surface AccountWaits
+    # even though the added general seat connects on its own.
+    limited = scenario.credential(provider: "codex")
+    reset_at = scenario.database_now + 3600
+    scenario.limit_credential(limited, reset_at: reset_at)
+    scenario.seat(role: "reviewer", credential: limited)
+
+    assert_equal true, card(task)["reviewer_seat_exists"]
+    assert_equal limited.id, card(task)["waiting_for_credential_id"]
+    assert_equal limited.id, page(task)["waiting_for_credential_id"]
+  end
+
+  test "a builder-lineage reviewer is excluded from eligible_reviewers on the board and does not suppress AccountWaits" do
+    boss = scenario.seat(role: "reviewer", provider: "codex")
+    added_builder = scenario.seat(role: "builder", provider: "claude", added_by_seat_id: boss.id)
+    task = scenario.task(state: "in_review", builder: added_builder)
+
+    # boss is in added_builder's lineage, so no eligible reviewer exists for this task.
+    assert_equal false, card(task)["reviewer_seat_exists"]
+    assert_equal false, page(task)["reviewer_seat_exists"]
+
+    # An independent reviewer whose credential is limited surfaces its AccountWaits;
+    # boss (despite having no credential / being available) must NOT suppress it.
+    limited = scenario.credential(provider: "gemini")
+    scenario.limit_credential(limited, reset_at: scenario.database_now + 3600)
+    scenario.seat(role: "reviewer", credential: limited)
+
+    assert_equal true, card(task)["reviewer_seat_exists"]
+    assert_equal limited.id, card(task)["waiting_for_credential_id"]
+    assert_equal limited.id, page(task)["waiting_for_credential_id"]
+  end
+
   private
 
   def ready_after_failed_review(builder, reviewer)

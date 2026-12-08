@@ -99,7 +99,7 @@ class BillingRollbackTest < ActiveSupport::TestCase
     PreviousRelease::Billing::Checkout.open(@user, "plus")
 
     stub_stripe(:get, "/subscriptions", { object: "list", url: "/v1/subscriptions", has_more: false, data: [] })
-    assert_equal :deleted, User.deleting(@user) { |listed| User.delete_now(@user, listed: listed) { true } }
+    assert_equal :deleted, User.deleting(@user) { |listed_snapshot| User.delete_now(@user, listed_snapshot: listed_snapshot) { true } }
     assert_equal({ "cs_test_1" => "expired", "cs_test_2" => "expired" }, statuses)
     assert_not User.exists?(@user.id)
     assert_equal [0, 0], [CheckoutAttempt.count, CheckoutRequest.count]
