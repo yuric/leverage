@@ -26,6 +26,7 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+!.vscode/mcp.json
 *.swp
 *~
 
@@ -36,7 +37,7 @@ Thumbs.db
 *.log
 tmp/
 
-# Local derived code and contract graph (scripts/code_graph.py)
+# Local derived code and contract graph (mcp/code-graph/)
 /.code-graph/
 
 # Local research working folders (published copies live in docs/research/)
