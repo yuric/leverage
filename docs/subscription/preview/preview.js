@@ -188,7 +188,7 @@ function resetPreview() {
 function changeConfirmation(snapshot, plan) {
   const renewal = snapshot.paymentDue ? 'At renewal' : 'At renewal · ' + date(snapshot.nextPaymentOn);
   showDialog('pick-change', 'Change to ' + plan.name,
-    `<p>New monthly price ${price(plan.amountCents)}. Try either timing. Live billing and proration rules are pending.</p>
+    `<p>New monthly price ${price(plan.amountCents)}. Try either timing. In Leverage, an upgrade charges the prorated difference at once and a downgrade is credited on the next payment.</p>
     <fieldset><legend>When to apply this example</legend>
     <label class="choice"><input type="radio" name="timing" value="immediate" checked> Immediately</label>
     <label class="choice"><input type="radio" name="timing" value="renewal"> ${renewal}</label></fieldset>`,

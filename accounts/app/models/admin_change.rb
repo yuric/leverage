@@ -112,9 +112,9 @@ class AdminChange < ApplicationRecord
   # Each step re-checks the admin's authority. An open Checkout is expired
   # between steps, after the authorization transaction has finished.
   def self.delete!(session, user, typed_email)
-    User.deleting(user) do |listed|
+    User.deleting(user) do |listed_snapshot|
       authorized(session) do |actor|
-        outcome = User.delete_now(user, by_admin: true, listed: listed) do |locked|
+        outcome = User.delete_now(user, by_admin: true, listed_snapshot: listed_snapshot) do |locked|
           guard_removal!(actor, locked)
           locked.email_address == typed_email ? true : :mismatch
         end

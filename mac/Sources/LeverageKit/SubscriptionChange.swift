@@ -39,8 +39,13 @@ public struct SubscriptionChangeReview: Decodable, Equatable, Sendable {
     public let restartsRenewal: Bool
     public let equivalentArchivedPrice: Bool?
     public let wasEnding: Bool?
+    /// The service charges `adjustmentCents` to the payment method as soon as
+    /// the change is confirmed (an upgrade, ADR 0053). Older services omit it,
+    /// which reads as false: the adjustment is applied on the next payment.
+    public let chargedNow: Bool?
     enum CodingKeys: String, CodingKey {
         case action, plan, token, currency, interval
+        case chargedNow = "charged_now"
         case intervalCount = "interval_count", amountCents = "amount_cents", adjustmentCents = "adjustment_cents"
         case equivalentArchivedPrice = "equivalent_archived_price"
         case wasEnding = "was_ending"

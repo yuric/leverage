@@ -25,15 +25,25 @@ module Billing
           currency: invoice.currency, plan: plan_of(invoice), url: invoice.hosted_invoice_url, pdf_url: invoice.invoice_pdf }
       end
 
-      # The plan of the invoice's subscription line. Stripe lists prorations
-      # first, so a line that is not a proration wins.
+      # The plan of the invoice's subscription line. A renewal or checkout
+      # invoice may list earlier prorations first, so a non-proration line
+      # wins. A standalone upgrade invoice (ADR 0053) holds only proration
+      # lines—the old plan's credit (negative) before the new plan's charge
+      # (positive)—so a positive proration line wins next.
       def plan_of(invoice)
         lines = invoice.lines&.data || []
-        plans = lines.map do |line|
-          details = line.parent.respond_to?(:subscription_item_details) ? line.parent.subscription_item_details : nil
-          [details&.proration == true, Billing.plan_for_price(line.pricing&.price_details&.price)]
+        plans = lines.filter_map do |line|
+          plan = Billing.plan_for_price(line[:pricing]&.[](:price_details)&.[](:price))
+          next unless plan
+
+          parent = line[:parent]
+          details = parent&.[](:subscription_item_details) || parent&.[](:invoice_item_details)
+          [details&.[](:proration) == true, line[:amount].to_i, plan]
         end
-        (plans.find { |proration, plan| !proration && plan } || plans.find { |_, plan| plan })&.last
+        picked = plans.find { |proration, _, _| !proration } ||
+          plans.find { |proration, amount, _| proration && amount.positive? } ||
+          plans.first
+        picked&.last
       end
     end
   end

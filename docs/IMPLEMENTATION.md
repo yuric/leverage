@@ -1571,6 +1571,9 @@ question 17.
 The owner approved Same as this Mac as the default appearance on
 2026-11-24 (FR-005). The subscription's working assumptions that still
 await the owner are in the PRD's [Open decisions](PRD.md#open-decisions).
+On 2026-12-08 the owner decided that a customer's upgrade is charged when
+it is made and starts once paid, and that a downgrade is credited on the
+next payment ([ADR 0053](adr/0053-upgrades-are-paid-when-made.md), FR-014).
 The [offline subscription preview](subscription/README.md#interactive-preview)
 exercises checkout and management with sample data, and the
 [billing handoff](subscription/billing-handoff.md) lists the service's

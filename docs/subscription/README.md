@@ -16,7 +16,13 @@ Reset preview returns to the plan list and clears the session.
 1. Choose Pro, Starter or Plus. Continue to checkout, then open the
    simulated Stripe page. Try a sample payment, a decline, or cancellation.
 2. On an active subscription, view a sample receipt, update the payment
-   method, and try an immediate or scheduled change in Change plan.
+   method, and try an immediate or scheduled change in Change plan. In
+   Leverage itself, an upgrade charges the prorated difference at once and
+   the new plan starts when that payment goes through; if it does not, the
+   plan stays as it was and the page offers Update. A downgrade takes effect
+   at once and is credited on the next payment
+   ([ADR 0053](../adr/0053-upgrades-are-paid-when-made.md)). The preview's
+   timings do not charge anything.
 3. Simulate a failed renewal. Check the account row, the Subscription
    banner, and the single Needs you item. The sample task stays in progress.
    Save a sample payment method and simulate a successful retry to clear the

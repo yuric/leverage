@@ -1896,3 +1896,4 @@ missing from this list):
 - [0050. Limiting sign-in guesses per account](adr/0050-limiting-sign-in-guesses-per-account.md) (Proposed)
 - [0051. Tokens reach the helper and the runner on standard input](adr/0051-tokens-reach-the-helper-and-runner-on-standard-input.md) (Proposed)
 - [0052. The hosting service's events carry a per-app token](adr/0052-the-hosting-services-events-carry-a-per-app-token.md) (Proposed)
+- [0053. Upgrades are paid when they are made](adr/0053-upgrades-are-paid-when-made.md) (Accepted)

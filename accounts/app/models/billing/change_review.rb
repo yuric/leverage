@@ -1,8 +1,15 @@
 module Billing
   # Builds the same set of terms for display and for the last check before a
   # write. Pinning Stripe's proration_date makes the two amounts comparable.
+  #
+  # A customer's upgrade, a change or switch to a Price with a higher unit
+  # amount, is charged when it is made (ADR 0053): Stripe invoices this
+  # change's prorations at once and applies the new Price only once that
+  # invoice is paid. Its adjustment is then the amount charged now
+  # (charged_now). Any other adjustment, an admin's change included
+  # (FR-097), is on the next payment.
   module ChangeReview
-    PUBLIC = %w[action plan amount_cents currency interval interval_count adjustment_cents effective_at period_ends_at restarts_renewal was_ending equivalent_archived_price classic_grant].freeze
+    PUBLIC = %w[action plan amount_cents currency interval interval_count adjustment_cents charged_now effective_at period_ends_at restarts_renewal was_ending equivalent_archived_price classic_grant].freeze
     RESTART = %w[resume switch].freeze
     REPRICE = %w[change switch grant].freeze
 
@@ -79,7 +86,8 @@ module Billing
           "was_ending" => row.ending?, "source_plan" => row.plan, "status" => remote.status, "period_start" => item[:current_period_start],
           "amount_cents" => target.unit_amount, "currency" => target.currency,
           "interval" => target.recurring.interval, "interval_count" => target.recurring.interval_count,
-          "adjustment_cents" => adjustment, "effective_at" => Time.at(at).utc.iso8601,
+          "adjustment_cents" => adjustment, "charged_now" => actor.start_with?("customer:") && upgrade?(action, source, target),
+          "effective_at" => Time.at(at).utc.iso8601,
           "period_ends_at" => Time.at(item.current_period_end).utc.iso8601, "restarts_renewal" => RESTART.include?(action) }
       end
 
@@ -104,6 +112,13 @@ module Billing
           end
           if %w[grant return_to_paid].include?(action)
             params[:proration_behavior] = "none"
+          elsif terms.fetch("charged_now")
+            # Stripe keeps the items, the restart and the metadata as a
+            # pending update until the invoice is paid, and drops them when
+            # it is not paid within about 23 hours.
+            params[:proration_behavior] = "always_invoice"
+            params[:payment_behavior] = "pending_if_incomplete"
+            params[:proration_date] = Time.iso8601(terms.fetch("effective_at")).to_i
           else
             params[:proration_behavior] = "create_prorations"
             params[:proration_date] = Time.iso8601(terms.fetch("effective_at")).to_i
@@ -112,7 +127,20 @@ module Billing
         params
       end
 
+      def fixed_price?(price)
+        price && price[:unit_amount].is_a?(Integer) && price.unit_amount.positive? &&
+          price[:currency].present? && price[:recurring]&.interval.present? && price.recurring.interval_count.to_i.positive? &&
+          price.recurring[:usage_type] != "metered" && !price[:transform_quantity]
+      end
+
       private
+
+      # Change review has already required the same currency and interval.
+      # Only a change or a switch carries a proration; a restored inline
+      # Price comes only with return_to_paid, which is never charged now.
+      def upgrade?(action, source, target)
+        %w[change switch].include?(action) && target.unit_amount > source.unit_amount
+      end
 
       def stripe_customer_id(remote)
         remote.customer.is_a?(String) ? remote.customer : remote.customer.id
@@ -131,12 +159,6 @@ module Billing
         when "grant" then row.cancel_at_period_end? && actor.start_with?("admin:")
         else false
         end
-      end
-
-      def fixed_price?(price)
-        price && price[:unit_amount].is_a?(Integer) && price.unit_amount.positive? &&
-          price[:currency].present? && price[:recurring]&.interval.present? && price.recurring.interval_count.to_i.positive? &&
-          price.recurring[:usage_type] != "metered" && !price[:transform_quantity]
       end
 
       def proration_details(line)
