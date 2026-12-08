@@ -60,7 +60,7 @@ except ImportError:  # pragma: no cover
 
 SCHEMA_VERSION = "2"
 GRAPH_MAGIC = "leverage-code-graph"
-SQLITE_MAGIC = b"SQLite format 3\x00"
+KNOWN_GRAPH_TABLES = frozenset({"meta", "files", "nodes", "edges", "nodes_fts"})
 MAX_TEXT_FILE_BYTES = 2_500_000
 DEFAULT_DB_REL = ".code-graph/graph.sqlite"
 
@@ -314,13 +314,33 @@ def is_text_indexable(language):
     }
 
 
+def _parse_git_z_paths(stdout_bytes):
+    """Split NUL-delimited Git path bytes into UTF-8 strings and distinct non-UTF-8 byte paths."""
+    utf8_paths = []
+    non_utf8_paths = []
+    for raw in stdout_bytes.split(b"\x00"):
+        if not raw:
+            continue
+        try:
+            utf8_paths.append(raw.decode("utf-8"))
+        except UnicodeDecodeError:
+            non_utf8_paths.append(raw)
+    return utf8_paths, non_utf8_paths
+
+
+def _format_non_utf8_path(raw_bytes):
+    """Losslessly represent a non-UTF-8 byte path as an injective ASCII string."""
+    return urllib.parse.quote_from_bytes(raw_bytes, safe="/._-")
+
+
 def git_tracked_files(root):
     proc = subprocess.run(
         ["git", "-C", str(root), "ls-files", "-z"],
         capture_output=True,
         check=True,
     )
-    return sorted(p for p in proc.stdout.decode("utf-8").split("\0") if p)
+    utf8_paths, _ = _parse_git_z_paths(proc.stdout)
+    return sorted(utf8_paths)
 
 
 def git_head_sha(root):
@@ -334,79 +354,124 @@ def git_head_sha(root):
     return proc.stdout.decode("utf-8").strip()
 
 
-def resolve_repo_file(repo_root, rel_path):
-    """Resolve a repository-relative POSIX path without following symlinks.
+def _open_root_dir_fd(repo_root):
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    return os.open(str(Path(repo_root).resolve()), dir_flags)
 
-    Returns (Path, stat_result) if `rel_path` is a regular file strictly inside
-    `repo_root` with no symlinked ancestor directories or leaf symlink.
-    Returns (None, None) otherwise.
+
+def _open_repo_file_fd(repo_root, rel_path, root_fd=None):
+    """Open a repository-relative POSIX regular file via descriptor-relative traversal.
+
+    Walks every directory segment using `os.open(..., dir_fd=fd)` with
+    `O_RDONLY | O_DIRECTORY | O_NOFOLLOW` and opens the final leaf with
+    `O_RDONLY | O_NOFOLLOW`, verifying `S_ISREG` via `os.fstat`. Eliminates
+    pathname-reopen TOCTOU across both ancestor directories and the leaf file.
+    Returns `(fd, stat_result)` on success, or `(None, None)` otherwise.
     """
     if not isinstance(rel_path, str) or not rel_path:
         return None, None
     if rel_path.startswith("/") or "\\" in rel_path or "\x00" in rel_path:
         return None, None
-    parts = PurePosixPath(rel_path).parts
+    parts = rel_path.split("/")
     if not parts or any(p in ("", ".", "..") for p in parts):
         return None, None
 
-    try:
-        root_resolved = Path(repo_root).resolve()
-    except OSError:
-        return None, None
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    step_dir_flags = dir_flags | getattr(os, "O_NOFOLLOW", 0)
+    leaf_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
 
-    cur = root_resolved
-    st = None
-    for part in parts:
-        cur = cur / part
+    if root_fd is None:
         try:
-            st = os.lstat(cur)
+            cur_fd = _open_root_dir_fd(repo_root)
         except OSError:
             return None, None
-        if stat.S_ISLNK(st.st_mode):
-            return None, None
+        owns_cur = True
+    else:
+        cur_fd = root_fd
+        owns_cur = False
 
-    if st is None or not stat.S_ISREG(st.st_mode):
+    try:
+        for seg in parts[:-1]:
+            try:
+                next_fd = os.open(seg, step_dir_flags, dir_fd=cur_fd)
+            except OSError:
+                return None, None
+            if owns_cur:
+                try:
+                    os.close(cur_fd)
+                except OSError:
+                    pass
+            cur_fd = next_fd
+            owns_cur = True
+            try:
+                if not stat.S_ISDIR(os.fstat(cur_fd).st_mode):
+                    return None, None
+            except OSError:
+                return None, None
+
+        try:
+            leaf_fd = os.open(parts[-1], leaf_flags, dir_fd=cur_fd)
+        except OSError:
+            return None, None
+    finally:
+        if owns_cur:
+            try:
+                os.close(cur_fd)
+            except OSError:
+                pass
+
+    try:
+        fst = os.fstat(leaf_fd)
+        if not stat.S_ISREG(fst.st_mode):
+            os.close(leaf_fd)
+            return None, None
+        return leaf_fd, fst
+    except OSError:
+        try:
+            os.close(leaf_fd)
+        except OSError:
+            pass
         return None, None
 
+
+def _read_fd_bounded(fd, max_bytes):
+    chunks = []
+    remaining = max_bytes + 1
+    while remaining > 0:
+        chunk = os.read(fd, min(65536, remaining))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    data = b"".join(chunks)
+    if len(data) > max_bytes:
+        return None
+    return data
+
+
+def _read_repo_file_and_stat(repo_root, rel_path, max_bytes=MAX_TEXT_FILE_BYTES, root_fd=None):
+    """Open a confined repo file once and return `(stat_result, raw_bytes_or_none)`.
+
+    Returns `(None, None)` if the path is invalid, missing, symlinked, or non-regular.
+    Returns `(fst, None)` if the regular file exceeds `max_bytes`.
+    Returns `(fst, data)` if the regular file was read within `max_bytes`.
+    """
+    fd, fst = _open_repo_file_fd(repo_root, rel_path, root_fd=root_fd)
+    if fd is None:
+        return None, None
     try:
-        if not cur.resolve().is_relative_to(root_resolved):
-            return None, None
+        if fst.st_size > max_bytes:
+            return fst, None
+        data = _read_fd_bounded(fd, max_bytes)
+        if data is None:
+            try:
+                fst = os.fstat(fd)
+            except OSError:
+                pass
+            return fst, None
+        return fst, data
     except OSError:
         return None, None
-
-    return cur, st
-
-
-def read_repo_bytes(repo_root, rel_path, max_bytes=MAX_TEXT_FILE_BYTES, tracked_set=None):
-    """Read raw bytes of a tracked, root-confined, non-symlink regular file."""
-    if tracked_set is not None and rel_path not in tracked_set:
-        return None
-    full, st = resolve_repo_file(repo_root, rel_path)
-    if full is None or st.st_size > max_bytes:
-        return None
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        fd = os.open(str(full), flags)
-    except OSError:
-        return None
-    try:
-        fst = os.fstat(fd)
-        if not stat.S_ISREG(fst.st_mode) or fst.st_size > max_bytes:
-            return None
-        chunks = []
-        remaining = max_bytes + 1
-        while remaining > 0:
-            chunk = os.read(fd, min(65536, remaining))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            remaining -= len(chunk)
-        data = b"".join(chunks)
-        if len(data) > max_bytes:
-            return None
-        return data
-    except OSError:
-        return None
     finally:
         try:
             os.close(fd)
@@ -414,9 +479,19 @@ def read_repo_bytes(repo_root, rel_path, max_bytes=MAX_TEXT_FILE_BYTES, tracked_
             pass
 
 
-def read_repo_file(repo_root, rel_path, max_bytes=MAX_TEXT_FILE_BYTES, tracked_set=None):
+def read_repo_bytes(repo_root, rel_path, max_bytes=MAX_TEXT_FILE_BYTES, tracked_set=None, root_fd=None):
+    """Read raw bytes of a tracked, root-confined, non-symlink regular file."""
+    if tracked_set is not None and rel_path not in tracked_set:
+        return None
+    fst, data = _read_repo_file_and_stat(repo_root, rel_path, max_bytes=max_bytes, root_fd=root_fd)
+    if fst is None:
+        return None
+    return data
+
+
+def read_repo_file(repo_root, rel_path, max_bytes=MAX_TEXT_FILE_BYTES, tracked_set=None, root_fd=None):
     """Read UTF-8 text of a tracked, root-confined, non-symlink regular file."""
-    raw = read_repo_bytes(repo_root, rel_path, max_bytes=max_bytes, tracked_set=tracked_set)
+    raw = read_repo_bytes(repo_root, rel_path, max_bytes=max_bytes, tracked_set=tracked_set, root_fd=root_fd)
     if raw is None:
         return None
     try:
@@ -425,11 +500,61 @@ def read_repo_file(repo_root, rel_path, max_bytes=MAX_TEXT_FILE_BYTES, tracked_s
         return None
 
 
-def is_repo_file(repo_root, rel_path, tracked_set=None):
+def is_repo_file(repo_root, rel_path, tracked_set=None, root_fd=None):
     if tracked_set is not None and rel_path not in tracked_set:
         return False
-    full, _ = resolve_repo_file(repo_root, rel_path)
-    return full is not None
+    fd, _ = _open_repo_file_fd(repo_root, rel_path, root_fd=root_fd)
+    if fd is None:
+        return False
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+    return True
+
+
+def scan_repo_files(root, tracked, git_head=None, collect_bytes=False):
+    """Read and hash valid tracked repo files once via descriptor-relative traversal.
+
+    When `collect_bytes=True`, returns `(stats, files_fp, full_fp, file_bytes)` so
+    extraction uses the exact same bytes that produced `files_fingerprint`.
+    """
+    stats = {}
+    file_bytes = {} if collect_bytes else None
+    h = hashlib.sha256()
+    try:
+        root_fd = _open_root_dir_fd(root)
+    except OSError:
+        root_fd = None
+    try:
+        for rel in tracked:
+            fst, raw = _read_repo_file_and_stat(
+                root, rel, max_bytes=MAX_TEXT_FILE_BYTES, root_fd=root_fd
+            )
+            if fst is None:
+                continue
+            if raw is not None:
+                size = len(raw)
+                stats[rel] = (fst.st_mtime_ns, size)
+                digest = hashlib.sha256(raw).hexdigest()
+                h.update(f"{rel}\t{size}\t{digest}\n".encode("utf-8"))
+                if collect_bytes:
+                    file_bytes[rel] = raw
+            else:
+                stats[rel] = (fst.st_mtime_ns, fst.st_size)
+                h.update(f"{rel}\t{fst.st_size}\t{fst.st_mtime_ns}\n".encode("utf-8"))
+    finally:
+        if root_fd is not None:
+            try:
+                os.close(root_fd)
+            except OSError:
+                pass
+    files_fp = h.hexdigest()
+    head = git_head if git_head is not None else git_head_sha(root)
+    full_fp = hashlib.sha256(f"{head}\n{files_fp}".encode("utf-8")).hexdigest()
+    if collect_bytes:
+        return stats, files_fp, full_fp, file_bytes
+    return stats, files_fp, full_fp
 
 
 def compute_file_stats(root, tracked, git_head=None):
@@ -438,26 +563,7 @@ def compute_file_stats(root, tracked, git_head=None):
     Returns (stats, files_fingerprint, full_fingerprint) where `full_fingerprint`
     binds both `git_head` and `files_fingerprint`.
     """
-    stats = {}
-    h = hashlib.sha256()
-    for rel in tracked:
-        full, st = resolve_repo_file(root, rel)
-        if full is None:
-            continue
-        if st.st_size <= MAX_TEXT_FILE_BYTES:
-            raw = read_repo_bytes(root, rel, max_bytes=MAX_TEXT_FILE_BYTES)
-            if raw is None:
-                continue
-            stats[rel] = (st.st_mtime_ns, st.st_size)
-            digest = hashlib.sha256(raw).hexdigest()
-            h.update(f"{rel}\t{st.st_size}\t{digest}\n".encode("utf-8"))
-        else:
-            stats[rel] = (st.st_mtime_ns, st.st_size)
-            h.update(f"{rel}\t{st.st_size}\t{st.st_mtime_ns}\n".encode("utf-8"))
-    files_fp = h.hexdigest()
-    head = git_head if git_head is not None else git_head_sha(root)
-    full_fp = hashlib.sha256(f"{head}\n{files_fp}".encode("utf-8")).hexdigest()
-    return stats, files_fp, full_fp
+    return scan_repo_files(root, tracked, git_head=git_head, collect_bytes=False)
 
 
 def swift_blanked_lines(text):
@@ -543,6 +649,7 @@ class GraphBuilder:
     def __init__(self, root):
         self.root = Path(root).resolve()
         self.tracked_set = set()
+        self.file_bytes = None  # build-scoped snapshot: rel_path -> raw bytes
         self.nodes = {}
         self.edges = {}
         self.units = {}  # unit_name -> (folder, set(allowed))
@@ -606,9 +713,19 @@ class GraphBuilder:
         }
 
     def _read_repo_file(self, rel, max_bytes=MAX_TEXT_FILE_BYTES):
+        if self.file_bytes is not None:
+            raw = self.file_bytes.get(rel)
+            if raw is None or len(raw) > max_bytes:
+                return None
+            try:
+                return raw.decode("utf-8")
+            except UnicodeDecodeError:
+                return None
         return read_repo_file(self.root, rel, max_bytes=max_bytes, tracked_set=self.tracked_set)
 
     def _is_repo_file(self, rel):
+        if self.file_bytes is not None:
+            return rel in self.tracked_set
         return is_repo_file(self.root, rel, tracked_set=self.tracked_set)
 
     def add_edge(self, src, dst, kind, file=None, line=None, metadata=None, discriminator="", allow_self=False):
@@ -1919,16 +2036,27 @@ class GraphBuilder:
 
     # --- Build & Persist ---------------------------------------------------
 
-    def build_full(self, tracked=None, file_stats=None, files_fp=None, full_fp=None, head_sha=None):
+    def build_full(
+        self,
+        tracked=None,
+        file_stats=None,
+        files_fp=None,
+        full_fp=None,
+        head_sha=None,
+        file_bytes=None,
+    ):
         if tracked is None:
             tracked = git_tracked_files(self.root)
         if head_sha is None:
             head_sha = git_head_sha(self.root)
-        if file_stats is None or files_fp is None or full_fp is None:
-            file_stats, files_fp, full_fp = compute_file_stats(self.root, tracked, git_head=head_sha)
+        if file_stats is None or files_fp is None or full_fp is None or file_bytes is None:
+            file_stats, files_fp, full_fp, file_bytes = scan_repo_files(
+                self.root, tracked, git_head=head_sha, collect_bytes=True
+            )
 
         valid_tracked = sorted(file_stats.keys())
         self.tracked_set = set(valid_tracked)
+        self.file_bytes = file_bytes
 
         self.extract_architecture()
         self.extract_requirements(valid_tracked)
@@ -1996,18 +2124,28 @@ class GraphBuilder:
         return meta, file_rows, list(self.nodes.values()), valid_edges
 
 
+def _sqlite_uri(db_path, mode):
+    return f"file:{urllib.parse.quote(os.path.abspath(str(db_path)), safe='/:')}?mode={mode}"
+
+
 def _validate_db_path(root, db_path):
-    """Reject symlinked DB paths, symlinked cache directories, and symlinked sidecars."""
+    """Reject symlinked DB paths, symlinked cache directories, symlinked sidecars,
+    and orphan SQLite sidecars when creating a new database."""
     root = Path(root)
     db_path = Path(db_path)
 
-    # 1. Never allow a symlinked DB file, parent directory, or SQLite/lock sidecar.
-    if os.path.islink(db_path):
-        raise ValueError(f"Refusing symlinked graph database path: {db_path}")
-    if os.path.lexists(db_path):
+    # 1. Never allow a symlinked DB file, non-regular DB file, symlinked parent, or bad sidecars.
+    db_exists = False
+    try:
         st = os.lstat(db_path)
+    except FileNotFoundError:
+        st = None
+    if st is not None:
+        if stat.S_ISLNK(st.st_mode):
+            raise ValueError(f"Refusing symlinked graph database path: {db_path}")
         if not stat.S_ISREG(st.st_mode):
             raise ValueError(f"Refusing non-regular file at graph database path: {db_path}")
+        db_exists = True
 
     parent = db_path.parent
     if os.path.islink(parent):
@@ -2031,8 +2169,20 @@ def _validate_db_path(root, db_path):
 
     for suffix in ("-wal", "-shm", "-journal", ".lock"):
         sidecar = Path(str(db_path) + suffix)
-        if os.path.islink(sidecar):
+        try:
+            sst = os.lstat(sidecar)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(sst.st_mode):
             raise ValueError(f"Refusing symlinked database sidecar: {sidecar}")
+        if suffix == ".lock":
+            if not stat.S_ISREG(sst.st_mode):
+                raise ValueError(f"Refusing non-regular lock file: {sidecar}")
+        else:
+            if not db_exists:
+                raise ValueError(f"Refusing to create database: orphan SQLite sidecar exists at {sidecar}")
+            if not stat.S_ISREG(sst.st_mode):
+                raise ValueError(f"Refusing non-regular SQLite sidecar: {sidecar}")
 
     # 2. If db_path sits under root (including the default .code-graph cache),
     # verify no intermediate component under root is a symlink and that parent
@@ -2065,54 +2215,37 @@ def _ensure_db_parent_dir(root, db_path):
     _validate_db_path(root, db_path)
 
 
-def _verify_existing_db_is_code_graph(db_path):
-    """Verify an existing file at db_path is a recognized Leverage code-graph SQLite DB.
+def _verify_open_db_is_code_graph(conn, db_path, allow_empty_stub=False, pre_page_count=None):
+    """Verify an already-open SQLite connection points to a Leverage code-graph database.
 
-    Returns False if db_path does not exist yet.
-    Returns True if db_path is a recognized Leverage code-graph SQLite database.
-    Raises ValueError if an unrelated/unrecognized file exists at db_path.
+    Inspects `sqlite_master` and `meta` strictly via SQLite (never raw os.open/os.close)
+    on the same connection used for reading or mutating.
+    Returns `(meta_dict, is_empty_stub)`.
     """
-    db_path = Path(db_path)
     try:
-        st = os.lstat(db_path)
-    except FileNotFoundError:
-        return False
-
-    if stat.S_ISLNK(st.st_mode):
-        raise ValueError(f"Refusing symlinked graph database path: {db_path}")
-    if not stat.S_ISREG(st.st_mode):
-        raise ValueError(f"Refusing non-regular file at graph database path: {db_path}")
-
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        fd = os.open(str(db_path), flags)
-    except OSError as exc:
-        raise ValueError(f"Cannot inspect existing file at graph database path: {db_path}: {exc}") from exc
-    try:
-        header = os.read(fd, len(SQLITE_MAGIC))
-    finally:
-        os.close(fd)
-
-    if header != SQLITE_MAGIC:
-        raise ValueError(
-            f"Refusing to overwrite existing file that is not a Leverage code-graph database: {db_path}"
-        )
-
-    uri = f"file:{urllib.parse.quote(os.path.abspath(str(db_path)), safe='/:')}?mode=ro"
-    conn = None
-    try:
-        conn = sqlite3.connect(uri, uri=True, timeout=5.0)
-        tables = {
-            row[0]
-            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
-        }
+        objects = conn.execute("SELECT type, name FROM sqlite_master").fetchall()
+        if not objects:
+            if allow_empty_stub and pre_page_count == 0:
+                return {}, True
+            raise ValueError(
+                f"Refusing to overwrite existing SQLite database without code-graph schema: {db_path}"
+            )
+        tables = {row[1] for row in objects if row[0] == "table"}
         if not {"meta", "files", "nodes", "edges"}.issubset(tables):
             raise ValueError(
                 f"Refusing to overwrite existing SQLite database without code-graph schema: {db_path}"
             )
+        unexpected = {
+            t for t in tables
+            if t not in KNOWN_GRAPH_TABLES and not t.startswith(("sqlite_", "nodes_fts_"))
+        }
+        if unexpected:
+            raise ValueError(
+                f"Refusing to overwrite SQLite database with unexpected tables ({', '.join(sorted(unexpected))}): {db_path}"
+            )
         meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
         if meta.get("graph_magic") == GRAPH_MAGIC:
-            return True
+            return meta, False
         # Recognize prior schema v1 code-graph caches created before graph_magic was added
         if (
             meta.get("schema_version") == "1"
@@ -2122,7 +2255,7 @@ def _verify_existing_db_is_code_graph(db_path):
             and "node_count" in meta
             and "edge_count" in meta
         ):
-            return True
+            return meta, False
         raise ValueError(
             f"Refusing to overwrite existing SQLite database that is not a Leverage code-graph cache: {db_path}"
         )
@@ -2130,9 +2263,61 @@ def _verify_existing_db_is_code_graph(db_path):
         raise ValueError(
             f"Refusing to overwrite unrecognized or corrupted database at {db_path}: {exc}"
         ) from exc
+
+
+def _inspect_existing_db_readonly(db_path):
+    """Inspect an existing DB via SQLite without raw fd open/close or modifying the file.
+
+    Returns `(meta_dict, has_current_schema)`.
+    """
+    db_path = Path(db_path)
+    conn = None
+    try:
+        try:
+            conn = sqlite3.connect(_sqlite_uri(db_path, "ro"), uri=True, timeout=5.0, isolation_level=None)
+            conn.execute("PRAGMA busy_timeout = 5000")
+            meta, _ = _verify_open_db_is_code_graph(conn, db_path, allow_empty_stub=False)
+            schema_ok = _db_has_current_schema(conn)
+            return meta, schema_ok
+        except sqlite3.OperationalError as exc:
+            if "unable to open" not in str(exc).lower():
+                raise ValueError(
+                    f"Refusing to overwrite unrecognized or corrupted database at {db_path}: {exc}"
+                ) from exc
+            if conn is not None:
+                conn.close()
+                conn = None
+            # Cleanly-closed WAL databases without -shm cannot open under ?mode=ro;
+            # retry read-only queries over ?mode=rw without mutating schema or journal mode.
+            conn = sqlite3.connect(_sqlite_uri(db_path, "rw"), uri=True, timeout=5.0, isolation_level=None)
+            conn.execute("PRAGMA busy_timeout = 5000")
+            meta, _ = _verify_open_db_is_code_graph(conn, db_path, allow_empty_stub=False)
+            schema_ok = _db_has_current_schema(conn)
+            return meta, schema_ok
+        except sqlite3.DatabaseError as exc:
+            raise ValueError(
+                f"Refusing to overwrite unrecognized or corrupted database at {db_path}: {exc}"
+            ) from exc
     finally:
         if conn is not None:
             conn.close()
+
+
+def _check_schema_compatible_for_query(conn, db_path, meta):
+    found_ver = meta.get("schema_version", "unknown")
+    if found_ver != SCHEMA_VERSION or not _db_has_current_schema(conn):
+        raise ValueError(
+            f"Code graph cache at {db_path} uses schema v{found_ver} "
+            f"(expected v{SCHEMA_VERSION}); rebuild without --no-refresh"
+        )
+
+
+def _lock_file_exists(lock_path):
+    try:
+        lst = os.lstat(lock_path)
+    except FileNotFoundError:
+        return False
+    return stat.S_ISREG(lst.st_mode)
 
 
 @contextlib.contextmanager
@@ -2177,126 +2362,159 @@ def _db_has_fts_table(conn):
     return row is not None
 
 
-def write_sqlite_live(root, db_path, meta, file_rows, nodes, edges):
-    """Atomically rebuild the graph inside a single BEGIN IMMEDIATE transaction on the live DB."""
+def _write_graph_in_transaction(conn, meta, file_rows, nodes, edges):
+    """Populate the graph on an already-verified connection inside an active BEGIN IMMEDIATE."""
+    if not _db_has_current_schema(conn):
+        for tbl in ("nodes_fts", "edges", "nodes", "files", "meta"):
+            conn.execute(f"DROP TABLE IF EXISTS {tbl}")
+        for stmt in DB_SCHEMA_STATEMENTS:
+            conn.execute(stmt)
+        has_fts = True
+        try:
+            conn.execute(FTS_SCHEMA_SQL)
+        except sqlite3.OperationalError:
+            has_fts = False
+    else:
+        has_fts = _db_has_fts_table(conn)
+        if not has_fts:
+            try:
+                conn.execute(FTS_SCHEMA_SQL)
+                has_fts = True
+            except sqlite3.OperationalError:
+                has_fts = False
+        conn.execute("DELETE FROM edges")
+        conn.execute("DELETE FROM nodes")
+        conn.execute("DELETE FROM files")
+        conn.execute("DELETE FROM meta")
+        if has_fts:
+            conn.execute("DELETE FROM nodes_fts")
+
+    meta["has_fts"] = "1" if has_fts else "0"
+    meta["graph_magic"] = GRAPH_MAGIC
+
+    conn.executemany(
+        "INSERT INTO meta (key, value) VALUES (?, ?)",
+        list(meta.items()),
+    )
+    conn.executemany(
+        "INSERT INTO files (path, language, unit, role, mtime_ns, size, line_count) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        file_rows,
+    )
+    conn.executemany(
+        "INSERT INTO nodes (id, kind, name, qualified_name, file, line, end_line, unit, summary, metadata_json) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (
+                n["id"], n["kind"], n["name"], n["qualified_name"],
+                n["file"], n["line"], n["end_line"], n["unit"],
+                n["summary"], json.dumps(n["metadata"], sort_keys=True),
+            )
+            for n in nodes
+        ],
+    )
+    if has_fts:
+        conn.executemany(
+            "INSERT INTO nodes_fts (id, name, qualified_name, summary, file, kind, unit) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    n["id"], n["name"], n["qualified_name"], n["summary"],
+                    n["file"] or "", n["kind"], n["unit"] or "",
+                )
+                for n in nodes
+            ],
+        )
+    conn.executemany(
+        "INSERT INTO edges (src, dst, kind, discriminator, file, line, metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [
+            (
+                e["src"], e["dst"], e["kind"], e.get("discriminator", ""),
+                e["file"], e["line"], json.dumps(e["metadata"], sort_keys=True),
+            )
+            for e in edges
+        ],
+    )
+    conn.execute("COMMIT")
+
+
+def _ensure_wal_mode(conn):
+    """Enable WAL mode on an already-committed, ownership-verified connection."""
+    row = conn.execute("PRAGMA journal_mode").fetchone()
+    if not row or str(row[0]).lower() != "wal":
+        conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA synchronous = NORMAL")
+
+
+def _cleanup_empty_new_db(db_path):
+    try:
+        st = os.lstat(db_path)
+    except OSError:
+        return
+    if stat.S_ISREG(st.st_mode) and st.st_size == 0:
+        try:
+            os.unlink(db_path)
+        except OSError:
+            pass
+
+
+def write_sqlite_live(root, db_path, meta, file_rows, nodes, edges, allow_empty_stub=False):
+    """Atomically verify ownership and rebuild the graph on a single pinned connection."""
     db_path = Path(db_path)
     _validate_db_path(root, db_path)
-    if os.path.lexists(db_path):
-        _verify_existing_db_is_code_graph(db_path)
+    creating_new = not os.path.lexists(db_path)
+    mode = "rwc" if creating_new else "rw"
 
-    conn = sqlite3.connect(str(db_path), timeout=30.0, isolation_level=None)
+    conn = sqlite3.connect(_sqlite_uri(db_path, mode), uri=True, timeout=30.0, isolation_level=None)
+    committed = False
     try:
-        conn.execute("PRAGMA busy_timeout = 30000")
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA synchronous = NORMAL")
-
-        conn.execute("BEGIN IMMEDIATE")
         try:
-            if not _db_has_current_schema(conn):
-                for tbl in ("nodes_fts", "edges", "nodes", "files", "meta"):
-                    conn.execute(f"DROP TABLE IF EXISTS {tbl}")
-                for stmt in DB_SCHEMA_STATEMENTS:
-                    conn.execute(stmt)
-                has_fts = True
-                try:
-                    conn.execute(FTS_SCHEMA_SQL)
-                except sqlite3.OperationalError:
-                    has_fts = False
-            else:
-                has_fts = _db_has_fts_table(conn)
-                if not has_fts:
-                    try:
-                        conn.execute(FTS_SCHEMA_SQL)
-                        has_fts = True
-                    except sqlite3.OperationalError:
-                        has_fts = False
-                conn.execute("DELETE FROM edges")
-                conn.execute("DELETE FROM nodes")
-                conn.execute("DELETE FROM files")
-                conn.execute("DELETE FROM meta")
-                if has_fts:
-                    conn.execute("DELETE FROM nodes_fts")
-
-            meta["has_fts"] = "1" if has_fts else "0"
-            meta["graph_magic"] = GRAPH_MAGIC
-
-            conn.executemany(
-                "INSERT INTO meta (key, value) VALUES (?, ?)",
-                list(meta.items()),
-            )
-            conn.executemany(
-                "INSERT INTO files (path, language, unit, role, mtime_ns, size, line_count) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                file_rows,
-            )
-            conn.executemany(
-                "INSERT INTO nodes (id, kind, name, qualified_name, file, line, end_line, unit, summary, metadata_json) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [
-                    (
-                        n["id"], n["kind"], n["name"], n["qualified_name"],
-                        n["file"], n["line"], n["end_line"], n["unit"],
-                        n["summary"], json.dumps(n["metadata"], sort_keys=True),
-                    )
-                    for n in nodes
-                ],
-            )
-            if has_fts:
-                conn.executemany(
-                    "INSERT INTO nodes_fts (id, name, qualified_name, summary, file, kind, unit) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    [
-                        (
-                            n["id"], n["name"], n["qualified_name"], n["summary"],
-                            n["file"] or "", n["kind"], n["unit"] or "",
-                        )
-                        for n in nodes
-                    ],
+            conn.execute("PRAGMA busy_timeout = 30000")
+            pre_page_count = conn.execute("PRAGMA page_count").fetchone()[0]
+            if creating_new and pre_page_count != 0:
+                raise ValueError(
+                    f"Refusing to overwrite unexpected non-empty database at {db_path}"
                 )
-            conn.executemany(
-                "INSERT INTO edges (src, dst, kind, discriminator, file, line, metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                [
-                    (
-                        e["src"], e["dst"], e["kind"], e.get("discriminator", ""),
-                        e["file"], e["line"], json.dumps(e["metadata"], sort_keys=True),
+            conn.execute("BEGIN IMMEDIATE")
+        except sqlite3.DatabaseError as exc:
+            raise ValueError(
+                f"Refusing to overwrite unrecognized or corrupted database at {db_path}: {exc}"
+            ) from exc
+
+        try:
+            if creating_new:
+                if conn.execute("SELECT name FROM sqlite_master").fetchall():
+                    raise ValueError(
+                        f"Refusing to overwrite unexpected non-empty database at {db_path}"
                     )
-                    for e in edges
-                ],
-            )
-            conn.execute("COMMIT")
+            else:
+                _verify_open_db_is_code_graph(
+                    conn, db_path, allow_empty_stub=allow_empty_stub, pre_page_count=pre_page_count
+                )
+            _write_graph_in_transaction(conn, meta, file_rows, nodes, edges)
+            committed = True
         except Exception:
-            try:
-                conn.execute("ROLLBACK")
-            except sqlite3.DatabaseError:
-                pass
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.DatabaseError:
+                    pass
             raise
+
+        _ensure_wal_mode(conn)
     finally:
         conn.close()
+        if creating_new and not committed:
+            _cleanup_empty_new_db(db_path)
 
 
 def open_db(db_path):
-    conn = sqlite3.connect(str(db_path), timeout=30.0)
+    db_path = Path(db_path)
+    try:
+        conn = sqlite3.connect(_sqlite_uri(db_path, "rw"), uri=True, timeout=30.0, isolation_level=None)
+    except sqlite3.OperationalError:
+        conn = sqlite3.connect(_sqlite_uri(db_path, "ro"), uri=True, timeout=30.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 30000")
     return conn
-
-
-def _update_head_meta(db_path, head_sha, full_fp):
-    conn = sqlite3.connect(str(db_path), timeout=30.0, isolation_level=None)
-    try:
-        conn.execute("PRAGMA busy_timeout = 30000")
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('git_head', ?)", (head_sha,))
-            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('fingerprint', ?)", (full_fp,))
-            conn.execute("COMMIT")
-        except Exception:
-            try:
-                conn.execute("ROLLBACK")
-            except sqlite3.DatabaseError:
-                pass
-            raise
-        return dict(conn.execute("SELECT key, value FROM meta").fetchall())
-    finally:
-        conn.close()
 
 
 def ensure_fresh(root, db_path, force=False, refresh=True):
@@ -2306,78 +2524,140 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
 
     _validate_db_path(root, db_path)
     lock_path = Path(str(db_path) + ".lock")
-    try:
-        existed = _verify_existing_db_is_code_graph(db_path)
-    except ValueError:
-        # Allow a concurrent initial creator holding the lock to finish writing
-        # the SQLite header before rejecting a 0-byte file.
-        if (
-            os.path.lexists(db_path)
-            and os.lstat(db_path).st_size == 0
-            and os.path.lexists(lock_path)
-            and not os.path.islink(lock_path)
-        ):
-            existed = False
-        else:
-            raise
+    lock_existed_before = _lock_file_exists(lock_path)
+    db_existed_before_lock = os.path.lexists(db_path)
 
-    if not force and existed and not refresh:
-        return {"action": "skipped", "db": str(db_path)}
-
-    # Fast read-only freshness check without taking the write lock when already up to date.
-    if not force and existed:
-        tracked = git_tracked_files(root)
-        head_sha = git_head_sha(root)
-        file_stats, files_fp, full_fp = compute_file_stats(root, tracked, git_head=head_sha)
-        conn = open_db(db_path)
+    # Fast read-only check without taking the write lock when the DB already exists.
+    if os.path.lexists(db_path):
         try:
-            meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
-        finally:
-            conn.close()
-        if (
-            meta.get("graph_magic") == GRAPH_MAGIC
-            and meta.get("schema_version") == SCHEMA_VERSION
-            and meta.get("files_fingerprint") == files_fp
-            and meta.get("git_head") == head_sha
-            and meta.get("fingerprint") == full_fp
-        ):
-            return {"action": "up_to_date", "db": str(db_path), "meta": meta}
+            meta, schema_ok = _inspect_existing_db_readonly(db_path)
+        except ValueError:
+            # If our writer lock file exists, a concurrent initial creator may still be
+            # committing or an interrupted first build may have left a 0-page stub.
+            # Serialize on the lock before deciding.
+            if _lock_file_exists(lock_path):
+                meta = None
+                schema_ok = False
+            else:
+                raise
+        if meta is not None:
+            if not force and not refresh:
+                found_ver = meta.get("schema_version", "unknown")
+                if found_ver != SCHEMA_VERSION or not schema_ok:
+                    raise ValueError(
+                        f"Code graph cache at {db_path} uses schema v{found_ver} "
+                        f"(expected v{SCHEMA_VERSION}); rebuild without --no-refresh"
+                    )
+                return {"action": "skipped", "db": str(db_path)}
+
+            if (
+                not force
+                and meta.get("graph_magic") == GRAPH_MAGIC
+                and meta.get("schema_version") == SCHEMA_VERSION
+                and schema_ok
+            ):
+                tracked = git_tracked_files(root)
+                head_sha = git_head_sha(root)
+                _, files_fp, full_fp = compute_file_stats(root, tracked, git_head=head_sha)
+                if (
+                    meta.get("files_fingerprint") == files_fp
+                    and meta.get("git_head") == head_sha
+                    and meta.get("fingerprint") == full_fp
+                ):
+                    return {"action": "up_to_date", "db": str(db_path), "meta": meta}
 
     with _acquire_db_lock(root, db_path):
         _validate_db_path(root, db_path)
-        existed = _verify_existing_db_is_code_graph(db_path)
+        creating_new = not os.path.lexists(db_path)
+        mode = "rwc" if creating_new else "rw"
 
-        tracked = git_tracked_files(root)
-        head_sha = git_head_sha(root)
-        file_stats, files_fp, full_fp = compute_file_stats(root, tracked, git_head=head_sha)
-
-        if not force and existed:
-            conn = open_db(db_path)
+        conn = sqlite3.connect(_sqlite_uri(db_path, mode), uri=True, timeout=30.0, isolation_level=None)
+        committed = False
+        try:
             try:
-                meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
-            finally:
-                conn.close()
-            if (
-                meta.get("graph_magic") == GRAPH_MAGIC
-                and meta.get("schema_version") == SCHEMA_VERSION
-                and meta.get("files_fingerprint") == files_fp
-            ):
-                if meta.get("git_head") == head_sha and meta.get("fingerprint") == full_fp:
-                    return {"action": "up_to_date", "db": str(db_path), "meta": meta}
-                # Only HEAD changed; tracked file contents are byte-for-byte identical.
-                new_meta = _update_head_meta(db_path, head_sha, full_fp)
-                return {"action": "updated_head", "db": str(db_path), "meta": new_meta}
+                conn.execute("PRAGMA busy_timeout = 30000")
+                pre_page_count = conn.execute("PRAGMA page_count").fetchone()[0]
+                if creating_new and pre_page_count != 0:
+                    raise ValueError(
+                        f"Refusing to overwrite unexpected non-empty database at {db_path}"
+                    )
+                conn.execute("BEGIN IMMEDIATE")
+            except sqlite3.DatabaseError as exc:
+                raise ValueError(
+                    f"Refusing to overwrite unrecognized or corrupted database at {db_path}: {exc}"
+                ) from exc
 
-        builder = GraphBuilder(root)
-        meta, file_rows, nodes, edges = builder.build_full(
-            tracked=tracked,
-            file_stats=file_stats,
-            files_fp=files_fp,
-            full_fp=full_fp,
-            head_sha=head_sha,
-        )
-        write_sqlite_live(root, db_path, meta, file_rows, nodes, edges)
-        return {"action": "rebuilt", "db": str(db_path), "meta": meta}
+            try:
+                if creating_new:
+                    if conn.execute("SELECT name FROM sqlite_master").fetchall():
+                        raise ValueError(
+                            f"Refusing to overwrite unexpected non-empty database at {db_path}"
+                        )
+                    existing_meta, is_empty_stub = {}, True
+                else:
+                    existing_meta, is_empty_stub = _verify_open_db_is_code_graph(
+                        conn,
+                        db_path,
+                        allow_empty_stub=(lock_existed_before or not db_existed_before_lock),
+                        pre_page_count=pre_page_count,
+                    )
+
+                if not force and not creating_new and not is_empty_stub and not refresh:
+                    _check_schema_compatible_for_query(conn, db_path, existing_meta)
+                    conn.execute("ROLLBACK")
+                    return {"action": "skipped", "db": str(db_path)}
+
+                tracked = git_tracked_files(root)
+                head_sha = git_head_sha(root)
+                file_stats, files_fp, full_fp, file_bytes = scan_repo_files(
+                    root, tracked, git_head=head_sha, collect_bytes=True
+                )
+
+                if (
+                    not force
+                    and not creating_new
+                    and not is_empty_stub
+                    and existing_meta.get("graph_magic") == GRAPH_MAGIC
+                    and existing_meta.get("schema_version") == SCHEMA_VERSION
+                    and _db_has_current_schema(conn)
+                    and existing_meta.get("files_fingerprint") == files_fp
+                ):
+                    if existing_meta.get("git_head") == head_sha and existing_meta.get("fingerprint") == full_fp:
+                        conn.execute("ROLLBACK")
+                        return {"action": "up_to_date", "db": str(db_path), "meta": existing_meta}
+                    # Only HEAD changed; tracked file contents are byte-for-byte identical.
+                    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('git_head', ?)", (head_sha,))
+                    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('fingerprint', ?)", (full_fp,))
+                    conn.execute("COMMIT")
+                    committed = True
+                    new_meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+                    return {"action": "updated_head", "db": str(db_path), "meta": new_meta}
+
+                builder = GraphBuilder(root)
+                meta, file_rows, nodes, edges = builder.build_full(
+                    tracked=tracked,
+                    file_stats=file_stats,
+                    files_fp=files_fp,
+                    full_fp=full_fp,
+                    head_sha=head_sha,
+                    file_bytes=file_bytes,
+                )
+                _write_graph_in_transaction(conn, meta, file_rows, nodes, edges)
+                committed = True
+            except Exception:
+                if conn.in_transaction:
+                    try:
+                        conn.execute("ROLLBACK")
+                    except sqlite3.DatabaseError:
+                        pass
+                raise
+
+            _ensure_wal_mode(conn)
+            return {"action": "rebuilt", "db": str(db_path), "meta": meta}
+        finally:
+            conn.close()
+            if creating_new and not committed:
+                _cleanup_empty_new_db(db_path)
 
 
 # ---------------------------------------------------------------------------
@@ -2427,6 +2707,25 @@ class CodeGraphQuery:
     def __exit__(self, exc_type, exc, tb):
         self.close()
 
+    @contextlib.contextmanager
+    def _read_snapshot(self):
+        """Pin a single consistent SQLite read transaction across multi-statement queries."""
+        if self.conn.in_transaction:
+            yield
+            return
+        self.conn.execute("BEGIN DEFERRED")
+        try:
+            yield
+        finally:
+            if self.conn.in_transaction:
+                try:
+                    self.conn.execute("COMMIT")
+                except sqlite3.DatabaseError:
+                    try:
+                        self.conn.execute("ROLLBACK")
+                    except sqlite3.DatabaseError:
+                        pass
+
     def _row_to_node(self, row):
         return {
             "id": row["id"],
@@ -2442,16 +2741,17 @@ class CodeGraphQuery:
         }
 
     def status(self):
-        meta = dict(self.conn.execute("SELECT key, value FROM meta").fetchall())
-        by_node_kind = dict(
-            self.conn.execute("SELECT kind, COUNT(*) FROM nodes GROUP BY kind ORDER BY COUNT(*) DESC").fetchall()
-        )
-        by_edge_kind = dict(
-            self.conn.execute("SELECT kind, COUNT(*) FROM edges GROUP BY kind ORDER BY COUNT(*) DESC").fetchall()
-        )
-        by_lang = dict(
-            self.conn.execute("SELECT language, COUNT(*) FROM files GROUP BY language ORDER BY COUNT(*) DESC").fetchall()
-        )
+        with self._read_snapshot():
+            meta = dict(self.conn.execute("SELECT key, value FROM meta").fetchall())
+            by_node_kind = dict(
+                self.conn.execute("SELECT kind, COUNT(*) FROM nodes GROUP BY kind ORDER BY COUNT(*) DESC").fetchall()
+            )
+            by_edge_kind = dict(
+                self.conn.execute("SELECT kind, COUNT(*) FROM edges GROUP BY kind ORDER BY COUNT(*) DESC").fetchall()
+            )
+            by_lang = dict(
+                self.conn.execute("SELECT language, COUNT(*) FROM files GROUP BY language ORDER BY COUNT(*) DESC").fetchall()
+            )
         return {
             "db": str(self.db_path),
             "refresh": self.refresh_info.get("action"),
@@ -2462,35 +2762,36 @@ class CodeGraphQuery:
         }
 
     def summary(self):
-        st = self.status()
-        units = []
-        for row in self.conn.execute(
-            "SELECT u.name, u.metadata_json, "
-            "(SELECT COUNT(*) FROM files f WHERE f.unit = u.name) AS files, "
-            "(SELECT COUNT(*) FROM nodes n WHERE n.unit = u.name AND n.kind = 'symbol') AS symbols "
-            "FROM nodes u WHERE u.kind = 'unit' ORDER BY files DESC, u.name ASC"
-        ):
-            meta = json.loads(row["metadata_json"] or "{}")
-            units.append({
-                "unit": row["name"],
-                "declared": bool(meta.get("declared")),
-                "folder": meta.get("folder"),
-                "allowed_imports": meta.get("allowed_imports", []),
-                "files": row["files"],
-                "symbols": row["symbols"],
-            })
+        with self._read_snapshot():
+            st = self.status()
+            units = []
+            for row in self.conn.execute(
+                "SELECT u.name, u.metadata_json, "
+                "(SELECT COUNT(*) FROM files f WHERE f.unit = u.name) AS files, "
+                "(SELECT COUNT(*) FROM nodes n WHERE n.unit = u.name AND n.kind = 'symbol') AS symbols "
+                "FROM nodes u WHERE u.kind = 'unit' ORDER BY files DESC, u.name ASC"
+            ):
+                meta = json.loads(row["metadata_json"] or "{}")
+                units.append({
+                    "unit": row["name"],
+                    "declared": bool(meta.get("declared")),
+                    "folder": meta.get("folder"),
+                    "allowed_imports": meta.get("allowed_imports", []),
+                    "files": row["files"],
+                    "symbols": row["symbols"],
+                })
 
-        # Top hub files ("god nodes") by inbound degree, excluding tests and generated files
-        hubs = []
-        for row in self.conn.execute(
-            "SELECT n.id, n.qualified_name, n.unit, COUNT(e.src) AS in_degree "
-            "FROM nodes n JOIN edges e ON e.dst = n.id "
-            "WHERE n.kind = 'file' AND n.file NOT LIKE 'docs/%' "
-            "AND n.file NOT LIKE '%/Generated/%' "
-            "AND e.kind IN ('imports', 'references_file', 'handled_by', 'tests') "
-            "GROUP BY n.id ORDER BY in_degree DESC LIMIT 15"
-        ):
-            hubs.append({"file": row["qualified_name"], "unit": row["unit"], "in_degree": row["in_degree"]})
+            # Top hub files ("god nodes") by inbound degree, excluding tests and generated files
+            hubs = []
+            for row in self.conn.execute(
+                "SELECT n.id, n.qualified_name, n.unit, COUNT(e.src) AS in_degree "
+                "FROM nodes n JOIN edges e ON e.dst = n.id "
+                "WHERE n.kind = 'file' AND n.file NOT LIKE 'docs/%' "
+                "AND n.file NOT LIKE '%/Generated/%' "
+                "AND e.kind IN ('imports', 'references_file', 'handled_by', 'tests') "
+                "GROUP BY n.id ORDER BY in_degree DESC LIMIT 15"
+            ):
+                hubs.append({"file": row["qualified_name"], "unit": row["unit"], "in_degree": row["in_degree"]})
 
         return {
             "meta": st["meta"],
@@ -2527,46 +2828,64 @@ class CodeGraphQuery:
                     return True
             return False
 
-        # 1. Exact ID / name / qualified_name
-        exact = self.conn.execute(
-            f"SELECT n.* FROM nodes n WHERE (n.id = ? OR n.name = ? OR n.qualified_name = ?){filter_sql} LIMIT ?",
-            (q, q, q, *filter_params, limit),
-        ).fetchall()
-        if add_rows(exact):
-            return results
+        with self._read_snapshot():
+            # 1. Exact ID / name / qualified_name
+            exact = self.conn.execute(
+                f"SELECT n.* FROM nodes n WHERE (n.id = ? OR n.name = ? OR n.qualified_name = ?){filter_sql} LIMIT ?",
+                (q, q, q, *filter_params, limit),
+            ).fetchall()
+            if add_rows(exact):
+                return results
 
-        # 2. FTS5 search if available (skip FTS when query contains LIKE wildcards/escapes
-        # that FTS tokenization would discard, so literal substring search runs accurately)
-        has_fts = self.conn.execute("SELECT value FROM meta WHERE key = 'has_fts'").fetchone()
-        if has_fts and has_fts[0] == "1" and not any(ch in q for ch in ("%", "\\")):
-            fts_tokens = [f'"{tok}"*' for tok in re.findall(r"[A-Za-z0-9_.-]+", q) if tok]
-            if fts_tokens:
-                fts_q = " AND ".join(fts_tokens)
-                try:
-                    fts_rows = self.conn.execute(
-                        "SELECT n.* FROM nodes_fts f JOIN nodes n ON n.id = f.id "
-                        f"WHERE nodes_fts MATCH ?{filter_sql} LIMIT ?",
-                        (fts_q, *filter_params, limit + len(seen)),
-                    ).fetchall()
-                    if add_rows(fts_rows):
-                        return results
-                except sqlite3.OperationalError:
-                    pass
+            # 2. FTS5 search if available. Skip FTS for single-token queries containing
+            # punctuation/LIKE metacharacters that unicode61 discards (e.g. `_` vs `-`),
+            # and post-filter multi-word FTS results when punctuation is present.
+            has_fts = self.conn.execute("SELECT value FROM meta WHERE key = 'has_fts'").fetchone()
+            has_punct = any(ch in q for ch in ("%", "\\", "_", "-", ".", "/", ":"))
+            has_space = any(ch.isspace() for ch in q)
+            if has_fts and has_fts[0] == "1" and not any(ch in q for ch in ("%", "\\")) and (not has_punct or has_space):
+                fts_tokens = [f'"{tok}"*' for tok in re.findall(r"[A-Za-z0-9_.-]+", q) if tok]
+                if fts_tokens:
+                    fts_q = " AND ".join(fts_tokens)
+                    try:
+                        fetch_cap = (limit + len(seen)) * (4 if has_punct else 1)
+                        fts_rows = self.conn.execute(
+                            "SELECT n.* FROM nodes_fts f JOIN nodes n ON n.id = f.id "
+                            f"WHERE nodes_fts MATCH ?{filter_sql} LIMIT ?",
+                            (fts_q, *filter_params, fetch_cap),
+                        ).fetchall()
+                        if has_punct:
+                            literal_terms = [tok.lower() for tok in q.split() if tok]
+                            filtered_fts = []
+                            for row in fts_rows:
+                                hay = "\n".join((
+                                    row["name"] or "",
+                                    row["qualified_name"] or "",
+                                    row["file"] or "",
+                                    row["summary"] or "",
+                                )).lower()
+                                if all(term in hay for term in literal_terms):
+                                    filtered_fts.append(row)
+                            fts_rows = filtered_fts
+                        if add_rows(fts_rows):
+                            return results
+                    except sqlite3.OperationalError:
+                        pass
 
-        # 3. Substring LIKE fallback with explicit escaping for %, _, and \
-        escaped_q = _escape_like(q)
-        like = f"%{escaped_q}%"
-        prefix = f"{escaped_q}%"
-        like_rows = self.conn.execute(
-            "SELECT n.* FROM nodes n "
-            "WHERE (n.name LIKE ? ESCAPE '\\' OR n.qualified_name LIKE ? ESCAPE '\\' "
-            f"OR n.file LIKE ? ESCAPE '\\' OR n.summary LIKE ? ESCAPE '\\'){filter_sql} "
-            "ORDER BY CASE WHEN n.name LIKE ? ESCAPE '\\' THEN 0 "
-            "WHEN n.qualified_name LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END, length(n.qualified_name) "
-            "LIMIT ?",
-            (like, like, like, like, *filter_params, prefix, prefix, limit + len(seen)),
-        ).fetchall()
-        add_rows(like_rows)
+            # 3. Substring LIKE fallback with explicit escaping for %, _, and \
+            escaped_q = _escape_like(q)
+            like = f"%{escaped_q}%"
+            prefix = f"{escaped_q}%"
+            like_rows = self.conn.execute(
+                "SELECT n.* FROM nodes n "
+                "WHERE (n.name LIKE ? ESCAPE '\\' OR n.qualified_name LIKE ? ESCAPE '\\' "
+                f"OR n.file LIKE ? ESCAPE '\\' OR n.summary LIKE ? ESCAPE '\\'){filter_sql} "
+                "ORDER BY CASE WHEN n.name LIKE ? ESCAPE '\\' THEN 0 "
+                "WHEN n.qualified_name LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END, length(n.qualified_name) "
+                "LIMIT ?",
+                (like, like, like, like, *filter_params, prefix, prefix, limit + len(seen)),
+            ).fetchall()
+            add_rows(like_rows)
         return results
 
     def resolve_target(self, target, preferred_kinds=None):
@@ -2574,101 +2893,106 @@ class CodeGraphQuery:
         t = target.strip()
         if not t:
             return []
-        row = self.conn.execute("SELECT id FROM nodes WHERE id = ?", (t,)).fetchone()
-        if row:
-            return [row["id"]]
+        with self._read_snapshot():
+            row = self.conn.execute("SELECT id FROM nodes WHERE id = ?", (t,)).fetchone()
+            if row:
+                return [row["id"]]
 
-        # Common shorthand prefixes
-        candidates = [
-            f"file:{t}",
-            f"op:{t}",
-            f"command:{t}",
-            f"event:{t}",
-            f"req:{t}",
-            f"adr:{t}",
-            f"rule:{t}",
-            f"unit:{t}",
-            f"table:api:{t}",
-            f"table:accounts:{t}",
-            f"hook:{t}",
-            f"hold:{t}",
-            f"job:{t}",
-            f"provider:{t}",
-            f"harness:{t}",
-            f"schema:{t}",
-        ]
-        found = []
-        for cid in candidates:
-            r = self.conn.execute("SELECT id, kind FROM nodes WHERE id = ?", (cid,)).fetchone()
-            if r:
-                found.append((r["id"], r["kind"]))
-        if found:
-            if preferred_kinds:
-                found.sort(key=lambda x: (0 if x[1] in preferred_kinds else 1, x[0]))
-            return [f[0] for f in found]
+            # Common shorthand prefixes
+            candidates = [
+                f"file:{t}",
+                f"op:{t}",
+                f"command:{t}",
+                f"event:{t}",
+                f"req:{t}",
+                f"adr:{t}",
+                f"rule:{t}",
+                f"unit:{t}",
+                f"table:api:{t}",
+                f"table:accounts:{t}",
+                f"hook:{t}",
+                f"hold:{t}",
+                f"job:{t}",
+                f"provider:{t}",
+                f"harness:{t}",
+                f"schema:{t}",
+            ]
+            found = []
+            for cid in candidates:
+                r = self.conn.execute("SELECT id, kind FROM nodes WHERE id = ?", (cid,)).fetchone()
+                if r:
+                    found.append((r["id"], r["kind"]))
+            if found:
+                if preferred_kinds:
+                    found.sort(key=lambda x: (0 if x[1] in preferred_kinds else 1, x[0]))
+                return [f[0] for f in found]
 
-        # Exact name or qualified_name match
-        rows = self.conn.execute(
-            "SELECT id, kind FROM nodes WHERE name = ? OR qualified_name = ? ORDER BY kind, id LIMIT 10",
-            (t, t),
-        ).fetchall()
-        if rows:
-            ids = [(r["id"], r["kind"]) for r in rows]
-            if preferred_kinds:
-                ids.sort(key=lambda x: (0 if x[1] in preferred_kinds else 1, x[0]))
-            return [i[0] for i in ids]
-
-        # Path match for operations (e.g. /v1/board)
-        if t.startswith("/"):
-            op_rows = self.conn.execute(
-                "SELECT id FROM nodes WHERE kind = 'operation' AND qualified_name LIKE ? ESCAPE '\\' LIMIT 10",
-                (f"% {_escape_like(t)} %",),
+            # Exact name or qualified_name match
+            rows = self.conn.execute(
+                "SELECT id, kind FROM nodes WHERE name = ? OR qualified_name = ? ORDER BY kind, id LIMIT 10",
+                (t, t),
             ).fetchall()
-            if op_rows:
-                return [r["id"] for r in op_rows]
+            if rows:
+                ids = [(r["id"], r["kind"]) for r in rows]
+                if preferred_kinds:
+                    ids.sort(key=lambda x: (0 if x[1] in preferred_kinds else 1, x[0]))
+                return [i[0] for i in ids]
 
-        # Fallback: top search hit
-        hits = self.search(t, limit=5)
-        if preferred_kinds:
-            hits.sort(key=lambda n: 0 if n["kind"] in preferred_kinds else 1)
-        return [h["id"] for h in hits[:1]]
+            # Path match for operations (e.g. /v1/board)
+            if t.startswith("/"):
+                op_rows = self.conn.execute(
+                    "SELECT id FROM nodes WHERE kind = 'operation' AND qualified_name LIKE ? ESCAPE '\\' LIMIT 10",
+                    (f"% {_escape_like(t)} %",),
+                ).fetchall()
+                if op_rows:
+                    return [r["id"] for r in op_rows]
+
+            # Fallback: top search hit
+            hits = self.search(t, limit=5)
+            if preferred_kinds:
+                hits.sort(key=lambda n: 0 if n["kind"] in preferred_kinds else 1)
+            return [h["id"] for h in hits[:1]]
 
     def inspect(self, target):
-        ids = self.resolve_target(target)
-        if not ids:
-            return {"found": False, "target": target, "suggestions": [n["id"] for n in self.search(target, limit=5)]}
-        node_id = ids[0]
-        node = self._row_to_node(self.conn.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone())
+        with self._read_snapshot():
+            ids = self.resolve_target(target)
+            if not ids:
+                return {"found": False, "target": target, "suggestions": [n["id"] for n in self.search(target, limit=5)]}
+            node_id = ids[0]
+            node_row = self.conn.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone()
+            if node_row is None:
+                return {"found": False, "target": target, "suggestions": []}
+            node = self._row_to_node(node_row)
 
-        outbound = collections.defaultdict(list)
-        for row in self.conn.execute(
-            "SELECT e.kind AS ekind, e.line, n.id, n.kind, n.name, n.qualified_name, n.file, n.unit "
-            "FROM edges e JOIN nodes n ON n.id = e.dst WHERE e.src = ? ORDER BY e.kind, n.qualified_name",
-            (node_id,),
-        ):
-            outbound[row["ekind"]].append({
-                "id": row["id"],
-                "kind": row["kind"],
-                "name": row["qualified_name"],
-                "file": row["file"],
-                "unit": row["unit"],
-                "line": row["line"],
-            })
+            outbound = collections.defaultdict(list)
+            for row in self.conn.execute(
+                "SELECT e.kind AS ekind, e.line, n.id, n.kind, n.name, n.qualified_name, n.file, n.unit "
+                "FROM edges e JOIN nodes n ON n.id = e.dst WHERE e.src = ? ORDER BY e.kind, n.qualified_name",
+                (node_id,),
+            ):
+                outbound[row["ekind"]].append({
+                    "id": row["id"],
+                    "kind": row["kind"],
+                    "name": row["qualified_name"],
+                    "file": row["file"],
+                    "unit": row["unit"],
+                    "line": row["line"],
+                })
 
-        inbound = collections.defaultdict(list)
-        for row in self.conn.execute(
-            "SELECT e.kind AS ekind, e.line, n.id, n.kind, n.name, n.qualified_name, n.file, n.unit "
-            "FROM edges e JOIN nodes n ON n.id = e.src WHERE e.dst = ? ORDER BY e.kind, n.qualified_name",
-            (node_id,),
-        ):
-            inbound[row["ekind"]].append({
-                "id": row["id"],
-                "kind": row["kind"],
-                "name": row["qualified_name"],
-                "file": row["file"],
-                "unit": row["unit"],
-                "line": row["line"],
-            })
+            inbound = collections.defaultdict(list)
+            for row in self.conn.execute(
+                "SELECT e.kind AS ekind, e.line, n.id, n.kind, n.name, n.qualified_name, n.file, n.unit "
+                "FROM edges e JOIN nodes n ON n.id = e.src WHERE e.dst = ? ORDER BY e.kind, n.qualified_name",
+                (node_id,),
+            ):
+                inbound[row["ekind"]].append({
+                    "id": row["id"],
+                    "kind": row["kind"],
+                    "name": row["qualified_name"],
+                    "file": row["file"],
+                    "unit": row["unit"],
+                    "line": row["line"],
+                })
 
         return {
             "found": True,
@@ -2679,153 +3003,180 @@ class CodeGraphQuery:
         }
 
     def neighbors(self, target, depth=1, direction="both", edge_kind=None, limit=100):
-        ids = self.resolve_target(target)
-        if not ids:
-            return {"found": False, "target": target}
-        start = ids[0]
-        visited = {start: 0}
-        queue = collections.deque([(start, 0)])
-        collected_edges = []
+        with self._read_snapshot():
+            ids = self.resolve_target(target)
+            if not ids:
+                return {"found": False, "target": target}
+            start = ids[0]
+            if limit <= 0:
+                return {
+                    "found": True,
+                    "root": start,
+                    "depth": depth,
+                    "direction": direction,
+                    "nodes": [],
+                    "edges": [],
+                }
+            visited = {start: 0}
+            queue = collections.deque([(start, 0)])
+            collected_edges = []
 
-        while queue and len(visited) < limit:
-            cur, d = queue.popleft()
-            if d >= depth:
+            while queue:
+                cur, d = queue.popleft()
+                if d >= depth:
+                    continue
+                queries = []
+                if direction in ("both", "out"):
+                    queries.append(("out", "SELECT src, dst, kind, file, line FROM edges WHERE src = ?"))
+                if direction in ("both", "in"):
+                    queries.append(("in", "SELECT src, dst, kind, file, line FROM edges WHERE dst = ?"))
+                for dir_label, sql in queries:
+                    for row in self.conn.execute(sql, (cur,)):
+                        if edge_kind and row["kind"] != edge_kind:
+                            continue
+                        nxt = row["dst"] if dir_label == "out" else row["src"]
+                        # Skip unit hub explosion unless specifically requested
+                        if nxt.startswith("unit:") and not edge_kind and d > 0:
+                            continue
+                        if nxt not in visited:
+                            if len(visited) >= limit:
+                                continue
+                            visited[nxt] = d + 1
+                            queue.append((nxt, d + 1))
+                        collected_edges.append({
+                            "src": row["src"],
+                            "dst": row["dst"],
+                            "kind": row["kind"],
+                            "file": row["file"],
+                            "line": row["line"],
+                        })
+
+            node_rows = {}
+            if visited:
+                placeholders = ",".join("?" * len(visited))
+                for r in self.conn.execute(f"SELECT * FROM nodes WHERE id IN ({placeholders})", list(visited.keys())):
+                    n = self._row_to_node(r)
+                    n["distance"] = visited[r["id"]]
+                    node_rows[r["id"]] = n
+
+        admitted_edges = []
+        seen_edges = set()
+        for e in collected_edges:
+            if e["src"] not in node_rows or e["dst"] not in node_rows:
                 continue
-            queries = []
-            if direction in ("both", "out"):
-                queries.append(("out", "SELECT src, dst, kind, file, line FROM edges WHERE src = ?"))
-            if direction in ("both", "in"):
-                queries.append(("in", "SELECT src, dst, kind, file, line FROM edges WHERE dst = ?"))
-            for dir_label, sql in queries:
-                for row in self.conn.execute(sql, (cur,)):
-                    if edge_kind and row["kind"] != edge_kind:
-                        continue
-                    nxt = row["dst"] if dir_label == "out" else row["src"]
-                    # Skip unit hub explosion unless specifically requested
-                    if nxt.startswith("unit:") and not edge_kind and d > 0:
-                        continue
-                    collected_edges.append({
-                        "src": row["src"],
-                        "dst": row["dst"],
-                        "kind": row["kind"],
-                        "file": row["file"],
-                        "line": row["line"],
-                    })
-                    if nxt not in visited and len(visited) < limit:
-                        visited[nxt] = d + 1
-                        queue.append((nxt, d + 1))
+            ekey = (e["src"], e["dst"], e["kind"], e["file"], e["line"])
+            if ekey in seen_edges:
+                continue
+            seen_edges.add(ekey)
+            admitted_edges.append(e)
+            if len(admitted_edges) >= limit * 3:
+                break
 
-        node_rows = {}
-        if visited:
-            placeholders = ",".join("?" * len(visited))
-            for r in self.conn.execute(f"SELECT * FROM nodes WHERE id IN ({placeholders})", list(visited.keys())):
-                n = self._row_to_node(r)
-                n["distance"] = visited[r["id"]]
-                node_rows[r["id"]] = n
         return {
             "found": True,
             "root": start,
             "depth": depth,
             "direction": direction,
             "nodes": sorted(node_rows.values(), key=lambda n: (n["distance"], n["kind"], n["id"])),
-            "edges": collected_edges[: limit * 3],
+            "edges": admitted_edges,
         }
 
     def impact(self, targets, depth=2):
         """Compute blast radius (affected files, units, seams, and tests)."""
         if isinstance(targets, str):
             targets = [targets]
-        seed_ids = []
-        unresolved = []
-        for t in targets:
-            ids = self.resolve_target(t)
-            if ids:
-                seed_ids.extend(ids[:2])
-            else:
-                unresolved.append(t)
-        seed_ids = list(dict.fromkeys(seed_ids))
-        if not seed_ids:
-            return {"found": False, "targets": targets, "unresolved": unresolved}
-
-        # Expand seed files to include symbols defined in those files
-        expanded_seeds = set(seed_ids)
-        for sid in list(seed_ids):
-            if sid.startswith("file:"):
-                for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'defined_in'", (sid,)):
-                    expanded_seeds.add(r["src"])
-
-        visited = {s: 0 for s in expanded_seeds}
-        queue = collections.deque((s, 0) for s in expanded_seeds)
-
-        # Follow dependency & cross-boundary edges (avoid exploding through shared hubs)
-        SKIP_INBOUND = {"belongs_to", "links_to", "cites_rule", "cites_adr", "emits_event", "opens_hold", "closes_hold"}
-        SEAM_BRIDGE_KINDS = {"handled_by", "routed_to", "executes_command"}
-        while queue:
-            cur, d = queue.popleft()
-            if d >= depth:
-                continue
-            # Inbound: who depends on cur?
-            for r in self.conn.execute("SELECT src, kind FROM edges WHERE dst = ?", (cur,)):
-                if r["kind"] in SKIP_INBOUND or r["src"].startswith("unit:"):
-                    continue
-                # Don't fan out from a shared controller file reached indirectly into unrelated ops
-                if d > 0 and cur.startswith("file:") and r["kind"] == "handled_by":
-                    continue
-                step = 0 if (r["kind"] in SEAM_BRIDGE_KINDS and r["src"].startswith(("command:", "op:", "route:"))) else 1
-                next_d = d + step
-                if next_d <= depth and (r["src"] not in visited or next_d < visited[r["src"]]):
-                    visited[r["src"]] = next_d
-                    queue.append((r["src"], next_d))
-            # Outbound structural seams (op -> route/command -> entry -> event, generator -> generated)
-            for r in self.conn.execute(
-                "SELECT dst, kind FROM edges WHERE src = ? AND kind IN "
-                "('routed_to', 'executes_command', 'handled_by', 'emits_event', 'triggers_hook', 'generates', 'dispatches_command', 'maps_table')",
-                (cur,),
-            ):
-                if d > 0 and r["kind"] == "dispatches_command":
-                    continue
-                step = 0 if (r["kind"] in SEAM_BRIDGE_KINDS and r["dst"].startswith(("command:", "op:", "route:"))) else 1
-                next_d = d + step
-                if next_d <= depth and (r["dst"] not in visited or next_d < visited[r["dst"]]):
-                    visited[r["dst"]] = next_d
-                    queue.append((r["dst"], next_d))
-
-        affected_files = set()
-        affected_tests = set()
-        affected_units = set()
-        affected_ops = set()
-        affected_cmds = set()
-        affected_events = set()
-        affected_reqs = set()
-        affected_tables = set()
-
-        placeholders = ",".join("?" * len(visited))
-        for r in self.conn.execute(f"SELECT id, kind, name, qualified_name, file, unit, metadata_json FROM nodes WHERE id IN ({placeholders})", list(visited.keys())):
-            k = r["kind"]
-            if r["unit"]:
-                affected_units.add(r["unit"])
-            if k == "file":
-                meta = json.loads(r["metadata_json"] or "{}")
-                if meta.get("role") == "test":
-                    affected_tests.add(r["file"])
+        with self._read_snapshot():
+            seed_ids = []
+            unresolved = []
+            for t in targets:
+                ids = self.resolve_target(t)
+                if ids:
+                    seed_ids.extend(ids[:2])
                 else:
-                    affected_files.add(r["file"])
-            elif k == "symbol" and r["file"]:
-                f_row = self.conn.execute("SELECT role FROM files WHERE path = ?", (r["file"],)).fetchone()
-                if f_row and f_row["role"] == "test":
-                    affected_tests.add(r["file"])
-                else:
-                    affected_files.add(r["file"])
-            elif k == "operation":
-                affected_ops.add(r["name"])
-            elif k == "command":
-                affected_cmds.add(r["name"])
-            elif k == "event":
-                affected_events.add(r["name"])
-            elif k == "requirement":
-                affected_reqs.add(r["name"])
-            elif k == "table":
-                affected_tables.add(r["qualified_name"])
+                    unresolved.append(t)
+            seed_ids = list(dict.fromkeys(seed_ids))
+            if not seed_ids:
+                return {"found": False, "targets": targets, "unresolved": unresolved}
+
+            # Expand seed files to include symbols defined in those files
+            expanded_seeds = set(seed_ids)
+            for sid in list(seed_ids):
+                if sid.startswith("file:"):
+                    for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'defined_in'", (sid,)):
+                        expanded_seeds.add(r["src"])
+
+            visited = {s: 0 for s in expanded_seeds}
+            queue = collections.deque((s, 0) for s in expanded_seeds)
+
+            # Follow dependency & cross-boundary edges (avoid exploding through shared hubs)
+            SKIP_INBOUND = {"belongs_to", "links_to", "cites_rule", "cites_adr", "emits_event", "opens_hold", "closes_hold"}
+            SEAM_BRIDGE_KINDS = {"handled_by", "routed_to", "executes_command"}
+            while queue:
+                cur, d = queue.popleft()
+                if d >= depth:
+                    continue
+                # Inbound: who depends on cur?
+                for r in self.conn.execute("SELECT src, kind FROM edges WHERE dst = ?", (cur,)):
+                    if r["kind"] in SKIP_INBOUND or r["src"].startswith("unit:"):
+                        continue
+                    # Don't fan out from a shared controller file reached indirectly into unrelated ops
+                    if d > 0 and cur.startswith("file:") and r["kind"] == "handled_by":
+                        continue
+                    step = 0 if (r["kind"] in SEAM_BRIDGE_KINDS and r["src"].startswith(("command:", "op:", "route:"))) else 1
+                    next_d = d + step
+                    if next_d <= depth and (r["src"] not in visited or next_d < visited[r["src"]]):
+                        visited[r["src"]] = next_d
+                        queue.append((r["src"], next_d))
+                # Outbound structural seams (op -> route/command -> entry -> event, generator -> generated)
+                for r in self.conn.execute(
+                    "SELECT dst, kind FROM edges WHERE src = ? AND kind IN "
+                    "('routed_to', 'executes_command', 'handled_by', 'emits_event', 'triggers_hook', 'generates', 'dispatches_command', 'maps_table')",
+                    (cur,),
+                ):
+                    if d > 0 and r["kind"] == "dispatches_command":
+                        continue
+                    step = 0 if (r["kind"] in SEAM_BRIDGE_KINDS and r["dst"].startswith(("command:", "op:", "route:"))) else 1
+                    next_d = d + step
+                    if next_d <= depth and (r["dst"] not in visited or next_d < visited[r["dst"]]):
+                        visited[r["dst"]] = next_d
+                        queue.append((r["dst"], next_d))
+
+            affected_files = set()
+            affected_tests = set()
+            affected_units = set()
+            affected_ops = set()
+            affected_cmds = set()
+            affected_events = set()
+            affected_reqs = set()
+            affected_tables = set()
+
+            placeholders = ",".join("?" * len(visited))
+            for r in self.conn.execute(f"SELECT id, kind, name, qualified_name, file, unit, metadata_json FROM nodes WHERE id IN ({placeholders})", list(visited.keys())):
+                k = r["kind"]
+                if r["unit"]:
+                    affected_units.add(r["unit"])
+                if k == "file":
+                    meta = json.loads(r["metadata_json"] or "{}")
+                    if meta.get("role") == "test":
+                        affected_tests.add(r["file"])
+                    else:
+                        affected_files.add(r["file"])
+                elif k == "symbol" and r["file"]:
+                    f_row = self.conn.execute("SELECT role FROM files WHERE path = ?", (r["file"],)).fetchone()
+                    if f_row and f_row["role"] == "test":
+                        affected_tests.add(r["file"])
+                    else:
+                        affected_files.add(r["file"])
+                elif k == "operation":
+                    affected_ops.add(r["name"])
+                elif k == "command":
+                    affected_cmds.add(r["name"])
+                elif k == "event":
+                    affected_events.add(r["name"])
+                elif k == "requirement":
+                    affected_reqs.add(r["name"])
+                elif k == "table":
+                    affected_tables.add(r["qualified_name"])
 
         return {
             "found": True,
@@ -2851,6 +3202,7 @@ class CodeGraphQuery:
             return {"found": False, "base": base, "error": head_err, "changed_files": [], "impact": None}
 
         changed = set()
+        non_utf8 = set()
         for cmd in (
             ["git", "-C", str(self.root), "diff", "--name-only", "-z", f"{base_sha}...{head_sha}", "--"],
             ["git", "-C", str(self.root), "diff", "--name-only", "-z", "--"],
@@ -2860,69 +3212,84 @@ class CodeGraphQuery:
             if proc.returncode != 0:
                 git_err = proc.stderr.decode("utf-8", errors="replace").strip() or f"git diff exited with {proc.returncode}"
                 return {"found": False, "base": base, "error": git_err, "changed_files": [], "impact": None}
-            for raw_path in proc.stdout.split(b"\x00"):
-                if raw_path:
-                    changed.add(raw_path.decode("utf-8", errors="replace"))
+            utf8_paths, raw_non_utf8 = _parse_git_z_paths(proc.stdout)
+            changed.update(utf8_paths)
+            non_utf8.update(raw_non_utf8)
 
-        if not changed:
+        non_utf8_formatted = [_format_non_utf8_path(raw) for raw in sorted(non_utf8)]
+        if not changed and not non_utf8_formatted:
             return {"found": True, "base": base, "base_sha": base_sha, "changed_files": [], "impact": None}
-        res = self.impact(sorted(changed), depth=depth)
-        return {"found": True, "base": base, "base_sha": base_sha, "changed_files": sorted(changed), "impact": res}
+
+        res = self.impact(sorted(changed), depth=depth) if changed else None
+        out = {
+            "found": True,
+            "base": base,
+            "base_sha": base_sha,
+            "changed_files": sorted(changed),
+            "impact": res,
+        }
+        if non_utf8_formatted:
+            out["non_utf8_changed_files"] = non_utf8_formatted
+        return out
 
     def trace_operation(self, target):
-        ids = self.resolve_target(target, preferred_kinds={"operation"})
-        op_id = next((i for i in ids if i.startswith("op:")), None)
-        if not op_id:
-            return {"found": False, "target": target}
-        op_node = self._row_to_node(self.conn.execute("SELECT * FROM nodes WHERE id = ?", (op_id,)).fetchone())
+        with self._read_snapshot():
+            ids = self.resolve_target(target, preferred_kinds={"operation"})
+            op_id = next((i for i in ids if i.startswith("op:")), None)
+            if not op_id:
+                return {"found": False, "target": target}
+            op_row = self.conn.execute("SELECT * FROM nodes WHERE id = ?", (op_id,)).fetchone()
+            if op_row is None:
+                return {"found": False, "target": target}
+            op_node = self._row_to_node(op_row)
 
-        routes = [r["dst"] for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'routed_to'", (op_id,))]
-        handlers = set()
-        for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'handled_by'", (op_id,)):
-            handlers.add(r["dst"])
-        for rt in routes:
-            for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'handled_by'", (rt,)):
+            routes = [r["dst"] for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'routed_to'", (op_id,))]
+            handlers = set()
+            for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'handled_by'", (op_id,)):
                 handlers.add(r["dst"])
+            for rt in routes:
+                for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'handled_by'", (rt,)):
+                    handlers.add(r["dst"])
 
-        commands = [r["dst"] for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'executes_command'", (op_id,))]
-        entries, events, hooks, holds, tables = set(), set(), set(), set(), set()
-        for cmd in commands:
-            for r in self.conn.execute("SELECT dst, kind FROM edges WHERE src = ?", (cmd,)):
-                if r["kind"] == "handled_by":
-                    entries.add(r["dst"])
-                elif r["kind"] == "emits_event":
-                    events.add(r["dst"])
-                elif r["kind"] == "triggers_hook":
-                    hooks.add(r["dst"])
-                elif r["kind"] in ("opens_hold", "closes_hold"):
-                    holds.add((r["kind"], r["dst"]))
-        for entry in list(entries):
-            if entry.startswith("file:"):
-                for r in self.conn.execute("SELECT dst, kind FROM edges WHERE src = ?", (entry,)):
-                    if r["kind"] == "references_table":
-                        tables.add(r["dst"])
+            commands = [r["dst"] for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'executes_command'", (op_id,))]
+            entries, events, hooks, holds, tables = set(), set(), set(), set(), set()
+            for cmd in commands:
+                for r in self.conn.execute("SELECT dst, kind FROM edges WHERE src = ?", (cmd,)):
+                    if r["kind"] == "handled_by":
+                        entries.add(r["dst"])
                     elif r["kind"] == "emits_event":
                         events.add(r["dst"])
+                    elif r["kind"] == "triggers_hook":
+                        hooks.add(r["dst"])
+                    elif r["kind"] in ("opens_hold", "closes_hold"):
+                        holds.add((r["kind"], r["dst"]))
+            for entry in list(entries):
+                if entry.startswith("file:"):
+                    for r in self.conn.execute("SELECT dst, kind FROM edges WHERE src = ?", (entry,)):
+                        if r["kind"] == "references_table":
+                            tables.add(r["dst"])
+                        elif r["kind"] == "emits_event":
+                            events.add(r["dst"])
 
-        schemas = [r["dst"] for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'uses_schema'", (op_id,))]
-        swift_callers = [r["src"] for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'calls_operation'", (op_id,))]
+            schemas = [r["dst"] for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'uses_schema'", (op_id,))]
+            swift_callers = [r["src"] for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'calls_operation'", (op_id,))]
 
-        # Requirements and tests touching the controllers, entries, or callers
-        related_files = set()
-        for nid in list(handlers) + list(entries) + swift_callers:
-            row = self.conn.execute("SELECT file FROM nodes WHERE id = ?", (nid,)).fetchone()
-            if row and row["file"]:
-                related_files.add(f"file:{row['file']}")
-        reqs = set()
-        tests = set()
-        for rf in related_files:
-            for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'cites_requirement'", (rf,)):
-                reqs.add(r["dst"])
-            for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'tests'", (rf,)):
-                tests.add(r["src"])
-            f_row = self.conn.execute("SELECT role, path FROM files WHERE path = ?", (rf.removeprefix("file:"),)).fetchone()
-            if f_row and f_row["role"] == "test":
-                tests.add(rf)
+            # Requirements and tests touching the controllers, entries, or callers
+            related_files = set()
+            for nid in list(handlers) + list(entries) + swift_callers:
+                row = self.conn.execute("SELECT file FROM nodes WHERE id = ?", (nid,)).fetchone()
+                if row and row["file"]:
+                    related_files.add(f"file:{row['file']}")
+            reqs = set()
+            tests = set()
+            for rf in related_files:
+                for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'cites_requirement'", (rf,)):
+                    reqs.add(r["dst"])
+                for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'tests'", (rf,)):
+                    tests.add(r["src"])
+                f_row = self.conn.execute("SELECT role, path FROM files WHERE path = ?", (rf.removeprefix("file:"),)).fetchone()
+                if f_row and f_row["role"] == "test":
+                    tests.add(rf)
 
         return {
             "found": True,
@@ -2942,28 +3309,32 @@ class CodeGraphQuery:
         }
 
     def trace_requirement(self, req):
-        ids = self.resolve_target(req, preferred_kinds={"requirement"})
-        req_id = next((i for i in ids if i.startswith("req:")), None)
-        if not req_id:
-            return {"found": False, "target": req}
-        node = self._row_to_node(self.conn.execute("SELECT * FROM nodes WHERE id = ?", (req_id,)).fetchone())
-        by_unit = collections.defaultdict(list)
-        tests = []
-        adrs = []
-        for r in self.conn.execute(
-            "SELECT n.id, n.kind, n.qualified_name, n.file, n.unit, n.metadata_json "
-            "FROM edges e JOIN nodes n ON n.id = e.src WHERE e.dst = ? AND e.kind = 'cites_requirement' "
-            "ORDER BY n.unit, n.qualified_name",
-            (req_id,),
-        ):
-            meta = json.loads(r["metadata_json"] or "{}")
-            role = meta.get("role")
-            if role == "adr":
-                adrs.append(r["qualified_name"])
-            elif role == "test":
-                tests.append(r["qualified_name"])
-            else:
-                by_unit[r["unit"] or "other"].append(r["qualified_name"])
+        with self._read_snapshot():
+            ids = self.resolve_target(req, preferred_kinds={"requirement"})
+            req_id = next((i for i in ids if i.startswith("req:")), None)
+            if not req_id:
+                return {"found": False, "target": req}
+            req_row = self.conn.execute("SELECT * FROM nodes WHERE id = ?", (req_id,)).fetchone()
+            if req_row is None:
+                return {"found": False, "target": req}
+            node = self._row_to_node(req_row)
+            by_unit = collections.defaultdict(list)
+            tests = []
+            adrs = []
+            for r in self.conn.execute(
+                "SELECT n.id, n.kind, n.qualified_name, n.file, n.unit, n.metadata_json "
+                "FROM edges e JOIN nodes n ON n.id = e.src WHERE e.dst = ? AND e.kind = 'cites_requirement' "
+                "ORDER BY n.unit, n.qualified_name",
+                (req_id,),
+            ):
+                meta = json.loads(r["metadata_json"] or "{}")
+                role = meta.get("role")
+                if role == "adr":
+                    adrs.append(r["qualified_name"])
+                elif role == "test":
+                    tests.append(r["qualified_name"])
+                else:
+                    by_unit[r["unit"] or "other"].append(r["qualified_name"])
         return {
             "found": True,
             "requirement": node,
@@ -2973,27 +3344,31 @@ class CodeGraphQuery:
         }
 
     def trace_event(self, event_name):
-        ids = self.resolve_target(event_name, preferred_kinds={"event"})
-        ev_id = next((i for i in ids if i.startswith("event:")), None)
-        if not ev_id:
-            return {"found": False, "target": event_name}
-        node = self._row_to_node(self.conn.execute("SELECT * FROM nodes WHERE id = ?", (ev_id,)).fetchone())
-        payload_files = [r["dst"] for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'schema_file'", (ev_id,))]
-        emitters = []
-        readers = []
-        tests = []
-        for r in self.conn.execute(
-            "SELECT e.kind AS ekind, n.id, n.kind, n.qualified_name, n.unit, n.metadata_json "
-            "FROM edges e JOIN nodes n ON n.id = e.src WHERE e.dst = ? ORDER BY e.kind, n.qualified_name",
-            (ev_id,),
-        ):
-            meta = json.loads(r["metadata_json"] or "{}")
-            if meta.get("role") == "test":
-                tests.append(r["qualified_name"])
-            elif r["ekind"] == "emits_event":
-                emitters.append({"id": r["id"], "kind": r["kind"], "name": r["qualified_name"]})
-            else:
-                readers.append({"id": r["id"], "kind": r["kind"], "name": r["qualified_name"], "unit": r["unit"]})
+        with self._read_snapshot():
+            ids = self.resolve_target(event_name, preferred_kinds={"event"})
+            ev_id = next((i for i in ids if i.startswith("event:")), None)
+            if not ev_id:
+                return {"found": False, "target": event_name}
+            ev_row = self.conn.execute("SELECT * FROM nodes WHERE id = ?", (ev_id,)).fetchone()
+            if ev_row is None:
+                return {"found": False, "target": event_name}
+            node = self._row_to_node(ev_row)
+            payload_files = [r["dst"] for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'schema_file'", (ev_id,))]
+            emitters = []
+            readers = []
+            tests = []
+            for r in self.conn.execute(
+                "SELECT e.kind AS ekind, n.id, n.kind, n.qualified_name, n.unit, n.metadata_json "
+                "FROM edges e JOIN nodes n ON n.id = e.src WHERE e.dst = ? ORDER BY e.kind, n.qualified_name",
+                (ev_id,),
+            ):
+                meta = json.loads(r["metadata_json"] or "{}")
+                if meta.get("role") == "test":
+                    tests.append(r["qualified_name"])
+                elif r["ekind"] == "emits_event":
+                    emitters.append({"id": r["id"], "kind": r["kind"], "name": r["qualified_name"]})
+                else:
+                    readers.append({"id": r["id"], "kind": r["kind"], "name": r["qualified_name"], "unit": r["unit"]})
         return {
             "found": True,
             "event": node,
@@ -3004,111 +3379,119 @@ class CodeGraphQuery:
         }
 
     def trace_table(self, table_name):
-        ids = self.resolve_target(table_name, preferred_kinds={"table"})
-        t_ids = [i for i in ids if i.startswith("table:")]
-        if not t_ids:
+        with self._read_snapshot():
+            ids = self.resolve_target(table_name, preferred_kinds={"table"})
+            t_ids = [i for i in ids if i.startswith("table:")]
+            if not t_ids:
+                return {"found": False, "target": table_name}
+            results = []
+            for tid in t_ids:
+                t_row = self.conn.execute("SELECT * FROM nodes WHERE id = ?", (tid,)).fetchone()
+                if t_row is None:
+                    continue
+                node = self._row_to_node(t_row)
+                fk_out = [
+                    {"table": r["dst"], "metadata": json.loads(r["metadata_json"] or "{}")}
+                    for r in self.conn.execute(
+                        "SELECT dst, metadata_json FROM edges WHERE src = ? AND kind = 'foreign_key' ORDER BY dst, discriminator",
+                        (tid,),
+                    )
+                ]
+                fk_in = [
+                    {"table": r["src"], "metadata": json.loads(r["metadata_json"] or "{}")}
+                    for r in self.conn.execute(
+                        "SELECT src, metadata_json FROM edges WHERE dst = ? AND kind = 'foreign_key' ORDER BY src, discriminator",
+                        (tid,),
+                    )
+                ]
+                models = [r["src"] for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'maps_table'", (tid,))]
+                refs = [r["src"] for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'references_table'", (tid,))]
+                results.append({
+                    "table": node,
+                    "foreign_keys_out": fk_out,
+                    "foreign_keys_in": fk_in,
+                    "models": sorted(models),
+                    "referenced_by": sorted(refs),
+                })
+        if not results:
             return {"found": False, "target": table_name}
-        results = []
-        for tid in t_ids:
-            node = self._row_to_node(self.conn.execute("SELECT * FROM nodes WHERE id = ?", (tid,)).fetchone())
-            fk_out = [
-                {"table": r["dst"], "metadata": json.loads(r["metadata_json"] or "{}")}
-                for r in self.conn.execute(
-                    "SELECT dst, metadata_json FROM edges WHERE src = ? AND kind = 'foreign_key' ORDER BY dst, discriminator",
-                    (tid,),
-                )
-            ]
-            fk_in = [
-                {"table": r["src"], "metadata": json.loads(r["metadata_json"] or "{}")}
-                for r in self.conn.execute(
-                    "SELECT src, metadata_json FROM edges WHERE dst = ? AND kind = 'foreign_key' ORDER BY src, discriminator",
-                    (tid,),
-                )
-            ]
-            models = [r["src"] for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'maps_table'", (tid,))]
-            refs = [r["src"] for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'references_table'", (tid,))]
-            results.append({
-                "table": node,
-                "foreign_keys_out": fk_out,
-                "foreign_keys_in": fk_in,
-                "models": sorted(models),
-                "referenced_by": sorted(refs),
-            })
         return {"found": True, "tables": results}
 
     def shortest_path(self, source, target, max_depth=6):
-        s_ids = self.resolve_target(source)
-        t_ids = self.resolve_target(target)
-        if not s_ids or not t_ids:
-            return {"found": False, "source": source, "target": target, "resolved_source": s_ids, "resolved_target": t_ids}
-        start, goal = s_ids[0], t_ids[0]
-        if start == goal:
-            return {"found": True, "source": start, "target": goal, "length": 0, "path": [start], "hops": []}
+        with self._read_snapshot():
+            s_ids = self.resolve_target(source)
+            t_ids = self.resolve_target(target)
+            if not s_ids or not t_ids:
+                return {"found": False, "source": source, "target": target, "resolved_source": s_ids, "resolved_target": t_ids}
+            start, goal = s_ids[0], t_ids[0]
+            if start == goal:
+                return {"found": True, "source": start, "target": goal, "length": 0, "path": [start], "hops": []}
 
-        # Undirected BFS avoiding noisy unit hubs
-        parent = {start: None}
-        queue = collections.deque([(start, 0)])
-        while queue:
-            cur, d = queue.popleft()
-            if d >= max_depth:
-                continue
-            for row in self.conn.execute(
-                "SELECT src, dst, kind FROM edges WHERE src = ? OR dst = ?",
-                (cur, cur),
-            ):
-                if row["kind"] == "belongs_to":
+            # Undirected BFS avoiding noisy unit hubs
+            parent = {start: None}
+            queue = collections.deque([(start, 0)])
+            while queue:
+                cur, d = queue.popleft()
+                if d >= max_depth:
                     continue
-                nxt = row["dst"] if row["src"] == cur else row["src"]
-                if nxt.startswith("unit:") and nxt != goal:
-                    continue
-                if nxt not in parent:
-                    parent[nxt] = (cur, row["src"], row["dst"], row["kind"])
-                    if nxt == goal:
-                        hops = []
-                        node_cur = goal
-                        while parent[node_cur] is not None:
-                            prev, esrc, edst, ekind = parent[node_cur]
-                            hops.append({"src": esrc, "dst": edst, "kind": ekind})
-                            node_cur = prev
-                        hops.reverse()
-                        return {"found": True, "source": start, "target": goal, "length": len(hops), "hops": hops}
-                    queue.append((nxt, d + 1))
+                for row in self.conn.execute(
+                    "SELECT src, dst, kind FROM edges WHERE src = ? OR dst = ?",
+                    (cur, cur),
+                ):
+                    if row["kind"] == "belongs_to":
+                        continue
+                    nxt = row["dst"] if row["src"] == cur else row["src"]
+                    if nxt.startswith("unit:") and nxt != goal:
+                        continue
+                    if nxt not in parent:
+                        parent[nxt] = (cur, row["src"], row["dst"], row["kind"])
+                        if nxt == goal:
+                            hops = []
+                            node_cur = goal
+                            while parent[node_cur] is not None:
+                                prev, esrc, edst, ekind = parent[node_cur]
+                                hops.append({"src": esrc, "dst": edst, "kind": ekind})
+                                node_cur = prev
+                            hops.reverse()
+                            return {"found": True, "source": start, "target": goal, "length": len(hops), "hops": hops}
+                        queue.append((nxt, d + 1))
         return {"found": False, "source": start, "target": goal, "max_depth": max_depth}
 
     def unit_deps(self, unit_filter=None):
-        units = []
-        for row in self.conn.execute("SELECT name, metadata_json FROM nodes WHERE kind = 'unit' ORDER BY name"):
-            meta = json.loads(row["metadata_json"] or "{}")
-            if not meta.get("declared"):
-                continue
-            uname = row["name"]
-            if unit_filter and uname != unit_filter:
-                continue
-            observed_imports = [
-                r["target_unit"]
-                for r in self.conn.execute(
-                    "SELECT DISTINCT CASE WHEN e.dst LIKE 'unit:%' THEN substr(e.dst, 6) ELSE n2.unit END AS target_unit "
-                    "FROM edges e "
-                    "JOIN nodes n1 ON n1.id = e.src "
-                    "JOIN nodes n2 ON n2.id = e.dst "
-                    "WHERE n1.unit = ? AND e.kind = 'imports' "
-                    "AND (CASE WHEN e.dst LIKE 'unit:%' THEN substr(e.dst, 6) ELSE n2.unit END) != ? "
-                    "ORDER BY target_unit",
-                    (uname, uname),
-                )
-            ]
-            op_calls = self.conn.execute(
-                "SELECT COUNT(DISTINCT e.dst) FROM edges e JOIN nodes n ON n.id = e.src "
-                "WHERE n.unit = ? AND e.kind = 'calls_operation'",
-                (uname,),
-            ).fetchone()[0]
-            units.append({
-                "unit": uname,
-                "folder": meta.get("folder"),
-                "allowed_imports": meta.get("allowed_imports", []),
-                "observed_imports": observed_imports,
-                "api_operations_called": op_calls,
-            })
+        with self._read_snapshot():
+            units = []
+            for row in self.conn.execute("SELECT name, metadata_json FROM nodes WHERE kind = 'unit' ORDER BY name"):
+                meta = json.loads(row["metadata_json"] or "{}")
+                if not meta.get("declared"):
+                    continue
+                uname = row["name"]
+                if unit_filter and uname != unit_filter:
+                    continue
+                observed_imports = [
+                    r["target_unit"]
+                    for r in self.conn.execute(
+                        "SELECT DISTINCT CASE WHEN e.dst LIKE 'unit:%' THEN substr(e.dst, 6) ELSE n2.unit END AS target_unit "
+                        "FROM edges e "
+                        "JOIN nodes n1 ON n1.id = e.src "
+                        "JOIN nodes n2 ON n2.id = e.dst "
+                        "WHERE n1.unit = ? AND e.kind = 'imports' "
+                        "AND (CASE WHEN e.dst LIKE 'unit:%' THEN substr(e.dst, 6) ELSE n2.unit END) != ? "
+                        "ORDER BY target_unit",
+                        (uname, uname),
+                    )
+                ]
+                op_calls = self.conn.execute(
+                    "SELECT COUNT(DISTINCT e.dst) FROM edges e JOIN nodes n ON n.id = e.src "
+                    "WHERE n.unit = ? AND e.kind = 'calls_operation'",
+                    (uname,),
+                ).fetchone()[0]
+                units.append({
+                    "unit": uname,
+                    "folder": meta.get("folder"),
+                    "allowed_imports": meta.get("allowed_imports", []),
+                    "observed_imports": observed_imports,
+                    "api_operations_called": op_calls,
+                })
         return {"units": units}
 
 
@@ -3242,10 +3625,17 @@ def format_text(command, data):
     if command == "changed-impact":
         if not data.get("found", True):
             return f"Error comparing against {data.get('base')}: {data.get('error', 'git comparison failed')}"
-        if not data["changed_files"]:
+        non_utf8 = data.get("non_utf8_changed_files", [])
+        if not data["changed_files"] and not non_utf8:
             return f"No changed files relative to {data['base']}."
-        head = f"Changed files vs {data['base']} ({len(data['changed_files'])}): {', '.join(data['changed_files'][:15])}\n"
-        return head + format_text("impact", data["impact"])
+        lines = []
+        if data["changed_files"]:
+            lines.append(f"Changed files vs {data['base']} ({len(data['changed_files'])}): {', '.join(data['changed_files'][:15])}")
+        if non_utf8:
+            lines.append(f"Skipped non-UTF-8 changed files ({len(non_utf8)}): {', '.join(non_utf8[:15])}")
+        if data.get("impact") is not None:
+            lines.append(format_text("impact", data["impact"]))
+        return "\n".join(lines)
 
     if command == "trace-op":
         if not data.get("found"):

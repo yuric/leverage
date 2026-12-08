@@ -28,6 +28,7 @@ import tempfile  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
 import unittest  # noqa: E402
+import unittest.mock  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 
@@ -648,9 +649,10 @@ class FixtureCodeGraphTests(unittest.TestCase):
             self.assertTrue(g.inspect("hook:task.after_claim")["found"])
 
     def test_refuses_to_overwrite_unrelated_file_or_symlinked_cache(self):
-        # 1. Existing non-empty unrelated text file must NEVER be overwritten
+        # 1. Existing non-empty unrelated text file must NEVER be overwritten or modified
         unrelated = self.root / "important.txt"
         unrelated.write_text("do not overwrite me\n", encoding="utf-8")
+        unrelated_mtime_before = unrelated.stat().st_mtime_ns
         with self.assertRaises(ValueError):
             CG.ensure_fresh(self.root, unrelated)
         with self.assertRaises(ValueError):
@@ -665,7 +667,9 @@ class FixtureCodeGraphTests(unittest.TestCase):
         )
         self.assertNotEqual(cli_proc.returncode, 0)
         self.assertEqual(unrelated.read_text(encoding="utf-8"), "do not overwrite me\n")
-        self.assertFalse(Path(str(unrelated) + ".lock").exists())
+        self.assertEqual(unrelated.stat().st_mtime_ns, unrelated_mtime_before)
+        for suf in ("-wal", "-shm", "-journal", ".lock"):
+            self.assertFalse(Path(str(unrelated) + suf).exists())
 
         # 2. Existing 0-byte file must also be refused
         empty_file = self.root / "empty.dat"
@@ -870,7 +874,12 @@ class FixtureCodeGraphTests(unittest.TestCase):
             self.assertIn(tricky_rel, ci["changed_files"])
 
     def test_filtered_search_applies_filters_before_limit_and_escapes_like(self):
-        # Add many files/symbols containing "task" plus LIKE metacharacter lookalikes
+        # Add many files/symbols containing "task" plus LIKE/FTS punctuation lookalikes
+        _write(
+            self.root,
+            "docs/alpha-beta.md",
+            "# alpha-beta\nHyphenated doc that must NOT match literal alpha_beta.\n",
+        )
         _write(
             self.root,
             "scripts/task_like_probe.py",
@@ -893,7 +902,7 @@ def task_helper_four():
     return 6
 """,
         )
-        subprocess.run(["git", "-C", str(self.root), "add", "scripts/task_like_probe.py"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "add", "docs/alpha-beta.md", "scripts/task_like_probe.py"], check=True)
 
         with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=True) as g:
             # Filtered search must apply kind='operation' BEFORE LIMIT
@@ -901,11 +910,12 @@ def task_helper_four():
             self.assertEqual(len(ops), 2)
             self.assertTrue(all(h["kind"] == "operation" for h in ops))
 
-            # Escaped LIKE: "_" must NOT match "X" in alphaXbeta; "%" must NOT match "0" in rate1000; "\" handled cleanly
+            # Literal underscore search must NOT match alphaXbeta OR alpha-beta via FTS
             self.assertEqual(g.search("alpha_beta"), [])
             self.assertEqual(g.search("rate100%"), [])
             self.assertEqual(g.search("alpha\\beta"), [])
             self.assertTrue(any(h["name"] == "alphaXbeta" for h in g.search("alphaXbeta")))
+            self.assertTrue(any("alpha-beta" in h["qualified_name"] for h in g.search("alpha-beta")))
 
     def test_language_regex_edge_cases(self):
         _write(
@@ -1040,8 +1050,12 @@ export function boot() {}
             self.assertEqual(st["meta"]["git_head"], new_head)
 
     def test_mcp_malformed_and_oversized_frames_do_not_crash_server(self):
-        # 1. JSON null (not EOF!), array, primitive, non-dict params, invalid UTF-8, invalid JSON,
-        # oversized JSONL line — followed by a valid ping that MUST still succeed.
+        # 1. Recoverable malformed JSONL frames: JSON null (not EOF!), array, primitive,
+        # non-dict params, invalid UTF-8, invalid JSON, deeply nested JSON (RecursionError),
+        # huge integer JSON (ValueError), oversized JSONL line — followed by a valid ping
+        # that MUST still succeed.
+        deep_nested = (b"[" * 2500) + (b"]" * 2500) + b"\n"
+        huge_int_json = (b"9" * 5000) + b"\n"
         raw_stream = (
             b"null\n"
             b"[1, 2, 3]\n"
@@ -1049,14 +1063,14 @@ export function boot() {}
             b'{"jsonrpc":"2.0","id":10,"method":"ping","params":[1,2]}\n'
             b"\xff\xfe\n"
             b"{bad json\n"
-            + (b"{" + b"a" * 512 + b"}\n")
-            + b"Content-Length: notanumber\r\n\r\n"
+            + deep_nested
+            + huge_int_json
+            + (b"{" + b"a" * 10000 + b"}\n")
             + b'{"jsonrpc":"2.0","id":99,"method":"ping"}\n'
         )
         out_buf = io.BytesIO()
-        MCP.serve(self.root, self.db, stdin=io.BytesIO(raw_stream), stdout=out_buf, max_frame_bytes=256)
+        MCP.serve(self.root, self.db, stdin=io.BytesIO(raw_stream), stdout=out_buf, max_frame_bytes=8192)
         raw_out = out_buf.getvalue()
-        # Parse both JSONL and LSP replies from output stream
         parsed = []
         stream_out = io.BytesIO(raw_out)
         while True:
@@ -1066,10 +1080,28 @@ export function boot() {}
             parsed.append(msg)
 
         codes = [m["error"]["code"] for m in parsed[:-1]]
-        self.assertEqual(codes, [-32600, -32600, -32600, -32602, -32700, -32700, -32600, -32700])
+        self.assertEqual(codes, [-32600, -32600, -32600, -32602, -32700, -32700, -32700, -32700, -32600])
         self.assertEqual(parsed[-1], {"jsonrpc": "2.0", "id": 99, "result": {}})
 
-        # 2. Oversized Content-Length header rejected BEFORE allocating body
+        # 2. Deeply nested JSON inside a valid Content-Length LSP frame returns -32700 and stays alive
+        lsp_deep_body = (b"[" * 2500) + (b"]" * 2500)
+        lsp_ping_body = b'{"jsonrpc":"2.0","id":100,"method":"ping"}'
+        lsp_stream = (
+            f"Content-Length: {len(lsp_deep_body)}\r\n\r\n".encode("ascii")
+            + lsp_deep_body
+            + f"Content-Length: {len(lsp_ping_body)}\r\n\r\n".encode("ascii")
+            + lsp_ping_body
+        )
+        lsp_out = io.BytesIO()
+        MCP.serve(self.root, self.db, stdin=io.BytesIO(lsp_stream), stdout=lsp_out, max_frame_bytes=16384)
+        lsp_reader = io.BytesIO(lsp_out.getvalue())
+        err_msg, f1 = MCP.read_message(lsp_reader)
+        ok_msg, f2 = MCP.read_message(lsp_reader)
+        self.assertEqual((f1, f2), ("lsp", "lsp"))
+        self.assertEqual(err_msg["error"]["code"], -32700)
+        self.assertEqual(ok_msg, {"jsonrpc": "2.0", "id": 100, "result": {}})
+
+        # 3. Oversized Content-Length header rejected BEFORE allocating body
         huge_hdr = b"Content-Length: 999999999999\r\n\r\n"
         out_huge = io.BytesIO()
         MCP.serve(self.root, self.db, stdin=io.BytesIO(huge_hdr), stdout=out_huge, max_frame_bytes=1024)
@@ -1077,16 +1109,37 @@ export function boot() {}
         self.assertEqual(framing, "lsp")
         self.assertEqual(huge_reply["error"]["code"], -32600)
 
+        # 4. Huge-digit Content-Length (>4300 digits within header cap), invalid Content-Length,
+        # and missing Content-Length are all fatal (-32700) and never misparse trailing bytes.
+        trailing = b'{"jsonrpc":"2.0","id":777,"method":"ping"}\n'
+        for bad_hdr in (
+            b"Content-Length: " + (b"9" * 5000) + b"\r\n\r\n" + trailing,
+            b"Content-Length: notanumber\r\n\r\n" + trailing,
+            b"Content-Type: application/json\r\n\r\n" + trailing,
+        ):
+            out_bad = io.BytesIO()
+            MCP.serve(self.root, self.db, stdin=io.BytesIO(bad_hdr), stdout=out_bad)
+            reader = io.BytesIO(out_bad.getvalue())
+            first, f_bad = MCP.read_message(reader)
+            second, _ = MCP.read_message(reader)
+            self.assertEqual(f_bad, "lsp")
+            self.assertEqual(first["error"]["code"], -32700)
+            self.assertIs(second, MCP._EOF)
+
     def test_mcp_validates_tool_name_types_and_bounds_before_opening_sqlite(self):
         # Use a DB path that does NOT exist yet; every rejected call must NOT create or open it!
         unused_db = self.root / ".code-graph" / "must-never-be-created.sqlite"
         bad_calls = [
             {"name": "no_such_tool", "arguments": {}},
             {"name": "graph_search", "arguments": {"query": "task", "limit": True}},
+            {"name": "graph_search", "arguments": {"query": "task", "limit": None}},
+            {"name": "graph_search", "arguments": {"query": "task", "kind": None}},
+            {"name": "graph_search", "arguments": {"query": "task", "format": None}},
             {"name": "graph_search", "arguments": {"query": "task", "limit": 0}},
             {"name": "graph_search", "arguments": {"query": "task", "limit": 101}},
             {"name": "graph_search", "arguments": {"query": "task", "unknown_arg": 1}},
             {"name": "graph_search", "arguments": {"query": "   "}},
+            {"name": "graph_neighbors", "arguments": {"target": "claim", "depth": None}},
             {"name": "graph_neighbors", "arguments": {"target": "claim", "depth": 5}},
             {"name": "graph_neighbors", "arguments": {"target": "claim", "limit": 201}},
             {"name": "graph_neighbors", "arguments": {"target": "claim", "direction": "sideways"}},
@@ -1096,6 +1149,7 @@ export function boot() {}
             {"name": "graph_path", "arguments": {"source": "a", "target": "b", "max_depth": 11}},
             {"name": "graph_changed_impact", "arguments": {"base": "--output=/tmp/never"}},
             {"name": "graph_summary", "arguments": {"format": "xml"}},
+            {"name": "graph_summary", "arguments": {"format": None}},
             {"name": "graph_summary", "arguments": ["not-an-object"]},
         ]
         for idx, params in enumerate(bad_calls, start=1):
@@ -1173,6 +1227,320 @@ export function boot() {}
         raw = lsp_out.getvalue()
         self.assertTrue(raw.startswith(b"Content-Length: "))
         self.assertIn(b'"id":9', raw)
+
+    def test_descriptor_relative_source_reads_never_reopen_full_path(self):
+        # Verify H1: read_repo_bytes and is_repo_file traverse strictly via dir_fd + O_NOFOLLOW
+        orig_open = os.open
+        seen_calls = []
+
+        def spy_open(path, flags, *args, **kwargs):
+            seen_calls.append((path, flags, kwargs.get("dir_fd")))
+            return orig_open(path, flags, *args, **kwargs)
+
+        with unittest.mock.patch.object(os, "open", side_effect=spy_open):
+            data = CG.read_repo_bytes(self.root, "api/lib/leverage/transitions/entries/claim.rb")
+            self.assertIsNotNone(data)
+            self.assertTrue(CG.is_repo_file(self.root, "api/lib/leverage/transitions/entries/claim.rb"))
+
+        # First call opens repo root (O_DIRECTORY); every subsequent segment uses dir_fd + O_NOFOLLOW
+        self.assertGreaterEqual(len(seen_calls), 6)
+        root_resolved = str(self.root.resolve())
+        for path, flags, dir_fd in seen_calls:
+            if dir_fd is None:
+                self.assertEqual(path, root_resolved)
+                self.assertTrue(flags & os.O_DIRECTORY)
+            else:
+                self.assertNotIn("/", str(path))
+                self.assertTrue(flags & os.O_NOFOLLOW)
+
+        # Reject invalid segments and non-regular directories
+        self.assertFalse(CG.is_repo_file(self.root, "api/lib"))
+        self.assertFalse(CG.is_repo_file(self.root, "api//lib/leverage/transitions/entries/claim.rb"))
+        self.assertIsNone(CG.read_repo_bytes(self.root, "api/./lib/leverage/transitions/entries/claim.rb"))
+
+    def test_orphan_sidecars_refused_on_first_build_and_db_verification_uses_no_raw_open(self):
+        # H3: When DB does not exist yet, any orphan regular file at -wal, -shm, or -journal
+        # MUST be refused and left completely untouched.
+        for suffix in ("-wal", "-shm", "-journal"):
+            fresh_db = self.root / ".code-graph" / f"orphan_{suffix.lstrip('-')}.sqlite"
+            fresh_db.parent.mkdir(parents=True, exist_ok=True)
+            sidecar = Path(str(fresh_db) + suffix)
+            sidecar.write_text("precious unrelated file\n", encoding="utf-8")
+            mtime_before = sidecar.stat().st_mtime_ns
+            with self.assertRaises(ValueError) as ctx:
+                CG.ensure_fresh(self.root, fresh_db)
+            self.assertIn("orphan SQLite sidecar", str(ctx.exception))
+            self.assertFalse(fresh_db.exists())
+            self.assertFalse(Path(str(fresh_db) + ".lock").exists())
+            self.assertEqual(sidecar.read_text(encoding="utf-8"), "precious unrelated file\n")
+            self.assertEqual(sidecar.stat().st_mtime_ns, mtime_before)
+            sidecar.unlink()
+
+        # H2: Unrelated SQLite DB with matching table names (no graph_magic) or unexpected extra table
+        # must be refused on the same pinned connection without altering bytes, mtime, or journal mode.
+        fake_db = self.root / "fake_graph.sqlite"
+        c = sqlite3.connect(str(fake_db))
+        for stmt in CG.DB_SCHEMA_STATEMENTS[:4]:
+            c.execute(stmt)
+        c.execute("INSERT INTO meta VALUES ('owner', 'other_app')")
+        c.commit()
+        c.close()
+        raw_before = fake_db.read_bytes()
+        mtime_before = fake_db.stat().st_mtime_ns
+        with self.assertRaises(ValueError):
+            CG.ensure_fresh(self.root, fake_db, force=True)
+        self.assertEqual(fake_db.read_bytes(), raw_before)
+        self.assertEqual(fake_db.stat().st_mtime_ns, mtime_before)
+        self.assertFalse(Path(str(fake_db) + "-wal").exists())
+
+        extra_tbl_db = self.root / "extra_table_graph.sqlite"
+        c = sqlite3.connect(str(extra_tbl_db))
+        for stmt in CG.DB_SCHEMA_STATEMENTS[:4]:
+            c.execute(stmt)
+        c.execute("CREATE TABLE users (id INTEGER PRIMARY KEY)")
+        c.execute("INSERT INTO meta VALUES ('graph_magic', ?)", (CG.GRAPH_MAGIC,))
+        c.commit()
+        c.close()
+        raw_extra_before = extra_tbl_db.read_bytes()
+        with self.assertRaises(ValueError):
+            CG.ensure_fresh(self.root, extra_tbl_db, force=True)
+        self.assertEqual(extra_tbl_db.read_bytes(), raw_extra_before)
+
+        # M1: ensure_fresh must NEVER call raw os.open on the SQLite DB file itself
+        CG.ensure_fresh(self.root, self.db, force=True)
+        orig_open = os.open
+        db_abs = os.path.abspath(str(self.db))
+
+        def forbid_db_raw_open(path, flags, *args, **kwargs):
+            if os.path.abspath(str(path)) == db_abs:
+                raise AssertionError(f"Raw os.open called on live SQLite DB: {path}")
+            return orig_open(path, flags, *args, **kwargs)
+
+        reader = CG.open_db(self.db)
+        try:
+            reader.execute("BEGIN")
+            _ = reader.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
+            with unittest.mock.patch.object(os, "open", side_effect=forbid_db_raw_open):
+                CG.ensure_fresh(self.root, self.db, force=True)
+            reader.commit()
+        finally:
+            reader.close()
+
+    def test_concurrent_and_interrupted_first_build_recovery(self):
+        # M2a: Concurrent callers racing on a brand-new DB must all succeed without false rejection
+        race_db = self.root / ".code-graph" / "concurrent-first.sqlite"
+        errors = []
+        results = []
+        barrier = threading.Barrier(4)
+
+        def worker():
+            try:
+                barrier.wait(timeout=5)
+                res = CG.ensure_fresh(self.root, race_db)
+                results.append(res["action"])
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 4)
+        self.assertIn("rebuilt", results)
+        conn = CG.open_db(race_db)
+        try:
+            self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0].lower(), "wal")
+        finally:
+            conn.close()
+
+        # M2b: Interrupted first build (SIGKILL before commit leaving .lock + hot rollback journal)
+        # must recover cleanly on subsequent ensure_fresh or build --force.
+        crashed_db = self.root / ".code-graph" / "interrupted-first.sqlite"
+        crashed_db.parent.mkdir(parents=True, exist_ok=True)
+        Path(str(crashed_db) + ".lock").write_bytes(b"")
+        crash_script = (
+            "import os, sqlite3\n"
+            f"c = sqlite3.connect({str(crashed_db)!r}, isolation_level=None)\n"
+            "c.execute('PRAGMA cache_size = 1')\n"
+            "c.execute('BEGIN IMMEDIATE')\n"
+            "c.execute('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)')\n"
+            "for i in range(100): c.execute('INSERT INTO meta VALUES (?, ?)', (str(i), 'x' * 500))\n"
+            "os._exit(1)\n"
+        )
+        subprocess.run([sys.executable, "-c", crash_script], check=False)
+        self.assertTrue(crashed_db.exists())
+        recovered = CG.ensure_fresh(self.root, crashed_db, force=True)
+        self.assertEqual(recovered["action"], "rebuilt")
+        with CG.CodeGraphQuery(self.root, db_path=crashed_db, refresh=False) as g:
+            self.assertGreater(len(g.search("claim_next_task")), 0)
+
+    def test_multi_statement_queries_use_single_read_snapshot(self):
+        # M3: A rebuild removing a node mid-query cannot mix two generations inside inspect/status/neighbors/trace_op
+        _write(self.root, "scripts/ephemeral_node.py", "def ephemeral_snapshot_fn():\n    return 1\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "scripts/ephemeral_node.py"], check=True)
+        CG.ensure_fresh(self.root, self.db, force=True)
+
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+            orig_resolve = g.resolve_target
+            tx_states = []
+
+            def resolve_then_rebuild(target, preferred_kinds=None):
+                ids = orig_resolve(target, preferred_kinds=preferred_kinds)
+                tx_states.append(g.conn.in_transaction)
+                # Remove the file and rebuild the live DB while inspect is mid-flight!
+                subprocess.run(["git", "-C", str(self.root), "rm", "-qf", "scripts/ephemeral_node.py"], check=True)
+                CG.ensure_fresh(self.root, self.db, force=True)
+                return ids
+
+            g.resolve_target = resolve_then_rebuild
+            ins = g.inspect("ephemeral_snapshot_fn")
+            self.assertTrue(ins["found"])
+            self.assertEqual(ins["node"]["name"], "ephemeral_snapshot_fn")
+            self.assertEqual(tx_states, [True])
+            self.assertFalse(g.conn.in_transaction)
+
+            # After the snapshot ends, a new query sees the new generation where the node is gone
+            g.resolve_target = orig_resolve
+            self.assertFalse(g.inspect("ephemeral_snapshot_fn")["found"])
+
+    def test_fingerprint_and_extraction_use_identical_bytes_snapshot(self):
+        # M4: Even if a file is modified on disk after scan_repo_files hashes it,
+        # GraphBuilder extracts from the exact hashed bytes snapshot (never rereading disk).
+        target_rel = "scripts/helper_tool.py"
+        target_path = self.root / target_rel
+        orig_text = target_path.read_text(encoding="utf-8")
+
+        tracked = CG.git_tracked_files(self.root)
+        head_sha = CG.git_head_sha(self.root)
+        file_stats, files_fp, full_fp, file_bytes = CG.scan_repo_files(
+            self.root, tracked, git_head=head_sha, collect_bytes=True
+        )
+        # Mutate the file on disk AFTER hashing!
+        target_path.write_text(orig_text + "\ndef ghost_post_hash_symbol():\n    return 99\n", encoding="utf-8")
+        try:
+            builder = CG.GraphBuilder(self.root)
+            meta, _, nodes, _ = builder.build_full(
+                tracked=tracked,
+                file_stats=file_stats,
+                files_fp=files_fp,
+                full_fp=full_fp,
+                head_sha=head_sha,
+                file_bytes=file_bytes,
+            )
+            self.assertEqual(meta["files_fingerprint"], files_fp)
+            names = {n["name"] for n in nodes}
+            self.assertIn("run_helper", names)
+            self.assertNotIn("ghost_post_hash_symbol", names)
+        finally:
+            target_path.write_text(orig_text, encoding="utf-8")
+
+    def test_v1_schema_cache_rejected_cleanly_on_no_refresh_and_migrated_on_refresh(self):
+        # M6: A recognized Round-1 (v1) cache (no discriminator column, no graph_magic)
+        # must fail cleanly on --no-refresh instead of crashing with OperationalError,
+        # and seamlessly upgrade on refresh=True.
+        v1_db = self.root / ".code-graph" / "legacy-v1.sqlite"
+        v1_db.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(v1_db))
+        conn.executescript(
+            """
+            CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE files (
+                path TEXT PRIMARY KEY, language TEXT NOT NULL, unit TEXT NOT NULL,
+                role TEXT NOT NULL, mtime_ns INTEGER NOT NULL, size INTEGER NOT NULL, line_count INTEGER NOT NULL
+            );
+            CREATE TABLE nodes (
+                id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
+                qualified_name TEXT NOT NULL, file TEXT, line INTEGER, end_line INTEGER,
+                unit TEXT, summary TEXT, metadata_json TEXT NOT NULL DEFAULT '{}'
+            );
+            CREATE TABLE edges (
+                src TEXT NOT NULL, dst TEXT NOT NULL, kind TEXT NOT NULL,
+                file TEXT, line INTEGER, metadata_json TEXT NOT NULL DEFAULT '{}',
+                PRIMARY KEY (src, dst, kind)
+            );
+            INSERT INTO meta VALUES ('schema_version', '1');
+            INSERT INTO meta VALUES ('fingerprint', 'oldfp');
+            INSERT INTO meta VALUES ('built_at', '2026-01-01T00:00:00+00:00');
+            INSERT INTO meta VALUES ('file_count', '1');
+            INSERT INTO meta VALUES ('node_count', '1');
+            INSERT INTO meta VALUES ('edge_count', '0');
+            INSERT INTO nodes VALUES ('table:api:tasks', 'table', 'tasks', 'api.tasks', 'api/db/structure.sql', 1, NULL, 'api', '', '{}');
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        with self.assertRaises(ValueError) as ctx:
+            CG.CodeGraphQuery(self.root, db_path=v1_db, refresh=False)
+        self.assertIn("schema v1", str(ctx.exception))
+        self.assertIn("--no-refresh", str(ctx.exception))
+
+        cli_v1 = subprocess.run(
+            [sys.executable, "-I", str(REPO_ROOT / "scripts/code_graph.py"), "trace-table", "tasks", "--no-refresh", "--root", str(self.root), "--db", str(v1_db)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(cli_v1.returncode, 2)
+        self.assertIn("schema v1", cli_v1.stderr)
+
+        with CG.CodeGraphQuery(self.root, db_path=v1_db, refresh=True) as g:
+            self.assertEqual(g.refresh_info["action"], "rebuilt")
+            tr = g.trace_table("tasks")
+            self.assertTrue(tr["found"])
+
+    def test_non_utf8_tracked_filenames_do_not_break_refresh_or_collapse_in_changed_impact(self):
+        # M7: Real non-UTF-8 tracked filenames in the git index must not crash git_tracked_files
+        # or ensure_fresh, and must remain distinct (never collapsed to U+FFFD) in changed_impact.
+        CG.ensure_fresh(self.root, self.db, force=True)
+        blob = subprocess.check_output(
+            ["git", "-C", str(self.root), "hash-object", "-w", "--stdin"],
+            input=b"binary-name-content\n",
+        ).decode("ascii").strip()
+        index_entries = (
+            f"100644 {blob}\t".encode("ascii") + b"docs/nonutf8_\xfe.md\x00"
+            + f"100644 {blob}\t".encode("ascii") + b"docs/nonutf8_\xff.md\x00"
+        )
+        subprocess.run(
+            ["git", "-C", str(self.root), "update-index", "-z", "--index-info"],
+            input=index_entries,
+            check=True,
+        )
+        _write(self.root, "docs/valid_alongside.md", "# Valid doc\nMentions FR-001.\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "docs/valid_alongside.md"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "add non-utf8 paths"], check=True)
+
+        tracked = CG.git_tracked_files(self.root)
+        self.assertIn("docs/valid_alongside.md", tracked)
+        res = CG.ensure_fresh(self.root, self.db)
+        self.assertIn(res["action"], ("rebuilt", "updated_head", "up_to_date"))
+
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+            ci = g.changed_impact(base="HEAD~1")
+            self.assertTrue(ci["found"])
+            self.assertIn("docs/valid_alongside.md", ci["changed_files"])
+            non_utf8 = ci.get("non_utf8_changed_files", [])
+            self.assertEqual(len(non_utf8), 2)
+            self.assertEqual(len(set(non_utf8)), 2)
+            self.assertIn("docs/nonutf8_%FE.md", non_utf8)
+            self.assertIn("docs/nonutf8_%FF.md", non_utf8)
+            self.assertNotIn("\ufffd", "".join(non_utf8))
+
+    def test_limited_neighbors_returns_no_dangling_edges(self):
+        # L3: Every edge returned by neighbors(limit=2) must connect two returned nodes.
+        CG.ensure_fresh(self.root, self.db)
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+            res = g.neighbors("op:claim_next_task", depth=2, limit=2)
+            self.assertTrue(res["found"])
+            self.assertEqual(len(res["nodes"]), 2)
+            node_ids = {n["id"] for n in res["nodes"]}
+            self.assertGreater(len(res["edges"]), 0)
+            for edge in res["edges"]:
+                self.assertIn(edge["src"], node_ids)
+                self.assertIn(edge["dst"], node_ids)
 
 
 class LiveRepositoryCodeGraphTests(unittest.TestCase):

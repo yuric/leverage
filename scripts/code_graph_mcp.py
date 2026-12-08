@@ -260,13 +260,13 @@ def validate_tool_arguments(name, arguments):
     if unknown:
         raise InvalidToolParams(f"Unexpected argument(s) for {name}: {', '.join(unknown)}")
 
-    missing = sorted(k for k in required if k not in raw_args or raw_args[k] is None)
+    missing = sorted(k for k in required if k not in raw_args)
     if missing:
         raise InvalidToolParams(f"Missing required argument(s) for {name}: {', '.join(missing)}")
 
     clean = {}
     for key, prop in props.items():
-        if key not in raw_args or raw_args[key] is None:
+        if key not in raw_args:
             if "default" in prop:
                 clean[key] = prop["default"]
             continue
@@ -546,14 +546,17 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
                 if hline.lower().startswith(b"content-length:"):
                     raw_len = hline.split(b":", 1)[1].strip()
                     if not _DIGITS_RE.fullmatch(raw_len):
-                        raise FrameError("Invalid Content-Length header", code=-32700, framing="lsp", fatal=False)
-                    parsed_len = int(raw_len.decode("ascii"))
+                        raise FrameError("Invalid Content-Length header", code=-32700, framing="lsp", fatal=True)
+                    try:
+                        parsed_len = int(raw_len.decode("ascii"))
+                    except ValueError as exc:
+                        raise FrameError("Invalid Content-Length header", code=-32700, framing="lsp", fatal=True) from exc
                     if length is not None and length != parsed_len:
                         raise FrameError("Conflicting Content-Length headers", code=-32600, framing="lsp", fatal=True)
                     length = parsed_len
 
             if length is None:
-                raise FrameError("Missing Content-Length header", code=-32700, framing="lsp", fatal=False)
+                raise FrameError("Missing Content-Length header", code=-32700, framing="lsp", fatal=True)
             if length > max_frame_bytes:
                 raise FrameError(
                     f"Content-Length {length} exceeds maximum frame size ({max_frame_bytes} bytes)",
@@ -569,7 +572,7 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
                 raise FrameError(f"Invalid UTF-8 in frame body: {exc}", code=-32700, framing="lsp") from exc
             try:
                 return json.loads(decoded), "lsp"
-            except json.JSONDecodeError as exc:
+            except (ValueError, RecursionError) as exc:
                 raise FrameError(f"Parse error: {exc}", code=-32700, framing="lsp") from exc
 
         try:
@@ -578,7 +581,7 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
             raise FrameError(f"Invalid UTF-8 in frame: {exc}", code=-32700, framing="jsonl") from exc
         try:
             return json.loads(decoded), "jsonl"
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             raise FrameError(f"Parse error: {exc}", code=-32700, framing="jsonl") from exc
 
 
