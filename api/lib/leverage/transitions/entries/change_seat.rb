@@ -183,6 +183,7 @@ module Leverage
           values[:enabled] = @params["enabled"] if @params.key?("enabled")
           values.merge!(credential_id: @login.id, provider: @login.provider) if @login
           values.merge!(Permissions.columns(@params.fetch("permissions"))) if @params.key?("permissions")
+          values[:may_add_actions] = add_actions if @params.key?("may_add_actions")
           if @params.key?("board_read") && !board_read_off?
             values.merge!(Permissions.board_read_columns(@seat.workspace_id, @params.fetch("board_read")))
           end
@@ -193,6 +194,17 @@ module Leverage
         # names Read the board is refused invalid_state; what was set stays.
         def board_read_off?
           @params.key?("board_read") && !Reads::ProjectBoard.enabled?
+        end
+
+        # FR-210, FR-211: Add outward actions. Left out, it stays as it was;
+        # while the switch is off, only a change from off to on is refused.
+        def add_actions
+          wanted = @params["may_add_actions"] == true
+          if wanted && !@seat.may_add_actions && !AgentActions.enabled?
+            raise Invalid, "Add outward actions is off on this server."
+          end
+
+          wanted
         end
 
         def change_role(ctx, old_role, changed)

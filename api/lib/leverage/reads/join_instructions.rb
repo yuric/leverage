@@ -20,7 +20,8 @@ module Leverage
 
       Call = Data.define(:id, :method, :path)
 
-      Page = Data.define(:role, :seat_name, :address, :operations, :calls, :lease_seconds, :mcp_command, :permissions, :models, :enabled, :comments_renew_claim, :subagents_enabled, :board_projects) do
+      Page = Data.define(:role, :seat_name, :address, :operations, :calls, :lease_seconds, :mcp_command, :permissions, :models, :enabled, :comments_renew_claim, :subagents_enabled,
+        :add_actions, :board_projects) do
         def article = role == "orchestrator" ? "an" : "a"
         def builds? = Roles.acts_as?(role, "builder")
         def reviews? = Roles.acts_as?(role, "reviewer")
@@ -28,6 +29,10 @@ module Leverage
         def may_work? = permissions.fetch("work")
         def may_deliver? = permissions.fetch("deliver")
         def may_create? = operations.include?("create_task")
+        # FR-210, FR-211: nil while the switch is off, when the text says
+        # nothing of Add outward actions.
+        def agent_actions? = !add_actions.nil?
+        def may_add_actions? = may_create? && add_actions == true
         def reads_board? = operations.include?("get_project_board")
         def board_project_list = board_projects.empty? ? "none yet" : board_projects.map { |id| "`#{id}`" }.join(", ")
         def turned_off? = !enabled
@@ -61,12 +66,16 @@ module Leverage
           calls: (http_calls(operations) if connection == "http"), lease_seconds: lease_seconds(seat),
           mcp_command: (mcp_command if connection == "mcp"), permissions: permissions, models: models,
           enabled: seat.enabled, comments_renew_claim: Leverage::Rules::Catalog.at(seat.workspace_id, "comment.added").any?,
-          subagents_enabled: Leverage::Subagents.enabled?, board_projects: seat.board_project_ids)
+          subagents_enabled: Leverage::Subagents.enabled?, add_actions: (seat.may_add_actions if AgentActions.enabled?),
+          board_projects: seat.board_project_ids)
         source = Rails.root.join("config", template).read
         text = ERB.new(source, trim_mode: "-").result(page.get_binding)
         answer = { role: role, connection: connection, permissions: permissions, models: models, text: "#{text.strip}\n" }
         gated = gated_operations(seat)
-        gated.empty? ? answer : answer.merge(gated_operations: gated)
+        answer = answer.merge(gated_operations: gated) unless gated.empty?
+        # FR-210: the bundled MCP server lists the switch's tool fields only
+        # when this says the switch is on; while off the read is as before.
+        AgentActions.enabled? ? answer.merge(agent_actions_enabled: true) : answer
       end
 
       # The agent operations behind a server setting (`x-leverage-gated` in

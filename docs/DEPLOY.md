@@ -223,6 +223,25 @@ helper's rename `404`, which the card shows as a failed rename. The
 card's read of a renamed app (`read_app_name`) is not behind the switch,
 since an admin's rename can change an app's address while it is off.
 
+Outward actions an agent adds (FR-210 to FR-212, proposed in
+[ADR 0043](adr/0043-outward-actions-an-agent-adds.md)) have a switch of
+their own in the API: `LEVERAGE_AGENT_ACTIONS_ENABLED`, off unless it is
+exactly `true`. No command, workspace setting or file the Mac app writes
+sets it, and neither `compose.yaml` nor the native workspace's
+`runtime.rb` passes it, so it is off in every build until an operator
+sets it in the API's own environment by hand. While it is off an agent's
+Add task that names actions, a new or changed action condition, an
+action id or condition on a task that has neither, and turning Add
+outward actions on are refused `invalid`; `start_action` takes no body;
+the roster, rules and task page reads and the join instructions carry
+no `agent_actions_enabled`, so the Mac shows none of its controls and
+the bundled MCP server lists the agents' tools as they were before the
+switch. A database not yet migrated for these fields reads as the switch
+off, also when it is set, and refuses a condition or an agent's actions
+`invalid`. Turning it off later keeps what was added in force: an agent's
+action still waits for the owner's own approval, and a condition is still
+shown, but a start no longer needs the builder's evidence.
+
 Reading the board (FR-213 to FR-215, proposed in
 [ADR 0044](adr/0044-a-project-scoped-board-read-for-seats.md)) has a
 switch of its own in the API: `LEVERAGE_BOARD_READ_ENABLED`, off unless

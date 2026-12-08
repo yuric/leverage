@@ -3872,6 +3872,63 @@ skeleton's pull request description, as rule AR-004 asks.
     and Delete may be added; whether a rule, not the builder, should check
     a condition. Nothing is built until the owner accepts.
 
+    *Built behind the switch* on 2026-12-07 in
+    [#470](https://github.com/yuric/leverage/pull/470), with ADR 0043 still
+    Proposed and
+    FR-210 to FR-212 still proposed; the switch stays off. Choices made
+    there as the narrowest safe reading: the permission is the seat column
+    `may_add_actions`, sent and read as `may_add_actions` beside
+    `permissions` rather than in the registry's `seat_permissions` list,
+    so that every seat read and request shape is unchanged while the switch
+    is off; the builder's evidence of a condition is kept on the action
+    (`start_evidence`), not in `action.started`, whose payload holds no
+    free text and stays at version 1; actions are matched by identity only
+    while the switch is on or the task has an agent's action or a
+    condition, and by position, as before, otherwise; the contract form
+    sends an action's id only when it has a condition or an agent's mark;
+    the switch's state is read in the roster read
+    (`agent_actions_enabled`); while the switch is off an agent's Add task
+    that names actions is refused 422 `invalid`, as the request schema
+    refused it before the field existed, so that the refusal agents
+    already see does not change (FR-210 now says so); while it is
+    off an action id or condition on a task that has neither is refused,
+    `start_action` takes no body and needs no evidence, and the agents'
+    MCP tools are generated and listed as they were before the switch,
+    the bundled MCP server learning the switch from the join instructions
+    the agent reads first; the generator leaves out of each tool's schema
+    the parts `openapi.json` marks `x-leverage-switch`, which marks
+    single fields with the switch they follow, beside question 67's
+    `x-leverage-gated`, which marks a whole operation, and the bundled MCP
+    server sends one notification when a join changes either; a seat
+    without Create tasks that names actions is refused `invalid`, as
+    before; a condition is stored trimmed; overriding the failed check of
+    an agent's action requests it again and opens the owner's Approval item, as for
+    Deploy a live app, and no recommendation names that override; an
+    action sent with no id that matches no action by kind, description
+    and condition takes an agent's action of the same kind and
+    description, so the owner's changed condition keeps the mark also in a
+    form filled in from a recommendation, which the Mac sends with the ids
+    it finds; a recommended contract that would remove, re-create,
+    re-describe or change the condition of an agent's action, or add a
+    copy of its kind and description beside it, is refused,
+    so only the owner's own form changes one; an action read without its
+    mark column is refused rather than read as the owner's; the switch's state is read
+    in the roster, rules and task page reads, so Add task and Edit
+    contract make no read beyond those they made before, and Connect takes
+    the flag from the roster read the Agents screen already holds; the
+    contract form marks an action an agent added and says that changing its
+    kind or description makes it the owner's, which the approval policy or
+    an orchestrator may then approve; the bundled MCP
+    server declares `tools.listChanged` in `initialize` whether the switch
+    is on or off, since it answers before it can know; a database before
+    this build's migration reads as the switch off. Export Workspace
+    (format version 3) does not carry an action's mark, condition or
+    evidence: its `ExportAction` takes no other field, and adding them
+    needs a new format version, left for when the owner accepts. Not
+    built: the reference runner's Finishing flow sends no evidence, so
+    with the switch on an app-run builder's start of an action with a
+    condition is refused `invalid` and the action does not start.
+
 <!-- markdownlint-disable-next-line MD029 -->
 67. **A read-only board for a seat the owner allows (issue #59, item N6).**
     An orchestrating seat reads only the task its job names, so it cannot

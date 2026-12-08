@@ -69,6 +69,9 @@ module Leverage
       RELATED_COLUMNS.each do |model, columns|
         model.where(scope).update_all(columns.index_with(nil))
       end
+      # FR-212: an action's condition and the builder's evidence that it
+      # held, on a database that has them.
+      Action.where(scope).update_all(condition: nil, start_evidence: nil) if AgentActions.columns?
       Idempotency.forget_task_claims(task)
       task.update_columns(**TASK_COLUMNS, content_deleted_at: ctx.at)
       InboxItems.cancel_for_task(ctx, task)

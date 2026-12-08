@@ -83,7 +83,9 @@ struct ChangeAgentForm: View {
             Text(AgentsCopy.changeNote.text)
                 .font(.system(size: Tokens.FontSize.small))
                 .foregroundStyle(Tokens.Palette.text2)
-            AgentPermissionsFields(permissions: $model.permissions, deliverNote: model.deliverNote)
+            AgentPermissionsFields(
+                permissions: $model.permissions, deliverNote: model.deliverNote,
+                mayAddActions: model.offersAddActions ? $model.mayAddActions : nil)
             if model.boardReadOffered {
                 AgentBoardReadFields(boardRead: $model.boardRead, projects: model.boardProjects)
             }

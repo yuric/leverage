@@ -171,7 +171,7 @@ struct AddTaskFields: View {
                     .labelsHidden()
                     .disabled(!model.canChooseProject)
                 }
-                ContractActionFields(actions: $model.actions)
+                ContractActionFields(actions: $model.actions, editsConditions: model.agentActionsEnabled)
                 FormField(label: AddTaskCopy.priorityLabel.text) {
                     Picker(AddTaskCopy.priorityLabel.text, selection: $model.priority) {
                         Text(AddTaskCopy.priorityLow.text).tag(Priority.low)
@@ -197,6 +197,10 @@ struct AddTaskFields: View {
 
 struct ContractActionFields: View {
     @Binding var actions: [OutwardActionDraft]
+    /// True only while the server's agent actions switch is on (FR-210):
+    /// then a condition can be added or changed. Otherwise an existing one is
+    /// shown and can be removed.
+    var editsConditions = false
 
     var body: some View {
         FormField(
@@ -204,6 +208,7 @@ struct ContractActionFields: View {
             hint: actions.contains { $0.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ? AddTaskCopy.actionDescriptionHint.text : nil
         ) {
             ForEach($actions) { $action in
+                VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Picker(AddTaskCopy.actionKindLabel.text, selection: $action.kind) {
                         ForEach(AddTaskModel.offeredKinds(keeping: action.kind), id: \.self) { kind in
@@ -216,8 +221,42 @@ struct ContractActionFields: View {
                         .textFieldStyle(.roundedBorder)
                     Button(AddTaskCopy.removeAction.text) { actions.removeAll { $0.id == action.id } }
                 }
+                if let note = Self.agentNote(action) {
+                    Text(note.text)
+                        .font(.system(size: Tokens.FontSize.small, weight: action.losesAgentMark ? .semibold : .regular))
+                        .foregroundStyle(action.losesAgentMark ? Tokens.Palette.text : Tokens.Palette.text2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if action.kind != .deploy {
+                    if editsConditions {
+                        TextField(AddTaskCopy.actionConditionPlaceholder.text, text: $action.condition)
+                            .textFieldStyle(.roundedBorder)
+                            .onChange(of: action.condition) { _, text in
+                                if text.count > OutwardActionDraft.conditionLimit {
+                                    action.condition = String(text.prefix(OutwardActionDraft.conditionLimit))
+                                }
+                            }
+                    } else if !action.condition.isEmpty {
+                        HStack {
+                            Text(AddTaskCopy.actionConditionShown.filled(["condition": action.condition]))
+                                .font(.system(size: Tokens.FontSize.small))
+                                .foregroundStyle(Tokens.Palette.text2)
+                            Button(AddTaskCopy.removeCondition.text) { action.condition = "" }
+                        }
+                    }
+                }
+                }
             }
             Button(AddTaskCopy.addAction.text) { actions.append(OutwardActionDraft()) }
         }
+    }
+
+    /// What the form says under an action an agent added (FR-211, FR-212):
+    /// that only the owner approves it, or, once its kind or description
+    /// changed, that it becomes the owner's. Nothing for any other action, so
+    /// the form is as it was for a task with none.
+    static func agentNote(_ action: OutwardActionDraft) -> AddTaskCopy? {
+        guard action.agentMark != nil else { return nil }
+        return action.losesAgentMark ? .actionBecomesOwners : .actionAddedByAgent
     }
 }

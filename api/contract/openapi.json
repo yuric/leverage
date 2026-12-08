@@ -1351,6 +1351,17 @@
             "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
+        "requestBody": {
+          "required": false,
+          "x-leverage-switch": "agent_actions",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartActionRequest"
+              }
+            }
+          }
+        },
         "security": [
           {
             "seatBearer": []
@@ -5674,7 +5685,7 @@
       "post": {
         "operationId": "override_check",
         "summary": "Overrides one failed or errored check for one task.",
-        "description": "Stores who, when and why. At `action.requested` it approves the action. Overriding the check that stopped an action is the owner approving it: the same command runs approve_action, with its fresh lease rule. Deploy a live app is approved only by the owner for the digest shown (FR-176): overriding the check that stopped it requests it again, runs the gates in force at that request, and holds the task with owner_approval once they clear.",
+        "description": "Stores who, when and why. At `action.requested` it approves the action. Overriding the check that stopped an action is the owner approving it: the same command runs approve_action, with its fresh lease rule. Deploy a live app is approved only by the owner for the digest shown (FR-176), and so is an action an agent added (FR-212): overriding the check that stopped it requests it again, runs the gates in force at that request, and holds the task with owner_approval once they clear.",
         "tags": [
           "owner"
         ],
@@ -15208,6 +15219,37 @@
             "type": "integer",
             "minimum": 1
           },
+          "condition": {
+            "type": "string",
+            "description": "The action's advisory condition, present only when it has one (FR-212). Leverage never checks it."
+          },
+          "added_by_seat_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The seat that added the action in its Add task, present only for an action an agent added (FR-211). Only the owner approves it (FR-212)."
+          },
+          "start_evidence": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "The builder's own report that the condition held, sent with start_action; present only when the latest start carried it (FR-212).",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "link",
+                  "note"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ]
+          },
           "stopped_by_rule_check_id": {
             "type": [
               "string",
@@ -17563,10 +17605,65 @@
           }
         ]
       },
+      "StartActionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The builder's start of an approved action (FR-212). An action with a condition needs `evidence`, the builder's own report that the condition held just before the start, or, while the API's agent actions switch is on, the start is refused 422 `invalid`; while it is off the evidence is optional. Evidence is refused as criterion evidence is when it carries sign-in details.",
+        "properties": {
+          "evidence": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "link",
+                  "note"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ]
+          }
+        },
+        "examples": [
+          {},
+          {
+            "evidence": {
+              "kind": "link",
+              "value": "https://example.com/checks/1"
+            }
+          }
+        ]
+      },
       "ActionInput": {
         "type": "object",
         "additionalProperties": false,
+        "x-leverage-switch-description": "One outward action of a contract. `id` names an existing action of the task in Complete contract or Edit contract, so that it keeps its row and who added it (FR-211): an id that names no action of this task, or an id sent twice, is refused 422 `invalid`, and an Add task that sends one is refused 422 `invalid`. An action sent with no id is matched to an existing action, not otherwise matched, with the same kind, description and condition. `condition` is advisory text the server stores and shows but never evaluates (FR-212); Deploy a live app takes none. While the API's agent actions switch is off, a condition given to an action that had none, or a changed condition, is refused 422 `invalid` (FR-210).",
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "x-leverage-switch": "agent_actions",
+            "x-leverage-switch-requests": "kept"
+          },
+          "condition": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 500,
+            "x-leverage-switch": "agent_actions",
+            "x-leverage-switch-requests": "kept"
+          },
           "kind": {
             "type": "string",
             "enum": [
@@ -19139,6 +19236,10 @@
             ],
             "description": "For a stopped run in error, true when eligible for its scheduled or queued restart, false when its restart failure item is open, and null otherwise."
           },
+          "may_add_actions": {
+            "type": "boolean",
+            "description": "Add outward actions (FR-211, proposed), off for a new seat. Present only while the API's agent actions switch is on (FR-210)."
+          },
           "permissions": {
             "$ref": "#/components/schemas/SeatPermissions"
           },
@@ -19256,6 +19357,10 @@
             ],
             "format": "uuid"
           },
+          "may_add_actions": {
+            "type": "boolean",
+            "description": "Add outward actions (FR-211, proposed): with Create tasks, the seat may name Publish and Send actions in create_task. Left out, it is off. While the API's agent actions switch is off, true is refused 422 `invalid` (FR-210)."
+          },
           "permissions": {
             "$ref": "#/components/schemas/SeatPermissions"
           },
@@ -19324,6 +19429,10 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "may_add_actions": {
+            "type": "boolean",
+            "description": "Add outward actions (FR-211, proposed). Left out, it stays as it was. While the API's agent actions switch is off, turning it on is refused 422 `invalid`; leaving it unchanged or turning it off is accepted (FR-210)."
           },
           "permissions": {
             "$ref": "#/components/schemas/SeatPermissions"
@@ -21311,7 +21420,7 @@
           },
           "detail": {
             "type": "string",
-            "description": "The access request description or the reason an approval job stopped an action, when available to the owner. This content is absent from event payloads."
+            "description": "The access request description, the reason an approval job stopped an action, or, on an Approval item, the seat that added the action and its condition with the fixed words that Leverage does not check it (FR-211, FR-212), when available to the owner. This content is absent from event payloads."
           },
           "state": {
             "type": "string",
@@ -22545,6 +22654,10 @@
         "additionalProperties": false,
         "description": "Provisional (IF-18, milestone 2 plan MA-20, MA-29, IN-35): the task page read.",
         "properties": {
+          "agent_actions_enabled": {
+            "const": true,
+            "description": "Present, and true, only while the API's agent actions switch is on (FR-210): the app then offers the condition field of Edit contract."
+          },
           "runs": {
             "type": "array",
             "items": {
@@ -24213,6 +24326,10 @@
               "$ref": "#/components/schemas/Seat"
             }
           },
+          "agent_actions_enabled": {
+            "const": true,
+            "description": "Present, and true, only while the API's agent actions switch is on (FR-210): the app then offers Add outward actions in Connect and Change and the condition field of the contract form."
+          },
           "board_read_offered": {
             "type": "boolean",
             "const": true,
@@ -24301,6 +24418,10 @@
         "additionalProperties": false,
         "description": "Provisional (IF-18): Settings, Rules.",
         "properties": {
+          "agent_actions_enabled": {
+            "const": true,
+            "description": "Present, and true, only while the API's agent actions switch is on (FR-210): the app then offers the condition field of Add task, which reads this list."
+          },
           "rules": {
             "type": "array",
             "items": {
@@ -26773,6 +26894,10 @@
               "$ref": "#/components/schemas/CatalogModel"
             }
           },
+          "agent_actions_enabled": {
+            "const": true,
+            "description": "Present, and true, only while the API's agent actions switch is on (FR-210): the bundled MCP server then lists the tool fields of Add outward actions and of a condition's evidence."
+          },
           "gated_operations": {
             "type": "array",
             "description": "Present only while a server setting that gates an agent operation (`x-leverage-gated`) is on: the gated operations the seat's role lists, which an MCP server adds to its tools. Absent while every such setting is off.",
@@ -27078,6 +27203,7 @@
         "type": "object",
         "additionalProperties": false,
         "description": "An agent's Add task (UX-11): the task goes to the Backlog and its contract is completed in the same call, as the Add task form does, so `task.before_ready` runs. No outward actions, state, minimum strength or budget cap: those stay the owner's (UX-11b). While the seat holds a task, a review or a job, the task goes into that work's project: an omitted or null `project_id` takes it and any other is refused 422 `invalid`; a seat that holds nothing may name any project of the workspace, or none (UX-11c). The criteria end with exactly one review criterion, as Complete contract requires. When mention_id uses an owner task request, the owner’s chosen project takes precedence over any other work.",
+        "x-leverage-switch-description": "An agent's Add task (UX-11): the task goes to the Backlog and its contract is completed in the same call, as the Add task form does, so `task.before_ready` runs. No state, minimum strength or budget cap: those stay the owner's (UX-11b). Outward actions only as `actions` says (FR-211). While the seat holds a task, a review or a job, the task goes into that work's project: an omitted or null `project_id` takes it and any other is refused 422 `invalid`; a seat that holds nothing may name any project of the workspace, or none (UX-11c). The criteria end with exactly one review criterion, as Complete contract requires. When mention_id uses an owner task request, the owner’s chosen project takes precedence over any other work.",
         "properties": {
           "title": {
             "type": "string",
@@ -27121,6 +27247,15 @@
               "null"
             ],
             "maxLength": 2000
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActionInput"
+            },
+            "maxItems": 50,
+            "x-leverage-switch": "agent_actions",
+            "description": "Outward actions the task ends in (FR-211, proposed), each Publish or Send with an optional condition and no id; any other kind, or an id, is refused 422 `invalid`. Refused 422 `invalid`, as before the field existed, while the API's agent actions switch is off, and `forbidden` from a seat without Add outward actions. Each one added waits for the owner's own approval (FR-212)."
           },
           "mention_id": {"type": "string", "format": "uuid"},
           "attempt_id": {

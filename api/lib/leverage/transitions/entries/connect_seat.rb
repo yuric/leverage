@@ -47,6 +47,13 @@ module Leverage
 
           @model, @effort = params.values_at("model", "effort").map(&:to_s)
           @permissions = params.key?("permissions") ? Permissions.columns(params.fetch("permissions")) : {}
+          # FR-210, FR-211: Add outward actions is off unless asked for, and
+          # only while the switch is on.
+          if params["may_add_actions"] == true
+            raise Invalid, "Add outward actions is off on this server." unless AgentActions.enabled?
+
+            @permissions[:may_add_actions] = true
+          end
           load_board_read(ctx, params["board_read"])
           params["credential_id"] ? load_login(ctx, params["credential_id"]) : load_own
         end

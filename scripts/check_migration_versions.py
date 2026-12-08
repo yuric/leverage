@@ -61,6 +61,16 @@ ACCEPTED_STEPS = (
     # 20261207130000 above it (it creates no table the board read touches).
     ("api/db/migrate/20261207120000_add_board_read_to_seats.rb", "c9f4f20105e7e32925a0a8f6645f35fe745117cc"),
     ("api/db/migrate/20261207120000_allow_wait_task_tags.rb", "c9f4f20105e7e32925a0a8f6645f35fe745117cc"),
+    # PR #470 renumbered its own migration above #472's while merging main into
+    # its branch; the old version never reached main, so no database built from
+    # main ran it.
+    ("api/db/migrate/20261207092238_add_agent_outward_actions.rb", "118302463d72ee4e0490402354d0b7672c5fce97"),
+    # PR #470 merged main (#458, Wait tags) into its branch and renumbered its
+    # own migration to 20261207140000 above main's 20261207130000 Wait
+    # migration; the old 20261207130000_add_agent_outward_actions.rb never
+    # reached main, and the two migrations touch disjoint tables.
+    ("api/db/migrate/20261207130000_allow_wait_task_tags.rb", "e16cc03abaaa25bdc156fb8aafb9451fe7ebe95f"),
+    ("api/db/migrate/20261207130000_add_agent_outward_actions.rb", "e16cc03abaaa25bdc156fb8aafb9451fe7ebe95f"),
 )
 CHANGE = "this change"
 

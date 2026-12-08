@@ -279,6 +279,9 @@ public struct TaskPage: Codable, Equatable, Sendable {
     /// The task's runs, oldest first (FR-204). An older server omits them.
     public var runs: [TaskRun] { storedRuns ?? [] }
     private let storedRuns: [TaskRun]?
+    /// True only while the server's agent actions switch is on: Edit
+    /// contract then offers an action's condition (FR-210).
+    public var agentActionsEnabled: Bool? = nil
 
     public init(
         task: TaskSummary, criteria: [Criterion] = [], actions: [Action] = [], questions: [Question] = [],
@@ -342,6 +345,7 @@ public struct TaskPage: Codable, Equatable, Sendable {
         case anyActionStarted = "any_action_started"
         case reviewerSeatExists = "reviewer_seat_exists"
         case asOfSeq = "as_of_seq"
+        case agentActionsEnabled = "agent_actions_enabled"
     }
 }
 
@@ -408,6 +412,8 @@ public struct Seat: Codable, Equatable, Sendable {
     public let present: Bool?
     /// True for an automatic restart, false when its failure item is open.
     public let restartPending: Bool?
+    /// Add outward actions (FR-211); present only while the server's switch is on.
+    public let mayAddActions: Bool?
     /// The seat's board read; nil when the server does not offer it.
     public let boardRead: BoardReadPermission?
 
@@ -416,8 +422,9 @@ public struct Seat: Codable, Equatable, Sendable {
         strengthRank: Int? = nil, credentialID: UUID? = nil, enabled: Bool = true, paused: Bool = false,
         lastPolledAt: Date? = nil, runState: SeatRunState? = nil, removedAt: Date? = nil, wantedRunning: Bool = false,
         runCredentialID: UUID? = nil, runStopReason: RunStopReason? = nil, permissions: SeatPermissions = .init(),
-        present: Bool? = nil, restartPending: Bool? = nil, boardRead: BoardReadPermission? = nil
+        present: Bool? = nil, restartPending: Bool? = nil, mayAddActions: Bool? = nil, boardRead: BoardReadPermission? = nil
     ) {
+        self.mayAddActions = mayAddActions
         self.boardRead = boardRead
         self.id = id
         self.name = name
@@ -451,6 +458,7 @@ public struct Seat: Codable, Equatable, Sendable {
         case runCredentialID = "run_credential_id"
         case runStopReason = "run_stop_reason"
         case restartPending = "restart_pending"
+        case mayAddActions = "may_add_actions"
         case boardRead = "board_read"
     }
 }
@@ -459,18 +467,22 @@ public struct Seat: Codable, Equatable, Sendable {
 public struct SeatsList: Codable, Equatable, Sendable {
     public let seats: [Seat]
     public let asOfSeq: Int
+    /// True only while the server's agent actions switch is on (FR-210).
+    public let agentActionsEnabled: Bool?
     /// True only while the server offers the board read; absent means off.
     public let boardReadOffered: Bool
 
-    public init(seats: [Seat], asOfSeq: Int, boardReadOffered: Bool = false) {
+    public init(seats: [Seat], asOfSeq: Int, agentActionsEnabled: Bool? = nil, boardReadOffered: Bool = false) {
         self.seats = seats
         self.asOfSeq = asOfSeq
+        self.agentActionsEnabled = agentActionsEnabled
         self.boardReadOffered = boardReadOffered
     }
 
     enum CodingKeys: String, CodingKey {
         case seats
         case asOfSeq = "as_of_seq"
+        case agentActionsEnabled = "agent_actions_enabled"
         case boardReadOffered = "board_read_offered"
     }
 
@@ -478,6 +490,7 @@ public struct SeatsList: Codable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         seats = try container.decode([Seat].self, forKey: .seats)
         asOfSeq = try container.decode(Int.self, forKey: .asOfSeq)
+        agentActionsEnabled = try container.decodeIfPresent(Bool.self, forKey: .agentActionsEnabled)
         boardReadOffered = try container.decodeIfPresent(Bool.self, forKey: .boardReadOffered) ?? false
     }
 
@@ -485,6 +498,7 @@ public struct SeatsList: Codable, Equatable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(seats, forKey: .seats)
         try container.encode(asOfSeq, forKey: .asOfSeq)
+        try container.encodeIfPresent(agentActionsEnabled, forKey: .agentActionsEnabled)
         if boardReadOffered { try container.encode(true, forKey: .boardReadOffered) }
     }
 }
@@ -553,6 +567,9 @@ public struct JoinInstructions: Codable, Equatable, Sendable {
     public let permissions: SeatPermissions
     /// The provider's models for a Prompt seat. Nil for a seat the app runs.
     public let models: [Model]?
+    /// True only while the API's agent actions switch is on (FR-210); the
+    /// server leaves it out otherwise.
+    public let agentActionsEnabled: Bool?
     /// The gated agent operations (`GatedAgentTools`) whose server setting
     /// is on, for the MCP server to add to its tools. Nil, and absent from
     /// the encoded value, while every such setting is off (FR-215).
@@ -570,18 +587,20 @@ public struct JoinInstructions: Codable, Equatable, Sendable {
 
     public init(
         text: String, role: SeatRole, connection: LandingPromptConnection,
-        permissions: SeatPermissions = .init(), models: [Model]? = nil, gatedOperations: [String]? = nil
+        permissions: SeatPermissions = .init(), models: [Model]? = nil, agentActionsEnabled: Bool? = nil, gatedOperations: [String]? = nil
     ) {
         self.text = text
         self.role = role
         self.connection = connection
         self.permissions = permissions
         self.models = models
+        self.agentActionsEnabled = agentActionsEnabled
         self.gatedOperations = gatedOperations
     }
 
     enum CodingKeys: String, CodingKey {
         case text, role, connection, permissions, models
+        case agentActionsEnabled = "agent_actions_enabled"
         case gatedOperations = "gated_operations"
     }
 
@@ -592,6 +611,7 @@ public struct JoinInstructions: Codable, Equatable, Sendable {
         try container.encode(connection, forKey: .connection)
         try container.encode(permissions, forKey: .permissions)
         try container.encode(models, forKey: .models)
+        try container.encodeIfPresent(agentActionsEnabled, forKey: .agentActionsEnabled)
         try container.encodeIfPresent(gatedOperations, forKey: .gatedOperations)
     }
 }

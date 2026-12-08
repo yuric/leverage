@@ -182,18 +182,23 @@ public struct RuleRow: Codable, Equatable, Sendable {
 /// `RulesList`: `GET /v1/owner/rules`.
 public struct RulesList: Codable, Equatable, Sendable {
     public let rules: [RuleRow]
+    /// True only while the server's agent actions switch is on: Add task
+    /// then offers an action's condition (FR-210).
+    public let agentActionsEnabled: Bool?
     private let storedWaitTagsOffered: Bool?
 
     /// Whether the server accepts new Wait tags (FR-222); absent means no.
     public var waitTagsOffered: Bool { storedWaitTagsOffered ?? false }
 
-    public init(rules: [RuleRow], waitTagsOffered: Bool = false) {
+    public init(rules: [RuleRow], agentActionsEnabled: Bool? = nil, waitTagsOffered: Bool = false) {
         self.rules = rules
+        self.agentActionsEnabled = agentActionsEnabled
         self.storedWaitTagsOffered = waitTagsOffered ? true : nil
     }
 
     enum CodingKeys: String, CodingKey {
         case rules
+        case agentActionsEnabled = "agent_actions_enabled"
         case storedWaitTagsOffered = "wait_tags_offered"
     }
 }

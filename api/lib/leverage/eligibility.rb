@@ -310,6 +310,7 @@ module Leverage
       return false unless seat && Roles.acts_as?(seat.role, "reviewer") && seat.enabled && !seat.paused && seat.removed_at.nil?
       return false unless Permissions.works?(seat)
       return false if facts.built_by?(seat)
+      return false if AgentActions.review_excluded?(seat, review.task_id)
       if check_give_back && (rule = Rules::Checkers::GiveBackExclusion.blocking(seat.workspace_id))
         return false if give_back?(seat, Task.find(review.task_id), review: review, rule: rule)
       end
@@ -426,13 +427,23 @@ module Leverage
     # A task with Deploy a live app is offered once its work snapshot is
     # recorded (FR-173).
     def open_reviews(seat)
-      Review.joins("JOIN tasks ON tasks.id = reviews.task_id AND tasks.round = reviews.round")
+      reviews = unexcluded_reviews(seat)
+      reviews.joins("JOIN tasks ON tasks.id = reviews.task_id AND tasks.round = reviews.round")
         .where(workspace_id: seat.workspace_id, verdict: nil, reviewer_seat_id: nil, tasks: { state: "in_review" })
         .where.not(task_id: open_hold_task_ids(seat.workspace_id))
         .where("reviews.snapshot_hash IS NOT NULL OR NOT EXISTS (SELECT 1 FROM actions WHERE actions.task_id = reviews.task_id " \
                "AND actions.kind = ? AND actions.state NOT IN (?))", HostedApps::DEPLOY, HostedApps::ENDED)
         .where.not(task_id: built_by(seat))
         .order("reviews.created_at", "reviews.id")
+    end
+
+    # FR-211: while the switch of FR-210 is on, no seat is offered the
+    # review of a task it added, or of one added from a task it added or
+    # held (AgentActions.review_excluded_task_ids).
+    def unexcluded_reviews(seat)
+      return Review.all unless AgentActions.enabled?
+
+      Review.where.not(task_id: AgentActions.review_excluded_task_ids(seat))
     end
 
     # RD-14: the ids of those tasks on which the seat has a failed

@@ -87,7 +87,7 @@ struct EditContractFields: View {
                     TextField(NeedsYouCopy.reviewCriterionLabel.text, text: $model.draft.reviewCriterionText, axis: .vertical)
                         .accessibilityLabel(NeedsYouCopy.reviewCriterionLabel.text)
                 }
-                ContractActionFields(actions: $model.draft.actions)
+                ContractActionFields(actions: $model.draft.actions, editsConditions: model.agentActionsEnabled)
                 FormField(label: NeedsYouCopy.minimumStrengthLabel.text) {
                     TextField(NeedsYouCopy.minimumStrengthLabel.text, text: $model.draft.minimumStrength)
                         .accessibilityLabel(NeedsYouCopy.minimumStrengthLabel.text)
