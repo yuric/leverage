@@ -156,7 +156,18 @@ final class SubscriptionPageModel {
     private(set) var invoiceURL: URL?
     /// The failure is an upgrade that was not paid: the plan has not changed,
     /// and the owner can update the payment method or pay on the invoice.
-    var offersPaymentFix: Bool { failure == .upgradeDeclined || failure == .upgradeNeedsAuthentication }
+    var offersPaymentFix: Bool {
+        switch failure {
+        case .upgradeDeclined, .upgradeDeclinedNoInvoice, .upgradeNeedsAuthentication, .upgradeNeedsAuthenticationNoInvoice:
+            true
+        default:
+            false
+        }
+    }
+    /// When the bank asks for confirmation, paying on Stripe's page comes first.
+    var prefersPayInvoiceFirst: Bool {
+        failure == .upgradeNeedsAuthentication || failure == .upgradeNeedsAuthenticationNoInvoice
+    }
     private(set) var receipts: Receipts = .loading
     private(set) var settlements: [SubscriptionSettlement] = []
 
@@ -167,6 +178,9 @@ final class SubscriptionPageModel {
     private(set) var checkoutPaid = false
 
     @ObservationIgnored private var failedCall: Call?
+    /// The subscription state when an upgrade was not paid; once a later
+    /// refresh moves off it (e.g. the invoice was paid), the banner clears.
+    @ObservationIgnored private var unpaidUpgradeState: SubscriptionState?
     /// The Checkout the waiting sheet waits for, as the service answered it;
     /// its attempt id, or else its plan and expiry, name it to the service.
     /// Kept in memory only, like the sheet.
@@ -430,8 +444,12 @@ final class SubscriptionPageModel {
     }
 
     /// Moves a waiting sheet to "You're on [plan]" once the subscription the
-    /// Mac knows of has a plan.
+    /// Mac knows of has a plan, and clears an unpaid-upgrade banner once a
+    /// refresh reflects a changed subscription state.
     func noteSubscription() {
+        if offersPaymentFix, let previous = unpaidUpgradeState, subscription.state != previous {
+            clearFailure()
+        }
         guard case .waiting = sheet, let plan = subscription.currentPlan else { return }
         clearFailure()
         sheet = .subscribed(plan)
@@ -603,9 +621,10 @@ final class SubscriptionPageModel {
         } catch SubscriptionServiceError.upgradeNotPaid(let needsAuthentication, let invoice) {
             guard subscription.isCurrent else { return }
             sheet = nil
-            failure = needsAuthentication ? .upgradeNeedsAuthentication : .upgradeDeclined
+            failure = SubscriptionCopy.failure(.upgradeNotPaid(needsAuthentication: needsAuthentication, invoice: invoice))
             invoiceURL = invoice
             await subscription.refresh()
+            if offersPaymentFix { unpaidUpgradeState = subscription.state }
         } catch {
             fail(error, retry: call)
         }
@@ -623,7 +642,10 @@ final class SubscriptionPageModel {
         guard !isWorking else { return false }
         isWorking = true
         defer { isWorking = false }
-        clearFailure()
+        // Updating the payment method does not settle a pending upgrade by
+        // itself (ADR 0053): keep the failure and Stripe's invoice link so the
+        // owner can still pay it when they return from the portal.
+        if !(flow == .paymentMethodUpdate && offersPaymentFix) { clearFailure() }
         do {
             let url = try await session().openPortal(flow)
             // A session that ended meanwhile opens no page in the browser.
@@ -659,13 +681,14 @@ final class SubscriptionPageModel {
 
     /// Opens the invoice of an upgrade that was not paid.
     func payInvoice() {
-        guard let url = invoiceURL else { return }
+        guard subscription.isCurrent, let url = invoiceURL else { return }
         if !openURL(url) { fail(.browserFailed, retry: .page(url)) }
     }
 
     func clearFailure() {
         failure = nil
         invoiceURL = nil
+        unpaidUpgradeState = nil
         failedCall = nil
     }
 
@@ -677,6 +700,10 @@ final class SubscriptionPageModel {
 
     private func fail(_ copy: SubscriptionCopy, retry call: Call) {
         failure = copy
+        if !offersPaymentFix {
+            invoiceURL = nil
+            unpaidUpgradeState = nil
+        }
         let retryable: Set<SubscriptionCopy> = [.checkoutSettling, .stripeFailed, .unreachable, .invalidResponse, .browserFailed]
         failedCall = retryable.contains(copy) ? call : nil
     }

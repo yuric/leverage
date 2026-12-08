@@ -244,7 +244,7 @@ struct SubscriptionRenderTests {
             (#","adjustment_cents":500,"charged_now":true"#, "charged now",
              ["Charged now: $5.00. Your new plan starts once this payment goes through."], ["Estimated adjustment", "Credited"]),
             (#","adjustment_cents":-500"#, "credit",
-             ["Credited on your next payment: $5.00"], ["Estimated adjustment", "Charged now", "-$5.00"]),
+             ["Credited on your next payment: $5.00."], ["Estimated adjustment", "Charged now", "-$5.00"]),
             (#","adjustment_cents":500,"charged_now":false"#, "estimate",
              ["Estimated adjustment on your next invoice: $5.00."], ["Charged now", "Credited"]),
         ]
@@ -329,6 +329,60 @@ struct SubscriptionRenderTests {
         await rig.page.viewReceipts()
         let text = try text(of: SubscriptionContent(model: rig.page, email: nil), height: 720)
         #expect(shows(text, ["Stripe could not be reached", "Try again"]))
+    }
+
+    @Test("an unpaid upgrade renders the payment-fix failure line, with Pay on Stripe's page first for 3-D Secure")
+    func upgradeFailureLine() async throws {
+        let invoice = URL(string: "https://invoice.stripe.com/i/made_up_render")!
+        let review = try JSONDecoder.subscription.decode(SubscriptionChangeReview.self, from: Data(
+            #"{"token":"once","action":"change","plan":"pro","amount_cents":10000,"currency":"usd","interval":"month","interval_count":1,"effective_at":"2027-01-25T00:00:00Z","period_ends_at":"2027-02-15T00:00:00Z","adjustment_cents":4000,"charged_now":true,"restarts_renewal":false}"#.utf8))
+
+        // Declined with invoice link: Update payment method first, then Pay on Stripe's page.
+        let declined = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews)))
+        declined.service.answer(.active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews))
+        declined.service.reviewAnswer.value = { _, _ in review }
+        declined.service.confirmAnswer.value = { _ in
+            throw SubscriptionServiceError.upgradeNotPaid(needsAuthentication: false, invoice: invoice)
+        }
+        await declined.page.review(.change, plan: .pro)
+        await declined.page.confirmReview()
+        let declinedText = try text(of: SubscriptionFailureLine(model: declined.page, failure: try #require(declined.page.failure)),
+                                    width: 640, height: 120)
+        #expect(shows(declinedText, ["Update your payment method, then pay on Stripe's page",
+                                     "Update payment method", "Pay on Stripe's page"]))
+        let updateDeclined = try #require(declinedText.range(of: "Update payment method"))
+        let payDeclined = try #require(declinedText.range(of: "Pay on Stripe's page"))
+        #expect(updateDeclined.lowerBound < payDeclined.lowerBound)
+
+        // 3-D Secure: Pay on Stripe's page comes first.
+        let auth = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews)))
+        auth.service.answer(.active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews))
+        auth.service.reviewAnswer.value = { _, _ in review }
+        auth.service.confirmAnswer.value = { _ in
+            throw SubscriptionServiceError.upgradeNotPaid(needsAuthentication: true, invoice: invoice)
+        }
+        await auth.page.review(.change, plan: .pro)
+        await auth.page.confirmReview()
+        let authText = try text(of: SubscriptionFailureLine(model: auth.page, failure: try #require(auth.page.failure)),
+                                width: 640, height: 120)
+        #expect(shows(authText, ["confirm this payment", "Pay on Stripe's page", "Update payment method"]))
+        let payAuth = try #require(authText.range(of: "Pay on Stripe's page"))
+        let updateAuth = try #require(authText.range(of: "Update payment method"))
+        #expect(payAuth.lowerBound < updateAuth.lowerBound)
+
+        // Declined with no invoice link: fallback wording and no Pay on Stripe's page button.
+        let noInvoice = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews)))
+        noInvoice.service.answer(.active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews))
+        noInvoice.service.reviewAnswer.value = { _, _ in review }
+        noInvoice.service.confirmAnswer.value = { _ in
+            throw SubscriptionServiceError.upgradeNotPaid(needsAuthentication: false, invoice: nil)
+        }
+        await noInvoice.page.review(.change, plan: .pro)
+        await noInvoice.page.confirmReview()
+        let noInvoiceText = try text(of: SubscriptionFailureLine(model: noInvoice.page, failure: try #require(noInvoice.page.failure)),
+                                     width: 640, height: 120)
+        #expect(shows(noInvoiceText, ["try again later", "Update payment method"]))
+        #expect(!noInvoiceText.contains("Pay on Stripe's page"))
     }
 
     @Test("the page draws inside the signed-in shell, and the row is marked while it is open")

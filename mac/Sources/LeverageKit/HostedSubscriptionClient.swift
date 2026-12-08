@@ -321,7 +321,8 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         case 409 where path == "subscription/portal" && problem?.code == "portal_unavailable_during_grant":
             throw SubscriptionServiceError.portalUnavailableDuringGrant
         case 409 where fromService: throw conflict
-        case 402 where problem?.code == "upgrade_payment_failed" || problem?.code == "upgrade_needs_authentication":
+        case 402 where (path == "subscription/confirm" || path == "subscription/plan")
+            && (problem?.code == "upgrade_payment_failed" || problem?.code == "upgrade_needs_authentication"):
             // An invoice address that is not an https page is dropped, not
             // an answer the app refuses.
             let invoice = problem?.invoiceURL.flatMap(URL.init(string:)).flatMap { try? Self.page($0) }

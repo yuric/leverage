@@ -121,7 +121,7 @@ class SubscriptionUpgradeTest < ActionDispatch::IntegrationTest
 
     call "confirm", { token: terms.fetch("token") }
     assert_response :payment_required
-    assert_equal({ "error" => "Your payment didn't go through, so your plan hasn't changed. Update your payment method, or pay on Stripe's page.",
+    assert_equal({ "error" => "Your payment didn't go through, so your plan hasn't changed. Update your payment method, then pay on Stripe's page.",
       "code" => "upgrade_payment_failed", "invoice_url" => INVOICE_URL }, response.parsed_body)
     assert_equal "plus", @row.reload.plan
     assert_not @row.payment_due?
@@ -345,5 +345,99 @@ class SubscriptionUpgradeTest < ActionDispatch::IntegrationTest
       assert_equal arrived ? sent : sent + 1, keys.size
       assert_equal ["subscription-review-#{SubscriptionReview.where(user: @user).order(:created_at).last.id}"], keys.uniq
     end
+  end
+
+  test "legacy cancel is refused while an upgrade is pending, without calling Stripe update" do
+    @remote = remote("plus", pending: "pro", latest_invoice: "in_upgrade")
+    post "/subscription/cancel", params: {}, as: :json, headers: { "Authorization" => "Bearer #{@token}" }
+    assert_response :conflict
+    assert_equal "upgrade_pending", response.parsed_body.fetch("code")
+    assert_not @row.reload.cancel_at_period_end
+    assert_not_requested :post, SUBSCRIPTION
+  end
+
+  test "a transient Stripe error looking up the upgrade invoice still returns 402 and keeps the review consumed" do
+    terms = review("pro")
+    review_row = SubscriptionReview.where(user: @user).order(:created_at).last
+    stub_stripe(:post, "/subscriptions/sub_test_1") { |request| @remote = declined(request) }
+    stub_request(:get, %r{/v1/invoices/in_upgrade}).to_timeout
+
+    call "confirm", { token: terms.fetch("token") }
+    assert_response :payment_required
+    assert_equal "upgrade_payment_failed", response.parsed_body.fetch("code")
+    assert_nil response.parsed_body.fetch("invoice_url")
+    assert_equal "plus", @row.reload.plan
+    assert review_row.reload.consumed_at.present?, "review stays consumed after transaction commits"
+
+    # Retrying the same token is refused cleanly rather than re-running.
+    call "confirm", { token: terms.fetch("token") }
+    assert_response :conflict
+  end
+
+  test "not_paid drops invoice_url when billing_reason, customer, or URL scheme is invalid" do
+    [
+      upgrade_invoice.merge(billing_reason: "subscription_cycle"),
+      upgrade_invoice.merge(customer: "cus_other"),
+      upgrade_invoice.merge(hosted_invoice_url: "http://invoice.stripe.com/i/acct_test/in_upgrade"),
+      upgrade_invoice.merge(hosted_invoice_url: "https://u:p@invoice.stripe.com/i/x")
+    ].each do |bad_invoice|
+      @remote = remote("plus")
+      terms = review("pro")
+      stub_stripe(:post, "/subscriptions/sub_test_1") { |request| @remote = declined(request) }
+      stub_stripe(:get, "/invoices/in_upgrade") { bad_invoice }
+      call "confirm", { token: terms.fetch("token") }
+      assert_response :payment_required
+      assert_equal "upgrade_payment_failed", response.parsed_body.fetch("code")
+      assert_nil response.parsed_body.fetch("invoice_url"), "bad invoice dropped: #{bad_invoice.slice(:billing_reason, :customer, :hosted_invoice_url)}"
+    end
+  end
+
+  test "legacy plan change refuses non-unit quantity, metered prices, or mismatched currency/interval" do
+    # Non-unit quantity
+    @remote = remote("plus")
+    @remote[:items][:data].first[:quantity] = 2
+    post "/subscription/plan", params: { plan: "pro" }, as: :json, headers: { "Authorization" => "Bearer #{@token}" }
+    assert_response :conflict
+
+    # Metered source price
+    @remote = remote("plus")
+    @remote[:items][:data].first[:price][:recurring][:usage_type] = "metered"
+    post "/subscription/plan", params: { plan: "pro" }, as: :json, headers: { "Authorization" => "Bearer #{@token}" }
+    assert_response :conflict
+
+    # Mismatched currency on source price
+    @remote = remote("plus")
+    @remote[:items][:data].first[:price][:currency] = "eur"
+    post "/subscription/plan", params: { plan: "pro" }, as: :json, headers: { "Authorization" => "Bearer #{@token}" }
+    assert_response :conflict
+
+    assert_not_requested :post, SUBSCRIPTION
+  end
+
+  test "mid-month proration-only upgrade receipts label the new plan for both subscription_item_details and invoice_item_details" do
+    proration_invoice = ->(id, detail_key) do
+      { id: id, object: "invoice", status: "paid", amount_paid: 4000, currency: "usd", customer: "cus_test_1",
+        billing_reason: "subscription_update",
+        created: Time.utc(2027, 1, 20).to_i, status_transitions: { paid_at: Time.utc(2027, 1, 20).to_i },
+        hosted_invoice_url: "https://invoice.stripe.com/i/acct_test/#{id}",
+        invoice_pdf: "https://pay.stripe.com/invoice/acct_test/#{id}/pdf",
+        lines: { object: "list", has_more: false, data: [
+          { id: "il_credit_#{id}", object: "line_item", amount: -1000, currency: "usd",
+            parent: { type: detail_key.to_s, detail_key => { proration: true, subscription: "sub_test_1" } },
+            pricing: { type: "price_details", price_details: { price: StripeStub::PRICES["plus"], product: "prod_test_1" } } },
+          { id: "il_charge_#{id}", object: "line_item", amount: 5000, currency: "usd",
+            parent: { type: detail_key.to_s, detail_key => { proration: true, subscription: "sub_test_1" } },
+            pricing: { type: "price_details", price_details: { price: StripeStub::PRICES["pro"], product: "prod_test_1" } } }
+        ] } }
+    end
+    stub_stripe(:get, "/invoices", { object: "list", has_more: false, url: "/v1/invoices", data: [
+      proration_invoice.call("in_upg_sub", :subscription_item_details),
+      proration_invoice.call("in_upg_inv", :invoice_item_details)
+    ] })
+
+    get "/subscription/receipts", headers: { "Authorization" => "Bearer #{@token}" }
+    assert_response :success
+    receipts = response.parsed_body.fetch("receipts")
+    assert_equal [%w[in_upg_sub pro], %w[in_upg_inv pro]], receipts.map { |r| [r["id"], r["plan"]] }
   end
 end

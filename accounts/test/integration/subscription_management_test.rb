@@ -241,6 +241,7 @@ class SubscriptionManagementTest < ActionDispatch::IntegrationTest
 
   test "cancel sets the subscription to end with its paid period, with no Stripe page" do
     subscribe
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
     stub_stripe(:post, "/subscriptions/sub_test_1", subscription_object(cancel_at_period_end: true))
 
     json_post "/subscription/cancel"
@@ -263,6 +264,7 @@ class SubscriptionManagementTest < ActionDispatch::IntegrationTest
   test "cancel while a payment is due keeps the payment due" do
     subscribe(status: "past_due", failed_invoice_id: "in_test_1", failed_amount_cents: 2000,
       first_failed_at: Time.utc(2026, 12, 15), payment_due_by: Time.utc(2026, 12, 29))
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(status: "past_due"))
     stub_stripe(:post, "/subscriptions/sub_test_1", subscription_object(status: "past_due", cancel_at_period_end: true))
     stub_stripe(:get, "/invoices/in_test_1", invoice_object)
     json_post "/subscription/cancel"
@@ -348,6 +350,7 @@ class SubscriptionManagementTest < ActionDispatch::IntegrationTest
 
     subscribe
     stub_stripe(:get, "/invoices", { error: { type: "invalid_request_error", message: "Refused" } }, status: 400)
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
     stub_stripe(:post, "/subscriptions/sub_test_1", { error: { type: "invalid_request_error", message: "Refused" } }, status: 400)
     get "/subscription/receipts", headers: auth
     assert_response :bad_gateway

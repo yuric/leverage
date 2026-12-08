@@ -463,6 +463,7 @@ struct HostedSubscriptionClientTests {
             Self.json(402, #"{"error":"Declined.","code":"upgrade_payment_failed","invoice_url":"https://u:p@invoice.stripe.com/i/x"}"#),
             Self.json(402, #"{"error":"Pay up.","code":"something_else"}"#),
             Self.json(402, #"{"error":"Pay up."}"#),
+            Self.json(402, #"{"error":"Declined.","code":"upgrade_payment_failed","invoice_url":"https://invoice.stripe.com/i/made_up"}"#),
         ])
         await #expect(throws: SubscriptionServiceError.upgradeNotPaid(needsAuthentication: false, invoice: invoice)) {
             _ = try await client.confirm("t")
@@ -478,6 +479,8 @@ struct HostedSubscriptionClientTests {
         for _ in 0..<2 {
             await #expect(throws: SubscriptionServiceError.invalidResponse) { _ = try await client.confirm("t") }
         }
+        // A 402 on any other endpoint is not mapped as an unpaid upgrade.
+        await #expect(throws: SubscriptionServiceError.invalidResponse) { _ = try await client.cancelSubscription() }
     }
 
     @Test("billing history reads a refund, its next-invoice adjustment and the original method after the plan ends")

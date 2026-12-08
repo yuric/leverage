@@ -484,12 +484,14 @@ answers 402 with `code` `upgrade_payment_failed` or
 `upgrade_needs_authentication` and `invoice_url`, the invoice's Stripe
 page, or null. Stripe keeps the upgrade as a pending update for about 23
 hours; while it waits, `invoice.payment_failed` for that invoice records
-no payment due, and Change plan and reviews are refused. Choosing the plan
+no payment due, and Change plan, Cancel, reviews and account deletion are
+refused. Choosing the plan
 already in Stripe writes nothing. It answers 409
 without a subscription that has not ended, or once one is set to end.
 `POST /subscription/cancel` sets `cancel_at_period_end`, with no Stripe page
 to confirm; a subscription already set to end is left as it is, and 409
-means there is no subscription that has not ended. Both answer the state
+means there is no subscription that has not ended or an upgrade is waiting
+for payment (`upgrade_pending`). Both answer the state
 after Stripe's reply.
 
 Checkout is refused with 409 while a subscription has not ended. Choosing the

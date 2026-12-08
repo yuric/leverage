@@ -37,7 +37,7 @@ enum SubscriptionCopy: OwnerFacingCopy {
     case portalUnavailableDuringGrant
     case notSetUp, stripeFailed, unreachable, signedOut, alreadySubscribed, nothingToManage, invalidResponse, reviewUnavailable
     case browserFailed, tryAgain, opening
-    case upgradeDeclined, upgradeNeedsAuthentication, payOnStripe
+    case upgradeDeclined, upgradeDeclinedNoInvoice, upgradeNeedsAuthentication, upgradeNeedsAuthenticationNoInvoice, payOnStripe
     // Plan features (FR-189 to FR-197)
     case featureAgents, featureAPITokens, featureHostedApps, featureChat, featureAnalytics, featureImaginarium
     case seePlans, featureLocked, featureLockedNote, overCount
@@ -121,11 +121,15 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .renewsAgain: "Automatic renewal restarts. Your next billing date is {date}."
         case .estimatedAdjustment: "Estimated adjustment on your next invoice: {amount}."
         case .chargedNow: "Charged now: {amount}. Your new plan starts once this payment goes through."
-        case .creditedNextPayment: "Credited on your next payment: {amount}"
+        case .creditedNextPayment: "Credited on your next payment: {amount}."
         case .upgradeDeclined:
-            "Your payment didn't go through, so your plan hasn't changed. Update your payment method, or pay on Stripe's page."
+            "Your payment didn't go through, so your plan hasn't changed. Update your payment method, then pay on Stripe's page."
+        case .upgradeDeclinedNoInvoice:
+            "Your payment didn't go through, so your plan hasn't changed. Update your payment method, then try again later."
         case .upgradeNeedsAuthentication:
             "Your bank needs you to confirm this payment. Finish it on Stripe's page, and your new plan starts once it's paid."
+        case .upgradeNeedsAuthenticationNoInvoice:
+            "Your bank needs you to confirm this payment. Your new plan starts once it's paid."
         case .payOnStripe: "Pay on Stripe's page"
         case .bannerHeading: "Your subscription payment didn't go through."
         case .notSetUp: "Subscriptions aren't available yet. Everything in Leverage keeps working without one."
@@ -437,7 +441,13 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .portalUnavailableDuringGrant: .portalUnavailableDuringGrant
         case .nothingToManage: .nothingToManage
         case .reviewUnavailable: .reviewUnavailable
-        case .upgradeNotPaid(let needsAuthentication, _): needsAuthentication ? .upgradeNeedsAuthentication : .upgradeDeclined
+        case .upgradeNotPaid(let needsAuthentication, let invoice):
+            switch (needsAuthentication, invoice != nil) {
+            case (true, true): .upgradeNeedsAuthentication
+            case (true, false): .upgradeNeedsAuthenticationNoInvoice
+            case (false, true): .upgradeDeclined
+            case (false, false): .upgradeDeclinedNoInvoice
+            }
         case .unreachable: .unreachable
         // A Keychain that cannot be read is no sign-out: it reads as an
         // answer not understood, and can be tried again.

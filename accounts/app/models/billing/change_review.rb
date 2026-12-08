@@ -127,6 +127,12 @@ module Billing
         params
       end
 
+      def fixed_price?(price)
+        price && price[:unit_amount].is_a?(Integer) && price.unit_amount.positive? &&
+          price[:currency].present? && price[:recurring]&.interval.present? && price.recurring.interval_count.to_i.positive? &&
+          price.recurring[:usage_type] != "metered" && !price[:transform_quantity]
+      end
+
       private
 
       # Change review has already required the same currency and interval.
@@ -153,12 +159,6 @@ module Billing
         when "grant" then row.cancel_at_period_end? && actor.start_with?("admin:")
         else false
         end
-      end
-
-      def fixed_price?(price)
-        price && price[:unit_amount].is_a?(Integer) && price.unit_amount.positive? &&
-          price[:currency].present? && price[:recurring]&.interval.present? && price.recurring.interval_count.to_i.positive? &&
-          price.recurring[:usage_type] != "metered" && !price[:transform_quantity]
       end
 
       def proration_details(line)

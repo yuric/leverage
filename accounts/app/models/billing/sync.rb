@@ -120,8 +120,12 @@ module Billing
 
       # Whether Stripe would still charge a subscription it answered with, by
       # the rule a recorded one is judged by (Subscription#still_billed?).
-      # A failed payment shows in the status: past_due or unpaid.
+      # A failed payment shows in the status: past_due or unpaid. A pending
+      # update (ADR 0053) holds an open invoice that can still be paid and
+      # restart renewal, so it counts as billed until paid or expired.
       def still_billed?(remote)
+        return true if remote[:pending_update].present?
+
         item = remote[:items]&.data&.first
         Subscription.new(status: remote.status, cancel_at_period_end: remote[:cancel_at_period_end] == true,
           cancel_at: at(remote[:cancel_at]), current_period_end: at(item&.[](:current_period_end))).still_billed?

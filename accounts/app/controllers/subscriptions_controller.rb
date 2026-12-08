@@ -115,11 +115,14 @@ class SubscriptionsController < ActionController::API
   def cancel
     return problem("Review this subscription before cancelling it.", :conflict) if reviewed_client?
 
-    outcome = Billing::Changes.cancel(@user)
-    return problem("There is no subscription to cancel.", :conflict) if outcome == :no_subscription
-    return problem("The subscription is being settled. Try again shortly.", :conflict) if outcome == :unavailable
-
-    render json: { subscription: state }
+    case Billing::Changes.cancel(@user)
+    when :no_subscription then problem("There is no subscription to cancel.", :conflict)
+    when :pending_update
+      render json: { error: "An upgrade is waiting for payment. Finish or wait for it before cancelling.",
+        code: "upgrade_pending" }, status: :conflict
+    when :unavailable then problem("The subscription is being settled. Try again shortly.", :conflict)
+    else render json: { subscription: state }
+    end
   end
 
   def create_checkout
@@ -343,7 +346,11 @@ class SubscriptionsController < ActionController::API
       message = "Your bank needs you to confirm this payment. Your plan changes once it is paid."
     else
       code = "upgrade_payment_failed"
-      message = "Your payment didn't go through, so your plan hasn't changed. Update your payment method, or pay on Stripe's page."
+      message = if result.invoice_url
+        "Your payment didn't go through, so your plan hasn't changed. Update your payment method, then pay on Stripe's page."
+      else
+        "Your payment didn't go through, so your plan hasn't changed. Update your payment method, then try again later."
+      end
     end
     render json: { error: message, code: code, invoice_url: result.invoice_url }, status: :payment_required
   end

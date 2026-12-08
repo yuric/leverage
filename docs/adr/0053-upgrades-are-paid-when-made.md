@@ -68,13 +68,17 @@ still fail.
    `upgrade_needs_authentication`, read from the invoice's payment intent
    (`requires_action`), and the invoice's Stripe page, where the customer
    can pay it or confirm it with the bank. The app offers Update for the
-   payment method and that page. Stripe's `invoice.payment_failed` for the
-   upgrade's own invoice, while the update is pending, records no payment
-   due, so the Needs you "Card declined" item does not open: nothing on
-   the current plan is due. A renewal that fails meanwhile is still a
-   payment due. Change review and Change plan already refuse a
-   subscription with a pending update, which matters: in test mode,
-   another update of the items voided the pending one and its invoice.
+   payment method and that page, keeping the failure and invoice link in
+   place after opening the portal so the customer can still pay the invoice
+   when they return, until the subscription changes. Stripe's
+   `invoice.payment_failed` for the upgrade's own invoice, while the update
+   is pending, records no payment due, so the Needs you "Card declined"
+   item does not open: nothing on the current plan is due. A renewal that
+   fails meanwhile is still a payment due. Change review, Change plan,
+   Cancel (`POST /subscription/cancel`), and account deletion refuse a
+   subscription with a pending update, which matters: in test mode, another
+   update of the items voided the pending one and its invoice, and a
+   pending switch's open invoice could still be paid and restart renewal.
 6. **The plan's metadata is kept.** The drafts of this ADR said Stripe
    refuses `metadata` on a pending update. On API version
    `2026-11-18.endive` it does not: Stripe's documentation lists

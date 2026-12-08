@@ -200,13 +200,15 @@ and turning it on is in [Billing](../../infra/accounts/README.md#billing).
 
 ## Owner decisions and sandbox acceptance
 
-The owner settles plan inclusions, subscriber support, use without a
-subscription, the failed-payment deadline and what happens after it, and the
-timing and price handling of mid-month changes. The owner also settles the
-service host, privacy notice and sales tax. The preview marks plan inclusions
-as pending and uses sample dates and billing states. Set live copy, retry and
-plan-change settings, and any access policy only after the owner decides them.
-[PRD open decisions](../PRD.md#open-decisions).
+The owner decided mid-month plan changes on 2026-12-08
+([ADR 0053](../adr/0053-upgrades-are-paid-when-made.md)): upgrades charge
+the prorated difference at once, and downgrades are credited on the next
+invoice. The owner still settles plan inclusions, subscriber support, use
+without a subscription, the failed-payment deadline and what happens after
+it, the service host, privacy notice and sales tax. The preview marks plan
+inclusions as pending and uses sample dates and billing states. Set live
+copy, retry settings, and any access policy only after the owner decides
+them. [PRD open decisions](../PRD.md#open-decisions).
 
 Before enabling live billing, run the PRD's acceptance checks in Stripe
 sandbox. Pay for Plus in the browser and verify the app updates without a

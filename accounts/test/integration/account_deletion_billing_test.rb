@@ -822,6 +822,24 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     assert User.exists?(@user.id)
   end
 
+  test "owner and admin deletion refuse a cancel_at_period_end subscription with a pending_update (ADR 0053)" do
+    subscribe(cancel_at_period_end: true)
+    pending_switch = subscription_object("sub_test_false", plan: "plus", cancel_at_period_end: true, customer: "cus_test_false")
+      .merge(pending_update: { expires_at: 23.hours.from_now.to_i, cancel_at_period_end: false })
+    list = list_subscriptions([pending_switch])
+
+    delete_natively
+    assert_response :conflict
+    assert_equal "subscription_running", response.parsed_body.fetch("code")
+    assert_kept
+
+    admin = User.create!(email_address: "admin@example.test", password: PASSWORD, verified_at: Time.current, role: "admin")
+    session = UserSession.lookup(UserSession.issue(admin, "browser"), "browser")
+    assert_equal :subscription_running, AdminChange.delete!(session, @user, EMAIL)
+    assert_requested list, times: 2
+    assert_kept
+  end
+
   test "every status Stripe may still bill refuses the deletion, on any page of the list" do
     [
       { status: "active" }, { status: "trialing" }, { status: "past_due" }, { status: "unpaid" }, { status: "paused" },
