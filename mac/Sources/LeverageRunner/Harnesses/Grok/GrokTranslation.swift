@@ -16,7 +16,9 @@ import LeverageKit
 /// `14-headless-mode.md`, "json"): the answer in `text`, the session in
 /// `sessionId`, and, when the prompt reached the model, `usage` with
 /// uncached `input_tokens`, `output_tokens` and the two cache buckets. An
-/// answer without `usage` (`usage_is_incomplete`) reports none. Its cost is
+/// answer without `usage` reports zero tokens (`RunUsage.none`, as for any
+/// harness whose output gives none); `usage_is_incomplete` marks usage that
+/// may miss nested subagents, and what is there is read. Its cost is
 /// never read: a login is charged nothing (CL-11). A failure prints
 /// `{"type":"error","message":…}` and exits non-zero. The shape has never
 /// been seen from the real tool on this Mac.
@@ -25,10 +27,11 @@ import LeverageKit
 /// limit or a sign-out, so no task text or tool output the agent repeats
 /// can fake one. Only a run that exited by itself with a status other than
 /// 0 is read: its standard error and the message of the tool's own error
-/// object. Grok's real limit and sign-out words have not been seen (HD-8):
-/// the sign-out words are matched broadly, the replies other than the
-/// sign-out are invented, and the observed strings come from later real
-/// runs. A failure no rule names is noted as "Grok stopped: <exit code>".
+/// object. Grok's real limit words have not been seen (HD-8): the limit
+/// words are matched broadly and their replies invented. Only "You are not
+/// authenticated.", which `grok models` printed signed out, is a sign-out;
+/// any other failure is left to the sign-in probe. A failure no rule names
+/// is noted as "Grok stopped: <exit code>".
 ///
 /// A mention reply or a recommendation (FR-131) runs the review's arguments,
 /// passing `--permission-mode plan`: best-effort isolation, which the owner
@@ -55,8 +58,10 @@ struct GrokTranslation: IsolatedHarnessTranslation {
     }
 
     func read(standardOutput: Data, outputFile: Data?) throws -> ToolAnswer {
-        guard let result = HarnessTranslations.object(standardOutput) else {
-            let text = String(decoding: standardOutput, as: UTF8.self)
+        // The last JSON object, as the transcript reads it: a line of text
+        // before it (an update notice, say) does not hide the answer.
+        let text = String(decoding: standardOutput, as: UTF8.self)
+        guard let result = ReplyReading.jsonObjects(in: text).last else {
             if text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(Self.signedOutText) {
                 throw ToolFailure.reportedError
             }
@@ -103,7 +108,7 @@ struct GrokTranslation: IsolatedHarnessTranslation {
     var rules: [DetectorRule] {
         [
             DetectorRule(
-                name: "a failed run whose error says it is not authenticated, or to log in again, is a sign-out",
+                name: "a failed run whose error says it is not authenticated is a sign-out",
                 replyFile: "run-signed-out.json", basis: .madeFromObserved),
             DetectorRule(
                 name: "a failed run naming a window's limit on standard error is a limit, with the time it states",
@@ -120,14 +125,11 @@ struct GrokTranslation: IsolatedHarnessTranslation {
         ]
     }
 
-    /// Matched broadly, in lower case, until a real signed-out run is
-    /// recorded: `grok models` printed the first on this Mac.
-    static let signedOutPhrases = [
-        "you are not authenticated", "not authenticated", "unauthenticated", "unauthorized",
-        "authentication required", "not logged in", "not signed in", "log in again", "login again",
-        "sign in again", "grok login", "login has expired", "session expired", "session has expired",
-        "token expired", "token has expired",
-    ]
+    /// Only the words `grok models` printed signed out on this Mac. Any
+    /// other failure, a 401 from an MCP server included, is a plain failure,
+    /// after which the sign-in probe (`grok models`) decides: with one Grok
+    /// login per Mac a wrong sign-out would stop all Grok work.
+    static let signedOutPhrases = ["you are not authenticated"]
 
     func outcome(of evidence: RunEvidence, at now: Date) -> RunOutcome {
         guard case .process(let run) = evidence, run.endedByItself, !run.exitedZero else { return .failed }

@@ -64,6 +64,7 @@
         "version_arguments": {"$ref": "#/$defs/arguments"},
         "account_folder_variable": {"description": "The variable that selects an account's settings folder; null for a tool with one sign-in for the Mac.", "oneOf": [{"$ref": "#/$defs/variable"}, {"type": "null"}]},
         "key_variable": {"description": "The variable that carries a provider token in the tool's own environment, and nowhere else (FR-069, ADR 0024 item 8). Present exactly when the harness accepts a token wire family.", "$ref": "#/$defs/variable"},
+        "set_environment": {"description": "Variables every run of the tool is given with these values, never a secret, such as one that turns the tool's own updater off. They never replace PATH or the account folder variable.", "type": "object", "minProperties": 1, "propertyNames": {"$ref": "#/$defs/variable"}, "additionalProperties": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$"}},
         "status": {
           "description": "How the helper tells whether an account is signed in.",
           "oneOf": [

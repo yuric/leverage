@@ -55,10 +55,22 @@ struct ToolInstaller: Sendable {
         self.log = log
     }
 
-    /// Installs the tool. For a `binary` installer it returns the version
-    /// the vendor named, which the installed tool must then report.
+    /// The largest download: a script, an archive or a program.
+    static let downloadLimit = 512 << 20
+    /// The largest answer of a `binary` installer's version address.
+    static let versionLimit = 64
+
+    /// A `binary` install: the version the vendor named and the program's
+    /// path, which the installed tool must then answer at.
+    struct Installed: Equatable, Sendable {
+        let version: String
+        let path: String
+    }
+
+    /// Installs the tool. For a `binary` installer it returns what it
+    /// installed, which is then checked where it was put.
     @discardableResult
-    func install(_ entry: ProviderEntry, from installer: Installer) async throws -> String? {
+    func install(_ entry: ProviderEntry, from installer: Installer) async throws -> Installed? {
         guard installer.permits(installer.url) else { throw Failure.refusedAddress }
         let files = FileManager.default
         let downloads = settings.supportFolder.appendingPathComponent(
@@ -66,8 +78,10 @@ struct ToolInstaller: Sendable {
         try files.createDirectory(at: downloads, withIntermediateDirectories: true)
         defer { try? files.removeItem(at: downloads) }
 
+        var limit = Self.downloadLimit
+        if case .binary = installer.kind { limit = Self.versionLimit }
         log.info("Downloading installer for \(entry.id) from \(installer.url.absoluteString)")
-        let file = try await download(installer.url, from: installer, into: downloads)
+        let file = try await download(installer.url, from: installer, into: downloads, limit: limit)
 
         log.info("Running installer for \(entry.id)")
         switch installer.kind {
@@ -85,18 +99,30 @@ struct ToolInstaller: Sendable {
         }
     }
 
-    private func download(_ address: URL, from installer: Installer, into folder: URL) async throws -> URL {
+    /// Fetches `address`, refusing an answer over `limit` bytes.
+    private func download(_ address: URL, from installer: Installer, into folder: URL, limit: Int) async throws
+        -> URL {
+        let file: URL
         do {
             if let fetch {
-                return try await fetch(address, folder)
+                file = try await fetch(address, folder)
+            } else {
+                file = try await HTTPSDownload(installer: installer, log: log)
+                    .fetch(address, into: folder, maximumBytes: limit)
             }
-            return try await HTTPSDownload(installer: installer, log: log).fetch(address, into: folder)
         } catch let failure as Failure {
             throw failure
         } catch {
             log.warning("Installer download failed from \(address.absoluteString)")
             throw Failure.unreachable
         }
+        let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? nil
+        guard let size, size <= limit else {
+            try? FileManager.default.removeItem(at: file)
+            log.warning("Installer download from \(address.absoluteString) is over \(limit) bytes")
+            throw Failure.failed
+        }
+        return file
     }
 
     /// The installer script's run: its shell, an allow-listed environment
@@ -130,7 +156,7 @@ struct ToolInstaller: Sendable {
     private func installBinary(
         _ entry: ProviderEntry, from installer: Installer, versionFile: URL, folder: String, team: String,
         downloads: URL
-    ) async throws -> String {
+    ) async throws -> Installed {
         let text = (try? String(contentsOf: versionFile, encoding: .utf8)) ?? ""
         let version = text.split(whereSeparator: \.isNewline).first
             .map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
@@ -142,7 +168,7 @@ struct ToolInstaller: Sendable {
             throw Failure.refusedAddress
         }
         log.info("Downloading \(entry.id) \(version) from \(address.absoluteString)")
-        let program = try await download(address, from: installer, into: downloads)
+        let program = try await download(address, from: installer, into: downloads, limit: Self.downloadLimit)
         let (size, digest) = try Self.measure(program)
         log.info("Downloaded \(address.absoluteString): \(size) bytes, sha256 \(digest)")
 
@@ -159,6 +185,7 @@ struct ToolInstaller: Sendable {
         let staged = target.appendingPathComponent(".\(entry.toolName).\(UUID().uuidString.lowercased())")
         do {
             try files.createDirectory(at: target, withIntermediateDirectories: true)
+            Self.sweepStaged(in: target, tool: entry.toolName)
             try files.moveItem(at: program, to: staged)
             try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staged.path)
         } catch {
@@ -173,7 +200,17 @@ struct ToolInstaller: Sendable {
             throw Failure.failed
         }
         log.info("Installed \(entry.id) \(version) as ~/\(folder)/\(entry.toolName)")
-        return version
+        return Installed(version: version, path: tool.path)
+    }
+
+    /// Removes programs an earlier install staged in `folder` and never
+    /// renamed into place (`.<tool>.<uuid>`), when it was stopped.
+    static func sweepStaged(in folder: URL, tool: String) {
+        let files = FileManager.default
+        for name in (try? files.contentsOfDirectory(atPath: folder.path)) ?? []
+        where name.hasPrefix(".\(tool).") && UUID(uuidString: String(name.dropFirst(tool.count + 2))) != nil {
+            try? files.removeItem(at: folder.appendingPathComponent(name))
+        }
     }
 
     /// Whether a tool's version output names `version` as a word of its
@@ -267,9 +304,9 @@ struct ToolInstaller: Sendable {
             log.info("Existing executable for \(entry.id) passed its version check")
             return installed(existing)
         }
-        let expected: String?
+        let binary: Installed?
         do {
-            expected = try await install(entry, from: installer)
+            binary = try await install(entry, from: installer)
         } catch let failure as Failure {
             log.warning("Installer for \(entry.id) failed: \(failure)")
             switch failure {
@@ -283,17 +320,22 @@ struct ToolInstaller: Sendable {
             return failed(nil)
         }
         log.info("Finding the executable for \(entry.id)")
-        guard let path = locator.find(entry) else {
+        // A program the helper put in place is checked there, never a tool
+        // of that name found earlier in the search.
+        guard let path = binary?.path ?? locator.find(entry) else {
             log.warning("Installer finished but \(entry.id)'s executable was not found")
             return failed(.notInstalled)
         }
         log.info("Checking the installed version for \(entry.id)")
         guard let tool = await locator.locate(entry, at: path) else {
             log.warning("Installed tool for \(entry.id) failed its version check")
+            if binary != nil { try? FileManager.default.removeItem(atPath: path) }
             return failed(.noAnswer)
         }
-        if let expected, !Self.reports(tool.version, version: expected) {
-            log.warning("Installed \(entry.id) does not report version \(expected)")
+        if let binary, !Self.reports(tool.version, version: binary.version) {
+            // Removed, so that a Retry cannot find it as an install already there.
+            log.warning("Installed \(entry.id) does not report version \(binary.version); removed it")
+            try? FileManager.default.removeItem(atPath: path)
             return failed(.noAnswer)
         }
         // The executable path and its version output can contain account data.
@@ -331,7 +373,11 @@ struct HTTPSDownload: Sendable {
         installer.permits(finalURL)
     }
 
-    func fetch(_ address: URL, into folder: URL) async throws -> URL {
+    /// Fetches `address` into `folder`, refusing an answer over
+    /// `maximumBytes`: by its stated length before the body is kept, and by
+    /// what arrived.
+    func fetch(_ address: URL, into folder: URL, maximumBytes: Int = ToolInstaller.downloadLimit) async throws
+        -> URL {
         guard installer.permits(address) else { throw ToolInstaller.Failure.refusedAddress }
         var request = URLRequest(url: address)
         request.timeoutInterval = Self.downloadTimeout
@@ -347,6 +393,10 @@ struct HTTPSDownload: Sendable {
         }
         if redirects.refused { throw ToolInstaller.Failure.refusedAddress }
         try validate(response)
+        guard response.expectedContentLength <= Int64(maximumBytes), data.count <= maximumBytes else {
+            log.warning("Installer download from \(address.absoluteString) is over \(maximumBytes) bytes")
+            throw ToolInstaller.Failure.failed
+        }
         let file = folder.appendingPathComponent(address.lastPathComponent.isEmpty ? "download" : address.lastPathComponent)
         do {
             try data.write(to: file)

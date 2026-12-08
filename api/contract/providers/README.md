@@ -366,6 +366,11 @@ step 10), with nothing calling them for a run yet:
    where only this tool is looked for and which only its `PATH` holds,
    after the folders every tool shares; `[]` when the shared ones are
    enough. Never add a folder there for another harness's tool.
+   `tool.set_environment`, optional, names variables every run of the
+   tool is given with a fixed value, such as Grok's
+   `GROK_DISABLE_AUTOUPDATER`; they never replace `PATH` or the account
+   folder variable, and they override the same name in Leverage's own
+   environment.
 2. `api/contract/openapi.json`: the harness in `HelperRequestParams`'s
    `harness` enum. Regenerate; the generated `Harness` enum gains the case.
 3. Its translation,

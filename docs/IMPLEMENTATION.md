@@ -4148,6 +4148,18 @@ skeleton's pull request description, as rule AR-004 asks.
     preconditions. Open: whether the owner confirms both parts of the
     ruling, and whether any of findings 4 to 7 should be closed after all.
 
+<!-- markdownlint-disable-next-line MD029 -->
+81. **One Grok login per Mac, said in Add credential
+    ([Credentials](PRD.md#credentials)).** How Grok Build keeps an account
+    is not captured, so no folder per Grok login is verified. *Chosen
+    meanwhile, proposed by the orchestrator under the owner's delegation
+    (2026-12-07):* a Mac holds one Grok login, and Add credential says, for
+    every provider that takes one login per Mac (Grok and Gemini),
+    that this Mac has it where a second one would be added. The PRD's
+    Credentials list carries the proposed sentence. Open: the owner
+    confirms it, or asks for a folder per Grok login once how Grok Build
+    keeps an account is captured.
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged

@@ -238,6 +238,22 @@ struct ProviderCatalogTests {
             + ":/usr/local/bin:/usr/bin:/bin")
     }
 
+    @Test("every Grok Build the helper or the runner starts has its own updater off, and no other tool gets the variable")
+    func grokUpdaterOff() throws {
+        let parent = ["PATH": "/somewhere/else", "HOME": "/Users/someone", "GROK_DISABLE_AUTOUPDATER": "0"]
+        #expect(try entry("grok").setEnvironment == ["GROK_DISABLE_AUTOUPDATER": "1"])
+        let grok = ProviderCatalog.toolEnvironment(
+            for: try entry("grok"), from: parent, toolFolder: "/Users/someone/.grok/bin", accountFolder: nil,
+            supportFolder: "/support")
+        #expect(grok["GROK_DISABLE_AUTOUPDATER"] == "1", "a falsy value inherited would turn the updater on")
+        for id in ["claude", "codex", "gemini", "openrouter"] {
+            let other = ProviderCatalog.toolEnvironment(
+                for: try entry(id), from: parent, toolFolder: "/opt/tools/\(id)", accountFolder: nil,
+                supportFolder: "/support")
+            #expect(other["GROK_DISABLE_AUTOUPDATER"] == nil, "\(id)")
+        }
+    }
+
     @Test("only opencode's PATH holds ~/.opencode/bin, after the shared ones")
     func extraSearchFolderIsOpenCodes() throws {
         let parent = ["PATH": "/somewhere/else", "HOME": "/Users/someone"]

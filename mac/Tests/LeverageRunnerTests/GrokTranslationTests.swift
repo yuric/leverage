@@ -52,7 +52,7 @@ struct GrokTranslationTests {
         #expect(answer.usage.tokens == 9103)
     }
 
-    @Test("an answer without usage reports none, not a made-up count")
+    @Test("an answer without usage reports zero tokens, as every harness whose output gives none does (RunUsage.none)")
     func noUsage() throws {
         let incomplete = #"{"text":"ready","stopReason":"end_turn","usage_is_incomplete":true}"#
         #expect(try GrokTranslation().read(standardOutput: Data(incomplete.utf8), outputFile: nil).usage == .none)
@@ -87,19 +87,37 @@ struct GrokTranslationTests {
         #expect(error.entries == [.init(.note, "The tool reported an error: Couldn't start session")])
     }
 
-    @Test("sign-out words are matched broadly, on standard error or in the tool's error object", arguments: [
-        "Error: You are not authenticated.",
-        "error: not authenticated; run `grok login`",
-        "Please log in again: your session expired",
-        "Authentication required. Run grok login.",
-        "401 Unauthorized",
-        "Your login has expired",
-    ])
-    func signedOut(_ text: String) {
+    @Test("Grok's own signed-out words are a sign-out, on standard error or in the tool's error object")
+    func signedOut() {
         let grok = GrokTranslation()
-        #expect(grok.outcome(of: Self.failed(exit: 1, stderr: text), at: Date()) == .signedOut, "\(text)")
-        let object = #"{"type":"error","message":"\#(text.replacingOccurrences(of: "`", with: ""))"}"#
+        let text = "Error: You are not authenticated."
+        #expect(grok.outcome(of: Self.failed(exit: 1, stderr: text), at: Date()) == .signedOut)
+        let object = #"{"type":"error","message":"\#(text)"}"#
         #expect(grok.outcome(of: Self.failed(exit: 1, stdout: object, stderr: ""), at: Date()) == .signedOut)
+    }
+
+    @Test("other auth words are a plain failure, left to the sign-in probe, so a stray 401 stops no Grok work",
+          arguments: [
+              "MCP server github: 401 Unauthorized",
+              "error: not logged in to the MCP server; run `grok login`",
+              "Please log in again: your session expired",
+              "Authentication required by the proxy",
+              "token expired for tool fetch",
+          ])
+    func otherAuthWordsFail(_ text: String) {
+        let grok = GrokTranslation()
+        #expect(grok.outcome(of: Self.failed(exit: 1, stderr: text), at: Date()) == .failed, "\(text)")
+        let object = #"{"type":"error","message":"\#(text.replacingOccurrences(of: "`", with: ""))"}"#
+        #expect(grok.outcome(of: Self.failed(exit: 1, stdout: object, stderr: ""), at: Date()) == .failed)
+    }
+
+    @Test("the answer is the last JSON object, after any line of text before it")
+    func lastObject() throws {
+        let output = "A new version of grok is available.\n"
+            + #"{"text":"ready","sessionId":"made-up","usage":{"input_tokens":5,"output_tokens":2}}"# + "\n"
+        let answer = try GrokTranslation().read(standardOutput: Data(output.utf8), outputFile: nil)
+        #expect(answer.text == "ready")
+        #expect(answer.usage == RunUsage(inputTokens: 5, outputTokens: 2))
     }
 
     @Test("limit and rate-limit words are matched broadly", arguments: [

@@ -361,9 +361,9 @@ class ProvidersContractTest < Minitest::Test
     harnesses.each_value do |harness|
       installer = harness.dig("tool", "installer")
       command = case installer&.fetch("kind")
-                when "script" then "curl -fsSL #{installer.fetch('url')} | #{File.basename(installer.fetch('shell'))}"
-                when "binary" then "curl -fsSL #{installer.fetch('manual_script')} | bash"
-                end
+      when "script" then "curl -fsSL #{installer.fetch('url')} | #{File.basename(installer.fetch('shell'))}"
+      when "binary" then "curl -fsSL #{installer.fetch('manual_script')} | bash"
+      end
       next unless command
 
       assert_includes harness.dig("sources", "tool.installer", "note"), command
@@ -377,7 +377,9 @@ class ProvidersContractTest < Minitest::Test
       installer = harness.dig("tool", "installer")
       next unless installer && installer["kind"] == "binary"
 
-      [ installer.fetch("url"), installer.fetch("binary_url").sub("{version}", "1.0.0") ].each do |address|
+      addresses = [ installer.fetch("url"), installer.fetch("binary_url").sub("{version}", "1.0.0"),
+                    installer.fetch("manual_script") ]
+      addresses.each do |address|
         host = address[%r{\Ahttps://([a-z0-9.-]+)/}, 1]
         refute_nil host, "#{name}: #{address} is not HTTPS"
         assert_includes installer.fetch("allowed_hosts"), host, name

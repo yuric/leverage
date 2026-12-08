@@ -105,7 +105,7 @@ struct ToolInstallerTests {
         #expect(request.timeLimit == fastTimings.installLimit)
     }
 
-    @Test("an installer script finds a sudo that refuses before the system's, and never gets administrator rights")
+    @Test("an installer script that calls sudo by name finds a refusing sudo first on PATH (the guard is PATH-only: it does not block /usr/bin/sudo)")
     func refusesSudo() async throws {
         let rig = try HelperRig()
         let script = rig.folder.path("sudo-installer.sh")
@@ -149,7 +149,8 @@ struct ToolInstallerTests {
         static let program = "https://x.ai/cli/grok-1.0.106-macos-aarch64"
         let rig: HelperRig
         let bin: URL
-        /// Written by the program each time it runs.
+        /// Written by the program each time it runs, with the value of
+        /// GROK_DISABLE_AUTOUPDATER it was given.
         let ran: URL
 
         init() throws {
@@ -160,7 +161,7 @@ struct ToolInstallerTests {
         }
 
         func program(reporting version: String) -> String {
-            "#!/bin/sh\ntouch '\(ran.path)'\necho 'grok \(version)'\n"
+            "#!/bin/sh\nprintf '%s' \"$GROK_DISABLE_AUTOUPDATER\" > '\(ran.path)'\necho 'grok \(version)'\n"
         }
 
         func installer(_ answers: Answers, signed: Bool, checked: Locked<[String]>, log: Log = quietLog)
@@ -185,6 +186,8 @@ struct ToolInstallerTests {
         try Data("old".utf8).write(to: old)
         try FileManager.default.createSymbolicLink(
             at: grok.bin.appendingPathComponent("grok"), withDestinationURL: old)
+        // A staging file an interrupted install left behind.
+        try Data("partial".utf8).write(to: grok.bin.appendingPathComponent(".grok.\(UUID().uuidString)"))
         let answers = Answers([GrokInstall.stable: "1.0.106\n", GrokInstall.program: grok.program(reporting: "1.0.106")])
         let checked = Locked([String]())
         let captured = CapturedLog()
@@ -194,6 +197,7 @@ struct ToolInstallerTests {
 
         #expect(result.outcome == .finished)
         #expect(result.toolVersion == "grok 1.0.106")
+        #expect(try String(contentsOf: grok.ran, encoding: .utf8) == "1", "its version check runs with the updater off")
         #expect(answers.addresses == [GrokInstall.stable, GrokInstall.program])
         #expect(checked.value == ["grok-1.0.106-macos-aarch64 5Y6N3AJ54S ran:false"])
         let tool = grok.bin.appendingPathComponent("grok")
@@ -201,7 +205,7 @@ struct ToolInstallerTests {
         #expect(attributes[.type] as? FileAttributeType == .typeRegular, "the link is replaced, not followed")
         #expect(try String(contentsOf: old, encoding: .utf8) == "old")
         #expect(try FileManager.default.contentsOfDirectory(atPath: grok.bin.path) == ["grok"],
-                "no agent, no gork, nothing staged left")
+                "no agent, no gork, nothing staged left, an earlier staging file swept")
         for untouched in [".zshrc", ".bashrc", ".grok/completions", ".grok/config.toml", ".config/fish"] {
             #expect(!FileManager.default.fileExists(atPath: grok.rig.home.appendingPathComponent(untouched).path))
         }
@@ -230,15 +234,50 @@ struct ToolInstallerTests {
         #expect(captured.text.contains("does not name team 5Y6N3AJ54S, or it is not notarized"))
     }
 
-    @Test("a Grok program that reports another version than x.ai named fails its version check")
+    @Test("a Grok program that reports another version than x.ai named fails its version check and is removed")
     func grokVersionMismatch() async throws {
         let grok = try GrokInstall()
         let answers = Answers([GrokInstall.stable: "1.0.106\n", GrokInstall.program: grok.program(reporting: "1.0.10")])
+        let captured = CapturedLog()
+
+        let result = await grok.installer(answers, signed: true, checked: Locked([String]()), log: captured.log)
+            .handle(helperRequest(.installTool, params: .init(provider: .grok)))
+
+        #expect(result.checks == [.init(check: .toolInstalled, passed: false, failure: .noAnswer)])
+        #expect(!FileManager.default.fileExists(atPath: grok.bin.appendingPathComponent("grok").path),
+                "a Retry must not find it as an install already there")
+        #expect(captured.text.contains("does not report version 1.0.106; removed it"))
+    }
+
+    @Test("an installed Grok program is checked where the helper put it, not a grok found earlier in the search")
+    func grokCheckedWhereInstalled() async throws {
+        let grok = try GrokInstall()
+        // A decoy earlier in the search that fails every version check.
+        let decoyFolder = try grok.rig.folder.folder("decoy")
+        let decoy = decoyFolder.appendingPathComponent("grok")
+        try Data("#!/bin/sh\nexit 1\n".utf8).write(to: decoy)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: decoy.path)
+        grok.rig.settings.toolDir = decoyFolder.path
+        let answers = Answers([GrokInstall.stable: "1.0.106\n", GrokInstall.program: grok.program(reporting: "1.0.106")])
 
         let result = await grok.installer(answers, signed: true, checked: Locked([String]()))
             .handle(helperRequest(.installTool, params: .init(provider: .grok)))
 
-        #expect(result.checks == [.init(check: .toolInstalled, passed: false, failure: .noAnswer)])
+        #expect(result.outcome == .finished)
+        #expect(result.toolVersion == "grok 1.0.106")
+        #expect(FileManager.default.isExecutableFile(atPath: grok.bin.appendingPathComponent("grok").path))
+    }
+
+    @Test("a version answer over 64 bytes fails before any program is fetched")
+    func grokVersionTooLong() async throws {
+        let grok = try GrokInstall()
+        let answers = Answers([GrokInstall.stable: String(repeating: "1", count: ToolInstaller.versionLimit + 1)])
+
+        let result = await grok.installer(answers, signed: true, checked: Locked([String]()))
+            .handle(helperRequest(.installTool, params: .init(provider: .grok)))
+
+        #expect(result.checks == [.init(check: .toolInstalled, passed: false, failure: nil)])
+        #expect(answers.addresses == [GrokInstall.stable])
     }
 
     @Test("a version answer that is not a version, such as a challenge page, is unreachable, and no program is fetched")
@@ -282,7 +321,7 @@ struct ToolInstallerTests {
     @Test("the signature check asks codesign for xAI's team and Apple's notarization, and refuses what it cannot check")
     func signatureRequirement() async throws {
         #expect(CodeSignature.arguments(program: URL(fileURLWithPath: "/tmp/grok"), team: "5Y6N3AJ54S") == [
-            "--verify", "--strict",
+            "--verify", "--strict", "--all-architectures",
             "-R=anchor apple generic and certificate leaf[subject.OU] = \"5Y6N3AJ54S\" and notarized", "/tmp/grok",
         ])
         let rig = try HelperRig()
@@ -295,6 +334,11 @@ struct ToolInstallerTests {
         #expect(!apple, "Apple's own signature is not xAI's")
         let badTeam = await CodeSignature.verify(program, team: "x\" or anchor apple")
         #expect(!badTeam)
+        // Without the team's format check this requirement accepts any
+        // Apple-signed program, /usr/bin/true among them.
+        let injected = await CodeSignature.verify(
+            URL(fileURLWithPath: "/usr/bin/true"), team: "x\" or anchor apple or certificate leaf[subject.OU] = \"y")
+        #expect(!injected)
     }
 
     #if canImport(Darwin)
@@ -327,7 +371,7 @@ struct ToolInstallerTests {
         }
     }
 
-    @Test("the download refuses an answer that is not 200 and one that ends on another host")
+    @Test("the download refuses an answer that is not 200, one over its size limit and one that ends on another host")
     func downloadChecksTheAnswer() async throws {
         let rig = try HelperRig()
         let into = try rig.folder.folder("downloads")
@@ -350,6 +394,12 @@ struct ToolInstallerTests {
             host: "dl.example.test", answer: .init(status: 503, body: Data())))
         await #expect(throws: ToolInstaller.Failure.unreachable) {
             _ = try await unavailable.fetch(allowed.url, into: into)
+        }
+
+        let oversized = HTTPSDownload(installer: allowed, session: StubURLProtocol.session(
+            host: "dl.example.test", answer: .init(status: 200, body: Data(repeating: 0x31, count: 65))))
+        await #expect(throws: ToolInstaller.Failure.failed) {
+            _ = try await oversized.fetch(allowed.url, into: into, maximumBytes: 64)
         }
 
         #expect(!HTTPSDownload.accepts(

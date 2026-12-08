@@ -103,6 +103,20 @@ struct AddCredentialModelTests {
         #expect(model.step == .pickProvider)
     }
 
+    @Test("every provider that takes one login per Mac says so once added; one that takes several says nothing")
+    func oneLoginNoteEveryProvider() async {
+        let model = makeModel(owner(existing: [
+            Fixtures.credential(UUID(uuidString: "ffffffff-7777-4777-8777-fffffffffff1")!, name: "Antigravity",
+                                provider: .gemini),
+            Fixtures.credential(UUID(uuidString: "ffffffff-7777-4777-8777-fffffffffff2")!, name: "Personal",
+                                provider: .claude),
+        ], answers: [passing()]))
+        await model.load()
+        let gemini = model.providers.first { $0.provider == .gemini }
+        #expect(gemini?.addedNote == "Gemini takes one login per Mac, and this Mac has it.")
+        #expect(model.providers.first { $0.provider == .claude }?.addedNote == nil)
+    }
+
     @Test("a Claude or Codex login can be added again: only one sign-in for the Mac is limited to one")
     func manyClaude() async {
         let model = makeModel(owner(existing: Fixtures.credentials().credentials, answers: [passing()]))

@@ -34,7 +34,9 @@ final class AddCredentialModel {
         let isAdded: Bool
         var id: Provider { provider }
         /// Why an added provider cannot be picked again, said where a
-        /// second login would be added (for Grok: owner ruling, 2026-12-07).
+        /// second login would be added, for every provider that takes one
+        /// login per Mac (Grok and Gemini; PRD, Credentials, proposed
+        /// 2026-12-07).
         var addedNote: String? {
             isAdded ? CredentialsCopy.addedOnePerMac.filled(["provider": name]) : nil
         }
