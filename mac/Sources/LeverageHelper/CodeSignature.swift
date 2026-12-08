@@ -14,7 +14,10 @@ enum CodeSignature {
     }
 
     static func arguments(program: URL, team: String) -> [String] {
-        ["--verify", "--strict", "--all-architectures", "-R=\(requirement(team: team))", program.path]
+        [
+            "--verify", "--strict", "--all-architectures", "--check-notarization",
+            "-R=\(requirement(team: team))", program.path,
+        ]
     }
 
     static func verify(_ program: URL, team: String) async -> Bool {
