@@ -10,7 +10,7 @@ module Leverage
 
         def load(ctx)
           raise Invalid, "The settings must match the contract." unless SCHEMA.valid?(ctx.request.params)
-          # FR-208 (proposed): the plan's agents count, only while the switch
+          # FR-208: the plan's agents count, only while the switch
           # is on.
           return unless ctx.request.params.key?(PLAN_COUNT) && !AgentManagement.enabled?
 

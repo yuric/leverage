@@ -5,7 +5,7 @@ module Leverage
       # The token and rendered prompt exist only in the first answer.
       class IssueLandingPrompt < Entry
         def load(ctx)
-          # FR-208 (proposed): a seat with Manage agents acts only on its own.
+          # FR-208: a seat with Manage agents acts only on its own.
           @manager_refusal, @seat = AgentManagement.target(ctx)
         end
 

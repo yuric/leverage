@@ -24,7 +24,7 @@ module Leverage
       # Params: "id" (the seat).
       class RemoveSeat < Entry
         def load(ctx)
-          # FR-208 (proposed): a seat with Manage agents acts only on its own.
+          # FR-208: a seat with Manage agents acts only on its own.
           @manager_refusal, @seat = AgentManagement.target(ctx)
         end
 

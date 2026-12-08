@@ -100,11 +100,26 @@ class AgentManagementCallsTest < ActionDispatch::IntegrationTest
     assert_equal "Made-up agent", Seat.find(first).name
   end
 
-  test "a seat the owner turned Manage agents off for gets 404 with the switch on or absent" do
+  test "a seat the owner turned Manage agents off for gets 409 forbidden with the switch on or absent" do
     [ "true", nil ].each do |value|
       ENV[SWITCH] = value
       get "/v1/agents", headers: headers(@scenario.seat(role: "general", manage_agents: false))
-      assert_response :not_found
+      assert_response :conflict
+      assert_response_matches_contract
+      assert_equal "forbidden", response.parsed_body.fetch("code")
+    end
+  end
+
+  test "a disabled, paused or added seat gets 409 forbidden on GET /v1/agents while the switch is on" do
+    ENV[SWITCH] = "true"
+    disabled = @scenario.seat(role: "general", enabled: false)
+    paused = @scenario.seat(role: "general", paused: true)
+    added = @scenario.seat(role: "builder", added_by_seat_id: @manager.id)
+    [ disabled, paused, added ].each do |seat|
+      get "/v1/agents", headers: headers(seat)
+      assert_response :conflict
+      assert_response_matches_contract
+      assert_equal "forbidden", response.parsed_body.fetch("code")
     end
   end
 
@@ -121,7 +136,7 @@ class AgentManagementCallsTest < ActionDispatch::IntegrationTest
     assert_response :ok
     assert_response_matches_contract
     assert_equal [ added ], response.parsed_body.fetch("agents").map { |agent| agent.fetch("id") }
-    assert_equal({ "roles" => %w[builder general], "credential_ids" => [ login.id ], "providers" => [ "claude" ],
+    assert_equal({ "roles" => %w[builder general], "credential_ids" => [ login.id ], "providers" => %w[claude codex gemini grok],
                    "most_at_once" => 3 }, response.parsed_body.fetch("manage_agents"))
     assert_nil response.parsed_body.fetch("agents").first.fetch("manage_agents")
   end

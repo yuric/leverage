@@ -247,7 +247,7 @@ final class ScreenContext {
     /// Checkout in the browser is still waited for on another tab (FR-010).
     let subscriptionPage: SubscriptionPageModel
     /// The server's agent management switch, and the plan's agents count sent
-    /// while it is on (FR-207, proposed).
+    /// while it is on (FR-207).
     let agentManagement: AgentManagementSwitch
     /// The token Adds whose checks have not ended, which every Add token
     /// pop-up counts toward the plan's API tokens, one at a time (FR-193).

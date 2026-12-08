@@ -7,9 +7,9 @@ module Leverage
 
       def call(workspace_id) = from(Workspace.find(workspace_id))
 
-      # While LEVERAGE_AGENT_MANAGEMENT_ENABLED is on, the read also says so,
-      # with the plan's agents count the app last sent (FR-207, FR-208,
-      # proposed); while it is off it carries no new field.
+      # While LEVERAGE_AGENT_MANAGEMENT_ENABLED is on (the default), the read
+      # also says so, with the plan's agents count the app last sent (FR-207,
+      # FR-208); while it is off it carries no new field.
       def from(workspace)
         settings = workspace.attributes.slice(*FIELDS)
         return settings unless AgentManagement.enabled?

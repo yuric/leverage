@@ -4,7 +4,7 @@ import LeverageTestSupport
 import Testing
 @testable import LeverageMCP
 
-/// Manage agents on the MCP server (FR-208, FR-209, proposed): its seven
+/// Manage agents on the MCP server (FR-208, FR-209): its seven
 /// tools are listed only when the join read carries the seat's limits, and a
 /// seat another seat added lists no review or job tool.
 struct ManageAgentsToolsTests {

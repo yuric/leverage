@@ -55,7 +55,7 @@ module ExpectedSchema
         # DB-53: the workspace's Imaginarium project, known by its id.
         "imaginarium_project_id" => uuid(null: true),
         "default_views_seeded_at" => time,
-        # FR-208 (proposed): the plan's agents count the owner's app sent,
+        # FR-208: the plan's agents count the owner's app sent,
         # null for unlimited, and when it was sent.
         "plan_agents_count" => int(null: true),
         "plan_agents_count_sent_at" => time
@@ -190,8 +190,9 @@ module ExpectedSchema
         # the projects it may read.
         "may_read_board" => bool("false"),
         "board_project_ids" => col("uuid[]", default: "'{}'::uuid[]"),
-        # FR-207 to FR-209 (proposed, ADR 0042): Manage agents, off for
-        # every seat, its limits, and the seat that added this one.
+        # FR-207 to FR-209 (ADR 0042): Manage agents (null for the default
+        # limits, false for off, or custom limits) and the seat that added
+        # this one.
         "manage_agents" => jsonb(null: true),
         "added_by_seat_id" => uuid(null: true)
       ).merge(STAMPS),

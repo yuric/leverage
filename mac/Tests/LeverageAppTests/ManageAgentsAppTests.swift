@@ -226,6 +226,22 @@ struct ManageAgentsAppTests {
         #expect(sent?["most_at_once"] == .number(5))
     }
 
+    @Test("Change drops removed credential IDs from loaded manage_agents limits so saving never sends stale IDs")
+    func changeDropsRemovedCredentialIDs() async {
+        let removedID = UUID()
+        let withStale = ManageAgents(
+            roles: [.builder], credentialIDs: [AgentFixtures.loginID, removedID], providers: [.claude], mostAtOnce: 3)
+        let (model, owner) = changeModel(seat: seat(managing: withStale))
+        #expect(model.manage.credentialIDs == [AgentFixtures.loginID])
+        #expect(model.request == nil)
+        model.manage.mostAtOnce = 4
+        #expect(model.canSave)
+        await model.save()
+        let sent = body(owner, .changeSeat)?["manage_agents"]?.objectValue
+        #expect(sent?["credential_ids"] == .array([.string(AgentFixtures.loginID.contractString)]))
+        #expect(sent?["most_at_once"] == .number(4))
+    }
+
     @Test("with the switch off Change neither shows nor sends Manage agents, though the seat holds limits")
     func changeSwitchOff() async {
         let (model, owner) = changeModel(seat: seat(managing: stored), switchOn: false)
@@ -397,5 +413,53 @@ struct ManageAgentsAppTests {
         await management.planRead()
         #expect(Fixtures.calls(owner, .getWorkspaceSettings).count == 2)
         #expect(body(owner, .changeWorkspaceSettings) == ["plan_agents_count": .number(5)])
+    }
+
+    @Test("a failed planRead retries on the next planRead with the same count and succeeds once the API answers")
+    func planReadRetriesAfterFailure() async {
+        let settingsAttempts = Locked(0)
+        let writeAttempts = Locked(0)
+        let owner = FakeOwnerAPI()
+        owner.script {
+            $0.workspaceSettings = {
+                let attempt = settingsAttempts.update { value -> Int in
+                    value += 1
+                    return value
+                }
+                if attempt == 1 { throw URLError(.cannotConnectToHost) }
+                return Self.settings(on: true)
+            }
+            $0.changeWorkspaceSettings = { _, key in
+                let attempt = writeAttempts.update { value -> Int in
+                    value += 1
+                    return value
+                }
+                if attempt == 1 { throw URLError(.cannotConnectToHost) }
+                return .completed(Self.settings(on: true), key: key.value, command: .changeWorkspaceSettings)
+            }
+        }
+        let management = AgentManagementSwitch(
+            api: owner, entitlements: { Self.entitlements(agents: 3) }, log: Log(component: "test", write: { _ in }))
+
+        // First call fails on workspaceSettings read: must NOT cache count.
+        await management.planRead()
+        #expect(Fixtures.calls(owner, .getWorkspaceSettings).count == 1)
+        #expect(Fixtures.calls(owner, .changeWorkspaceSettings).isEmpty)
+
+        // Second call reads settings, fails on changeWorkspaceSettings write: must NOT cache count.
+        await management.planRead()
+        #expect(Fixtures.calls(owner, .getWorkspaceSettings).count == 2)
+        #expect(Fixtures.calls(owner, .changeWorkspaceSettings).count == 1)
+
+        // Third call with the same count retries and succeeds, then caches count.
+        await management.planRead()
+        #expect(Fixtures.calls(owner, .getWorkspaceSettings).count == 3)
+        #expect(Fixtures.calls(owner, .changeWorkspaceSettings).count == 2)
+        #expect(body(owner, .changeWorkspaceSettings) == ["plan_agents_count": .number(3)])
+
+        // Fourth call with the same count is now skipped because the write succeeded.
+        await management.planRead()
+        #expect(Fixtures.calls(owner, .getWorkspaceSettings).count == 3)
+        #expect(Fixtures.calls(owner, .changeWorkspaceSettings).count == 2)
     }
 }

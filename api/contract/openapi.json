@@ -9405,11 +9405,21 @@
             "$ref": "#/components/responses/Unauthenticated"
           },
           "404": {
-            "description": "404 `not_found`, as a call that does not exist: the switch is off, or the seat is disabled, paused or lacks Manage agents.",
+            "description": "404 `not_found`, as a call that does not exist, while the switch is off.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TransportError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The read was refused: `forbidden` (the seat is disabled, paused or lacks Manage agents).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
                 }
               }
             }

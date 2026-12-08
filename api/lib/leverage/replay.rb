@@ -201,7 +201,7 @@ module Leverage
         end,
         task_labels: scope.call(TaskLabel).pluck(:task_id, :label_id).index_with { {} },
         seat_capabilities: scope.call(SeatCapability).pluck(:seat_id, :capability).index_with { {} },
-        # FR-208 (proposed): the seat that added a seat is seat.connected's
+        # FR-208: the seat that added a seat is seat.connected's
         # actor.
         added_seats: AgentManagement.links? ? rows(scope.call(Seat).where.not(added_by_seat_id: nil), %w[added_by_seat_id]) : {},
         access_responses: rows(scope.call(AccessResponse), %w[read_at]),

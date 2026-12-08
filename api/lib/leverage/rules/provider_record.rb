@@ -53,9 +53,9 @@ module Leverage
             provider, credential_id = seats[seat_id]
             provider if credential_id.nil?
           end
-          # FR-208 (proposed): the provider of the seat that added a past
-          # holder counts as having built the task.
-          added = task_builders.filter_map { |seat_id| adders[seat_id] }
+          # FR-208: the providers of the ancestor seats that added a past
+          # holder count as having built the task.
+          added = task_builders.flat_map { |seat_id| adders.fetch(seat_id, []) }
           [ task.id, (task_credentials.filter_map { |id| providers[id] } + own + added).map { |provider| Providers.group(provider) }.uniq ]
         end
       end
@@ -63,7 +63,7 @@ module Leverage
       # The credentials that did each task's build work, and the seats given
       # a builder lease on it with no credential named, in log order: a
       # Hash of task id to [credential ids, seat ids, every builder seat id]
-      # (the last for FR-208, proposed). A seat that did build
+      # (the last for FR-208). A seat that did build
       # work on a credential is not among the seat ids, whatever lease it
       # holds later: Remove clears a removed seat's credential_id, so the
       # seat row cannot say it had one, and its provider may since have

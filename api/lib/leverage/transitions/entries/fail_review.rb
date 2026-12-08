@@ -40,7 +40,7 @@ module Leverage
       # Params: id (the review), verdict "failed", failed_criteria, notes,
       # tokens, spend.
       class FailReview < Entry
-        # FR-208 (proposed): a refused not_eligible verdict sends this review
+        # FR-208: a refused not_eligible verdict sends this review
         # back to the queue (AgentManagement.after_refusal).
         attr_reader :review
 
@@ -76,7 +76,7 @@ module Leverage
           codes << "on_hold" if Eligibility.on_hold?(@task)
           codes << { missing: "briefing_not_acknowledged", changed: "briefing_changed" }[
             Briefing.acknowledgement(@task, seat: @seat, review: @review)]
-          # FR-208 (proposed): an added agent never reviews, and no seat
+          # FR-208: an added agent never reviews, and no seat
           # reviews work of its own lineage, checked again at the verdict.
           codes << "not_eligible" unless AgentManagement.may_judge_task?(@seat, @task.id)
           codes.compact

@@ -112,7 +112,7 @@ class AgentManagementTest < ActiveSupport::TestCase
     [ nil, "true" ].each do |value|
       with_switch(value) do
         expected = { "roles" => %w[builder general], "credential_ids" => [ @login.id, later.id ],
-                     "providers" => %w[claude codex], "most_at_once" => 3 }
+                     "providers" => %w[claude codex gemini grok], "most_at_once" => 3 }
         assert_equal expected, AM.limits(seat.reload)
         assert_equal expected, Leverage::Reads::Shapes.seat(seat, present: nil, restart_pending: nil).fetch(:manage_agents)
         join = Leverage::Reads::JoinInstructions.call(seat: seat, address: ADDRESS, connection: "http")
@@ -199,10 +199,86 @@ class AgentManagementTest < ActiveSupport::TestCase
       "permissions" => { "work" => true, "deliver" => true, "create" => true } }))
     assert_refused("forbidden", seat_command(boss, "change_seat", { "id" => agent.id, "credential_id" => earlier.id }))
     # A seat that connects on its own may run on no credential, so the
-    # default gives it none.
+    # default gives it none, while allowing any provider for own-connecting
+    # agents (even in an API-token-only or prompt-only workspace).
     prompt = default_manager(provider: "claude")
     assert_empty AM.limits(prompt).fetch("credential_ids")
+    assert_equal %w[claude codex gemini grok], AM.limits(prompt).fetch("providers")
     assert_refused("forbidden", connect(prompt, credential_id: own.id, provider: nil))
+  end
+
+  test "an API-token-only workspace and a prompt-only workspace can add own-connecting agents on any provider under default limits" do
+    # Prompt-only workspace (no credentials at all).
+    Credential.where(workspace_id: scenario.workspace_id).delete_all
+    boss = default_manager(provider: "claude")
+    assert_equal %w[claude codex gemini grok], AM.limits(boss).fetch("providers")
+    own_agent = added(boss, role: "builder", provider: "grok")
+    assert_equal [ "grok", nil, boss.id ], [ own_agent.provider, own_agent.credential_id, own_agent.added_by_seat_id ]
+
+    # API-token-only workspace (e.g. openrouter token, no login credentials).
+    token = scenario.credential(kind: "api_token", provider: "openrouter", model: "openai/gpt-5", run_spend_ceiling: 10)
+    token_boss = default_manager(credential: token)
+    assert_equal %w[claude codex gemini grok], AM.limits(token_boss).fetch("providers")
+    token_child = added(token_boss, role: "general", provider: "gemini")
+    assert_equal [ "gemini", nil, token_boss.id ], [ token_child.provider, token_child.credential_id, token_child.added_by_seat_id ]
+  end
+
+  test "an added seat never starts on or hands off to a credential excluded from its adder's grant" do
+    cred_1 = @login
+    cred_2 = scenario.credential(provider: "codex")
+    boss = manager(grant: @grant.merge("credential_ids" => [ cred_1.id ]))
+    on do
+      # Even if cred_1 is limited at Connect time, the added seat must not start on cred_2.
+      scenario.limit_credential(cred_1, reset_at: scenario.database_now + 3600)
+      agent = added(boss, credential_id: cred_1.id, provider: nil)
+      assert_equal [ cred_1.id ], Leverage::Candidates.for(agent).map(&:id)
+      start_request = HelperRequest.where(seat_id: agent.id, kind: "start_seat").order(:created_at).last
+      assert_equal cred_1.id, start_request.credential_id
+
+      # When cred_1 is active and hits a limit during work, handoff does NOT move to cred_2.
+      cred_1.update!(limited_since: nil, limited_until: nil)
+      task = scenario.task(state: "working", builder: agent)
+      task.update!(credential_id: cred_1.id)
+      scenario.limit_credential(cred_1, reset_at: scenario.database_now + 3600)
+      assert_nil Leverage::Candidates.next_after(agent, task, cred_1, scenario.database_now)
+
+      # Once the owner adds cred_2 to the manager's grant, handoff DOES allow cred_2.
+      assert_completed(owner_command("change_seat", { "id" => boss.id,
+        "manage_agents" => @grant.merge("credential_ids" => [ cred_1.id, cred_2.id ]) }))
+      assert_equal [ cred_1.id, cred_2.id ], Leverage::Candidates.for(agent).map(&:id)
+      assert_equal cred_2.id, Leverage::Candidates.next_after(agent, task, cred_1, scenario.database_now)&.id
+
+      # Turning the manager's grant off or removing the manager restricts handoff to own credential only.
+      assert_completed(owner_command("change_seat", { "id" => boss.id, "manage_agents" => nil }))
+      assert_equal [ cred_1.id ], Leverage::Candidates.for(agent).map(&:id)
+      assert_nil Leverage::Candidates.next_after(agent, task, cred_1, scenario.database_now)
+
+      assert_completed(owner_command("change_seat", { "id" => boss.id,
+        "manage_agents" => @grant.merge("credential_ids" => [ cred_1.id, cred_2.id ]) }))
+      assert_equal [ cred_1.id, cred_2.id ], Leverage::Candidates.for(agent).map(&:id)
+      assert_completed(owner_command("remove_seat", { "id" => boss.id }))
+      assert_equal [ cred_1.id ], Leverage::Candidates.for(agent).map(&:id)
+      assert_nil Leverage::Candidates.next_after(agent, task, cred_1, scenario.database_now)
+    end
+  end
+
+  test "removing a credential scrubs it from custom manage_agents grants so editing settings succeeds" do
+    cred_2 = scenario.credential(provider: "codex")
+    boss = manager(grant: @grant.merge("credential_ids" => [ @login.id, cred_2.id ]))
+    on do
+      assert_completed(owner_command("remove_credential", { "id" => cred_2.id }))
+      assert_equal [ @login.id ], boss.reload.manage_agents.fetch("credential_ids")
+      assert_equal [ @login.id ], AM.limits(boss).fetch("credential_ids")
+
+      updated = AM.limits(boss).merge("most_at_once" => 4)
+      assert_completed(owner_command("change_seat", { "id" => boss.id, "manage_agents" => updated }))
+      assert_equal 4, boss.reload.manage_agents.fetch("most_at_once")
+
+      # Even if a stale credential ID existed in stored JSONB, AM.limits filters it out defensively.
+      stale_id = SecureRandom.uuid
+      boss.update_columns(manage_agents: boss.manage_agents.merge("credential_ids" => [ @login.id, stale_id ]))
+      assert_equal [ @login.id ], AM.limits(boss.reload).fetch("credential_ids")
+    end
   end
 
   test "the default allows 3 agents at once" do
@@ -591,7 +667,7 @@ class AgentManagementTest < ActiveSupport::TestCase
     end
   end
 
-  test "no seat claims a review of work its lineage built, held, added or drafted" do
+  test "no seat reviews or runs judging jobs on work its lineage built or held" do
     boss = manager
     agent = on { added(boss) }
     reviewer_ok = scenario.seat(role: "reviewer")
@@ -600,45 +676,70 @@ class AgentManagementTest < ActiveSupport::TestCase
       assert_not Leverage::Eligibility.may_review?(boss, Review.find_by!(task_id: built.id, verdict: nil))
       assert_not_includes Leverage::Eligibility.send(:open_reviews, boss).map(&:task_id), built.id
       assert Leverage::Eligibility.may_review?(reviewer_ok, Review.find_by!(task_id: built.id, verdict: nil))
+      AM::JUDGING_JOBS.each do |kind|
+        assert_not AM.may_take_job?(boss, Job.new(workspace_id: scenario.workspace_id, kind: kind, task_id: built.id)), kind
+        assert AM.may_take_job?(reviewer_ok, Job.new(workspace_id: scenario.workspace_id, kind: kind, task_id: built.id)), kind
+      end
     end
-    # added: a task whose task.created actor is in the lineage.
-    other = Task.create!(workspace_id: scenario.workspace_id, title: "Added by the agent", state: "backlog")
-    scenario.append("task.created", task: other, actor_kind: "seat", actor_id: agent.id,
-      payload: { state: "backlog", added_action_ids: [], imaginarium_entry: nil, added_criterion_ids: [], mention_id: nil })
-    on do
-      assert_not AM.may_judge_task?(boss, other.id)
-      assert AM.may_judge_task?(reviewer_ok, other.id)
-    end
-    # The rule still holds while the switch is off, for seats linked then.
+    # The builder/holder lineage rule still holds while the switch is off, for seats linked then.
     with_switch("false") { assert_not AM.may_judge_task?(boss, built.id) }
   end
 
-  test "an unlinked seat's lineage includes itself while the switch is on (ADR 0042 item 7)" do
-    adder = scenario.seat(role: "general")
-    drafter = scenario.seat(role: "general")
-    other = scenario.seat(role: "reviewer")
-    builder = scenario.seat(role: "builder")
-    task = scenario.task(state: "in_review", builder: builder)
-    scenario.append("task.created", task: task, actor_kind: "seat", actor_id: adder.id,
+  test "creator and drafter lineage excludes task.before_ready checks (at claim and submit) without blocking review or other judging of independent builders" do
+    orchestrator = scenario.seat(role: "orchestrator")
+    reviewer = scenario.seat(role: "reviewer", provider: "codex")
+    general = scenario.seat(role: "general", provider: "gemini")
+    independent_builder = scenario.seat(role: "builder", provider: "claude")
+    before_ready_rule = scenario.rule(hook: "task.before_ready")
+    before_done_rule = scenario.rule(hook: "task.before_done")
+
+    # Unlinked sole reviewer / orchestrator creates or drafts a task:
+    # cannot claim or submit task.before_ready, CAN still review & judge when built by independent_builder.
+    task = scenario.task(state: "in_review", builder: independent_builder)
+    scenario.append("task.created", task: task, actor_kind: "seat", actor_id: reviewer.id,
       payload: { state: "backlog", added_action_ids: [], imaginarium_entry: nil, added_criterion_ids: [], mention_id: nil })
-    scenario.job(kind: "contract_draft", task: task, state: "finished", seat: drafter)
+    scenario.job(kind: "contract_draft", task: task, state: "finished", seat: orchestrator)
     review = Review.find_by!(task_id: task.id, verdict: nil)
+    ready_check = scenario.rule_check(task, rule: before_ready_rule)
+    ready_job = Job.find_by!(target_id: ready_check.id, state: "queued")
+
     on do
-      assert_not AM.may_judge_task?(adder, task.id)
-      assert_not AM.may_judge_task?(drafter, task.id)
-      assert AM.may_judge_task?(other, task.id)
-      assert_not Leverage::Eligibility.may_review?(adder, review)
-      assert_not Leverage::Eligibility.may_review?(drafter, review)
-      assert Leverage::Eligibility.may_review?(other, review)
-      excluded = AM.unjudgeable_seat_ids(scenario.workspace_id, task.id)
-      [ adder, drafter, builder, other ].each do |seat|
-        assert_equal AM.may_judge_task?(seat, task.id), !excluded.include?(seat.id)
-      end
-    end
-    with_switch("false") do
-      assert AM.may_judge_task?(adder, task.id)
-      assert AM.may_judge_task?(drafter, task.id)
-      assert_empty AM.unjudgeable_seat_ids(scenario.workspace_id, task.id)
+      # Creator and drafter CANNOT claim or submit task.before_ready on that task,
+      # while an unrelated seat CAN claim it.
+      assert_not AM.may_take_job?(orchestrator, ready_job)
+      assert_not AM.may_take_job?(reviewer, ready_job)
+      assert_nil Leverage::Jobs.send(:claimable, orchestrator, scenario.database_now)
+      assert_equal ready_job.id, Leverage::Jobs.send(:claimable, general, scenario.database_now)&.id
+
+      # Creator and drafter CAN still judge the independent builder's work (review + non-before_ready jobs).
+      done_check = scenario.rule_check(task, rule: before_done_rule)
+      done_job = Job.find_by!(target_id: done_check.id, state: "queued")
+      assert AM.may_judge_task?(reviewer, task.id)
+      assert AM.may_judge_task?(orchestrator, task.id)
+      assert Leverage::Eligibility.may_review?(reviewer, review)
+      assert AM.may_take_job?(orchestrator, done_job)
+      assert_equal done_job.id, Leverage::Jobs.send(:claimable, orchestrator, scenario.database_now)&.id
+      assert AM.may_take_job?(orchestrator, Job.new(workspace_id: scenario.workspace_id, kind: "question", task_id: task.id))
+      assert AM.may_take_job?(orchestrator, Job.new(workspace_id: scenario.workspace_id, kind: "approval", task_id: task.id))
+      assert AM.may_take_job?(orchestrator, Job.new(workspace_id: scenario.workspace_id, kind: "propose_solutions", task_id: task.id))
+
+      held_ready = scenario.job(kind: "rule_check", task: task, target: ready_check, state: "claimed", seat: orchestrator)
+      assert_refused("not_eligible", submit_result(orchestrator, held_ready, { "result" => "passed", "reason" => "Holds." }))
+
+      # Linked lineage: manager M spawns builder B; B creates task T2 -> M CANNOT claim or submit task.before_ready on T2,
+      # AND M CAN still review T2 if an independent builder builds it.
+      boss = manager(role: "general", provider: "codex")
+      child = added(boss, provider: "codex")
+      t2 = scenario.task(state: "in_review", builder: independent_builder)
+      scenario.append("task.created", task: t2, actor_kind: "seat", actor_id: child.id,
+        payload: { state: "backlog", added_action_ids: [], imaginarium_entry: nil, added_criterion_ids: [], mention_id: nil })
+      t2_ready_check = scenario.rule_check(t2, rule: before_ready_rule)
+      t2_ready_job = Job.find_by!(target_id: t2_ready_check.id, state: "queued")
+      assert_not AM.may_take_job?(boss, t2_ready_job)
+      assert_not_equal t2_ready_job.id, Leverage::Jobs.send(:claimable, boss, scenario.database_now)&.id
+      held_t2_ready = scenario.job(kind: "rule_check", task: t2, target: t2_ready_check, state: "claimed", seat: boss)
+      assert_refused("not_eligible", submit_result(boss, held_t2_ready, { "result" => "passed", "reason" => "Holds." }))
+      assert Leverage::Eligibility.may_review?(boss, Review.find_by!(task_id: t2.id, verdict: nil))
     end
   end
 
@@ -718,13 +819,17 @@ class AgentManagementTest < ActiveSupport::TestCase
     counted_unless_added(agent) { Leverage::Reads::Board.send(:reviewer_seat?, scenario.workspace_id) }
   end
 
-  test "the provider of the seat that added a past holder counts as having built the task" do
-    boss = manager(provider: "gemini")
+  test "the providers of every ancestor seat that added a past holder count as having built the task" do
+    grandboss = manager(provider: "claude")
+    boss = on { added(grandboss, provider: "codex") }
+    boss.update!(provider: "gemini", manage_agents: @grant)
     agent = on { added(boss, provider: "codex") }
-    assert_equal({ agent.id => "gemini" }, AM.adder_providers([ agent.id ]))
-    assert_empty AM.adder_providers([ boss.id ])
+    assert_equal %w[claude gemini], AM.adder_providers([ agent.id ]).fetch(agent.id).sort
+    assert_equal [ "claude" ], AM.adder_providers([ boss.id ]).fetch(boss.id)
+    assert_empty AM.adder_providers([ grandboss.id ])
     built = scenario.task(state: "in_review", builder: agent)
     groups = Leverage::Rules::ProviderRecord.groups(built.id)
+    assert_includes groups, Leverage::Providers.group("claude")
     assert_includes groups, Leverage::Providers.group("gemini")
     assert_includes groups, Leverage::Providers.group("codex")
   end

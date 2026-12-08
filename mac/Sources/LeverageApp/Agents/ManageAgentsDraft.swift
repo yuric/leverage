@@ -6,7 +6,7 @@ import SwiftUI
 /// in (FR-207). It is on by default (decided by the owner, 2026-12-08). In
 /// Connect it starts with the server's default limits, which the server works
 /// out each time: Builder and General, the logins and tokens the agent may run
-/// on itself, a tool of any login or token in Credentials, and 3 at once. The
+/// on itself, any tool when connecting on their own, and 3 at once. The
 /// owner can choose limits of their own instead, or turn it off. Change shows
 /// what the seat has now, its default limits included, as limits to keep,
 /// change or turn off.
@@ -32,15 +32,18 @@ struct ManageAgentsDraft: Equatable, Sendable {
     /// Connect's draft: on, with the default limits.
     init() {}
 
-    /// What a seat has now: on with its limits, or off.
-    init(_ limits: ManageAgents?) {
+    /// What a seat has now: on with its limits, or off. When
+    /// `validCredentialIDs` is given, any removed credential ID is dropped so
+    /// it is never sent back on save.
+    init(_ limits: ManageAgents?, validCredentialIDs: Set<UUID>? = nil) {
         usesDefaults = false
         guard let limits else {
             isOn = false
             return
         }
         roles = Set(limits.roles)
-        credentialIDs = Set(limits.credentialIDs)
+        let loaded = Set(limits.credentialIDs)
+        credentialIDs = validCredentialIDs.map { loaded.intersection($0) } ?? loaded
         providers = Set(limits.providers)
         mostAtOnce = limits.mostAtOnce
     }

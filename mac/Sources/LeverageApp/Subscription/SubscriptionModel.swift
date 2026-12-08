@@ -185,7 +185,7 @@ final class SubscriptionModel {
             state: state, now: clock.now(), plans: planList, serviceAvailable: service.isAvailable)
     }
 
-    /// What the plan allows, only once it is known (FR-207, proposed): nil
+    /// What the plan allows, only once it is known (FR-207): nil
     /// while the subscription or the plans are unread, or when the plan is
     /// one the list lacks. Unlike `entitlements`, an unknown plan is never
     /// read as unlimited; only a build with no subscription service is.

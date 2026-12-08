@@ -222,7 +222,7 @@ enum AgentsCopy: OwnerFacingCopy {
         case .manageLimitsDefault: "Default"
         case .manageLimitsChoose: "Choose my own"
         case .manageDefaultsNote:
-            "Builder or General agents, on the logins and tokens this agent may use itself, or connecting on their own with a tool you have a login or token for. At most 3 at once. They only build."
+            "Builder or General agents, on the logins and tokens this agent may use itself, or connecting on their own with any tool. At most 3 at once. They only build."
         case .addedBy: "Added by {name}"
         }
     }

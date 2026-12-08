@@ -131,7 +131,7 @@ module Leverage
     TERMINAL = %w[task.done task.cancelled].freeze
     REFUSED_MAY_WRITE = /\A(check|hold|inbox|job)\./
     # A verdict refused not_eligible by the lineage rule gives the review
-    # back (FR-208, proposed; AgentManagement.after_refusal).
+    # back (FR-208; AgentManagement.after_refusal).
     REFUSED_VERDICT_MAY_WRITE = /\A(check|hold|inbox|job)\.|\Areview\.released\z/
     VERDICTS = %w[pass_review fail_review].freeze
     # What a command writes when it is sent and then waits (RE-3).

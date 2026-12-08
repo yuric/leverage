@@ -36,6 +36,8 @@ module Leverage
         Credential.added.where(workspace_id: seat.workspace_id, provider: Providers.runnable)
           .where(position: own.position..).order(:position, :id).select(&:runnable_token_settings?)
       end
+      allowed = AgentManagement.allowed_credential_ids(seat)
+      candidates = candidates.select { |credential| allowed.include?(credential.id) } if allowed
       work ? candidates.select { |credential| passes_for_work?(seat, credential, work) } : candidates
     end
 

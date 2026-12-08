@@ -223,7 +223,7 @@ class BackupRestoreTest < CommittingTestCase
   end
 
   # Restoring a pre-Imaginarium dump exercises each subsequent schema upgrade.
-  NEWEST_MIGRATION = "20261207140000".freeze # AddAgentManagement
+  NEWEST_MIGRATION = "20261207150000".freeze # AddAgentManagement
   BOARD_READ_MIGRATION = "20261207120000".freeze # AddBoardReadToSeats
   TASK_RUNS_MIGRATION = "20261204120000".freeze # CreateTaskRuns
   FAILED_MENTION_ENDING_MIGRATION = "20261203120000".freeze # AllowFailedMentionAttemptEnding

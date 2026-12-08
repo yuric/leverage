@@ -29,9 +29,23 @@ module Leverage
     # (issue #369). It holds what it read: build a new one for each
     # command.
     class ReviewFacts
-      def initialize(review)
+      def initialize(review, ignore_provider_rule: false, builders: nil, unjudgeable_seats: nil, task: nil, credentials: nil)
         @review = review
+        @ignore_provider_rule = ignore_provider_rule
         @allowed = {}
+        @builders = builders
+        @unjudgeable_seats = unjudgeable_seats
+        @task = task
+        @credentials = credentials
+      end
+
+      # A copy that treats different_provider_review as off while reusing
+      # everything already loaded, so ReviewerEligibility can check whether
+      # turning the provider rule off would make any seat eligible without
+      # extra database reads.
+      def without_provider_rule
+        self.class.new(@review, ignore_provider_rule: true, builders: @builders,
+          unjudgeable_seats: @unjudgeable_seats, task: @task, credentials: @credentials)
       end
 
       # Whether the seat was ever given a builder lease on the review's
@@ -53,6 +67,8 @@ module Leverage
       end
 
       def provider_allowed?(provider)
+        return true if @ignore_provider_rule
+
         @allowed.fetch(provider) do
           @allowed[provider] = Gating.provider_allowed?(task_id: @review.task_id, provider: provider)
         end
@@ -145,7 +161,7 @@ module Leverage
       return false unless seat && seat.enabled && !seat.paused && seat.removed_at.nil?
       return false unless kind == :review ? Permissions.works?(seat) : Permissions.builds?(seat)
       return false unless Roles.acts_as?(seat.role, kind == :review ? "reviewer" : "builder")
-      # FR-208 (proposed): an agent a seat added only builds.
+      # FR-208: an agent a seat added only builds.
       return false if kind == :review && AgentManagement.added?(seat)
       return claim_standing?(seat, task) && momentary?(seat, task, at: at) if task
       return false unless idle_for_claim?(seat, at: at)
@@ -321,7 +337,7 @@ module Leverage
       return false unless seat && Roles.acts_as?(seat.role, "reviewer") && seat.enabled && !seat.paused && seat.removed_at.nil?
       return false unless Permissions.works?(seat)
       return false if facts.built_by?(seat)
-      # FR-208 (proposed): an added agent never reviews, and no seat reviews
+      # FR-208: an added agent never reviews, and no seat reviews
       # work of its own lineage.
       return false unless facts.may_judge?(seat)
       if check_give_back && (rule = Rules::Checkers::GiveBackExclusion.blocking(seat.workspace_id))
@@ -447,7 +463,7 @@ module Leverage
                "AND actions.kind = ? AND actions.state NOT IN (?))", HostedApps::DEPLOY, HostedApps::ENDED)
         .where.not(task_id: built_by(seat))
         .order("reviews.created_at", "reviews.id")
-      # FR-208 (proposed): no review of work of the seat's lineage.
+      # FR-208: no review of work of the seat's lineage.
       excluded = AgentManagement.unjudgeable_task_ids(seat)
       excluded ? reviews.where.not(task_id: excluded) : reviews
     end

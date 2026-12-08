@@ -163,8 +163,12 @@ module Leverage
             @standing = {}
           end
           if @in_review.any?
+            @workspace_id = workspace_id
             @reviewers = seats(workspace_id, "reviewer")
-            @general_in_workspace = Seat.exists?(workspace_id: workspace_id, role: "general", removed_at: nil)
+            @general_in_workspace = AgentManagement.not_added(
+              Seat.where(workspace_id: workspace_id, role: "general", removed_at: nil)
+            ).exists?
+            @linked_workspace = AgentManagement.linked_workspace?(workspace_id)
             build_history
             @eligible_reviewers = {}
           end
@@ -189,7 +193,7 @@ module Leverage
         # regardless of their availability.
         def reviewer_seat_exists(task)
           review = @reviews[task.id]
-          return unless review && @general_in_workspace
+          return unless review && (@general_in_workspace || @linked_workspace)
 
           eligible_reviewers(review).any?
         end
@@ -217,8 +221,9 @@ module Leverage
         end
 
         def seats(workspace_id, role)
-          Seat.where(workspace_id: workspace_id, role: Roles.roles_acting_as(role), enabled: true, paused: false, may_work: true, removed_at: nil)
-            .order(:created_at, :id).to_a
+          scope = Seat.where(workspace_id: workspace_id, role: Roles.roles_acting_as(role), enabled: true, paused: false, may_work: true, removed_at: nil)
+          scope = AgentManagement.not_added(scope) if role == "reviewer"
+          scope.order(:created_at, :id).to_a
         end
 
         def ready(task)
@@ -256,10 +261,14 @@ module Leverage
         end
 
         def eligible_reviewers(review)
-          return @reviewers unless @general_in_workspace
+          return @reviewers unless @general_in_workspace || @linked_workspace
 
-          @eligible_reviewers[review.task_id] ||= @reviewers.select do |seat|
-            !@built_by.fetch(seat.id).include?(review.task_id) && review_login_possible?(seat, review)
+          @eligible_reviewers[review.task_id] ||= begin
+            unjudgeable = @linked_workspace ? AgentManagement.unjudgeable_seat_ids(@workspace_id, review.task_id, linked: true) : Set.new
+            @reviewers.select do |seat|
+              !unjudgeable.include?(seat.id) &&
+                (!@general_in_workspace || (!@built_by.fetch(seat.id).include?(review.task_id) && review_login_possible?(seat, review)))
+            end
           end
         end
 

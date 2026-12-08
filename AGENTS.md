@@ -49,8 +49,8 @@ unless it is exactly `false`. Nothing in the app sets it, so it is on in
 public builds unless a release sets it to `false`; while it is `false`,
 nothing changes and `/v1/agents` answers 404. While it is on, every
 owner-connected seat gets Manage agents by default (Builder and General,
-the seat's own candidate credentials, any provider of the workspace's
-credentials, at most 3 agents at once), and the owner can change limits or
+the seat's own candidate credentials, any provider, at most 3 agents at
+once), and the owner can change limits or
 turn it off in Connect or Change; added agents never get Manage agents by
 default and only build, a seat sees only its own agents (404), and no seat
 judges work of its own lineage.

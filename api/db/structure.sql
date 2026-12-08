@@ -3925,7 +3925,7 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
-('20261207140000'),
+('20261207150000'),
 ('20261207120000'),
 ('20261204120000'),
 ('20261203120000'),

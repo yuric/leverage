@@ -1,7 +1,7 @@
 module Leverage
   # Resolve and account for typed targets under the reply's workspace lock (FR-154).
   class MentionTargets
-    # FR-208 (proposed): an agent a seat added never names seats in a
+    # FR-208: an agent a seat added never names seats in a
     # reply, whatever role the owner later gives it.
     def self.can_name_seats?(seat, mention)
       return false if AgentManagement.added?(seat)
@@ -51,7 +51,7 @@ module Leverage
     private
 
     def orchestrator
-      # FR-208 (proposed): never an agent a seat added.
+      # FR-208: never an agent a seat added.
       AgentManagement.not_added(Seat.where(workspace_id: @seat.workspace_id, enabled: true, removed_at: nil, paused: false,
         may_work: true, role: Roles.roles_acting_as("orchestrator"),
         id: SeatCapability.where(workspace_id: @seat.workspace_id, capability: "mention").select(:seat_id)))

@@ -70,6 +70,7 @@ final class ChangeAgentModel {
     @ObservationIgnored private let holdsTask: Bool
     @ObservationIgnored private let originalStrengthRank: Int
     @ObservationIgnored private let allCredentials: [ConnectAgentModel.CredentialChoice]
+    @ObservationIgnored private let storedManageAgents: ManageAgents?
     @ObservationIgnored private let tables: ProviderTables
     @ObservationIgnored private let onChanged: @MainActor () async -> Void
     @ObservationIgnored private var sent: (request: ChangeSeatRequest, key: IdempotencyKey)?
@@ -82,7 +83,16 @@ final class ChangeAgentModel {
         self.boardReadOffered = boardReadOffered
         boardRead = seat.boardRead ?? BoardReadPermission()
         self.offersManageAgents = offersManageAgents
-        manage = ManageAgentsDraft(seat.manageAgents)
+        let validCredentialIDs = Set(credentials.map(\.id))
+        let sanitizedManage = seat.manageAgents.map { stored in
+            ManageAgents(
+                roles: stored.roles,
+                credentialIDs: stored.credentialIDs.filter { validCredentialIDs.contains($0) },
+                providers: stored.providers,
+                mostAtOnce: stored.mostAtOnce)
+        }
+        self.storedManageAgents = sanitizedManage
+        manage = ManageAgentsDraft(seat.manageAgents, validCredentialIDs: validCredentialIDs)
         self.api = api
         self.tables = tables
         self.seat = seat
@@ -224,7 +234,7 @@ final class ChangeAgentModel {
         }
         var manageSetting: Setting<ManageAgents> = .keep
         if offersManageAgents {
-            guard let change = manage.change(from: seat.manageAgents) else { return nil }
+            guard let change = manage.change(from: storedManageAgents) else { return nil }
             manageSetting = change
         }
         let request = ChangeSeatRequest(

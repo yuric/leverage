@@ -54,24 +54,27 @@ final class AgentManagementSwitch {
         return true
     }
 
-    /// A plan read ended: reads the settings only when the count changed.
+    /// A plan read ended: reads the settings only when the count has not yet
+    /// been confirmed on the server.
     func planRead() async {
         guard let count = planCount else { return }
         if let seen = lastSeenCount, seen == count { return }
-        lastSeenCount = .some(count)
         _ = await read()
     }
 
     private func sendCount(unless settings: WorkspaceSettings) async {
         guard let count = planCount else { return }
-        lastSeenCount = .some(count)
-        if settings.planAgentsCount == count, settings.planAgentsCountSentAt != nil { return }
+        if settings.planAgentsCount == count, settings.planAgentsCountSentAt != nil {
+            lastSeenCount = .some(count)
+            return
+        }
         guard !sending else { return }
         sending = true
         defer { sending = false }
         let request = ChangeWorkspaceSettingsRequest(planAgentsCount: count.map { .set($0) } ?? .clear)
         do {
             _ = try await api.changeWorkspaceSettings(request, key: IdempotencyKey())
+            lastSeenCount = .some(count)
         } catch {
             if !(error is CancellationError) {
                 log.warning("the plan's agents count could not be sent: \(error.localizedDescription)")

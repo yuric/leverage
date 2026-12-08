@@ -16,7 +16,9 @@ module V1
 
       def index
         seat = current_seat
-        raise ApplicationController::NotFound, "No such call" if Leverage::AgentManagement.call_refusal(seat)
+        if (refusal = Leverage::AgentManagement.call_refusal(seat))
+          return render json: Leverage::Transitions::Refusal.new(code: refusal).to_h, status: :conflict
+        end
 
         render json: Leverage::Reads::Agents.call(seat)
       end

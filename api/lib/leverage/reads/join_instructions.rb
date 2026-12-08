@@ -59,7 +59,8 @@ module Leverage
         end
 
         role = seat.role
-        operations = allowed_operations(seat)
+        limits = AgentManagement.limits(seat)
+        operations = allowed_operations(seat, limits: limits)
         permissions = permissions(seat)
         models = ModelCatalog.reportable_models(seat.provider) unless seat.credential_id
         seat_name = seat.name.gsub(LEVERAGE_TOKEN_IN_TEXT, "[FILTERED]") if connection == "http"
@@ -68,11 +69,11 @@ module Leverage
           mcp_command: (mcp_command if connection == "mcp"), permissions: permissions, models: models,
           enabled: seat.enabled, comments_renew_claim: Leverage::Rules::Catalog.at(seat.workspace_id, "comment.added").any?,
           subagents_enabled: Leverage::Subagents.enabled?, board_projects: seat.board_project_ids,
-          manage_agents: AgentManagement.limits(seat), added: AgentManagement.added?(seat))
+          manage_agents: limits, added: AgentManagement.added?(seat))
         source = Rails.root.join("config", template).read
         text = ERB.new(source, trim_mode: "-").result(page.get_binding)
         answer = { role: role, connection: connection, permissions: permissions, models: models, text: "#{text.strip}\n" }
-        answer.merge!(management_fields(seat))
+        answer.merge!(management_fields(seat, limits: limits))
         gated = gated_operations(seat)
         gated.empty? ? answer : answer.merge(gated_operations: gated)
       end
@@ -90,11 +91,10 @@ module Leverage
 
       # FR-207, FR-208: only while the switch is on, the seat's Manage
       # agents limits, the default ones included, and the seat that added it.
-      def management_fields(seat)
+      def management_fields(seat, limits: AgentManagement.limits(seat))
         return {} unless AgentManagement.enabled?
 
         fields = {}
-        limits = AgentManagement.limits(seat)
         fields[:manage_agents] = limits if limits
         fields[:added_by_seat_id] = seat.added_by_seat_id if seat.added_by_seat_id
         fields
@@ -111,9 +111,9 @@ module Leverage
         claim_next_job submit_job_result
       ].freeze
 
-      def allowed_operations(seat)
+      def allowed_operations(seat, limits: AgentManagement.limits(seat))
         Roles::DEFINITIONS.fetch(seat.role).fetch("operations").select do |operation|
-          next AgentManagement.limits(seat).present? if MANAGE_OPERATIONS.include?(operation)
+          next limits.present? if MANAGE_OPERATIONS.include?(operation)
           next false if AgentManagement.added?(seat) && JUDGING_OPERATIONS.include?(operation)
 
           case operation
