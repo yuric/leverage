@@ -505,6 +505,6 @@ python3 -I mac/Tests/StandIns/test_provider_tool.py
 (cd mac && LEVERAGE_ONLY=runner swift test --filter "DetectorFixtureTests|DriverTests|RunConfigurationSplitTests|RunnerConfigurationTests|InterruptionTests|RunUsageTests|RunnerHTTPTests|OpenCodeTranslationTests|ProviderTokenChannelTests")
 ```
 
-Then the whole list under Checks and Build, test, and run in
-[AGENTS.md](../../../AGENTS.md#checks), and the end-to-end runs for a
-harness.
+Then the core checks in [AGENTS.md](../../../AGENTS.md#checks), the full check
+and build reference in [docs/DEVELOPMENT.md](../../../docs/DEVELOPMENT.md#checks),
+and the end-to-end runs for a harness.

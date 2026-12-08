@@ -32,6 +32,7 @@ from them.
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The architecture rules every pull request answers, and the system design, filled in as requirements settle. |
 | [Hosted Leverage accounts](accounts/README.md) | Shared signup, verified email and web and Mac sessions for the first public release. |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | How to run and operate Leverage on the owner's Mac. |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | How to build, test, and run Leverage and its checks from source. |
 | [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) | Where the build stands, milestone by milestone. |
 | `docs/adr/` | Architecture decision records, listed in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#architecture-decision-records). |
 | `api/` | The server: a Rails application in API mode, run with PostgreSQL in Docker containers (`compose.yaml`, `.env.example`). |
@@ -106,7 +107,16 @@ docker compose up -d
 curl -s http://127.0.0.1:3000/v1/health
 ```
 
-The tests and the other checks are in [AGENTS.md](AGENTS.md#checks).
+To run the API and Mac tests from the repository root:
+
+```bash
+docker compose run --rm api bin/rails test
+(cd mac && swift test)
+```
+
+The full build, test, and check reference is in
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (see [AGENTS.md](AGENTS.md#checks)
+for agent rules and pull-request checks).
 
 ## Preview the marketing page locally
 
