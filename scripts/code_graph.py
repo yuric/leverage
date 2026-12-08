@@ -123,41 +123,49 @@ class CorruptDatabaseError(ValueError):
     """Existing SQLite file triggered an explicit SQLite corruption error."""
 
 
-# Process-wide singleton registry stored in sys.modules so embedded MCP and direct
-# code_graph callers in the same process always share one lock/inode/deferred-close table.
-_SQLITE_REGISTRY_MOD_KEY = "_leverage_code_graph_sqlite_registry"
-_SQLITE_REGISTRY = sys.modules.get(_SQLITE_REGISTRY_MOD_KEY)
-if _SQLITE_REGISTRY is None:
-    _SQLITE_REGISTRY = types.ModuleType(_SQLITE_REGISTRY_MOD_KEY)
-    _SQLITE_REGISTRY.lock = threading.Lock()
-    _SQLITE_REGISTRY.active_db_path_counts = collections.Counter()
-    _SQLITE_REGISTRY.active_db_inode_counts = collections.Counter()
-    _SQLITE_REGISTRY.active_states = {}
-    _SQLITE_REGISTRY.deferred_close_fds = collections.defaultdict(list)
-    _SQLITE_REGISTRY.pending_gc_releases = collections.deque()
-    _SQLITE_REGISTRY.gc_in_progress = 0
+# Process-wide singleton registry stored in sys.modules via atomic setdefault so
+# concurrent or repeated module loads (embedded MCP + direct callers) always share
+# one lock/inode/deferred-close table.
+_SQLITE_REGISTRY_MODULE_NAME = "_leverage_code_graph_sqlite_registry"
 
-    def _on_gc_event(phase, _info):
-        if phase == "start":
-            _SQLITE_REGISTRY.gc_in_progress += 1
-        elif phase == "stop" and _SQLITE_REGISTRY.gc_in_progress > 0:
-            _SQLITE_REGISTRY.gc_in_progress -= 1
 
-    gc.callbacks.append(_on_gc_event)
+def _get_or_create_sqlite_registry():
+    existing = sys.modules.get(_SQLITE_REGISTRY_MODULE_NAME)
+    if existing is not None:
+        return existing
+    candidate = types.ModuleType(_SQLITE_REGISTRY_MODULE_NAME)
+    candidate.lock = threading.Lock()
+    candidate.active_db_path_counts = collections.Counter()
+    candidate.active_db_inode_counts = collections.Counter()
+    candidate.active_states = {}
+    candidate.deferred_close_fds = collections.defaultdict(list)
+    candidate.pending_gc_releases = collections.deque()
+    candidate.gc_in_progress = 0
+    winner = sys.modules.setdefault(_SQLITE_REGISTRY_MODULE_NAME, candidate)
+    if winner is candidate:
+        def _on_gc_event(phase, _info):
+            if phase == "start":
+                winner.gc_in_progress += 1
+            elif phase == "stop" and winner.gc_in_progress > 0:
+                winner.gc_in_progress -= 1
 
-    def _flush_deferred_close_fds_all():
-        with _SQLITE_REGISTRY.lock:
-            fds = [fd for fd_list in _SQLITE_REGISTRY.deferred_close_fds.values() for fd in fd_list]
-            _SQLITE_REGISTRY.deferred_close_fds.clear()
-            for fd in fds:
-                try:
-                    os.close(fd)
-                except OSError:
-                    pass
+        gc.callbacks.append(_on_gc_event)
 
-    atexit.register(_flush_deferred_close_fds_all)
-    sys.modules[_SQLITE_REGISTRY_MOD_KEY] = _SQLITE_REGISTRY
+        def _flush_deferred_close_fds_all():
+            with winner.lock:
+                fds = [fd for fd_list in winner.deferred_close_fds.values() for fd in fd_list]
+                winner.deferred_close_fds.clear()
+                for fd in fds:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
 
+        atexit.register(_flush_deferred_close_fds_all)
+    return winner
+
+
+_SQLITE_REGISTRY = _get_or_create_sqlite_registry()
 _SQLITE_REGISTRY_LOCK = _SQLITE_REGISTRY.lock
 _ACTIVE_DB_PATH_COUNTS = _SQLITE_REGISTRY.active_db_path_counts
 _ACTIVE_DB_INODE_COUNTS = _SQLITE_REGISTRY.active_db_inode_counts
@@ -739,27 +747,31 @@ def _drain_pending_gc_releases_locked():
         _drain_deferred_fds_locked()
 
 
-def _pin_dynamic_sidecar_inode_locked(inode):
-    """Ensure a newly observed sidecar inode is pinned to its live connection state(s).
-
-    If a `-wal`/`-shm` file was created after initial connection registration and
-    its parent directory is later renamed, pinning `inode` onto the owning live
-    connection's `inodes` set prevents an unrelated connection close from
-    sweeping the parked descriptor prematurely. Caller holds `_SQLITE_REGISTRY_LOCK`.
-    """
-    for st in _ACTIVE_TRACKING_STATES.values():
-        abs_path = st.get("abs_path")
-        if abs_path and inode not in st["inodes"] and inode in _db_and_sidecar_inodes(abs_path):
-            st["inodes"].add(inode)
-            _ACTIVE_DB_INODE_COUNTS[inode] += 1
-
-
 def _active_sqlite_inodes_locked():
-    """Return all currently active in-process SQLite DB/sidecar inodes. Caller holds `_SQLITE_REGISTRY_LOCK`."""
+    """Return all currently active in-process SQLite DB/sidecar inodes and pin newly observed
+    sidecar inodes onto their owning live connection state(s) in a single pass.
+
+    Caller holds `_SQLITE_REGISTRY_LOCK`.
+    """
     _drain_pending_gc_releases_locked()
     inodes = set(_ACTIVE_DB_INODE_COUNTS.keys())
+    path_inodes_cache = {}
+    for st in _ACTIVE_TRACKING_STATES.values():
+        abs_path = st.get("abs_path")
+        if not abs_path:
+            continue
+        found = path_inodes_cache.get(abs_path)
+        if found is None:
+            found = _db_and_sidecar_inodes(abs_path)
+            path_inodes_cache[abs_path] = found
+        for ino in found:
+            if ino not in st["inodes"]:
+                st["inodes"].add(ino)
+                _ACTIVE_DB_INODE_COUNTS[ino] += 1
+        inodes |= found
     for p in _ACTIVE_DB_PATH_COUNTS:
-        inodes |= _db_and_sidecar_inodes(p)
+        if p not in path_inodes_cache:
+            inodes |= _db_and_sidecar_inodes(p)
     return inodes
 
 
@@ -787,7 +799,6 @@ def _safe_close_repo_fd(fd, inode):
                 _DEFERRED_CLOSE_FDS[None].append(fd)
                 return False
         elif inode in _active_sqlite_inodes_locked():
-            _pin_dynamic_sidecar_inode_locked(inode)
             _DEFERRED_CLOSE_FDS[inode].append(fd)
             return False
         try:
@@ -1237,7 +1248,6 @@ def _open_repo_file_fd(repo_root, rel_path, root_fd=None, dir_fd_cache=None, ski
         if leaf_inode in active_now:
             # Never call os.close(leaf_fd) while an active SQLite connection may hold
             # POSIX fcntl locks on this inode; defer closing and abort the raced scan.
-            _pin_dynamic_sidecar_inode_locked(leaf_inode)
             _DEFERRED_CLOSE_FDS[leaf_inode].append(leaf_fd)
             raise ValueError(
                 f"Refusing scan: tracked path {rel_path!r} concurrently resolved to an active SQLite database inode"
@@ -3289,7 +3299,15 @@ def _unlink_corrupt_cache_and_sidecars_pinned(dst_fd, db_name, expected_inode, d
     try:
         os.rename(db_name, q_main, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
     except OSError as exc:
-        _restore_quarantined_entries(dst_fd, quarantined)
+        # Only restore quarantined sidecars if the original main DB is positively
+        # confirmed still present with expected_inode (never restore orphan sidecars
+        # after ENOENT or onto a replacement database).
+        try:
+            still_st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
+            if stat.S_ISREG(still_st.st_mode) and (still_st.st_dev, still_st.st_ino) == expected_inode:
+                _restore_quarantined_entries(dst_fd, quarantined)
+        except OSError:
+            pass
         raise OSError(
             exc.errno,
             f"Failed to quarantine corrupt database {db_path_display}: {exc.strerror}",
@@ -3299,7 +3317,9 @@ def _unlink_corrupt_cache_and_sidecars_pinned(dst_fd, db_name, expected_inode, d
     try:
         q_st = os.stat(q_main, dir_fd=dst_fd, follow_symlinks=False)
     except OSError as exc:
-        _restore_quarantined_entries(dst_fd, quarantined + [(db_name, q_main, None)], abort_on_first_failure=True)
+        # Main DB identity could not be verified: restore ONLY q_main (never pair
+        # old sidecars onto an unverified main DB).
+        _restore_quarantined_entries(dst_fd, [(db_name, q_main, None)], abort_on_first_failure=True)
         raise OSError(
             exc.errno,
             f"Failed to verify quarantined database {db_path_display}: {exc.strerror}",
@@ -4272,13 +4292,19 @@ def _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges, ds
 
 
 def write_sqlite_live(root, db_path, meta, file_rows, nodes, edges):
-    """Create a new DB atomically or rebuild an existing DB in-place on a pinned connection."""
+    """Create a new DB atomically or rebuild an existing DB in-place under `_acquire_db_lock`."""
     db_path = Path(db_path)
-    _validate_db_path(root, db_path, check_orphan_sidecars=True)
-    if not os.path.lexists(db_path):
-        _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges)
-    else:
-        _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges)
+    with _acquire_db_lock(root, db_path) as dst_fd:
+        _validate_db_path(root, db_path, check_orphan_sidecars=True)
+        try:
+            os.stat(db_path.name, dir_fd=dst_fd, follow_symlinks=False)
+            exists = True
+        except FileNotFoundError:
+            exists = False
+        if not exists:
+            _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_fd=dst_fd)
+        else:
+            _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges, dst_fd=dst_fd)
 
 
 def open_db(db_path):
@@ -5272,8 +5298,15 @@ class CodeGraphQuery:
                     cands.extend(_find_matching_test_files(name_bytes[:-6] + b"Tests.swift"))
                 elif name_bytes.endswith(b".py") and not name_bytes.startswith(b"test_"):
                     test_py = _sibling_graph_path(rel, lambda nb: b"test_" + nb)
+                    test_sh = _sibling_graph_path(rel, lambda nb: b"test_" + nb[:-3] + b".sh")
                     if test_py:
                         cands.append(f"file:{test_py}")
+                    if test_sh:
+                        cands.append(f"file:{test_sh}")
+                elif name_bytes.endswith(b".sh") and not name_bytes.startswith(b"test_"):
+                    test_sh = _sibling_graph_path(rel, lambda nb: b"test_" + nb)
+                    if test_sh:
+                        cands.append(f"file:{test_sh}")
                 for cid in cands:
                     if self.conn.execute("SELECT 1 FROM nodes WHERE id = ?", (cid,)).fetchone():
                         deleted_seeds.append(cid)

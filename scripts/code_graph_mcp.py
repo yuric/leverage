@@ -28,16 +28,20 @@ import re  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 
+_PRIVATE_CG_MODULE_NAME = "_leverage_code_graph_core"
+
+
 def _load_code_graph():
     target = os.path.join(_HERE, "code_graph.py")
-    existing = sys.modules.get("code_graph")
-    if existing is not None and os.path.realpath(getattr(existing, "__file__", "") or "") == os.path.realpath(target):
-        return existing
-    spec = importlib.util.spec_from_file_location("code_graph", target)
+    target_real = os.path.realpath(target)
+    for mod_name in (_PRIVATE_CG_MODULE_NAME, "code_graph"):
+        existing = sys.modules.get(mod_name)
+        if existing is not None and os.path.realpath(getattr(existing, "__file__", "") or "") == target_real:
+            return existing
+    spec = importlib.util.spec_from_file_location(_PRIVATE_CG_MODULE_NAME, target)
     mod = importlib.util.module_from_spec(spec)
-    sys.modules["code_graph"] = mod
     spec.loader.exec_module(mod)
-    return mod
+    return sys.modules.setdefault(_PRIVATE_CG_MODULE_NAME, mod)
 
 
 CG = _load_code_graph()

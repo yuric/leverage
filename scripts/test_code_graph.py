@@ -2525,8 +2525,24 @@ struct SwiftTestingSampleTests {
         gc.collect()
         self.assertNotIn(a_inode, CG._active_sqlite_inodes())
 
-        # Verify embedded MCP and direct code_graph share ONE process-wide SQLite lock registry.
+        # Verify embedded MCP and direct code_graph share ONE process-wide SQLite lock registry,
+        # and MCP loader never overwrites an unrelated host `sys.modules['code_graph']` entry.
         self.assertIs(CG._SQLITE_REGISTRY, MCP.CG._SQLITE_REGISTRY)
+        sentinel_mod = object()
+        orig_cg_mod = sys.modules.get("code_graph")
+        orig_priv_mod = sys.modules.pop(MCP._PRIVATE_CG_MODULE_NAME, None)
+        try:
+            sys.modules["code_graph"] = sentinel_mod
+            reloaded_cg = MCP._load_code_graph()
+            self.assertIs(sys.modules.get("code_graph"), sentinel_mod)
+            self.assertIs(reloaded_cg._SQLITE_REGISTRY, CG._SQLITE_REGISTRY)
+        finally:
+            if orig_cg_mod is None:
+                sys.modules.pop("code_graph", None)
+            else:
+                sys.modules["code_graph"] = orig_cg_mod
+            if orig_priv_mod is not None:
+                sys.modules[MCP._PRIVATE_CG_MODULE_NAME] = orig_priv_mod
 
         # Failed os.fstat(leaf_fd) while a SQLite connection is active must NOT call os.close(leaf_fd).
         conn_fstat = CG.open_db(cache_a)
@@ -3147,6 +3163,22 @@ struct SwiftTestingSampleTests {
             self.assertIsNotNone(ci_sym["impact"])
             self.assertIn("claim_next_task", ci_sym["impact"]["operations"])
             self.assertIn("api/test/engine/entries/claim_test.rb", ci_sym["impact"]["tests_to_run"])
+        subprocess.run(["git", "-C", str(self.root), "checkout", "--", claim_rel], check=True)
+
+        # Replacing a tracked shell script with a symlink (`T` typechange) must also discover its sibling test.
+        _write(self.root, "scripts/eval_rule.sh", "#!/bin/sh\necho ok\n")
+        _write(self.root, "scripts/test_eval_rule.sh", "#!/bin/sh\n./scripts/eval_rule.sh\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "scripts/eval_rule.sh", "scripts/test_eval_rule.sh"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "add shell script and test"], check=True)
+        CG.ensure_fresh(self.root, self.db, force=True)
+        (self.root / "scripts/eval_rule.sh").unlink()
+        os.symlink("test_eval_rule.sh", self.root / "scripts/eval_rule.sh")
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=True) as g:
+            ci_sh = g.changed_impact(base="HEAD")
+            self.assertTrue(ci_sh["found"])
+            self.assertIn("scripts/eval_rule.sh", ci_sh.get("deleted_files", []))
+            self.assertIsNotNone(ci_sh["impact"])
+            self.assertIn("scripts/test_eval_rule.sh", ci_sh["impact"]["tests_to_run"])
 
     def test_round5_markdown_percent_encoded_links_and_ruby_swift_byte_tests(self):
         # M5: Markdown links TO percent-encoded byte filenames decode to raw bytes first.
