@@ -3147,16 +3147,31 @@ def _is_recoverable_corrupt_sqlite_fd(fd, expected_inode):
         return False
 
 
+def _is_strict_sqlite_corruption_error(exc):
+    """Strict numeric SQLite corruption check (`SQLITE_CORRUPT`=11 or `SQLITE_NOTADB`=26).
+
+    Requires an explicit integer primary result code on every exception path; never
+    authorizes recovery from text-only error messages when `sqlite_errorcode` is absent.
+    """
+    if not isinstance(exc, sqlite3.DatabaseError) or _is_sqlite_lock_error(exc):
+        return False
+    code = getattr(exc, "sqlite_errorcode", None)
+    if not isinstance(code, int):
+        return False
+    return (code & 0xFF) in _SQLITE_CORRUPT_CODES
+
+
 def _verify_pinned_fd_is_corrupt_sqlite_snapshot(fd, expected_inode, db_path_display):
     """Authoritatively verify corruption on a private snapshot read strictly from `fd`.
 
     Reads the bytes of the already-locked `fd` via `os.pread` into a private
     `tempfile.TemporaryDirectory` file and opens SQLite against that private
     snapshot (never the public pathname). Returns True ONLY if SQLite explicitly
-    reports `SQLITE_CORRUPT` (11) or `SQLITE_NOTADB` (26) on the private snapshot
-    of a non-empty file starting with the SQLite 3 magic header. Any healthy DB,
-    foreign DB, non-corruption error, size-cap breach, or inconclusive I/O result
-    returns False (fail-closed refusal).
+    reports numeric primary result code `SQLITE_CORRUPT` (11) or `SQLITE_NOTADB` (26)
+    (either directly or via `CorruptDatabaseError.__cause__` on metadata reads) on
+    the private snapshot of a non-empty file starting with the SQLite 3 magic header.
+    Any healthy DB, foreign DB, non-corruption error, missing numeric error code,
+    size-cap breach, or inconclusive I/O result returns False (fail-closed refusal).
     """
     if fd is None or expected_inode is None:
         return False
@@ -3209,8 +3224,10 @@ def _verify_pinned_fd_is_corrupt_sqlite_snapshot(fd, expected_inode, db_path_dis
                     conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
                     _verify_open_db_is_code_graph(conn, db_path_display)
                     return False
+                except CorruptDatabaseError as c_exc:
+                    return _is_strict_sqlite_corruption_error(c_exc.__cause__)
                 except sqlite3.DatabaseError as exc:
-                    if _is_sqlite_corruption_error(exc):
+                    if _is_strict_sqlite_corruption_error(exc):
                         return True
                     raise
                 except ForeignDatabaseError:
@@ -3223,16 +3240,16 @@ def _verify_pinned_fd_is_corrupt_sqlite_snapshot(fd, expected_inode, db_path_dis
             except sqlite3.OperationalError as exc:
                 if (
                     not _is_sqlite_lock_error(exc)
-                    and not _is_sqlite_corruption_error(exc)
+                    and not _is_strict_sqlite_corruption_error(exc)
                     and "unable to open" in str(exc).lower()
                 ):
                     try:
                         return _probe_snapshot("rw")
                     except sqlite3.DatabaseError as rw_exc:
-                        return _is_sqlite_corruption_error(rw_exc)
+                        return _is_strict_sqlite_corruption_error(rw_exc)
                 return False
             except sqlite3.DatabaseError as exc:
-                return _is_sqlite_corruption_error(exc)
+                return _is_strict_sqlite_corruption_error(exc)
     except OSError:
         return False
 
@@ -3259,70 +3276,10 @@ def _is_recoverable_corrupt_sqlite_pinned(dst_fd, db_name, expected_inode):
         _safe_close_pinned_fd(fd, inode)
 
 
-def _restore_quarantined_entries(dst_fd, quarantined, abort_on_first_failure=False):
-    """Best-effort atomic no-overwrite restoration of quarantined `(orig_name, q_name, q_inode)` entries.
-
-    Returns `(all_clean, retained_names)` where:
-    - `all_clean` is True only when every entry was atomically restored to its public
-      name via `os.link(..., follow_symlinks=False)` AND its quarantine link was
-      verified and cleanly unlinked.
-    - `retained_names` lists every quarantine name (`q_name`) that could not be both
-      atomically restored and cleaned up (e.g. directory, `EEXIST`, or post-link
-      quarantine `stat`/`unlink` failure or identity change).
-    Never calls ordinary `os.rename` to restore any entry.
-    """
-    all_clean = True
-    retained = []
-    for orig_name, q_name, q_inode in reversed(quarantined):
-        restored = False
-        cleaned = False
-        try:
-            q_st = os.stat(q_name, dir_fd=dst_fd, follow_symlinks=False)
-        except FileNotFoundError:
-            continue
-        except OSError:
-            all_clean = False
-            retained.append(q_name)
-            if abort_on_first_failure:
-                return False, retained
-            continue
-        if q_inode is not None and (q_st.st_dev, q_st.st_ino) != q_inode:
-            all_clean = False
-            retained.append(q_name)
-            if abort_on_first_failure:
-                return False, retained
-            continue
-        if not stat.S_ISDIR(q_st.st_mode):
-            try:
-                os.link(q_name, orig_name, src_dir_fd=dst_fd, dst_dir_fd=dst_fd, follow_symlinks=False)
-                restored = True
-            except OSError:
-                restored = False
-            if restored:
-                try:
-                    cur_q = os.stat(q_name, dir_fd=dst_fd, follow_symlinks=False)
-                    if (
-                        stat.S_IFMT(cur_q.st_mode) == stat.S_IFMT(q_st.st_mode)
-                        and (cur_q.st_dev, cur_q.st_ino) == (q_st.st_dev, q_st.st_ino)
-                    ):
-                        os.unlink(q_name, dir_fd=dst_fd)
-                        cleaned = True
-                except FileNotFoundError:
-                    cleaned = True
-                except OSError:
-                    cleaned = False
-        if not (restored and cleaned):
-            all_clean = False
-            retained.append(q_name)
-            if abort_on_first_failure:
-                return False, retained
-    return all_clean, retained
-
-
 def _unlink_corrupt_cache_and_sidecars_pinned(
-    dst_fd, db_name, expected_inode, db_path_display, verify_snapshot=False
+    dst_fd, db_name, expected_inode, db_path_display, verify_snapshot=False, quarantine_name=None
 ):
-    """Lock, verify on an isolated snapshot, quarantine, and remove a corrupt single-file DB via `dst_fd`.
+    """Lock, verify on an isolated snapshot, and quarantine-preserve a corrupt single-file DB via `dst_fd`.
 
     Intended to execute in a dedicated child process (via `_recover_corrupt_default_cache_in_subprocess`)
     so opening/closing the recovery pin fd can never release POSIX locks held by any
@@ -3330,23 +3287,20 @@ def _unlink_corrupt_cache_and_sidecars_pinned(
 
     Safety invariants:
     - Opens `pin_fd` (`O_RDWR | O_NOFOLLOW | O_NONBLOCK`) on `(dst_fd, db_name)`,
-      verifies `fstat(pin_fd)` matches `expected_inode`, and acquires whole-file
-      exclusive POSIX `fcntl.lockf(LOCK_EX | LOCK_NB)` + `fcntl.flock(LOCK_EX | LOCK_NB)`.
-      This excludes all SQLite readers/writers (including unregistered connections in
-      the parent process) from locking `pin_inode` or creating a matching `-wal`,
-      `-shm`, or `-journal` sidecar, while keeping `pin_inode` pinned against kernel
-      inode reuse through `os.unlink(q_main)`.
+      verifies `fstat(pin_fd)` matches `expected_inode`, and acquires a whole-file
+      exclusive POSIX `fcntl.lockf(LOCK_EX | LOCK_NB)` lock covering SQLite's
+      `0x40000000` lock range. This excludes all SQLite connections (including
+      unregistered parent handles) from holding transactions or creating matching
+      sidecars while pinning `expected_inode` against kernel inode reuse.
     - Refuses in-place recovery BEFORE moving `db_name` whenever any SQLite sidecar
       (`-wal`, `-shm`, `-journal`) exists (or cannot be inspected).
-    - When `verify_snapshot=True`, independently proves `SQLITE_CORRUPT`/`SQLITE_NOTADB`
-      on a private snapshot read strictly from `pin_fd` via `os.pread` (immune to
-      A-B-A pathname swaps).
-    - Quarantines `db_name` -> `q_main` and verifies `q_main`'s inode (retrying once
-      on transient `stat` error). If `q_main` identity remains unknown, retains `q_main`
-      in quarantine without restoring it; if confirmed replaced, restores atomically
-      via `os.link(..., follow_symlinks=False)` and reports any retained quarantine path.
-    - Once `q_main` is confirmed `expected_inode`, unlinks `q_main` (never republishing
-      corrupt `q_main` on unlink failure).
+    - When `verify_snapshot=True`, requires a strict numeric SQLite corruption code
+      (11 or 26) on a private snapshot read from `pin_fd` via `os.pread`.
+    - Moves `db_name` -> `q_main` and PRESERVES `q_main` in quarantine (NEVER
+      permanently unlinking an unidentified corrupt file, so even a damaged foreign
+      database is preserved losslessly and its path is returned/reported).
+    - On identity mismatch or unverifiable `q_main`, retains `q_main` in quarantine
+      and reports its path WITHOUT relinking or unlinking it by name.
     """
     if expected_inode is None:
         raise ValueError(f"Refusing recovery without verified database inode: {db_path_display}")
@@ -3453,11 +3407,12 @@ def _unlink_corrupt_cache_and_sidecars_pinned(
             if not _verify_pinned_fd_is_corrupt_sqlite_snapshot(pin_fd, expected_inode, db_path_display):
                 raise CorruptDatabaseError(
                     f"Refusing recovery: private snapshot of {db_path_display} did not independently "
-                    f"confirm SQLite corruption"
+                    f"confirm numeric SQLite corruption (SQLITE_CORRUPT/SQLITE_NOTADB)"
                 )
 
-        token = secrets.token_hex(8)
-        q_main = f".{db_name}.recover-{token}"
+        q_main = quarantine_name or f".{db_name}.corrupt-{secrets.token_hex(8)}"
+        if "/" in q_main or "\\" in q_main or q_main in ("", ".", ".."):
+            raise ValueError(f"Invalid quarantine leaf name: {q_main!r}")
         try:
             os.stat(q_main, dir_fd=dst_fd, follow_symlinks=False)
         except FileNotFoundError:
@@ -3489,8 +3444,6 @@ def _unlink_corrupt_cache_and_sidecars_pinned(
             except OSError as exc:
                 last_q_err = exc
         if q_st is None:
-            # Identity could not be verified even after retry: retain in quarantine
-            # rather than restoring an unknown file to the public pathname.
             raise OSError(
                 last_q_err.errno,
                 (
@@ -3502,45 +3455,35 @@ def _unlink_corrupt_cache_and_sidecars_pinned(
 
         q_main_inode = (q_st.st_dev, q_st.st_ino)
         if not stat.S_ISREG(q_st.st_mode) or q_main_inode != expected_inode:
-            all_clean, retained = _restore_quarantined_entries(
-                dst_fd, [(db_name, q_main, q_main_inode)], abort_on_first_failure=True
-            )
-            detail = "" if all_clean else f" (retained in quarantine: {', '.join(retained)})"
+            # Never relink or unlink `q_main` by name in a shared directory; preserve
+            # the moved entry intact in quarantine and report its exact path.
             raise ValueError(
-                f"Refusing recovery: database at {db_path_display} changed identity after inspection{detail}"
+                f"Refusing recovery: database at {db_path_display} changed identity after inspection "
+                f"(retained in quarantine: {q_main})"
             )
 
-        try:
-            os.unlink(q_main, dir_fd=dst_fd)
-        except OSError as exc:
-            raise OSError(
-                exc.errno,
-                (
-                    f"Failed to unlink corrupt database {db_path_display} "
-                    f"(retained in quarantine: {q_main}): {exc.strerror}"
-                ),
-                str(db_path_display),
-            ) from exc
-
+        # Preserve `q_main` in quarantine (never permanently unlinking an unidentified
+        # corrupt file) so even a damaged foreign DB remains losslessly recoverable.
         try:
             os.fsync(dst_fd)
         except OSError as exc:
             if exc.errno not in (errno.EINVAL, errno.EBADF, errno.EROFS):
                 raise
+        return q_main
     finally:
         if pin_fd is not None:
             _safe_close_pinned_fd(pin_fd, pin_inode)
 
 
 def _recover_corrupt_default_cache_in_subprocess(dst_fd, db_name, expected_inode, db_path_display):
-    """Run corrupt-cache pinning, private-snapshot verification, and unlink in a child process.
+    """Run corrupt-cache pinning, private-snapshot verification, and quarantine in a child process.
 
-    Owning and closing the recovery pin descriptor in a dedicated child process guarantees
-    that closing it can never release POSIX locks held by any `sqlite3.connect()` handle
-    in the parent process, and ensures parent-held SQLite locks are detected by `fcntl.lockf`.
+    Allocates `q_main` in the parent BEFORE spawning the child so even a timeout or
+    interrupted child exit reconciles and reports `q_main` if present. Returns `q_main`.
     """
     if expected_inode is None:
         raise CorruptDatabaseError(f"Refusing recovery without verified database inode: {db_path_display}")
+    q_main = f".{db_name}.corrupt-{secrets.token_hex(8)}"
     script_path = os.path.abspath(__file__)
     cmd = [
         sys.executable,
@@ -3555,17 +3498,31 @@ def _recover_corrupt_default_cache_in_subprocess(dst_fd, db_name, expected_inode
         str(expected_inode[0]),
         "--expected-ino",
         str(expected_inode[1]),
+        "--quarantine-name",
+        q_main,
         "--display-path",
         str(db_path_display),
     ]
-    proc = subprocess.run(
-        cmd,
-        pass_fds=(dst_fd,),
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
+    try:
+        proc = subprocess.run(
+            cmd,
+            pass_fds=(dst_fd,),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired as exc:
+        q_note = ""
+        try:
+            os.stat(q_main, dir_fd=dst_fd, follow_symlinks=False)
+            q_note = f" (quarantined entry retained at {q_main})"
+        except OSError:
+            pass
+        raise RuntimeError(
+            f"Corrupt cache recovery helper timed out for {db_path_display}{q_note}"
+        ) from exc
+
     payload = None
     out = (proc.stdout or "").strip()
     if out:
@@ -3574,7 +3531,7 @@ def _recover_corrupt_default_cache_in_subprocess(dst_fd, db_name, expected_inode
         except ValueError:
             payload = None
     if proc.returncode == 0 and isinstance(payload, dict) and payload.get("ok") is True:
-        return
+        return payload.get("quarantine_name") or q_main
     if isinstance(payload, dict) and payload.get("ok") is False:
         exc_type = payload.get("exc_type")
         msg = payload.get("message") or "Corrupt cache recovery failed"
@@ -3596,8 +3553,14 @@ def _recover_corrupt_default_cache_in_subprocess(dst_fd, db_name, expected_inode
                 raise OSError(err_no, strerror, filename)
             raise OSError(msg)
         raise RuntimeError(msg)
+    q_note = ""
+    try:
+        os.stat(q_main, dir_fd=dst_fd, follow_symlinks=False)
+        q_note = f" (quarantined entry retained at {q_main})"
+    except OSError:
+        pass
     err_detail = (proc.stderr or proc.stdout or "").strip()
-    raise RuntimeError(f"Corrupt cache recovery helper failed (exit {proc.returncode}): {err_detail}")
+    raise RuntimeError(f"Corrupt cache recovery helper failed (exit {proc.returncode}){q_note}: {err_detail}")
 
 
 def _run_internal_recover_corrupt(argv):
@@ -3607,6 +3570,7 @@ def _run_internal_recover_corrupt(argv):
     p.add_argument("--db-name", required=True)
     p.add_argument("--expected-dev", type=int, required=True)
     p.add_argument("--expected-ino", type=int, required=True)
+    p.add_argument("--quarantine-name", required=True)
     p.add_argument("--display-path", required=True)
     ns = p.parse_args(argv)
     try:
@@ -3615,14 +3579,15 @@ def _run_internal_recover_corrupt(argv):
         dst_st = os.fstat(ns.dir_fd)
         if not stat.S_ISDIR(dst_st.st_mode):
             raise ValueError("Recovery dir-fd is not a directory")
-        _unlink_corrupt_cache_and_sidecars_pinned(
+        q_name = _unlink_corrupt_cache_and_sidecars_pinned(
             ns.dir_fd,
             ns.db_name,
             (ns.expected_dev, ns.expected_ino),
             ns.display_path,
             verify_snapshot=True,
+            quarantine_name=ns.quarantine_name,
         )
-        print(json.dumps({"ok": True}))
+        print(json.dumps({"ok": True, "quarantine_name": q_name}))
         return 0
     except (
         CorruptDatabaseError,
@@ -3784,16 +3749,14 @@ def _is_sqlite_corruption_error(exc):
         return False
     code = getattr(exc, "sqlite_errorcode", None)
     if code is not None:
-        return (code & 0xFF) in _SQLITE_CORRUPT_CODES
-    msg = str(exc).lower()
-    return any(
-        needle in msg
-        for needle in (
-            "file is not a database",
-            "database disk image is malformed",
-            "malformed",
-            "not a database",
-        )
+        return isinstance(code, int) and (code & 0xFF) in _SQLITE_CORRUPT_CODES
+    if type(exc) is not sqlite3.DatabaseError:
+        return False
+    msg = str(exc).strip().lower()
+    return msg in (
+        "file is not a database",
+        "file is encrypted or is not a database",
+        "database disk image is malformed",
     )
 
 
@@ -4323,38 +4286,34 @@ def _serialize_graph_to_wal_bytes(meta, file_rows, nodes, edges):
     return raw_bytes
 
 
-def _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_fd=None):
-    """Build a brand-new WAL-mode SQLite database in memory and publish it atomically
-    via a private temp file and descriptor-pinned `os.link`.
+def _publish_serialized_sqlite_pinned(
+    dst_fd, db_name, db_path_display, raw_bytes, tmp_name=None, rb_name=None
+):
+    """Publish serialized WAL SQLite bytes into `(dst_fd, db_name)` while holding an
+    exclusive SQLite-compatible POSIX lock on the staging inode from before `os.link`
+    through post-link verification, rollback (if an external sidecar appeared), and
+    staging-name cleanup.
 
-    Never opens SQLite against a filesystem staging pathname and never creates or
-    sweeps staging directories. Verifies absence of target and sidecars before and
-    after `os.link` (rolling back only our verified temp inode if an external
-    sidecar appeared), verifies the published inode on every path, and `fsync`s
-    both the temp file and the destination directory.
+    Intended to execute in a dedicated child process (`_publish_serialized_sqlite_in_subprocess`)
+    so closing `tmp_fd` can never release POSIX locks in the calling process and no
+    independent SQLite connection can open or create a WAL on `tmp_inode` during publication.
     """
-    db_path = Path(db_path)
-    raw_bytes = _serialize_graph_to_wal_bytes(meta, file_rows, nodes, edges)
-    _validate_db_path(root, db_path, check_orphan_sidecars=True)
-
-    owns_dst_fd = dst_fd is None
-    if owns_dst_fd:
-        dst_fd, _, db_name = _open_pinned_db_parent(db_path)
-    else:
-        _verify_pinned_parent_realpath(dst_fd, db_path.parent)
-        db_name = db_path.name
+    if fcntl is None:
+        raise RuntimeError(f"POSIX file locking is required for atomic publication of {db_path_display}")
+    if "/" in db_name or "\\" in db_name or db_name in ("", ".", ".."):
+        raise ValueError(f"Invalid database leaf name: {db_name!r}")
 
     tmp_fd = None
-    tmp_name = None
     tmp_inode = None
     tmp_unlinked = False
+    chosen_tmp = None
     try:
         try:
             os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
         except FileNotFoundError:
             pass
         else:
-            raise ValueError(f"Refusing to overwrite unexpected file at {db_path}")
+            raise ValueError(f"Refusing to overwrite unexpected file at {db_path_display}")
 
         for suffix in ("-wal", "-shm", "-journal"):
             try:
@@ -4362,23 +4321,35 @@ def _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_f
             except FileNotFoundError:
                 continue
             raise ValueError(
-                f"Refusing to create database: orphan SQLite sidecar exists at {str(db_path) + suffix}"
+                f"Refusing to create database: orphan SQLite sidecar exists at {str(db_path_display) + suffix}"
             )
 
-        tmp_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-        for _ in range(16):
-            cand = f".{db_name}.tmp-{secrets.token_hex(8)}"
-            try:
-                tmp_fd = os.open(cand, tmp_flags, 0o600, dir_fd=dst_fd)
-                tmp_name = cand
-                break
-            except FileExistsError:
-                continue
-        if tmp_fd is None or tmp_name is None:
-            raise RuntimeError(f"Unable to create unique temporary file for {db_path}")
+        tmp_flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        if tmp_name is not None:
+            if "/" in tmp_name or "\\" in tmp_name or tmp_name in ("", ".", ".."):
+                raise ValueError(f"Invalid temporary leaf name: {tmp_name!r}")
+            tmp_fd = os.open(tmp_name, tmp_flags, 0o600, dir_fd=dst_fd)
+            chosen_tmp = tmp_name
+        else:
+            for _ in range(16):
+                cand = f".{db_name}.tmp-{secrets.token_hex(8)}"
+                try:
+                    tmp_fd = os.open(cand, tmp_flags, 0o600, dir_fd=dst_fd)
+                    chosen_tmp = cand
+                    break
+                except FileExistsError:
+                    continue
+        if tmp_fd is None or chosen_tmp is None:
+            raise RuntimeError(f"Unable to create unique temporary file for {db_path_display}")
 
         tmp_st = os.fstat(tmp_fd)
         tmp_inode = (tmp_st.st_dev, tmp_st.st_ino)
+        # Hold whole-file exclusive POSIX `F_WRLCK` (covering SQLite's `0x40000000` lock
+        # range) from BEFORE `os.link` through verification, rollback, and `tmp_name`
+        # cleanup so no independent SQLite connection can open `tmp_inode` or create a
+        # legitimate WAL until publication completes cleanly.
+        fcntl.lockf(tmp_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
         view = memoryview(raw_bytes)
         written = 0
         while written < len(view):
@@ -4388,7 +4359,7 @@ def _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_f
             written += n
         os.fsync(tmp_fd)
 
-        pre_tmp_st = os.stat(tmp_name, dir_fd=dst_fd, follow_symlinks=False)
+        pre_tmp_st = os.stat(chosen_tmp, dir_fd=dst_fd, follow_symlinks=False)
         if (
             not stat.S_ISREG(pre_tmp_st.st_mode)
             or (pre_tmp_st.st_dev, pre_tmp_st.st_ino) != tmp_inode
@@ -4396,83 +4367,87 @@ def _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_f
         ):
             raise ValueError("Temporary graph database inode or content verification failed before publication")
 
-        _validate_db_path(root, db_path, check_orphan_sidecars=True)
         for suffix in ("-wal", "-shm", "-journal"):
             try:
                 os.stat(db_name + suffix, dir_fd=dst_fd, follow_symlinks=False)
             except FileNotFoundError:
                 continue
             raise ValueError(
-                f"Refusing to create database: orphan SQLite sidecar exists at {str(db_path) + suffix}"
+                f"Refusing to create database: orphan SQLite sidecar exists at {str(db_path_display) + suffix}"
             )
 
         try:
-            os.link(tmp_name, db_name, src_dir_fd=dst_fd, dst_dir_fd=dst_fd, follow_symlinks=False)
+            os.link(chosen_tmp, db_name, src_dir_fd=dst_fd, dst_dir_fd=dst_fd, follow_symlinks=False)
         except FileExistsError as exc:
             raise ValueError(
-                f"Refusing to overwrite unexpected file created concurrently at {db_path}"
+                f"Refusing to overwrite unexpected file created concurrently at {db_path_display}"
             ) from exc
 
         pub_st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
         if not stat.S_ISREG(pub_st.st_mode) or (pub_st.st_dev, pub_st.st_ino) != tmp_inode:
-            raise ValueError(f"Published graph database inode verification failed at {db_path}")
+            raise ValueError(f"Published graph database inode verification failed at {db_path_display}")
 
-        # Post-link sidecar verification under LOCK_EX: if an external sidecar appeared
-        # between the pre-link check and os.link, quarantine-rename db_name first and
-        # verify the moved inode equals tmp_inode before unlinking so a concurrent
-        # replacement database can NEVER be deleted.
+        # Post-link sidecar verification while holding exclusive POSIX lock on `tmp_fd`:
+        # no SQLite connection can have opened `tmp_inode` or created a legitimate WAL.
+        # If an external sidecar appeared, quarantine `db_name` -> `chosen_rb`; unlink
+        # ONLY if confirmed `tmp_inode`, otherwise retain in quarantine without relinking
+        # or unlinking by name and report its exact path.
         for suffix in ("-wal", "-shm", "-journal"):
             try:
                 os.stat(db_name + suffix, dir_fd=dst_fd, follow_symlinks=False)
             except FileNotFoundError:
                 continue
-            rb_name = f".{db_name}.rollback-{secrets.token_hex(8)}"
+            chosen_rb = rb_name or f".{db_name}.rollback-{secrets.token_hex(8)}"
+            if "/" in chosen_rb or "\\" in chosen_rb or chosen_rb in ("", ".", ".."):
+                raise ValueError(f"Invalid rollback leaf name: {chosen_rb!r}")
             rb_note = ""
             try:
-                os.rename(db_name, rb_name, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+                try:
+                    os.stat(chosen_rb, dir_fd=dst_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise RuntimeError(f"Rollback quarantine name collision for {db_path_display}")
+                os.rename(db_name, chosen_rb, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
                 rb_st = None
                 last_rb_err = None
                 for _attempt in range(2):
                     try:
-                        rb_st = os.stat(rb_name, dir_fd=dst_fd, follow_symlinks=False)
+                        rb_st = os.stat(chosen_rb, dir_fd=dst_fd, follow_symlinks=False)
                         break
                     except OSError as exc:
                         last_rb_err = exc
                 if rb_st is None:
-                    # Identity remains unknown: NEVER restore an unverified file back
-                    # beside the unexpected sidecar; retain and report quarantine path.
-                    rb_note = f" (retained in quarantine: {rb_name})"
+                    rb_note = f" (retained in quarantine: {chosen_rb})"
                     raise last_rb_err
                 rb_inode = (rb_st.st_dev, rb_st.st_ino)
                 if stat.S_ISREG(rb_st.st_mode) and rb_inode == tmp_inode:
-                    os.unlink(rb_name, dir_fd=dst_fd)
+                    os.unlink(chosen_rb, dir_fd=dst_fd)
                     try:
                         os.fsync(dst_fd)
                     except OSError as fs_exc:
                         if fs_exc.errno not in (errno.EINVAL, errno.EBADF, errno.EROFS):
                             raise
                 else:
-                    all_clean, retained = _restore_quarantined_entries(
-                        dst_fd, [(db_name, rb_name, rb_inode)], abort_on_first_failure=True
-                    )
-                    if not all_clean:
-                        rb_note = f" (retained in quarantine: {', '.join(retained)})"
+                    # Confirmed replacement (not `tmp_inode`): never relink or unlink by name;
+                    # preserve intact in quarantine and report its exact path.
+                    rb_note = f" (retained in quarantine: {chosen_rb})"
             except FileNotFoundError:
                 pass
             except OSError as rb_exc:
                 raise RuntimeError(
-                    f"Failed to roll back published database {db_path} after unexpected sidecar "
-                    f"{str(db_path) + suffix}{rb_note}: {rb_exc}"
+                    f"Failed to roll back published database {db_path_display} after unexpected sidecar "
+                    f"{str(db_path_display) + suffix}{rb_note}: {rb_exc}"
                 ) from rb_exc
             raise ValueError(
                 f"Refusing to publish database: unexpected SQLite sidecar appeared at "
-                f"{str(db_path) + suffix}{rb_note}"
+                f"{str(db_path_display) + suffix}{rb_note}"
             )
 
         try:
-            cur_tmp = os.stat(tmp_name, dir_fd=dst_fd, follow_symlinks=False)
+            cur_tmp = os.stat(chosen_tmp, dir_fd=dst_fd, follow_symlinks=False)
             if stat.S_ISREG(cur_tmp.st_mode) and (cur_tmp.st_dev, cur_tmp.st_ino) == tmp_inode:
-                os.unlink(tmp_name, dir_fd=dst_fd)
+                os.unlink(chosen_tmp, dir_fd=dst_fd)
                 tmp_unlinked = True
         except FileNotFoundError:
             tmp_unlinked = True
@@ -4483,11 +4458,11 @@ def _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_f
             if exc.errno not in (errno.EINVAL, errno.EBADF, errno.EROFS):
                 raise
     finally:
-        if tmp_name is not None and tmp_inode is not None and not tmp_unlinked:
+        if chosen_tmp is not None and tmp_inode is not None and not tmp_unlinked:
             try:
-                cur_tmp = os.stat(tmp_name, dir_fd=dst_fd, follow_symlinks=False)
+                cur_tmp = os.stat(chosen_tmp, dir_fd=dst_fd, follow_symlinks=False)
                 if stat.S_ISREG(cur_tmp.st_mode) and (cur_tmp.st_dev, cur_tmp.st_ino) == tmp_inode:
-                    os.unlink(tmp_name, dir_fd=dst_fd)
+                    os.unlink(chosen_tmp, dir_fd=dst_fd)
             except OSError:
                 pass
         if tmp_fd is not None:
@@ -4495,6 +4470,149 @@ def _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_f
                 os.close(tmp_fd)
             except OSError:
                 pass
+
+
+def _publish_serialized_sqlite_in_subprocess(dst_fd, db_name, db_path_display, raw_bytes):
+    """Publish serialized WAL SQLite bytes via a dedicated child process holding an
+    exclusive POSIX lock on the staging inode through verification and cleanup."""
+    tmp_name = f".{db_name}.tmp-{secrets.token_hex(8)}"
+    rb_name = f".{db_name}.rollback-{secrets.token_hex(8)}"
+    script_path = os.path.abspath(__file__)
+    cmd = [
+        sys.executable,
+        "-I",
+        script_path,
+        "_internal-publish-sqlite",
+        "--dir-fd",
+        str(dst_fd),
+        "--db-name",
+        str(db_name),
+        "--tmp-name",
+        tmp_name,
+        "--rollback-name",
+        rb_name,
+        "--display-path",
+        str(db_path_display),
+    ]
+
+    def _retained_pub_note():
+        present = []
+        for cand in (rb_name, tmp_name):
+            try:
+                os.stat(cand, dir_fd=dst_fd, follow_symlinks=False)
+                present.append(cand)
+            except OSError:
+                pass
+        return f" (retained in quarantine: {', '.join(present)})" if present else ""
+
+    try:
+        proc = subprocess.run(
+            cmd,
+            input=bytes(raw_bytes),
+            pass_fds=(dst_fd,),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"Database publication helper timed out for {db_path_display}{_retained_pub_note()}"
+        ) from exc
+
+    payload = None
+    out = (proc.stdout or b"").decode("utf-8", errors="replace").strip()
+    if out:
+        try:
+            payload = json.loads(out.splitlines()[-1])
+        except ValueError:
+            payload = None
+    if proc.returncode == 0 and isinstance(payload, dict) and payload.get("ok") is True:
+        return
+    if isinstance(payload, dict) and payload.get("ok") is False:
+        exc_type = payload.get("exc_type")
+        msg = payload.get("message") or "Database publication failed"
+        if exc_type == "ValueError":
+            raise ValueError(msg)
+        if exc_type == "RuntimeError":
+            raise RuntimeError(msg)
+        if exc_type in ("OSError", "PermissionError", "FileNotFoundError", "FileExistsError", "BlockingIOError"):
+            err_no = payload.get("errno")
+            strerror = payload.get("strerror") or msg
+            filename = payload.get("filename")
+            if err_no is not None:
+                raise OSError(err_no, strerror, filename)
+            raise OSError(msg)
+        raise RuntimeError(msg)
+    err_detail = (proc.stderr or proc.stdout or b"").decode("utf-8", errors="replace").strip()
+    raise RuntimeError(
+        f"Database publication helper failed (exit {proc.returncode}){_retained_pub_note()}: {err_detail}"
+    )
+
+
+def _run_internal_publish_sqlite(argv):
+    """Internal helper entrypoint invoked by `_publish_serialized_sqlite_in_subprocess`."""
+    p = argparse.ArgumentParser(add_help=False)
+    p.add_argument("--dir-fd", type=int, required=True)
+    p.add_argument("--db-name", required=True)
+    p.add_argument("--tmp-name", required=True)
+    p.add_argument("--rollback-name", required=True)
+    p.add_argument("--display-path", required=True)
+    ns = p.parse_args(argv)
+    try:
+        dst_st = os.fstat(ns.dir_fd)
+        if not stat.S_ISDIR(dst_st.st_mode):
+            raise ValueError("Publication dir-fd is not a directory")
+        raw_bytes = sys.stdin.buffer.read()
+        if len(raw_bytes) < 100 or raw_bytes[:16] != b"SQLite format 3\x00":
+            raise RuntimeError("Invalid serialized SQLite payload received by publication helper")
+        _publish_serialized_sqlite_pinned(
+            ns.dir_fd,
+            ns.db_name,
+            ns.display_path,
+            raw_bytes,
+            tmp_name=ns.tmp_name,
+            rb_name=ns.rollback_name,
+        )
+        print(json.dumps({"ok": True}))
+        return 0
+    except (ValueError, RuntimeError, OSError) as exc:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "exc_type": type(exc).__name__,
+                    "errno": getattr(exc, "errno", None),
+                    "strerror": getattr(exc, "strerror", None),
+                    "filename": getattr(exc, "filename", None),
+                    "message": str(exc),
+                }
+            )
+        )
+        return 1
+    finally:
+        try:
+            os.close(ns.dir_fd)
+        except OSError:
+            pass
+
+
+def _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_fd=None):
+    """Build a brand-new WAL-mode SQLite database in memory and publish it atomically
+    via a dedicated child process holding an exclusive POSIX lock on the staging inode."""
+    db_path = Path(db_path)
+    raw_bytes = _serialize_graph_to_wal_bytes(meta, file_rows, nodes, edges)
+    _validate_db_path(root, db_path, check_orphan_sidecars=True)
+
+    owns_dst_fd = dst_fd is None
+    if owns_dst_fd:
+        dst_fd, _, db_name = _open_pinned_db_parent(db_path)
+    else:
+        _verify_pinned_parent_realpath(dst_fd, db_path.parent)
+        db_name = db_path.name
+    try:
+        _publish_serialized_sqlite_in_subprocess(dst_fd, db_name, db_path, raw_bytes)
+    finally:
         if owns_dst_fd:
             try:
                 os.close(dst_fd)
@@ -4761,13 +4879,14 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
         # Under `build --force` on the default cache only, run an initial read-only
         # inspection to select corruption candidates (never opening recovery pins on
         # healthy databases). Only for confirmed corruption candidates, delegate pinning,
-        # whole-file exclusive POSIX locking, private-snapshot verification, and unlink
-        # to a dedicated child process so closing the pin can never release SQLite POSIX
-        # locks held by the calling process.
+        # whole-file exclusive POSIX locking, strict numeric private-snapshot verification,
+        # and lossless quarantine-preservation to a dedicated child process.
+        quarantined_corrupt = None
         if force and _is_default_cache_path(root, db_path):
             insp = _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=dst_fd)
             if insp.status == "corrupt":
-                _recover_corrupt_default_cache_in_subprocess(dst_fd, db_name, insp.inode, db_path)
+                q_leaf = _recover_corrupt_default_cache_in_subprocess(dst_fd, db_name, insp.inode, db_path)
+                quarantined_corrupt = str(db_path.parent / q_leaf)
             elif insp.status == "locked":
                 raise LockedDatabaseError(insp.error)
             elif insp.status == "foreign":
@@ -4849,7 +4968,10 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
             _write_existing_sqlite_live(
                 root, db_path, meta, file_rows, nodes, edges, dst_fd=dst_fd, expected_inode=existing_inode
             )
-        return {"action": "rebuilt", "db": str(db_path), "meta": meta}
+        result = {"action": "rebuilt", "db": str(db_path), "meta": meta}
+        if quarantined_corrupt is not None:
+            result["quarantined_corrupt"] = quarantined_corrupt
+        return result
 
 
 # ---------------------------------------------------------------------------
@@ -6207,6 +6329,8 @@ def main(argv=None):
     raw_argv = sys.argv[1:] if argv is None else list(argv)
     if raw_argv and raw_argv[0] == "_internal-recover-corrupt":
         return _run_internal_recover_corrupt(raw_argv[1:])
+    if raw_argv and raw_argv[0] == "_internal-publish-sqlite":
+        return _run_internal_publish_sqlite(raw_argv[1:])
 
     parser = build_parser()
     args = parser.parse_args(argv)

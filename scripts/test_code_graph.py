@@ -1514,6 +1514,11 @@ export function boot() {}
         self.assertFalse(crashed_db.exists())
         self.assertEqual(list(crashed_db.parent.glob(f".{crashed_db.name}.init-*")), [])
         self.assertEqual(list(crashed_db.parent.glob(f".{crashed_db.name}.tmp-*")), [])
+        recovered = CG.ensure_fresh(self.root, crashed_db)
+        self.assertEqual(recovered["action"], "rebuilt")
+        # Verify `_publish_serialized_sqlite_pinned` fsyncs both temp file fd and destination dir fd.
+        fsync_db = self.root / ".code-graph" / "fsync_check.sqlite"
+        fsync_bytes = crashed_db.read_bytes()
         fsynced_fds = []
         orig_fsync = os.fsync
 
@@ -1521,10 +1526,13 @@ export function boot() {}
             fsynced_fds.append(fd)
             return orig_fsync(fd)
 
-        with unittest.mock.patch.object(os, "fsync", side_effect=spy_fsync):
-            recovered = CG.ensure_fresh(self.root, crashed_db)
-        self.assertEqual(recovered["action"], "rebuilt")
-        # Both temp file fd and destination dir fd are fsynced.
+        dst_fd_fs = CG._open_parent_dir_fd(fsync_db.parent)
+        try:
+            with unittest.mock.patch.object(os, "fsync", side_effect=spy_fsync):
+                CG._publish_serialized_sqlite_pinned(dst_fd_fs, fsync_db.name, fsync_db, fsync_bytes)
+        finally:
+            os.close(dst_fd_fs)
+            fsync_db.unlink(missing_ok=True)
         self.assertGreaterEqual(len(fsynced_fds), 2)
         self.assertEqual(list(crashed_db.parent.glob(f".{crashed_db.name}.init-*")), [])
         self.assertEqual(list(crashed_db.parent.glob(f".{crashed_db.name}.tmp-*")), [])
@@ -1852,12 +1860,27 @@ export function boot() {}
                 for suf in ("", "-wal", "-shm", "-journal", ".lock"):
                     Path(str(mac_tmp_db) + suf).unlink(missing_ok=True)
 
-        # B3: Truncated SQLite-header default cache recovers under build --force,
-        # while 0-byte files, arbitrary user files, and foreign SQLite DBs remain strictly refused.
+        # B3: Truncated SQLite-header default cache quarantines-and-rebuilds under build --force
+        # when numeric SQLite error codes are available (Python 3.11+), preserving the original
+        # bytes in quarantine (never permanently deleting an unidentified file). On Python <3.11
+        # where `sqlite_errorcode` is unavailable, automatic recovery refuses fail-closed.
+        # 0-byte files, arbitrary user files, and foreign SQLite DBs remain strictly refused.
         self.db.parent.mkdir(parents=True, exist_ok=True)
-        self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
-        res = CG.ensure_fresh(self.root, self.db, force=True)
-        self.assertEqual(res["action"], "rebuilt")
+        trunc_bytes = b"SQLite format 3\x00" + b"\x00" * 40
+        self.db.write_bytes(trunc_bytes)
+        if sys.version_info >= (3, 11):
+            res = CG.ensure_fresh(self.root, self.db, force=True)
+            self.assertEqual(res["action"], "rebuilt")
+            self.assertIn("quarantined_corrupt", res)
+            q_corrupt = Path(res["quarantined_corrupt"])
+            self.assertTrue(q_corrupt.exists())
+            self.assertEqual(q_corrupt.read_bytes(), trunc_bytes)
+            q_corrupt.unlink(missing_ok=True)
+        else:
+            with self.assertRaises(CG.CorruptDatabaseError):
+                CG.ensure_fresh(self.root, self.db, force=True)
+            self.assertEqual(self.db.read_bytes(), trunc_bytes)
+            self.db.unlink(missing_ok=True)
 
         # 0-byte file at default cache (even with stale .lock and --force) MUST be refused (H1)
         for suf in ("", "-wal", "-shm", "-journal"):
@@ -2074,9 +2097,17 @@ struct SwiftTestingSampleTests {
         self.assertEqual(self.db.read_bytes(), raw_locked_before)
 
     def test_publication_rolls_back_on_concurrent_sidecar_and_staging_cleanup_pins_dir(self):
-        # Post-link sidecar race: if an unrelated sidecar appears after the pre-link check
+        # Post-link sidecar race: if an external sidecar appears after the pre-link check
         # and before os.link finishes, publication must roll back our newly linked DB inode
-        # and leave the unrelated sidecar untouched.
+        # and leave the external sidecar untouched. Meanwhile, holding `fcntl.lockf` on the
+        # staging fd from before `os.link` prevents any independent SQLite connection from
+        # opening the newly published inode or creating a legitimate WAL during publication.
+        sample_db = self.root / ".code-graph" / "sample_payload.sqlite"
+        CG.ensure_fresh(self.root, sample_db)
+        sample_bytes = sample_db.read_bytes()
+        for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+            Path(str(sample_db) + suf).unlink(missing_ok=True)
+
         for suffix in ("-wal", "-shm", "-journal"):
             pub_db = self.root / ".code-graph" / f"postlink_{suffix.lstrip('-')}.sqlite"
             pub_db.parent.mkdir(parents=True, exist_ok=True)
@@ -2087,19 +2118,67 @@ struct SwiftTestingSampleTests {
                 sidecar.write_text("unrelated sidecar\n", encoding="utf-8")
                 return orig_link(src, dst, *args, **kwargs)
 
-            with unittest.mock.patch.object(os, "link", side_effect=link_with_concurrent_sidecar):
-                with self.assertRaises(ValueError) as ctx:
-                    CG.ensure_fresh(self.root, pub_db)
+            dst_fd_pub = CG._open_parent_dir_fd(pub_db.parent)
+            try:
+                with unittest.mock.patch.object(os, "link", side_effect=link_with_concurrent_sidecar):
+                    with self.assertRaises(ValueError) as ctx:
+                        CG._publish_serialized_sqlite_pinned(dst_fd_pub, pub_db.name, pub_db, sample_bytes)
+            finally:
+                os.close(dst_fd_pub)
             self.assertIn("sidecar", str(ctx.exception).lower())
             self.assertFalse(pub_db.exists())
             self.assertEqual(sidecar.read_text(encoding="utf-8"), "unrelated sidecar\n")
             sidecar.unlink()
             Path(str(pub_db) + ".lock").unlink(missing_ok=True)
 
-        # Concurrent reader + first-build publisher: pause publisher RIGHT AFTER os.link
-        # (before post-link sidecar check) and launch a concurrent reader. Because the
-        # reader acquires LOCK_SH on `.lock`, it blocks until the publisher finishes,
-        # never creates -wal/-shm during publication, and never triggers false rollback.
+        # Exclusive lock on staging inode during publication MUST block an independent SQLite
+        # child process from opening `pub_db` or creating a WAL right after `os.link`!
+        lock_pub_db = self.root / ".code-graph" / "lock_during_pub.sqlite"
+        lock_pub_db.parent.mkdir(parents=True, exist_ok=True)
+        orig_link_lp = os.link
+        probe_out = {}
+
+        def probe_external_sqlite_after_link(src, dst, *args, **kwargs):
+            res = orig_link_lp(src, dst, *args, **kwargs)
+            if dst == lock_pub_db.name:
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        "-I",
+                        "-c",
+                        (
+                            f"import sqlite3; c=sqlite3.connect({str(lock_pub_db)!r}, timeout=0.05); "
+                            "c.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchall()"
+                        ),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                probe_out["rc"] = proc.returncode
+                probe_out["stderr"] = proc.stderr
+                probe_out["wal_exists"] = Path(str(lock_pub_db) + "-wal").exists()
+                probe_out["shm_exists"] = Path(str(lock_pub_db) + "-shm").exists()
+            return res
+
+        dst_fd_lp = CG._open_parent_dir_fd(lock_pub_db.parent)
+        try:
+            with unittest.mock.patch.object(os, "link", side_effect=probe_external_sqlite_after_link):
+                CG._publish_serialized_sqlite_pinned(dst_fd_lp, lock_pub_db.name, lock_pub_db, sample_bytes)
+        finally:
+            os.close(dst_fd_lp)
+        self.assertNotEqual(probe_out.get("rc"), 0)
+        self.assertIn("locked", (probe_out.get("stderr") or "").lower())
+        self.assertFalse(probe_out.get("wal_exists"))
+        self.assertFalse(probe_out.get("shm_exists"))
+        self.assertTrue(lock_pub_db.exists())
+        for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+            Path(str(lock_pub_db) + suf).unlink(missing_ok=True)
+
+        # Concurrent reader + first-build publisher: pause publisher DURING subprocess publication
+        # and launch a concurrent reader. Because the reader acquires LOCK_SH on `.lock`, it
+        # blocks until the publisher finishes, never creates -wal/-shm during publication, and
+        # never triggers false rollback.
         conc_db = self.root / ".code-graph" / "concurrent_reader_pub.sqlite"
         conc_db.parent.mkdir(parents=True, exist_ok=True)
         linked_evt = threading.Event()
@@ -2107,13 +2186,12 @@ struct SwiftTestingSampleTests {
         reader_started_evt = threading.Event()
         reader_finished_evt = threading.Event()
         reader_result = {}
-        orig_link = os.link
+        orig_pub_sub = CG._publish_serialized_sqlite_in_subprocess
 
-        def pause_after_link(src, dst, *args, **kwargs):
-            res = orig_link(src, dst, *args, **kwargs)
-            if dst == conc_db.name:
-                linked_evt.set()
-                release_pub_evt.wait(timeout=10)
+        def pause_during_pub(*args, **kwargs):
+            res = orig_pub_sub(*args, **kwargs)
+            linked_evt.set()
+            release_pub_evt.wait(timeout=10)
             return res
 
         def reader_worker():
@@ -2142,7 +2220,7 @@ struct SwiftTestingSampleTests {
 
             t_rel = threading.Thread(target=release_after_reader_blocks)
             t_rel.start()
-            with unittest.mock.patch.object(os, "link", side_effect=pause_after_link):
+            with unittest.mock.patch.object(CG, "_publish_serialized_sqlite_in_subprocess", side_effect=pause_during_pub):
                 pub_res = CG.ensure_fresh(self.root, conc_db)
             t_rel.join(timeout=10)
         finally:
@@ -2184,7 +2262,8 @@ struct SwiftTestingSampleTests {
                 Path(str(priv_db) + suf).unlink(missing_ok=True)
 
         # Rollback unlink failure after concurrent sidecar MUST raise RuntimeError (never swallow),
-        # and a concurrent DB replacement during rollback MUST be restored losslessly.
+        # and a concurrent DB replacement during rollback MUST be preserved intact in quarantine
+        # (never relinked or unlinked by name) with its quarantine path reported.
         rb_fail_db = self.root / ".code-graph" / "rollback_fail.sqlite"
         rb_fail_db.parent.mkdir(parents=True, exist_ok=True)
         rb_sidecar = Path(str(rb_fail_db) + "-wal")
@@ -2200,22 +2279,25 @@ struct SwiftTestingSampleTests {
                 raise OSError(errno.EACCES, "Permission denied")
             return orig_unlink_rb(name, *args, **kwargs)
 
+        dst_fd_rbf = CG._open_parent_dir_fd(rb_fail_db.parent)
         try:
             with (
                 unittest.mock.patch.object(os, "link", side_effect=link_inject_rb_sidecar),
                 unittest.mock.patch.object(os, "unlink", side_effect=fail_rb_unlink),
             ):
                 with self.assertRaises(RuntimeError) as rb_ctx:
-                    CG.ensure_fresh(self.root, rb_fail_db)
+                    CG._publish_serialized_sqlite_pinned(dst_fd_rbf, rb_fail_db.name, rb_fail_db, sample_bytes)
             self.assertIn("Failed to roll back", str(rb_ctx.exception))
         finally:
+            os.close(dst_fd_rbf)
             rb_fail_db.unlink(missing_ok=True)
             rb_sidecar.unlink(missing_ok=True)
             for leftover in rb_fail_db.parent.glob(f".{rb_fail_db.name}.rollback-*"):
                 leftover.unlink(missing_ok=True)
             Path(str(rb_fail_db) + ".lock").unlink(missing_ok=True)
 
-        # Publication rollback with a concurrent replacement DB: replacement MUST be restored intact.
+        # Publication rollback with a concurrent replacement DB: replacement MUST be preserved
+        # intact in quarantine (never unlinked or relinked by name) and its path reported.
         rb_swap_db = self.root / ".code-graph" / "rollback_swap.sqlite"
         rb_swap_sidecar = Path(str(rb_swap_db) + "-wal")
         orig_rename_rb = os.rename
@@ -2231,16 +2313,20 @@ struct SwiftTestingSampleTests {
                 os.replace(alt, rb_swap_db)
             return orig_rename_rb(src, dst, *args, **kwargs)
 
+        dst_fd_rbs = CG._open_parent_dir_fd(rb_swap_db.parent)
         try:
             with (
                 unittest.mock.patch.object(os, "link", side_effect=link_inject_swap_sidecar),
                 unittest.mock.patch.object(os, "rename", side_effect=swap_before_rb_rename),
             ):
-                with self.assertRaises(ValueError):
-                    CG.ensure_fresh(self.root, rb_swap_db)
-            self.assertTrue(rb_swap_db.exists())
-            self.assertEqual(rb_swap_db.read_bytes(), b"precious replacement db\n")
+                with self.assertRaises(ValueError) as swap_rb_ctx:
+                    CG._publish_serialized_sqlite_pinned(dst_fd_rbs, rb_swap_db.name, rb_swap_db, sample_bytes)
+            self.assertIn("retained in quarantine", str(swap_rb_ctx.exception))
+            rb_kept = list(rb_swap_db.parent.glob(f".{rb_swap_db.name}.rollback-*"))
+            self.assertEqual(len(rb_kept), 1)
+            self.assertEqual(rb_kept[0].read_bytes(), b"precious replacement db\n")
         finally:
+            os.close(dst_fd_rbs)
             rb_swap_db.unlink(missing_ok=True)
             rb_swap_sidecar.unlink(missing_ok=True)
             for leftover in rb_swap_db.parent.glob(f".{rb_swap_db.name}.rollback-*"):
@@ -2925,8 +3011,9 @@ struct SwiftTestingSampleTests {
             finally:
                 sublink.unlink(missing_ok=True)
 
-        # 1. Main-only concurrent replacement racing before quarantine rename MUST restore
-        # the healthy replacement DB intact via atomic os.link (no leftover quarantine file).
+        # 1. Main-only concurrent replacement racing before quarantine rename MUST preserve
+        # the moved replacement DB intact in quarantine WITHOUT relinking or unlinking it by
+        # name, and report its exact quarantine path in the raised ValueError.
         self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
         corrupt_st = os.lstat(self.db)
         corrupt_inode = (corrupt_st.st_dev, corrupt_st.st_ino)
@@ -2936,24 +3023,26 @@ struct SwiftTestingSampleTests {
         orig_rename = os.rename
 
         def race_replace_main_only(src, dst, *args, **kwargs):
-            if src == self.db.name and dst.startswith(f".{self.db.name}.recover-"):
+            if src == self.db.name and dst.startswith(f".{self.db.name}.corrupt-"):
                 os.replace(replacement_db, self.db)
             return orig_rename(src, dst, *args, **kwargs)
 
         dst_fd = CG._open_parent_dir_fd(self.db.parent)
         try:
             with unittest.mock.patch.object(os, "rename", side_effect=race_replace_main_only):
-                with self.assertRaises(ValueError):
+                with self.assertRaises(ValueError) as main_only_ctx:
                     CG._unlink_corrupt_cache_and_sidecars_pinned(dst_fd, self.db.name, corrupt_inode, self.db)
         finally:
             os.close(dst_fd)
-        self.assertTrue(self.db.exists())
-        self.assertEqual(self.db.read_bytes(), replacement_bytes)
-        self.assertEqual(list(self.db.parent.glob(f".{self.db.name}*.recover-*")), [])
-        self.db.unlink()
+        self.assertIn("retained in quarantine", str(main_only_ctx.exception))
+        q_moved = list(self.db.parent.glob(f".{self.db.name}.corrupt-*"))
+        self.assertEqual(len(q_moved), 1)
+        self.assertEqual(q_moved[0].read_bytes(), replacement_bytes)
+        q_moved[0].unlink()
+        self.db.unlink(missing_ok=True)
 
-        # 2. Main + WAL concurrent replacement racing before quarantine rename MUST restore
-        # the healthy replacement DB and NEVER touch, move, or detach its live WAL!
+        # 2. Main + WAL concurrent replacement racing before quarantine rename MUST preserve
+        # the moved replacement DB in quarantine, report its path, and NEVER touch the live WAL!
         self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
         corrupt_st_mw = os.lstat(self.db)
         corrupt_inode_mw = (corrupt_st_mw.st_dev, corrupt_st_mw.st_ino)
@@ -2965,7 +3054,7 @@ struct SwiftTestingSampleTests {
         replacement_wal_src.write_bytes(b"replacement live committed wal bytes")
 
         def race_replace_main_and_wal(src, dst, *args, **kwargs):
-            if src == self.db.name and dst.startswith(f".{self.db.name}.recover-"):
+            if src == self.db.name and dst.startswith(f".{self.db.name}.corrupt-"):
                 os.replace(replacement_db2, self.db)
                 os.replace(replacement_wal_src, live_wal)
             return orig_rename(src, dst, *args, **kwargs)
@@ -2973,16 +3062,18 @@ struct SwiftTestingSampleTests {
         dst_fd_mw = CG._open_parent_dir_fd(self.db.parent)
         try:
             with unittest.mock.patch.object(os, "rename", side_effect=race_replace_main_and_wal):
-                with self.assertRaises(ValueError):
+                with self.assertRaises(ValueError) as mw_ctx:
                     CG._unlink_corrupt_cache_and_sidecars_pinned(dst_fd_mw, self.db.name, corrupt_inode_mw, self.db)
         finally:
             os.close(dst_fd_mw)
-        self.assertTrue(self.db.exists())
-        self.assertEqual(self.db.read_bytes(), replacement_bytes2)
+        self.assertIn("retained in quarantine", str(mw_ctx.exception))
+        q_moved2 = list(self.db.parent.glob(f".{self.db.name}.corrupt-*"))
+        self.assertEqual(len(q_moved2), 1)
+        self.assertEqual(q_moved2[0].read_bytes(), replacement_bytes2)
         self.assertTrue(live_wal.exists())
         self.assertEqual(live_wal.read_bytes(), b"replacement live committed wal bytes")
-        self.assertEqual(list(self.db.parent.glob(f".{self.db.name}*.recover-*")), [])
-        self.db.unlink()
+        q_moved2[0].unlink()
+        self.db.unlink(missing_ok=True)
         live_wal.unlink(missing_ok=True)
         replacement_wal_src.unlink(missing_ok=True)
 
@@ -3001,21 +3092,21 @@ struct SwiftTestingSampleTests {
                 self.assertIn(self.db.name + sidecar_suf, str(sc_ctx.exception))
                 self.assertTrue(self.db.exists())
                 self.assertEqual(sc_path.read_bytes(), b"existing sidecar bytes")
-                self.assertEqual(list(self.db.parent.glob(f".{self.db.name}*.recover-*")), [])
+                self.assertEqual(list(self.db.parent.glob(f".{self.db.name}*.corrupt-*")), [])
                 with self.assertRaises((CG.CorruptDatabaseError, CG.ForeignDatabaseError)):
                     CG.ensure_fresh(self.root, self.db, force=True)
                 self.assertTrue(self.db.exists())
                 self.assertEqual(sc_path.read_bytes(), b"existing sidecar bytes")
-                self.assertEqual(list(self.db.parent.glob(f".{self.db.name}*.recover-*")), [])
+                self.assertEqual(list(self.db.parent.glob(f".{self.db.name}*.corrupt-*")), [])
                 sc_path.unlink(missing_ok=True)
                 self.db.unlink(missing_ok=True)
         finally:
             os.close(dst_fd_sc)
 
-        # 4. Child-process isolated recovery + private-snapshot verification + parent lock safety:
+        # 4. Child-process isolated recovery + strict numeric snapshot gate + parent lock safety:
         # (i) A-B-A protection: even if initial pathname inspection falsely classifies a HEALTHY
         #     DB as `corrupt`, the recovery child reads a private snapshot directly from `pin_fd`,
-        #     sees the DB is healthy, refuses deletion, and leaves the DB untouched!
+        #     sees the DB is healthy, refuses recovery, and leaves the DB untouched!
         CG.ensure_fresh(self.root, self.db, force=True)
         for suf in ("-wal", "-shm", "-journal"):
             Path(str(self.db) + suf).unlink(missing_ok=True)
@@ -3029,10 +3120,33 @@ struct SwiftTestingSampleTests {
         self.assertTrue(self.db.exists())
         self.assertEqual(self.db.read_bytes(), healthy_bytes)
 
-        # (ii) Unregistered `sqlite3.connect()` in the SAME parent process holding a write
-        #      transaction MUST cause the recovery child's `fcntl.lockf` to refuse with
-        #      `LockedDatabaseError`, AND closing the child's pin MUST NOT release the parent's
-        #      POSIX write lock!
+        # (ii) Code-less OperationalError("malformed database schema (bad_view)") MUST NEVER
+        #      authorize recovery! Confirmed metadata corruption (CorruptDatabaseError whose
+        #      __cause__ has numeric sqlite_errorcode == 11) MUST be accepted by snapshot gate!
+        codeless_op_err = sqlite3.OperationalError("malformed database schema (bad_view)")
+        self.assertFalse(CG._is_sqlite_corruption_error(codeless_op_err))
+        self.assertFalse(CG._is_strict_sqlite_corruption_error(codeless_op_err))
+        meta_cause = sqlite3.DatabaseError("database disk image is malformed")
+        meta_cause.sqlite_errorcode = 11
+        meta_corrupt_exc = CG.CorruptDatabaseError("Corrupted SQLite database")
+        meta_corrupt_exc.__cause__ = meta_cause
+        pin_fd_meta = os.open(self.db, os.O_RDONLY)
+        try:
+            with unittest.mock.patch.object(CG, "_verify_open_db_is_code_graph", side_effect=codeless_op_err):
+                self.assertFalse(
+                    CG._verify_pinned_fd_is_corrupt_sqlite_snapshot(pin_fd_meta, healthy_inode, self.db)
+                )
+            with unittest.mock.patch.object(CG, "_verify_open_db_is_code_graph", side_effect=meta_corrupt_exc):
+                self.assertTrue(
+                    CG._verify_pinned_fd_is_corrupt_sqlite_snapshot(pin_fd_meta, healthy_inode, self.db)
+                )
+        finally:
+            os.close(pin_fd_meta)
+
+        # (iii) Unregistered `sqlite3.connect()` in the SAME parent process holding a write
+        #       transaction MUST cause the recovery child's `fcntl.lockf` to refuse with
+        #       `LockedDatabaseError`, AND closing the child's pin MUST NOT release the parent's
+        #       POSIX write lock!
         raw_parent_conn = sqlite3.connect(str(self.db), isolation_level=None)
         try:
             raw_parent_conn.execute("PRAGMA journal_mode = DELETE")
@@ -3062,8 +3176,8 @@ struct SwiftTestingSampleTests {
         finally:
             raw_parent_conn.close()
 
-        # (iii) Healthy forced rebuilds MUST NOT open recovery pins or accumulate deferred fds
-        #       while a long-lived reader stays open!
+        # (iv) Healthy forced rebuilds MUST NOT open recovery pins or accumulate deferred fds
+        #      while a long-lived reader stays open!
         with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as reader_live:
             self.assertEqual(reader_live.status()["meta"]["graph_magic"], CG.GRAPH_MAGIC)
             with CG._SQLITE_REGISTRY_LOCK:
@@ -3075,87 +3189,62 @@ struct SwiftTestingSampleTests {
                 deferred_after = sum(len(v) for v in CG._DEFERRED_CLOSE_FDS.values())
             self.assertEqual(deferred_after, deferred_before)
 
-        # (iv) Real truncated corrupt default cache (no sidecars) recovers cleanly via child process!
+        # (v) Real truncated corrupt default cache (no sidecars): on Python 3.11+ recovers by
+        #     quarantining-and-preserving the original bytes (NEVER unlinking!) and rebuilding;
+        #     on Python <3.11 refuses fail-closed because numeric sqlite_errorcode is absent.
         for suf in ("", "-wal", "-shm", "-journal"):
             Path(str(self.db) + suf).unlink(missing_ok=True)
-        self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
-        rec_res = CG.ensure_fresh(self.root, self.db, force=True)
-        self.assertEqual(rec_res["action"], "rebuilt")
+        trunc_raw = b"SQLite format 3\x00" + b"\x00" * 40
+        self.db.write_bytes(trunc_raw)
+        if sys.version_info >= (3, 11):
+            rec_res = CG.ensure_fresh(self.root, self.db, force=True)
+            self.assertEqual(rec_res["action"], "rebuilt")
+            self.assertIn("quarantined_corrupt", rec_res)
+            q_file = Path(rec_res["quarantined_corrupt"])
+            self.assertTrue(q_file.exists())
+            self.assertEqual(q_file.read_bytes(), trunc_raw)
+            q_file.unlink(missing_ok=True)
+        else:
+            with self.assertRaises(CG.CorruptDatabaseError):
+                CG.ensure_fresh(self.root, self.db, force=True)
+            self.assertEqual(self.db.read_bytes(), trunc_raw)
         for suf in ("", "-wal", "-shm", "-journal"):
             Path(str(self.db) + suf).unlink(missing_ok=True)
 
-        # 5. Atomic no-overwrite restoration & quarantine cleanup reporting:
-        # (i) A quarantined symlink restored into a vacant destination stays a symlink -> (True, []).
-        # (ii) A quarantined symlink NEVER overwrites a regular DB published concurrently -> (False, [q_sym]).
-        # (iii) Post-link quarantine unlink failure reports (False, [q_name]) so retained hard link is never hidden.
-        # (iv) A quarantined directory is NEVER restored via non-atomic `os.rename`; retained & reported.
+        # (vi) Timeout reconciliation: if recovery helper times out AFTER moving `db_name` to
+        #      the parent-allocated `q_main`, parent reconciles and reports `q_main`!
+        self.db.write_bytes(trunc_raw)
+        to_st = os.lstat(self.db)
+        to_inode = (to_st.st_dev, to_st.st_ino)
+        dst_fd_to = CG._open_parent_dir_fd(self.db.parent)
+        try:
+            def simulate_timeout_after_move(cmd, *args, **kwargs):
+                q_idx = cmd.index("--quarantine-name") + 1
+                q_arg = cmd[q_idx]
+                os.rename(self.db.name, q_arg, src_dir_fd=dst_fd_to, dst_dir_fd=dst_fd_to)
+                raise subprocess.TimeoutExpired(cmd, 60)
+
+            with unittest.mock.patch.object(subprocess, "run", side_effect=simulate_timeout_after_move):
+                with self.assertRaises(RuntimeError) as to_ctx:
+                    CG._recover_corrupt_default_cache_in_subprocess(dst_fd_to, self.db.name, to_inode, self.db)
+            self.assertIn("quarantined entry retained at", str(to_ctx.exception))
+            q_to = list(self.db.parent.glob(f".{self.db.name}.corrupt-*"))
+            self.assertEqual(len(q_to), 1)
+            self.assertIn(q_to[0].name, str(to_ctx.exception))
+            q_to[0].unlink()
+        finally:
+            os.close(dst_fd_to)
+
+        # 5. Directory replacement raced into `db_name` right before quarantine rename:
+        #    NEVER relinks or unlinks by name; retains in quarantine and reports path!
         dst_fd_nr = CG._open_parent_dir_fd(self.db.parent)
         try:
-            sym_target = self.root / ".code-graph" / "sym_target_check.txt"
-            sym_target.write_bytes(b"symlink target")
-            q_sym = f".{self.db.name}.recover-symtest"
-            os.symlink(str(sym_target), str(self.db.parent / q_sym))
-            q_sym_st = os.lstat(self.db.parent / q_sym)
-            all_clean, retained = CG._restore_quarantined_entries(
-                dst_fd_nr,
-                [(self.db.name, q_sym, (q_sym_st.st_dev, q_sym_st.st_ino))],
-                abort_on_first_failure=True,
-            )
-            self.assertTrue(all_clean)
-            self.assertEqual(retained, [])
-            self.assertTrue(os.path.islink(self.db))
-            self.assertEqual(os.readlink(self.db), str(sym_target))
-            self.db.unlink()
-
-            # Publish a regular DB at `self.db` while symlink is quarantined: MUST NOT overwrite!
-            self.db.write_bytes(b"concurrently published healthy db")
-            os.symlink(str(sym_target), str(self.db.parent / q_sym))
-            q_sym_st2 = os.lstat(self.db.parent / q_sym)
-            all_clean2, retained2 = CG._restore_quarantined_entries(
-                dst_fd_nr,
-                [(self.db.name, q_sym, (q_sym_st2.st_dev, q_sym_st2.st_ino))],
-                abort_on_first_failure=True,
-            )
-            self.assertFalse(all_clean2)
-            self.assertEqual(retained2, [q_sym])
-            self.assertFalse(os.path.islink(self.db))
-            self.assertEqual(self.db.read_bytes(), b"concurrently published healthy db")
-            self.assertTrue(os.path.islink(self.db.parent / q_sym))
-            (self.db.parent / q_sym).unlink()
-            self.db.unlink()
-
-            # Post-link quarantine unlink failure MUST report retained hard-link path (never all_clean=True)!
-            q_reg = f".{self.db.name}.recover-regtest"
-            (self.db.parent / q_reg).write_bytes(b"restored regular bytes")
-            q_reg_st = os.lstat(self.db.parent / q_reg)
-            orig_unlink_nr = os.unlink
-
-            def fail_q_reg_unlink(name, *args, **kwargs):
-                if str(name) == q_reg:
-                    raise OSError(errno.EACCES, "Permission denied")
-                return orig_unlink_nr(name, *args, **kwargs)
-
-            with unittest.mock.patch.object(os, "unlink", side_effect=fail_q_reg_unlink):
-                all_clean3, retained3 = CG._restore_quarantined_entries(
-                    dst_fd_nr,
-                    [(self.db.name, q_reg, (q_reg_st.st_dev, q_reg_st.st_ino))],
-                    abort_on_first_failure=True,
-                )
-            self.assertFalse(all_clean3)
-            self.assertEqual(retained3, [q_reg])
-            self.assertEqual(self.db.read_bytes(), b"restored regular bytes")
-            self.assertTrue((self.db.parent / q_reg).exists())
-            (self.db.parent / q_reg).unlink()
-            self.db.unlink()
-
-            # Directory replacement raced into `db_name` right before quarantine rename:
-            # NEVER uses ordinary `os.rename` to restore; retains in quarantine and reports path!
             self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
             corrupt_st_dir = os.lstat(self.db)
             corrupt_inode_dir = (corrupt_st_dir.st_dev, corrupt_st_dir.st_ino)
 
             def race_replace_with_dir(src, dst, *args, **kwargs):
-                if src == self.db.name and dst.startswith(f".{self.db.name}.recover-"):
+                if src == self.db.name and dst.startswith(f".{self.db.name}.corrupt-"):
                     self.db.unlink()
                     self.db.mkdir()
                 return orig_rename(src, dst, *args, **kwargs)
@@ -3167,16 +3256,17 @@ struct SwiftTestingSampleTests {
                     )
             self.assertIn("retained in quarantine", str(dir_ctx.exception))
             self.assertFalse(self.db.exists())
-            q_dirs = list(self.db.parent.glob(f".{self.db.name}.recover-*"))
+            q_dirs = list(self.db.parent.glob(f".{self.db.name}.corrupt-*"))
             self.assertEqual(len(q_dirs), 1)
             self.assertTrue(q_dirs[0].is_dir())
             q_dirs[0].rmdir()
-            sym_target.unlink(missing_ok=True)
         finally:
             os.close(dst_fd_nr)
 
         # 6. Publication rollback with unknown `rb_name` identity (persistent stat EIO) MUST NOT
         #    restore the unverified file back beside the unexpected sidecar; it MUST retain and report it!
+        CG.ensure_fresh(self.root, self.db, force=True)
+        pub_sample = self.db.read_bytes()
         for suf in ("", "-wal", "-shm", "-journal"):
             Path(str(self.db) + suf).unlink(missing_ok=True)
         orig_link_pub = os.link
@@ -3190,13 +3280,20 @@ struct SwiftTestingSampleTests {
 
         def fail_rb_stat(path, *args, **kwargs):
             if str(path).startswith(f".{self.db.name}.rollback-"):
+                # Allow the pre-rename collision check (FileNotFoundError), then fail
+                # post-rename verification when `rb_name` actually exists.
+                orig_stat_pub(path, *args, **kwargs)
                 raise OSError(errno.EIO, "Persistent stat EIO on rollback file")
             return orig_stat_pub(path, *args, **kwargs)
 
-        with unittest.mock.patch.object(os, "link", side_effect=inject_sidecar_on_link):
-            with unittest.mock.patch.object(os, "stat", side_effect=fail_rb_stat):
-                with self.assertRaises(RuntimeError) as rb_ctx:
-                    CG.ensure_fresh(self.root, self.db, force=True)
+        dst_fd_rb = CG._open_parent_dir_fd(self.db.parent)
+        try:
+            with unittest.mock.patch.object(os, "link", side_effect=inject_sidecar_on_link):
+                with unittest.mock.patch.object(os, "stat", side_effect=fail_rb_stat):
+                    with self.assertRaises(RuntimeError) as rb_ctx:
+                        CG._publish_serialized_sqlite_pinned(dst_fd_rb, self.db.name, self.db, pub_sample)
+        finally:
+            os.close(dst_fd_rb)
         self.assertIn("retained in quarantine", str(rb_ctx.exception))
         # Published DB MUST NOT be restored back beside the unexpected `-wal` sidecar!
         self.assertFalse(self.db.exists())
@@ -3249,7 +3346,7 @@ struct SwiftTestingSampleTests {
         orig_stat_rec = os.stat
 
         def eio_on_q_main_check(path, *args, **kwargs):
-            if str(path).startswith(f".{self.db.name}.recover-"):
+            if str(path).startswith(f".{self.db.name}.corrupt-"):
                 raise OSError(errno.EIO, "Transient I/O error")
             return orig_stat_rec(path, *args, **kwargs)
 
@@ -3279,41 +3376,34 @@ struct SwiftTestingSampleTests {
                 CG.ensure_fresh(self.root, self.db, force=True)
         self.assertEqual(self.db.read_bytes(), raw_valid)
 
-        # (c) Unlink failure reporting and non-stranding retry:
-        # Failing to unlink quarantined `q_main` raises EACCES naming both `self.db.name` and
-        # the retained quarantine path, NEVER republishes the corrupt file to `self.db`, and
-        # allows a subsequent `--force` retry to rebuild cleanly!
+        # (c) Quarantine rename failure reporting:
+        # Failing to quarantine `db_name` raises EACCES naming `self.db.name`, leaves `self.db`
+        # untouched, and does not strand subsequent attempts.
         for suf in ("", "-wal", "-shm", "-journal"):
             Path(str(self.db) + suf).unlink(missing_ok=True)
         self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
         corrupt_st_u = os.lstat(self.db)
         corrupt_inode_u = (corrupt_st_u.st_dev, corrupt_st_u.st_ino)
-        orig_unlink = os.unlink
 
-        def fail_main_unlink(name, *args, **kwargs):
-            if str(name).startswith(f".{self.db.name}.recover-"):
+        def fail_main_rename(src, dst, *args, **kwargs):
+            if src == self.db.name and str(dst).startswith(f".{self.db.name}.corrupt-"):
                 raise OSError(errno.EACCES, "Permission denied")
-            return orig_unlink(name, *args, **kwargs)
+            return orig_rename(src, dst, *args, **kwargs)
 
         dst_fd_u = CG._open_parent_dir_fd(self.db.parent)
         try:
-            with unittest.mock.patch.object(os, "unlink", side_effect=fail_main_unlink):
+            with unittest.mock.patch.object(os, "rename", side_effect=fail_main_rename):
                 with self.assertRaises(OSError) as ctx_main:
                     CG._unlink_corrupt_cache_and_sidecars_pinned(
-                        dst_fd_u, self.db.name, corrupt_inode_u, self.db, verify_snapshot=True
+                        dst_fd_u, self.db.name, corrupt_inode_u, self.db, verify_snapshot=False
                     )
         finally:
             os.close(dst_fd_u)
         self.assertEqual(ctx_main.exception.errno, errno.EACCES)
         self.assertIn(self.db.name, str(ctx_main.exception))
-        self.assertIn("retained in quarantine", str(ctx_main.exception))
-        self.assertFalse(self.db.exists())
-        q_main_retained = list(self.db.parent.glob(f".{self.db.name}.recover-*"))
-        self.assertEqual(len(q_main_retained), 1)
-        # Retry --force WITHOUT manual cleanup MUST succeed cleanly!
-        retry_res = CG.ensure_fresh(self.root, self.db, force=True)
-        self.assertEqual(retry_res["action"], "rebuilt")
-        for leftover in self.db.parent.glob(f".{self.db.name}*.recover-*"):
+        self.assertTrue(self.db.exists())
+        self.db.unlink(missing_ok=True)
+        for leftover in self.db.parent.glob(f".{self.db.name}*.corrupt-*"):
             leftover.unlink(missing_ok=True)
 
     def test_round5_eio_read_error_aborts_build(self):
