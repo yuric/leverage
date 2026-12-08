@@ -18,6 +18,55 @@ import Vision
 struct SubscriptionRenderTests {
     typealias Rig = SubscriptionPageModelTests.Rig
 
+    private static let fourPlans: [SubscriptionPlanDetails] = [
+        SubscriptionPlanDetails(
+            key: "starter", name: "Starter", amountCents: 700,
+            includes: ["Everything in Leverage"],
+            support: "Community support through GitHub",
+            featureLines: ["Up to 5 agents", "Up to 2 API tokens", "1 hosted app", "Chat and delegation", "Analytics", "Imaginarium"]),
+        SubscriptionPlanDetails(
+            key: "plus", name: "Plus", amountCents: 2000,
+            includes: ["Everything in Leverage"],
+            support: "Private email support, answered within three business days",
+            featureLines: ["Up to 8 agents", "Up to 5 API tokens", "1 hosted app", "Chat and delegation", "Analytics", "Imaginarium"]),
+        SubscriptionPlanDetails(
+            key: "pro", name: "Pro", amountCents: 10000,
+            includes: ["Everything in Leverage"],
+            support: "Private email support, answered within one business day",
+            featureLines: ["Unlimited agents", "Unlimited API tokens", "10 hosted apps", "Chat and delegation", "Analytics", "Imaginarium"]),
+        SubscriptionPlanDetails(
+            key: "ai_studio", name: "AI Studio", amountCents: 40000,
+            includes: ["Everything in Leverage"],
+            support: "Dedicated onboarding and priority email support",
+            featureLines: ["Unlimited agents", "Unlimited API tokens", "Unlimited hosted apps", "Chat and delegation", "Analytics", "Imaginarium"]),
+    ]
+
+    private func fittingSize(of view: some View) -> NSSize {
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: view)
+        host.layoutSubtreeIfNeeded()
+        return host.fittingSize
+    }
+
+    private func blueButtons(in bitmap: NSBitmapImageRep) throws -> [CGRect] {
+        let data = try #require(bitmap.bitmapData)
+        var buttons: [CGRect] = []
+        var bounds = CGRect.null
+        for x in 0..<bitmap.pixelsWide {
+            let bluePixels = (0..<bitmap.pixelsHigh).filter { y in
+                let pixel = data + y * bitmap.bytesPerRow + x * 4
+                return pixel[0] < 50 && (65...135).contains(pixel[1]) && pixel[2] > 185
+            }
+            if let top = bluePixels.first, let bottom = bluePixels.last, bluePixels.count > 40 {
+                bounds = bounds.union(CGRect(x: x, y: top, width: 1, height: bottom - top + 1))
+            } else if !bounds.isNull {
+                if bounds.width > 100 { buttons.append(bounds) }
+                bounds = .null
+            }
+        }
+        return buttons
+    }
+
     private func picture(_ view: some View, width: CGFloat, height: CGFloat) throws -> NSBitmapImageRep {
         _ = NSApplication.shared
         let host = NSHostingView(rootView: view.frame(width: width, height: height))
@@ -92,21 +141,7 @@ struct SubscriptionRenderTests {
             let width: CGFloat = count == 2 ? 640 : 900
             let bitmap = try picture(cards.environment(\.colorScheme, .light).background(.white),
                                      width: width, height: 300)
-            let data = try #require(bitmap.bitmapData)
-            var buttons: [CGRect] = []
-            var bounds = CGRect.null
-            for x in 0..<bitmap.pixelsWide {
-                let bluePixels = (0..<bitmap.pixelsHigh).filter { y in
-                    let pixel = data + y * bitmap.bytesPerRow + x * 4
-                    return pixel[0] < 50 && (65...135).contains(pixel[1]) && pixel[2] > 185
-                }
-                if let top = bluePixels.first, let bottom = bluePixels.last, bluePixels.count > 40 {
-                    bounds = bounds.union(CGRect(x: x, y: top, width: 1, height: bottom - top + 1))
-                } else if !bounds.isNull {
-                    if bounds.width > 100 { buttons.append(bounds) }
-                    bounds = .null
-                }
-            }
+            let buttons = try blueButtons(in: bitmap)
 
             #expect(buttons.count == count)
             let first = try #require(buttons.first)
@@ -117,7 +152,7 @@ struct SubscriptionRenderTests {
         }
     }
 
-    @Test("the chooser wraps the ordered catalog at narrow widths")
+    @Test("the chooser keeps cards in a horizontal row at narrow widths without vertical wrapping")
     func narrowCatalog() throws {
         let names = ["Orbit", "Nova", "Comet", "Lunar"]
         let plans = names.map {
@@ -129,10 +164,80 @@ struct SubscriptionRenderTests {
         #expect(shows(single, ["Choose Orbit", "collaborative planning", "Apple Pay, Link or a card"]))
 
         let many = Rig(plans: plans)
-        let wrapped = try text(of: SubscriptionContent(model: many.page, email: nil), width: 360, height: 900)
-        #expect(shows(wrapped, names.map { "Choose \($0)" } + ["Apple Pay, Link or a card"]))
-        let buttons = try names.map { name in try #require(wrapped.range(of: "Choose \(name)")).lowerBound }
-        #expect(buttons == buttons.sorted())
+        let rowOnly = try text(of: SubscriptionContent(model: many.page, email: nil), width: 360, height: 420)
+        #expect(shows(rowOnly, ["Choose a subscription", "Orbit", "Choose Orbit", "Apple Pay, Link or a card"]))
+
+        let singleCards = SubscriptionPlanCards(
+            plans: Array(plans.prefix(1)), current: nil, isWorking: false, clock: one.subscription.clock
+        ) { _ in }
+        let fourCards = SubscriptionPlanCards(
+            plans: plans, current: nil, isWorking: false, clock: many.subscription.clock
+        ) { _ in }
+        let oneSize = fittingSize(of: singleCards)
+        let fourSize = fittingSize(of: fourCards)
+        #expect(fourSize.width >= 4 * 180 + 3 * 12)
+        #expect(abs(fourSize.height - oneSize.height) < 8)
+    }
+
+    @Test("the subscription page shows all four plans side by side without scrolling at default window size")
+    func fourPlansPageNoScroll() throws {
+        let rig = Rig(plans: Self.fourPlans)
+        let pageWidth: CGFloat = 808
+        let pageHeight: CGFloat = 612
+        let content = SubscriptionContent(model: rig.page, email: nil)
+        let rendered = try text(of: content, width: pageWidth, height: pageHeight)
+        #expect(shows(rendered, [
+            "Choose a subscription", "Starter", "$7", "Plus", "$20", "Pro", "$100", "Studio", "$400",
+            "Choose Starter", "Choose Plus", "Choose Pro", "Dedicated onboarding", "Apple Pay, Link or a card",
+        ]))
+        let starter = try #require(rendered.range(of: "Choose Starter"))
+        let plus = try #require(rendered.range(of: "Choose Plus"))
+        let pro = try #require(rendered.range(of: "Choose Pro"))
+        let studio = try #require(rendered.range(of: "$400"))
+        #expect(starter.lowerBound < plus.lowerBound && plus.lowerBound < pro.lowerBound && pro.lowerBound < studio.lowerBound)
+
+        let cards = SubscriptionPlanCards(
+            plans: Self.fourPlans, current: nil, isWorking: false, clock: rig.subscription.clock
+        ) { _ in }
+        let cardsSize = fittingSize(of: cards.frame(width: pageWidth))
+        #expect(cardsSize.height < pageHeight - 100)
+        let bitmap = try picture(cards.environment(\.colorScheme, .light).background(.white),
+                                 width: pageWidth, height: cardsSize.height + 20)
+        let buttons = try blueButtons(in: bitmap)
+        #expect(buttons.count == 4)
+        let first = try #require(buttons.first)
+        let last = try #require(buttons.last)
+        #expect(abs(last.midY - first.midY) < 6)
+        #expect(buttons.map(\.midX) == buttons.map(\.midX).sorted())
+    }
+
+    @Test("Change plan sheet is at least 2x larger and shows all four plans in one row without vertical scrolling")
+    func changePlanSheetSizingAndFourPlans() throws {
+        let rig = Rig(
+            stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews)),
+            plans: Self.fourPlans)
+        rig.page.showChangePlan()
+        let sheet = SubscriptionSheet(model: rig.page, email: nil)
+        let size = fittingSize(of: sheet)
+        #expect(size == NSSize(width: SubscriptionLayout.changePlanSheetWidth, height: SubscriptionLayout.changePlanSheetHeight))
+        #expect(size.width >= 960 && size.width <= 1060)
+        #expect(size.height >= 620 && size.height <= 680)
+        #expect(size.width * size.height >= 2 * (640 * 489))
+
+        let rendered = try text(of: sheet, width: size.width, height: size.height)
+        #expect(shows(rendered, [
+            "Change plan", "Starter", "$7", "Plus", "$20", "Pro", "$100", "Studio", "$400",
+            "Choose Starter", "Your plan", "Choose Pro", "Dedicated onboarding",
+            "An upgrade is charged to your payment method at once", "Cancel",
+        ]))
+        let bitmap = try picture(sheet.environment(\.colorScheme, .light).background(.white),
+                                 width: size.width, height: size.height)
+        let buttons = try blueButtons(in: bitmap)
+        #expect(buttons.count == 3)
+        let first = try #require(buttons.first)
+        let last = try #require(buttons.last)
+        #expect(abs(last.midY - first.midY) < 6)
+        #expect(buttons.map(\.midX) == buttons.map(\.midX).sorted())
     }
 
     @Test("Change plan leaves its dismissal button visible with more plans than fit")
@@ -383,6 +488,75 @@ struct SubscriptionRenderTests {
                                      width: 640, height: 120)
         #expect(shows(noInvoiceText, ["try again later", "Update payment method"]))
         #expect(!noInvoiceText.contains("Pay on Stripe's page"))
+    }
+
+    @Test("Change plan sheet keeps all four plans visible with an error and Try again, and retry clears it")
+    func changePlanErrorAndRetry() async throws {
+        let rig = Rig(
+            stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews)),
+            plans: Self.fourPlans)
+        rig.service.planChangeAnswer.value = { _ in throw SubscriptionServiceError.stripeFailed }
+        rig.page.showChangePlan()
+        await rig.page.changePlan(to: .pro)
+        let sheet = SubscriptionSheet(model: rig.page, email: nil)
+        let size = fittingSize(of: sheet)
+        let rendered = try text(of: sheet, width: size.width, height: size.height)
+        #expect(shows(rendered, [
+            "Change plan", "Choose Starter", "Your plan", "Choose Pro", "Studio", "$400",
+            "Stripe could not be reached", "Try again", "Cancel",
+        ]))
+        rig.service.planChangeAnswer.value = { SubscriptionSnapshot(.active(plan: $0, renewsOn: SubscriptionPageModelTests.renews)) }
+        await rig.page.retry()
+        #expect(rig.page.sheet == nil && rig.page.failure == nil)
+        #expect(rig.subscription.currentPlan == .pro)
+    }
+
+    @Test("a pending unpaid upgrade displays the payment fix actions above the active subscription")
+    func pendingUpgradeOnPage() async throws {
+        let invoice = URL(string: "https://invoice.stripe.com/i/made_up_pending")!
+        let review = try JSONDecoder.subscription.decode(SubscriptionChangeReview.self, from: Data(
+            #"{"token":"once","action":"change","plan":"pro","amount_cents":10000,"currency":"usd","interval":"month","interval_count":1,"effective_at":"2027-01-25T00:00:00Z","period_ends_at":"2027-02-15T00:00:00Z","adjustment_cents":4000,"charged_now":true,"restarts_renewal":false}"#.utf8))
+        let rig = Rig(
+            stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews),
+                                         paymentMethod: SubscriptionPageModelTests.visa),
+            plans: Self.fourPlans)
+        rig.service.answer(.active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews), paymentMethod: SubscriptionPageModelTests.visa)
+        rig.service.reviewAnswer.value = { _, _ in review }
+        rig.service.confirmAnswer.value = { _ in
+            throw SubscriptionServiceError.upgradeNotPaid(needsAuthentication: false, invoice: invoice)
+        }
+        await rig.page.review(.change, plan: .pro)
+        await rig.page.confirmReview()
+        let page = try text(of: SubscriptionContent(model: rig.page, email: nil), width: 808, height: 760)
+        #expect(shows(page, [
+            "Update your payment method, then pay on Stripe's page", "Update payment method", "Pay on Stripe's page",
+            "Your subscription", "Active", "Plus, $20 a month", "Change plan",
+        ]))
+    }
+
+    @Test("a paused subscription renders the paused status, support guidance, payment update and receipts")
+    func pausedSubscription() throws {
+        let state = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: Data(
+            #"{"status":"none","management":{"condition":"paused","date":"2027-02-15T00:00:00Z"}}"#.utf8))
+        let rig = Rig(stored: state, plans: Self.fourPlans)
+        let page = try text(of: SubscriptionContent(model: rig.page, email: nil), width: 808, height: 640)
+        #expect(shows(page, [
+            "Payments paused", "February 15, 2027", "Contact support to review this subscription",
+            "Update payment method", "Receipts",
+        ]))
+    }
+
+    @Test("when the plans cannot be read and none are cached, the page offers Try again and recovers on retry")
+    func plansUnreadableAndRetry() async throws {
+        let rig = Rig(plans: nil)
+        rig.service.plansAnswer.value = .failure(SubscriptionServiceError.unreachable)
+        await rig.page.loadPlans()
+        let failed = try text(of: SubscriptionContent(model: rig.page, email: nil), width: 808, height: 612)
+        #expect(shows(failed, ["Choose a subscription", "could not be read", "Try again", "Apple Pay, Link or a card"]))
+        rig.service.answerPlans(Self.fourPlans)
+        await rig.page.loadPlans()
+        let recovered = try text(of: SubscriptionContent(model: rig.page, email: nil), width: 808, height: 612)
+        #expect(shows(recovered, ["Starter", "$7", "Plus", "$20", "Pro", "$100", "Studio", "$400"]))
     }
 
     @Test("the page draws inside the signed-in shell, and the row is marked while it is open")
