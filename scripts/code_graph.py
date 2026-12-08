@@ -144,7 +144,6 @@ def _get_or_create_sqlite_registry():
     candidate.lock = threading.Lock()
     candidate.active_db_path_counts = collections.Counter()
     candidate.active_db_inode_counts = collections.Counter()
-    candidate.verified_db_inode_counts = collections.Counter()
     candidate.active_states = {}
     candidate.deferred_close_fds = collections.defaultdict(list)
     candidate.pending_gc_releases = collections.deque()
@@ -177,9 +176,6 @@ _SQLITE_REGISTRY = _get_or_create_sqlite_registry()
 _SQLITE_REGISTRY_LOCK = _SQLITE_REGISTRY.lock
 _ACTIVE_DB_PATH_COUNTS = _SQLITE_REGISTRY.active_db_path_counts
 _ACTIVE_DB_INODE_COUNTS = _SQLITE_REGISTRY.active_db_inode_counts
-if not hasattr(_SQLITE_REGISTRY, "verified_db_inode_counts"):
-    _SQLITE_REGISTRY.verified_db_inode_counts = collections.Counter()
-_VERIFIED_DB_INODE_COUNTS = _SQLITE_REGISTRY.verified_db_inode_counts
 _ACTIVE_TRACKING_STATES = _SQLITE_REGISTRY.active_states
 _DEFERRED_CLOSE_FDS = _SQLITE_REGISTRY.deferred_close_fds
 _PENDING_GC_RELEASES = _SQLITE_REGISTRY.pending_gc_releases
@@ -756,11 +752,6 @@ def _apply_release_state_locked(state):
             _ACTIVE_DB_INODE_COUNTS[ino] -= 1
         else:
             _ACTIVE_DB_INODE_COUNTS.pop(ino, None)
-    for vino in state.get("verified_inodes", ()):
-        if _VERIFIED_DB_INODE_COUNTS.get(vino, 0) > 1:
-            _VERIFIED_DB_INODE_COUNTS[vino] -= 1
-        else:
-            _VERIFIED_DB_INODE_COUNTS.pop(vino, None)
     return True
 
 
@@ -968,9 +959,7 @@ class _TrackedSQLiteConnection(sqlite3.Connection):
         with _SQLITE_REGISTRY_LOCK:
             if self._tracking_state["released"]:
                 return
-            if inode not in self._tracking_state["verified_inodes"]:
-                self._tracking_state["verified_inodes"].add(inode)
-                _VERIFIED_DB_INODE_COUNTS[inode] += 1
+            self._tracking_state["verified_inodes"].add(inode)
 
     def _release_tracking(self):
         fin = self._tracking_finalizer
@@ -3448,15 +3437,16 @@ def _is_sqlite_notadb_error(exc):
 
 
 def _is_verified_open_db_inode(inode):
-    """Return True iff `inode` has BOTH an active open connection and verified status."""
+    """Return True iff an active, unreleased connection state in `_ACTIVE_TRACKING_STATES`
+    has explicitly verified `inode`."""
     if inode is None:
         return False
     with _SQLITE_REGISTRY_LOCK:
         _drain_pending_gc_releases_locked()
-        if _ACTIVE_DB_INODE_COUNTS.get(inode, 0) <= 0:
-            _VERIFIED_DB_INODE_COUNTS.pop(inode, None)
-            return False
-        return _VERIFIED_DB_INODE_COUNTS.get(inode, 0) > 0
+        return any(
+            not st["released"] and inode in st.get("verified_inodes", ())
+            for st in _ACTIVE_TRACKING_STATES.values()
+        )
 
 
 def _has_sqlite_magic_header_pinned(dst_fd, db_name, expected_inode):
@@ -5016,12 +5006,14 @@ def open_db(db_path):
     _check_raw_path_no_symlinks(db_path)
     _validate_db_leaf_name(db_path.name, db_path)
     need_exclusive_wal = False
-    with _acquire_db_shared_lock_if_present(db_path, require_db_exists=True) as (
+    with _acquire_db_shared_lock_if_present(db_path, require_db_exists=False) as (
         dst_fd,
         parent_real,
         _has_lock,
         db_exists,
     ):
+        if dst_fd is not None:
+            _check_no_pending_publication_pinned(dst_fd, db_path.name, db_path)
         if dst_fd is None or parent_real is None or not db_exists:
             raise sqlite3.OperationalError(f"unable to open database file: {db_path}")
         conn, retry_reason = _open_verified_conn_under_lock(
@@ -5909,11 +5901,7 @@ class CodeGraphQuery:
                 return {"found": False, "base": base, "error": head_err, "changed_files": [], "impact": None}
 
             changed = set()
-            git_deleted = set()
-            git_typechanged = set()
-            committed_added = set()
-            committed_deleted = set()
-            staged_added = set()
+            worktree_deleted_or_typechanged = set()
             for idx_diff, git_args in enumerate((
                 ["diff", "--name-status", "-z", f"{base_sha}...{head_sha}", "--"],
                 ["diff", "--name-status", "-z", "--cached", "--"],
@@ -5923,26 +5911,22 @@ class CodeGraphQuery:
                 if proc.returncode != 0:
                     git_err = proc.stderr.decode("utf-8", errors="replace").strip() or f"git diff exited with {proc.returncode}"
                     return {"found": False, "base": base, "error": git_err, "changed_files": [], "impact": None}
-                ch, dl, tc, add = _parse_git_z_name_status(proc.stdout)
+                ch, dl, tc, _add = _parse_git_z_name_status(proc.stdout)
                 changed.update(ch)
-                git_deleted.update(dl)
-                git_typechanged.update(tc)
-                if idx_diff == 0:
-                    committed_added.update(add)
-                    committed_deleted.update(dl)
-                elif idx_diff == 1:
-                    staged_added.update(add)
-            newly_added_since_base = committed_added | (staged_added - committed_deleted)
+                if idx_diff == 2:
+                    worktree_deleted_or_typechanged.update(dl)
+                    worktree_deleted_or_typechanged.update(tc)
 
             if not changed:
                 return {"found": True, "base": base, "base_sha": base_sha, "changed_files": [], "impact": None}
 
             mb_proc = _run_git(self.root, ["merge-base", base_sha, head_sha], root_fd=root_fd, check=False)
-            baseline_sha = base_sha
-            if mb_proc.returncode == 0:
-                mb_cand = mb_proc.stdout.decode("utf-8", errors="replace").strip()
-                if _GIT_SHA_RE.fullmatch(mb_cand):
-                    baseline_sha = mb_cand
+            if mb_proc.returncode != 0:
+                mb_err = mb_proc.stderr.decode("utf-8", errors="replace").strip() or f"git merge-base exited with {mb_proc.returncode}"
+                return {"found": False, "base": base, "error": mb_err, "changed_files": [], "impact": None}
+            baseline_sha = mb_proc.stdout.decode("utf-8", errors="replace").strip()
+            if not _GIT_SHA_RE.fullmatch(baseline_sha):
+                return {"found": False, "base": base, "error": f"Unexpected git merge-base output for {base!r}", "changed_files": [], "impact": None}
             baseline_regular, tree_err = _git_tree_regular_files(self.root, baseline_sha, root_fd=root_fd)
             if tree_err is not None:
                 return {"found": False, "base": base, "error": tree_err, "changed_files": [], "impact": None}
@@ -6007,15 +5991,17 @@ class CodeGraphQuery:
                     existing_seed_ids.append(fid)
                 # Classify a changed path in `deleted_files` only when the merge-base
                 # tree contained a regular tracked file (`100644`/`100755`) at that path
-                # and it was removed from the index or deleted/typechanged on disk
-                # (preserving sparse-checkout-omitted tracked files whose status is `M`).
+                # and it was removed from the index, replaced by a non-regular entry on
+                # disk (symlink/directory), or deleted/typechanged in the working tree
+                # (preserving sparse-checkout-omitted tracked files).
                 is_deleted = (
                     rel in baseline_regular
                     and (
                         rel not in tracked_now
+                        or disk_states.get(rel) == "excluded"
                         or (
                             disk_states.get(rel) != "regular"
-                            and (rel in git_deleted or rel in git_typechanged)
+                            and rel in worktree_deleted_or_typechanged
                         )
                     )
                 )

@@ -2630,42 +2630,66 @@ export function boot() {}
                         finally:
                             if g_r1.conn.in_transaction:
                                 g_r1.conn.execute("ROLLBACK")
-                    # Stale verified-inode entry (e.g. if an older loaded module drained GC)
-                    # MUST be pruned when `_ACTIVE_DB_INODE_COUNTS` is 0.
+                    # An unverified open connection holding the same inode MUST NOT cause
+                    # `_is_verified_open_db_inode()` to return True once verified connections close!
                     conc_st = os.stat(conc_wal_db)
                     conc_ino = (conc_st.st_dev, conc_st.st_ino)
-                    with CG._SQLITE_REGISTRY_LOCK:
-                        CG._VERIFIED_DB_INODE_COUNTS[conc_ino] += 1
                     self.assertFalse(CG._is_verified_open_db_inode(conc_ino))
-                    with CG._SQLITE_REGISTRY_LOCK:
-                        self.assertNotIn(conc_ino, CG._VERIFIED_DB_INODE_COUNTS)
+                    c_unver = CG._connect_sqlite(str(conc_wal_db), "ro")
+                    try:
+                        self.assertFalse(CG._is_verified_open_db_inode(conc_ino))
+                    finally:
+                        c_unver.close()
 
-                    # If `-wal` vanishes (checkpointed/unlinked by another process) between copying
-                    # the main DB and opening `-wal`, inspection MUST retry cleanly under LOCK_EX
-                    # instead of classifying a healthy cache as `"foreign"`.
+                    # If another process checkpoints and removes `-wal` between copying the
+                    # main DB and opening `-wal`, inspection MUST retry cleanly under LOCK_EX
+                    # and preserve the checkpointed WAL-only sentinel.
                     vanish_wal = self.root / ".code-graph" / "vanish-wal.sqlite"
                     try:
                         vanish_wal.write_bytes(wal_db_bytes)
                         Path(str(vanish_wal) + "-wal").write_bytes(wal_side_bytes)
                         orig_stream = CG._stream_pinned_file_to_path
-                        unlinked_once = [False]
+                        checkpointed_once = [False]
 
                         def spy_stream_vanish(dfd, name, dest_path, expected_inode=None):
-                            if name == vanish_wal.name + "-wal" and not unlinked_once[0]:
-                                unlinked_once[0] = True
-                                os.unlink(name, dir_fd=dfd)
+                            if name == vanish_wal.name + "-wal" and not checkpointed_once[0]:
+                                checkpointed_once[0] = True
+                                ck = sqlite3.connect(str(vanish_wal), isolation_level=None)
+                                try:
+                                    ck.execute("SELECT 1 FROM sqlite_master").fetchall()
+                                    ck.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+                                finally:
+                                    ck.close()
+                                # Remove the truncated 0-byte `-wal` (modeling final-connection unlink).
+                                Path(str(vanish_wal) + "-wal").unlink(missing_ok=True)
+                                self.assertFalse(Path(str(vanish_wal) + "-wal").exists())
                             return orig_stream(dfd, name, dest_path, expected_inode=expected_inode)
 
                         with unittest.mock.patch.object(CG, "_stream_pinned_file_to_path", side_effect=spy_stream_vanish):
                             c_van = CG.open_db(vanish_wal)
                         try:
-                            self.assertTrue(unlinked_once[0])
-                            self.assertGreater(c_van.execute("SELECT COUNT(*) FROM nodes").fetchone()[0], 0)
+                            self.assertTrue(checkpointed_once[0])
+                            self.assertEqual(
+                                c_van.execute("SELECT value FROM meta WHERE key = 'wal_sentinel'").fetchone()[0],
+                                "in_wal_only",
+                            )
                         finally:
                             c_van.close()
                     finally:
                         for suf in ("", "-wal", "-shm", "-journal", ".lock"):
                             Path(str(vanish_wal) + suf).unlink(missing_ok=True)
+
+                    # Direct `open_db()` MUST report a durable `.publishing` marker (with manual
+                    # remediation instructions) even when the DB leaf itself is absent.
+                    pending_only_db = self.root / ".code-graph" / "pending-only-absent.sqlite"
+                    pending_only_dir = pending_only_db.parent / CG._pending_publication_name(pending_only_db.name)
+                    pending_only_dir.mkdir(parents=True, exist_ok=True)
+                    try:
+                        with self.assertRaises(ValueError) as pend_ctx:
+                            CG.open_db(pending_only_db)
+                        self.assertIn("publication marker", str(pend_ctx.exception).lower())
+                    finally:
+                        pending_only_dir.rmdir()
 
                     # Direct `write_sqlite_live` MUST preserve PermissionError (not NameError)
                     # on lock acquisition failure, and `ensure_fresh(..., refresh=False)` on a
@@ -4135,29 +4159,47 @@ struct SwiftTestingSampleTests {
                 self.assertFalse(ci_lt_err["found"])
                 self.assertIn("ls-tree failed", ci_lt_err.get("error", ""))
 
-            # Sparse-checkout-omitted tracked file whose committed diff is `M` (missing on disk,
-            # still in `tracked_now`, neither `D` nor `T`) MUST NOT be classified in `deleted_files`.
-            orig_lstat_repo = CG._lstat_repo_path
-
-            def mock_sparse_diff(root, git_args, root_fd=None, check=False):
-                if git_args[:2] == ["diff", "--name-status"]:
-                    if git_args[-1:] == ["--"] and len(git_args) == 5 and "..." in git_args[3]:
-                        return subprocess.CompletedProcess(git_args, 0, b"M\x00api/lib/leverage/widget.rb\x00", b"")
-                    return subprocess.CompletedProcess(git_args, 0, b"", b"")
+            # Propagate `git merge-base` failure cleanly as `found=False` instead of falling back.
+            def fail_merge_base(root, git_args, root_fd=None, check=False):
+                if git_args[:1] == ["merge-base"]:
+                    return subprocess.CompletedProcess(git_args, 1, b"", b"fatal: merge-base failed")
                 return orig_run_git_lt(root, git_args, root_fd=root_fd, check=check)
 
-            def mock_sparse_lstat(rfd, rel):
-                if rel == "api/lib/leverage/widget.rb":
-                    return "missing", None
-                return orig_lstat_repo(rfd, rel)
+            with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g_mb_err:
+                with unittest.mock.patch.object(CG, "_run_git", side_effect=fail_merge_base):
+                    ci_mb_err = g_mb_err.changed_impact(base=base_with_link)
+                self.assertFalse(ci_mb_err["found"])
+                self.assertIn("merge-base failed", ci_mb_err.get("error", ""))
 
-            with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g_sp:
-                with unittest.mock.patch.object(CG, "_run_git", side_effect=mock_sparse_diff), \
-                        unittest.mock.patch.object(CG, "_lstat_repo_path", side_effect=mock_sparse_lstat):
-                    ci_sp = g_sp.changed_impact(base=base_with_link)
-                self.assertTrue(ci_sp["found"])
-                self.assertIn("api/lib/leverage/widget.rb", ci_sp["changed_files"])
-                self.assertNotIn("api/lib/leverage/widget.rb", ci_sp.get("deleted_files", []))
+            # Sparse-checkout-omitted tracked files (both committed `M` AND branch `D` restored
+            # as regular `A` in staging outside the sparse cone) MUST NOT enter `deleted_files`.
+            orig_lstat_repo = CG._lstat_repo_path
+
+            for committed_out, cached_out in (
+                (b"M\x00api/lib/leverage/widget.rb\x00", b""),
+                (b"D\x00api/lib/leverage/widget.rb\x00", b"A\x00api/lib/leverage/widget.rb\x00"),
+            ):
+                def mock_sparse_diff(root, git_args, root_fd=None, check=False, _c=committed_out, _s=cached_out):
+                    if git_args[:2] == ["diff", "--name-status"]:
+                        if git_args[-1:] == ["--"] and len(git_args) == 5 and "..." in git_args[3]:
+                            return subprocess.CompletedProcess(git_args, 0, _c, b"")
+                        if git_args[-2:] == ["--cached", "--"]:
+                            return subprocess.CompletedProcess(git_args, 0, _s, b"")
+                        return subprocess.CompletedProcess(git_args, 0, b"", b"")
+                    return orig_run_git_lt(root, git_args, root_fd=root_fd, check=check)
+
+                def mock_sparse_lstat(rfd, rel):
+                    if rel == "api/lib/leverage/widget.rb":
+                        return "missing", None
+                    return orig_lstat_repo(rfd, rel)
+
+                with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g_sp:
+                    with unittest.mock.patch.object(CG, "_run_git", side_effect=mock_sparse_diff), \
+                            unittest.mock.patch.object(CG, "_lstat_repo_path", side_effect=mock_sparse_lstat):
+                        ci_sp = g_sp.changed_impact(base=base_with_link)
+                    self.assertTrue(ci_sp["found"])
+                    self.assertIn("api/lib/leverage/widget.rb", ci_sp["changed_files"])
+                    self.assertNotIn("api/lib/leverage/widget.rb", ci_sp.get("deleted_files", []))
         finally:
             subprocess.run(["git", "-C", str(self.root), "reset", "-q", "--hard", base_before_branch_add], check=True)
 
