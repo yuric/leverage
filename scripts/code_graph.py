@@ -1,0 +1,3053 @@
+#!/usr/bin/env python3
+"""Build and query a local SQLite code and contract graph of Leverage.
+
+Maps files, code units, allowed dependency directions, Ruby/Swift/Python/Shell/JS
+symbols, PostgreSQL tables and foreign keys, API contract operations/commands/
+events/hooks/holds/jobs/providers/harnesses, HTTP routes, transition entries,
+PRD requirements (FR-/NFR-/HA-), architecture rules (AR-), ADRs, and test links.
+
+Derived index lives in gitignored `.code-graph/graph.sqlite` and refreshes
+automatically when tracked files change.
+
+Usage:
+  python3 -I scripts/code_graph.py build [--force]
+  python3 -I scripts/code_graph.py status [--json]
+  python3 -I scripts/code_graph.py summary [--json]
+  python3 -I scripts/code_graph.py search <query> [--kind KIND] [--unit UNIT] [--limit N] [--json]
+  python3 -I scripts/code_graph.py inspect <target> [--json]
+  python3 -I scripts/code_graph.py neighbors <target> [--depth N] [--direction both|in|out] [--edge-kind KIND] [--json]
+  python3 -I scripts/code_graph.py impact <target> [--depth N] [--json]
+  python3 -I scripts/code_graph.py changed-impact [--base REV] [--depth N] [--json]
+  python3 -I scripts/code_graph.py trace-op <operation_id_or_path> [--json]
+  python3 -I scripts/code_graph.py trace-req <FR-xxx|NFR-xxx|HA-xx> [--json]
+  python3 -I scripts/code_graph.py trace-event <event.type> [--json]
+  python3 -I scripts/code_graph.py trace-table <table_name> [--json]
+  python3 -I scripts/code_graph.py path <source> <target> [--max-depth N] [--json]
+  python3 -I scripts/code_graph.py unit-deps [--unit UNIT] [--json]
+
+Standard library and git only.
+"""
+
+import sys
+
+sys.dont_write_bytecode = True
+import os  # noqa: E402
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:] = [
+    p for p in sys.path if os.path.realpath(p or os.curdir) != os.path.realpath(_HERE)
+]
+
+import argparse  # noqa: E402
+import ast  # noqa: E402
+import collections  # noqa: E402
+import datetime  # noqa: E402
+import hashlib  # noqa: E402
+import json  # noqa: E402
+import posixpath  # noqa: E402
+import re  # noqa: E402
+import sqlite3  # noqa: E402
+import subprocess  # noqa: E402
+import tempfile  # noqa: E402
+from pathlib import Path, PurePosixPath  # noqa: E402
+
+SCHEMA_VERSION = "1"
+DEFAULT_DB_REL = ".code-graph/graph.sqlite"
+
+# Structural authority files whose modification triggers a full graph rebuild
+# rather than an incremental per-file update.
+STRUCTURAL_AUTHORITY_PREFIXES = (
+    "api/contract/",
+)
+STRUCTURAL_AUTHORITY_FILES = {
+    "docs/ARCHITECTURE.md",
+    "docs/PRD.md",
+    "api/db/structure.sql",
+    "accounts/db/schema.rb",
+    "api/lib/leverage/http/route_table.rb",
+    "api/lib/leverage/transitions/table.rb",
+    "accounts/config/routes.rb",
+}
+
+A = re.ASCII
+CODE_SPAN = re.compile(r"`([^`]+)`")
+UNIT_NAME = re.compile(r"^[A-Za-z_]\w*$", A)
+REQ_ID_RE = re.compile(r"\b(?:FR|NFR)-\d{3}\b|\bHA-\d{2,3}\b")
+AR_ID_RE = re.compile(r"\bAR-\d{3}\b")
+ADR_REF_RE = re.compile(r"\bADR[\s_-]?0*(\d{1,4})\b", re.IGNORECASE)
+ADR_FILE_RE = re.compile(r"^docs/adr/(\d{4})-([a-z0-9-]+)\.md$")
+MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s#]+)(?:#[^)]*)?\)")
+REPO_PATH_RE = re.compile(
+    r"(?:api|accounts|hosting|infra|mac|scripts|docs|evals|marketing-page)/[A-Za-z0-9._/-]+\.[A-Za-z0-9]+"
+)
+
+# Ruby patterns
+RUBY_MODULE_RE = re.compile(r"^(\s*)module\s+([A-Z][A-Za-z0-9_:]*)\b")
+RUBY_CLASS_RE = re.compile(
+    r"^(\s*)class\s+([A-Z][A-Za-z0-9_:]*)(?:\s*<\s*([A-Z][A-Za-z0-9_:]*))?\b"
+)
+RUBY_DEF_RE = re.compile(r"^(\s*)def\s+(self\.)?([A-Za-z_][A-Za-z0-9_]*[!?=]?)\b")
+RUBY_MIXIN_RE = re.compile(r"^\s*(include|extend|prepend)\s+([A-Z][A-Za-z0-9_:]*)\b")
+RUBY_LOAD_RE = re.compile(
+    r"""(?:^|;)\s*(require_relative|require|load|autoload\s*\(?\s*:\w+\s*,)"""
+    r"""\s*\(?\s*(["'])([^"']+)\2""",
+    A,
+)
+RUBY_TABLE_NAME_RE = re.compile(r"""^\s*self\.table_name\s*=\s*["']([a-z_][a-z0-9_]*)["']""")
+RUBY_ASSOC_RE = re.compile(r"""^\s*(belongs_to|has_many|has_one)\s+:([a-z_][a-z0-9_]*)""")
+RUBY_RUN_OP_RE = re.compile(r"""\brun\(\s*["']([a-z0-9_]+)["']\s*,\s*["']([a-z0-9_]+)["']""")
+RUBY_QUALIFIED_CONST_RE = re.compile(r"\b((?:Leverage|Hosting|V1)(?:::[A-Z][A-Za-z0-9_]*)+)\b")
+RUBY_EVENT_STR_RE = re.compile(r"""["']([a-z][a-z0-9_]*\.[a-z][a-z0-9_]*)["']""")
+
+# Swift patterns
+SWIFT_STRING_RE = re.compile(r'(#*)("""|")')
+SWIFT_IMPORT_RE = re.compile(
+    r"^\s*(?:@\w+(?:\([^)]*\))?\s*)*"
+    r"(?:(?:public|package|internal|fileprivate|private|open)\s+)?"
+    r"import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?"
+    r"([A-Za-z_]\w*)",
+    A,
+)
+SWIFT_TYPE_RE = re.compile(
+    r"^\s*(?:@\w+(?:\([^)]*\))?\s*)*"
+    r"(?:(?:public|package|internal|fileprivate|private|open|final|indirect|nonisolated)\s+)*"
+    r"(struct|class|actor|enum|protocol|extension)\s+"
+    r"([A-Za-z_][A-Za-z0-9_.]*)"
+    r"(?:<[^>{]+>)?"
+    r"(?:\s*:\s*([^{where]+))?"
+)
+SWIFT_FUNC_RE = re.compile(
+    r"^\s*(?:@\w+(?:\([^)]*\))?\s*)*"
+    r"(?:(?:public|package|internal|fileprivate|private|open|static|class|mutating|nonmutating|override|final|nonisolated)\s+)*"
+    r"func\s+([A-Za-z_][A-Za-z0-9_]*)"
+)
+SWIFT_TRANSPORT_OP_RE = re.compile(
+    r"\b(?:command|read|request|operation)\s*\(\s*\.([a-z][A-Za-z0-9]*)\b"
+)
+SWIFT_DOT_OP_RE = re.compile(r"\.([a-z][A-Za-z0-9]{2,})\b")
+
+# Shell / JS patterns
+SH_FUNC_RE = re.compile(r"^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)\s*\{")
+JS_FUNC_RE = re.compile(r"^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)")
+JS_CLASS_RE = re.compile(r"^\s*(?:export\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)")
+JS_IMPORT_RE = re.compile(r"""(?:from|require\s*\()\s*["']([^"']+)["']""")
+
+# SQL patterns
+SQL_CREATE_TABLE_RE = re.compile(r"^CREATE TABLE\s+(?:public\.)?([a-z_][a-z0-9_]*)\s*\(", re.IGNORECASE)
+SQL_ALTER_TABLE_RE = re.compile(r"^ALTER TABLE(?:\s+ONLY)?\s+(?:public\.)?([a-z_][a-z0-9_]*)\s*$", re.IGNORECASE)
+SQL_FK_RE = re.compile(
+    r"FOREIGN KEY\s*\(([^)]+)\)\s+REFERENCES\s+(?:public\.)?([a-z_][a-z0-9_]*)\s*\(([^)]+)\)",
+    re.IGNORECASE,
+)
+SCHEMA_RB_TABLE_RE = re.compile(r"""^\s*create_table\s+["']([a-z_][a-z0-9_]*)["']""")
+SCHEMA_RB_FK_RE = re.compile(r"""^\s*add_foreign_key\s+["']([a-z_][a-z0-9_]*)["']\s*,\s*["']([a-z_][a-z0-9_]*)["']""")
+
+DB_SCHEMA_SQL = """
+CREATE TABLE meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE files (
+    path TEXT PRIMARY KEY,
+    language TEXT NOT NULL,
+    unit TEXT NOT NULL,
+    role TEXT NOT NULL,
+    mtime_ns INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    line_count INTEGER NOT NULL
+);
+
+CREATE TABLE nodes (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    qualified_name TEXT NOT NULL,
+    file TEXT,
+    line INTEGER,
+    end_line INTEGER,
+    unit TEXT,
+    summary TEXT,
+    metadata_json TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE edges (
+    src TEXT NOT NULL,
+    dst TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    file TEXT,
+    line INTEGER,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    PRIMARY KEY (src, dst, kind)
+);
+
+CREATE INDEX idx_nodes_kind ON nodes(kind);
+CREATE INDEX idx_nodes_name ON nodes(name);
+CREATE INDEX idx_nodes_qname ON nodes(qualified_name);
+CREATE INDEX idx_nodes_file ON nodes(file);
+CREATE INDEX idx_nodes_unit ON nodes(unit);
+CREATE INDEX idx_edges_src ON edges(src);
+CREATE INDEX idx_edges_dst ON edges(dst);
+CREATE INDEX idx_edges_kind ON edges(kind);
+CREATE INDEX idx_edges_file ON edges(file);
+"""
+
+FTS_SCHEMA_SQL = """
+CREATE VIRTUAL TABLE nodes_fts USING fts5(
+    id UNINDEXED,
+    name,
+    qualified_name,
+    summary,
+    file,
+    kind UNINDEXED,
+    unit UNINDEXED
+);
+"""
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def snake_to_camel(value):
+    parts = [p for p in value.split("_") if p]
+    if not parts:
+        return value
+    return parts[0] + "".join(p[:1].upper() + p[1:] for p in parts[1:])
+
+
+def snake_to_pascal(value):
+    return "".join(p[:1].upper() + p[1:] for p in value.split("_") if p)
+
+
+def singularize_simple(table):
+    if table.endswith("ies") and len(table) > 3:
+        return table[:-3] + "y"
+    if table.endswith("ses") and len(table) > 3:
+        return table[:-2]
+    if table.endswith("s") and not table.endswith("ss") and len(table) > 1:
+        return table[:-1]
+    return table
+
+
+def pluralize_simple(word):
+    if word.endswith("y") and len(word) > 1 and word[-2] not in "aeiou":
+        return word[:-1] + "ies"
+    if word.endswith(("s", "x", "z", "ch", "sh")):
+        return word + "es"
+    return word + "s"
+
+
+def detect_language(rel_path):
+    p = PurePosixPath(rel_path)
+    ext = p.suffix.lower()
+    if ext in (".rb", ".rake", ".ru", ".gemspec") or p.name in ("Gemfile", "Rakefile"):
+        return "ruby"
+    if ext == ".swift":
+        return "swift"
+    if ext == ".py":
+        return "python"
+    if ext == ".sh":
+        return "shell"
+    if ext in (".js", ".mjs", ".cjs"):
+        return "javascript"
+    if ext in (".json", ".jsonl"):
+        return "json"
+    if ext in (".md", ".markdown"):
+        return "markdown"
+    if ext in (".yml", ".yaml"):
+        return "yaml"
+    if ext == ".sql":
+        return "sql"
+    if ext in (".erb", ".html", ".css"):
+        return ext.lstrip(".")
+    return ext.lstrip(".") or "other"
+
+
+def detect_role(rel_path):
+    if rel_path.startswith("api/contract/"):
+        return "contract"
+    if rel_path.startswith("docs/adr/"):
+        return "adr"
+    if rel_path.startswith("docs/"):
+        return "doc"
+    if rel_path.startswith("infra/"):
+        return "test" if "test_" in PurePosixPath(rel_path).name else "infra"
+    if rel_path.startswith("evals/"):
+        return "eval"
+    if rel_path.startswith(".github/"):
+        return "ci"
+    if rel_path.startswith(".agents/") or rel_path in ("AGENTS.md", "CLAUDE.md"):
+        return "agent"
+    if rel_path in ("api/db/structure.sql", "accounts/db/schema.rb") or "/db/migrate/" in rel_path:
+        return "schema"
+    name = PurePosixPath(rel_path).name
+    if (
+        "/test/" in rel_path
+        or "/Tests/" in rel_path
+        or name.endswith("_test.rb")
+        or name.endswith("Tests.swift")
+        or name.startswith("test_")
+        or ".test." in name
+    ):
+        return "test"
+    if rel_path.startswith("scripts/"):
+        return "script"
+    if rel_path.startswith("marketing-page/"):
+        return "web"
+    return "source"
+
+
+def is_text_indexable(language):
+    return language in {
+        "ruby", "swift", "python", "shell", "javascript",
+        "json", "markdown", "yaml", "sql", "erb", "html", "css",
+    }
+
+
+def git_tracked_files(root):
+    proc = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z"],
+        capture_output=True,
+        check=True,
+    )
+    return sorted(p for p in proc.stdout.decode("utf-8").split("\0") if p)
+
+
+def git_head_sha(root):
+    proc = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "HEAD"],
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return "unknown"
+    return proc.stdout.decode("utf-8").strip()
+
+
+def compute_file_stats(root, tracked):
+    stats = {}
+    h = hashlib.sha256()
+    for rel in tracked:
+        full = root / rel
+        try:
+            st = full.stat()
+        except OSError:
+            continue
+        if not full.is_file() or full.is_symlink():
+            continue
+        stats[rel] = (st.st_mtime_ns, st.st_size)
+        h.update(f"{rel}\t{st.st_mtime_ns}\t{st.st_size}\n".encode("utf-8"))
+    return stats, h.hexdigest()
+
+
+def read_text_safe(path):
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def swift_blanked_lines(text):
+    """Return Swift lines with comments and string literals replaced by spaces."""
+    out = []
+    at, end = 0, len(text)
+    depth = 0
+    string = None
+    while at < end:
+        ch = text[at]
+        if depth:
+            if text.startswith("/*", at) or text.startswith("*/", at):
+                depth += 1 if ch == "/" else -1
+                out.append("  ")
+                at += 2
+            else:
+                out.append("\n" if ch == "\n" else " ")
+                at += 1
+        elif string:
+            close, raw, multi = string
+            if ch == "\n" and not multi:
+                string = None
+                out.append("\n")
+                at += 1
+            elif ch == "\\" and not raw and at + 1 < end:
+                out.append(" " + ("\n" if text[at + 1] == "\n" else " "))
+                at += 2
+            elif text.startswith(close, at):
+                string = None
+                out.append(" " * len(close))
+                at += len(close)
+            else:
+                out.append("\n" if ch == "\n" else " ")
+                at += 1
+        elif text.startswith("//", at):
+            stop = text.find("\n", at)
+            stop = end if stop < 0 else stop
+            out.append(" " * (stop - at))
+            at = stop
+        elif text.startswith("/*", at):
+            depth = 1
+            out.append("  ")
+            at += 2
+        else:
+            opening = SWIFT_STRING_RE.match(text, at) if ch in '#"' else None
+            if opening:
+                hashes, quote = opening.groups()
+                string = (quote + hashes, bool(hashes), quote == '"""')
+                out.append(" " * (opening.end() - at))
+                at = opening.end()
+            else:
+                out.append(ch)
+                at += 1
+    return "".join(out).split("\n")
+
+
+def markdown_section(text, heading, level=2):
+    prefix = "#" * level + " "
+    lines = text.splitlines()
+    start = None
+    for idx, line in enumerate(lines):
+        if line.strip() == prefix + heading:
+            start = idx + 1
+            break
+    if start is None:
+        return ""
+    out = []
+    for line in lines[start:]:
+        stripped = line.lstrip()
+        if stripped.startswith("#"):
+            hashes = len(stripped) - len(stripped.lstrip("#"))
+            if hashes <= level and stripped[hashes:hashes + 1] == " ":
+                break
+        out.append(line)
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------------------
+# Graph Accumulator
+# ---------------------------------------------------------------------------
+
+class GraphBuilder:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.nodes = {}
+        self.edges = {}
+        self.units = {}  # unit_name -> (folder, set(allowed))
+        self.known_events = set()
+        self.known_operations = {}  # op_id -> op dict
+        self.camel_to_op = {}  # camelCase -> op_id
+        self.known_commands = set()
+        self.known_tables = {}  # (service, table_name) -> node_id
+        self.table_by_name = collections.defaultdict(list)  # table_name -> [node_id]
+        self.known_reqs = set()
+        self.known_adrs = set()
+        self.known_rules = set()
+        self.file_symbols = collections.defaultdict(list)  # file -> [symbol_node_id]
+        self.symbol_by_qname = {}  # qualified_name -> node_id
+        self.swift_type_by_name = collections.defaultdict(list)  # TypeName -> [(node_id, file, unit)]
+        self.ruby_const_by_qname = {}  # Leverage::Foo -> node_id
+
+    def add_node(
+        self,
+        node_id,
+        kind,
+        name,
+        qualified_name=None,
+        file=None,
+        line=None,
+        end_line=None,
+        unit=None,
+        summary="",
+        metadata=None,
+    ):
+        existing = self.nodes.get(node_id)
+        meta_dict = dict(metadata or {})
+        if existing:
+            # Merge richer data without losing earlier metadata.
+            merged_meta = dict(existing["metadata"])
+            merged_meta.update(meta_dict)
+            existing["metadata"] = merged_meta
+            if file and not existing["file"]:
+                existing["file"] = file
+            if line is not None and existing["line"] is None:
+                existing["line"] = line
+            if end_line is not None and existing["end_line"] is None:
+                existing["end_line"] = end_line
+            if unit and not existing["unit"]:
+                existing["unit"] = unit
+            if summary and not existing["summary"]:
+                existing["summary"] = summary
+            return
+        self.nodes[node_id] = {
+            "id": node_id,
+            "kind": kind,
+            "name": name,
+            "qualified_name": qualified_name or name,
+            "file": file,
+            "line": line,
+            "end_line": end_line,
+            "unit": unit,
+            "summary": summary or "",
+            "metadata": meta_dict,
+        }
+
+    def add_edge(self, src, dst, kind, file=None, line=None, metadata=None):
+        if src == dst:
+            return
+        key = (src, dst, kind)
+        if key not in self.edges:
+            self.edges[key] = {
+                "src": src,
+                "dst": dst,
+                "kind": kind,
+                "file": file,
+                "line": line,
+                "metadata": dict(metadata or {}),
+            }
+
+    def unit_for_path(self, rel_path):
+        found = None
+        for unit, (folder, _) in self.units.items():
+            if rel_path.startswith(folder) and (
+                found is None or len(folder) > len(self.units[found][0])
+            ):
+                found = unit
+        if found:
+            return found
+        if rel_path.startswith("mac/Tests/StandIns/"):
+            return "stand-ins"
+        if rel_path.startswith("changelog.d/"):
+            return "changelog"
+        first = rel_path.split("/", 1)[0]
+        if first in ("scripts", "docs", "infra", "evals", "marketing-page"):
+            return first
+        if first in (".github", ".agents", ".claude"):
+            return "repo-tooling"
+        return "root"
+
+    # --- Structural authorities --------------------------------------------
+
+    def extract_architecture(self):
+        arch_rel = "docs/ARCHITECTURE.md"
+        text = read_text_safe(self.root / arch_rel)
+        if not text:
+            return
+        # 1. Allowed dependency directions
+        components = markdown_section(text, "Components", level=2)
+        table = markdown_section(components, "Allowed dependency directions", level=3)
+        for idx, line in enumerate(table.splitlines(), start=1):
+            stripped = line.strip()
+            if not stripped.startswith("|"):
+                continue
+            cells = [c.strip() for c in stripped.strip("|").split("|")]
+            if len(cells) != 3 or set("".join(cells)) <= set("-: ") or "`" not in "".join(cells):
+                continue
+            m_name = CODE_SPAN.fullmatch(cells[0])
+            m_folder = CODE_SPAN.fullmatch(cells[1])
+            if not m_name or not m_folder:
+                continue
+            unit = m_name.group(1)
+            folder = m_folder.group(1)
+            allowed = set(CODE_SPAN.findall(cells[2]))
+            if UNIT_NAME.match(unit) and folder.endswith("/"):
+                self.units[unit] = (folder, allowed)
+
+        for unit, (folder, allowed) in sorted(self.units.items()):
+            self.add_node(
+                f"unit:{unit}",
+                "unit",
+                unit,
+                unit,
+                file=arch_rel,
+                unit=unit,
+                summary=f"Declared code unit ({folder})",
+                metadata={"folder": folder, "allowed_imports": sorted(allowed), "declared": True},
+            )
+            for target in sorted(allowed):
+                if target in self.units:
+                    self.add_edge(f"unit:{unit}", f"unit:{target}", "may_import", file=arch_rel)
+
+        # Repo areas outside the declared Swift/Ruby units
+        for area in ("contract", "scripts", "docs", "infra", "evals", "marketing-page", "stand-ins", "changelog", "repo-tooling", "root"):
+            self.add_node(
+                f"unit:{area}",
+                "unit",
+                area,
+                area,
+                unit=area,
+                summary=f"Repository area ({area})",
+                metadata={"declared": False},
+            )
+
+        # 2. Architecture rules (AR-xxx)
+        rules_sec = markdown_section(text, "Rules", level=2)
+        for line in rules_sec.splitlines():
+            stripped = line.strip()
+            if not stripped.startswith("|"):
+                continue
+            cells = [c.strip() for c in stripped.strip("|").split("|")]
+            if len(cells) >= 3 and re.fullmatch(r"AR-\d{3}", cells[0]):
+                rule_id = cells[0]
+                title = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cells[1]).strip()
+                status = cells[2].strip()
+                self.known_rules.add(rule_id)
+                self.add_node(
+                    f"rule:{rule_id}",
+                    "rule",
+                    rule_id,
+                    f"{rule_id}: {title}",
+                    file=arch_rel,
+                    unit="docs",
+                    summary=f"{title} ({status})",
+                    metadata={"status": status, "title": title},
+                )
+
+    def extract_requirements(self, tracked):
+        prd_files = [p for p in tracked if p == "docs/PRD.md" or (p.startswith("docs/") and p.endswith("/PRD.md"))]
+        for rel in prd_files:
+            text = read_text_safe(self.root / rel)
+            if not text:
+                continue
+            in_fence = False
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                stripped = line.strip()
+                if stripped.startswith("```") or stripped.startswith("~~~"):
+                    in_fence = not in_fence
+                    continue
+                if in_fence or not stripped.startswith("|"):
+                    continue
+                cells = [c.strip() for c in stripped.strip("|").split("|")]
+                if len(cells) < 2:
+                    continue
+                first = cells[0].strip("`* ")
+                if re.fullmatch(r"(?:FR|NFR)-\d{3}|HA-\d{2,3}", first):
+                    summary = re.sub(r"\s+", " ", cells[1])[:220]
+                    self.known_reqs.add(first)
+                    self.add_node(
+                        f"req:{first}",
+                        "requirement",
+                        first,
+                        first,
+                        file=rel,
+                        line=lineno,
+                        unit="docs",
+                        summary=summary,
+                        metadata={"source_prd": rel},
+                    )
+
+    def extract_adrs(self, tracked):
+        for rel in tracked:
+            m = ADR_FILE_RE.match(rel)
+            if not m:
+                continue
+            num, slug = m.group(1), m.group(2)
+            adr_id = f"ADR-{num}"
+            self.known_adrs.add(adr_id)
+            text = read_text_safe(self.root / rel) or ""
+            title = slug.replace("-", " ")
+            status = "unknown"
+            supersedes = []
+            for lineno, line in enumerate(text.splitlines()[:60], start=1):
+                if line.startswith("# "):
+                    title = line[2:].strip()
+                sm = re.search(r"\*\*Status\*\*\s*\|\s*([^|]+)", line)
+                if sm:
+                    status = sm.group(1).strip()
+                elif line.lower().startswith("status:"):
+                    status = line.split(":", 1)[1].strip()
+                if "supersedes" in line.lower():
+                    for ref in ADR_REF_RE.findall(line):
+                        target_id = f"ADR-{int(ref):04d}"
+                        if target_id != adr_id:
+                            supersedes.append(target_id)
+            self.add_node(
+                f"adr:{adr_id}",
+                "adr",
+                adr_id,
+                title,
+                file=rel,
+                line=1,
+                unit="docs",
+                summary=f"{title} [{status}]",
+                metadata={"number": num, "slug": slug, "status": status},
+            )
+            self.add_edge(f"adr:{adr_id}", f"file:{rel}", "defined_in", file=rel, line=1)
+            for sup in supersedes:
+                self.add_edge(f"adr:{adr_id}", f"adr:{sup}", "supersedes", file=rel)
+
+    def extract_contract(self, tracked):
+        reg_rel = "api/contract/registry.json"
+        reg_text = read_text_safe(self.root / reg_rel)
+        if not reg_text:
+            return
+        try:
+            reg = json.loads(reg_text)
+        except json.JSONDecodeError:
+            return
+
+        # Event types
+        for ev in reg.get("event_types", []):
+            ev_type = ev.get("type")
+            if not ev_type:
+                continue
+            self.known_events.add(ev_type)
+            self.add_node(
+                f"event:{ev_type}",
+                "event",
+                ev_type,
+                ev_type,
+                file=reg_rel,
+                unit="contract",
+                summary=f"Event ({ev.get('group', '')}); versions {ev.get('schema_versions', [])}",
+                metadata={
+                    "group": ev.get("group"),
+                    "subject_kinds": ev.get("subject_kinds", []),
+                    "schema_versions": ev.get("schema_versions", []),
+                    "written_as_side_event": ev.get("written_as_side_event", False),
+                },
+            )
+            for ver in ev.get("schema_versions", []):
+                payload_rel = f"api/contract/payloads/{ev_type}.v{ver}.json"
+                if (self.root / payload_rel).is_file():
+                    self.add_edge(f"event:{ev_type}", f"file:{payload_rel}", "schema_file", file=reg_rel)
+
+        # Hooks
+        hooks_rel = "api/contract/hooks.json"
+        hooks_data = {}
+        hooks_text = read_text_safe(self.root / hooks_rel)
+        if hooks_text:
+            try:
+                parsed = json.loads(hooks_text)
+                if isinstance(parsed, dict) and isinstance(parsed.get("hooks"), list):
+                    for item in parsed["hooks"]:
+                        if isinstance(item, dict) and item.get("hook"):
+                            hooks_data[item["hook"]] = item
+                elif isinstance(parsed, dict):
+                    hooks_data = parsed
+            except json.JSONDecodeError:
+                pass
+        for hook in reg.get("hooks", []):
+            hook_name = hook if isinstance(hook, str) else hook.get("hook")
+            if not hook_name:
+                continue
+            info = hooks_data.get(hook_name, {}) if isinstance(hooks_data.get(hook_name), dict) else {}
+            self.add_node(
+                f"hook:{hook_name}",
+                "hook",
+                hook_name,
+                hook_name,
+                file=hooks_rel if (self.root / hooks_rel).is_file() else reg_rel,
+                unit="contract",
+                summary=info.get("moment_name") or info.get("description") or f"Hook {hook_name}",
+                metadata=info,
+            )
+
+        # Needs-you items
+        ny_rel = "api/contract/needs_you.json"
+        for item in reg.get("needs_you_items", []):
+            ny_name = item if isinstance(item, str) else item.get("item")
+            if not ny_name:
+                continue
+            self.add_node(
+                f"needs_you:{ny_name}",
+                "needs_you",
+                ny_name,
+                ny_name,
+                file=ny_rel if (self.root / ny_rel).is_file() else reg_rel,
+                unit="contract",
+                summary=f"Needs-you item {ny_name}",
+            )
+
+        # Hold reasons
+        for hr in reg.get("hold_reasons", []):
+            reason = hr.get("reason") if isinstance(hr, dict) else hr
+            if not reason:
+                continue
+            self.add_node(
+                f"hold:{reason}",
+                "hold_reason",
+                reason,
+                reason,
+                file=reg_rel,
+                unit="contract",
+                summary=f"Hold reason ({hr.get('lease_clock', '')})" if isinstance(hr, dict) else f"Hold reason {reason}",
+                metadata=hr if isinstance(hr, dict) else {},
+            )
+            if isinstance(hr, dict) and hr.get("needs_you_item"):
+                self.add_edge(f"hold:{reason}", f"needs_you:{hr['needs_you_item']}", "opens_needs_you", file=reg_rel)
+
+        # Job kinds
+        jobs_rel = "api/contract/jobs.json"
+        for jk in reg.get("job_kinds", []):
+            jk_name = jk.get("kind") if isinstance(jk, dict) else jk
+            if not jk_name:
+                continue
+            self.add_node(
+                f"job:{jk_name}",
+                "job_kind",
+                jk_name,
+                jk_name,
+                file=jobs_rel if (self.root / jobs_rel).is_file() else reg_rel,
+                unit="contract",
+                summary=f"Job kind {jk_name}",
+                metadata=jk if isinstance(jk, dict) else {},
+            )
+
+        # Commands
+        for cmd in reg.get("commands", []):
+            cmd_name = cmd if isinstance(cmd, str) else cmd.get("command")
+            if not cmd_name:
+                continue
+            self.known_commands.add(cmd_name)
+            self.add_node(
+                f"command:{cmd_name}",
+                "command",
+                cmd_name,
+                cmd_name,
+                file=reg_rel,
+                unit="contract",
+                summary=f"State-machine command {cmd_name}",
+            )
+
+        # Operations
+        for op in reg.get("operations", []):
+            op_id = op.get("operation_id")
+            if not op_id:
+                continue
+            self.known_operations[op_id] = op
+            self.camel_to_op[snake_to_camel(op_id)] = op_id
+            method = op.get("method", "")
+            path = op.get("path", "")
+            caller = op.get("caller", "")
+            tag = op.get("tag", "")
+            self.add_node(
+                f"op:{op_id}",
+                "operation",
+                op_id,
+                f"{method} {path} ({op_id})",
+                file=reg_rel,
+                unit="contract",
+                summary=f"{method} {path} [caller={caller}, tag={tag}]",
+                metadata=op,
+            )
+            for cmd in op.get("commands", []):
+                if cmd and cmd != "read":
+                    if cmd not in self.known_commands:
+                        self.known_commands.add(cmd)
+                        self.add_node(f"command:{cmd}", "command", cmd, cmd, file=reg_rel, unit="contract")
+                    self.add_edge(f"op:{op_id}", f"command:{cmd}", "executes_command", file=reg_rel)
+
+        # State machine transitions: command -> events / hooks / holds
+        sm_rel = "api/contract/state_machine.json"
+        sm_text = read_text_safe(self.root / sm_rel)
+        if sm_text:
+            try:
+                sm = json.loads(sm_text)
+                for grp in sm.get("groups", []):
+                    for row in grp.get("rows", []):
+                        cmd = row.get("command")
+                        if not cmd:
+                            continue
+                        cmd_node = f"command:{cmd}"
+                        if cmd not in self.known_commands:
+                            self.known_commands.add(cmd)
+                            self.add_node(cmd_node, "command", cmd, cmd, file=sm_rel, unit="contract")
+                        if row.get("hook"):
+                            self.add_edge(cmd_node, f"hook:{row['hook']}", "triggers_hook", file=sm_rel)
+                        for ev_name in row.get("events", []):
+                            if isinstance(ev_name, str):
+                                self.add_edge(cmd_node, f"event:{ev_name}", "emits_event", file=sm_rel)
+                        for cev in row.get("conditional_events", []):
+                            if isinstance(cev, dict) and cev.get("event"):
+                                self.add_edge(cmd_node, f"event:{cev['event']}", "emits_event", file=sm_rel)
+                        for sev in row.get("side_events", []):
+                            if isinstance(sev, str):
+                                self.add_edge(cmd_node, f"event:{sev}", "emits_event", file=sm_rel)
+                        for hold in row.get("holds_opened", []):
+                            self.add_edge(cmd_node, f"hold:{hold}", "opens_hold", file=sm_rel)
+                        for hold in row.get("holds_closed", []):
+                            self.add_edge(cmd_node, f"hold:{hold}", "closes_hold", file=sm_rel)
+            except json.JSONDecodeError:
+                pass
+
+        # OpenAPI schemas & operation -> schema edges
+        oa_rel = "api/contract/openapi.json"
+        oa_text = read_text_safe(self.root / oa_rel)
+        if oa_text:
+            try:
+                oa = json.loads(oa_text)
+                schemas = oa.get("components", {}).get("schemas", {})
+                for schema_name, schema_obj in schemas.items():
+                    self.add_node(
+                        f"schema:{schema_name}",
+                        "schema",
+                        schema_name,
+                        schema_name,
+                        file=oa_rel,
+                        unit="contract",
+                        summary=(schema_obj.get("description") or "")[:180] if isinstance(schema_obj, dict) else "",
+                    )
+                    for ref in self._find_json_refs(schema_obj):
+                        if ref in schemas:
+                            self.add_edge(f"schema:{schema_name}", f"schema:{ref}", "references_schema", file=oa_rel)
+                for path_str, methods in oa.get("paths", {}).items():
+                    if not isinstance(methods, dict):
+                        continue
+                    for http_method, op_obj in methods.items():
+                        if not isinstance(op_obj, dict):
+                            continue
+                        op_id = op_obj.get("operationId")
+                        if not op_id:
+                            continue
+                        op_node = f"op:{op_id}"
+                        summary = (op_obj.get("summary") or op_obj.get("description") or "").strip().splitlines()
+                        if summary and op_node in self.nodes:
+                            self.nodes[op_node]["metadata"]["openapi_summary"] = summary[0][:200]
+                        for ref in self._find_json_refs(op_obj):
+                            if ref in schemas:
+                                self.add_edge(op_node, f"schema:{ref}", "uses_schema", file=oa_rel)
+            except json.JSONDecodeError:
+                pass
+
+        # Providers and harnesses
+        for rel in tracked:
+            if rel.startswith("api/contract/providers/") and rel.endswith(".json"):
+                text = read_text_safe(self.root / rel)
+                if not text:
+                    continue
+                try:
+                    data = json.loads(text)
+                except json.JSONDecodeError:
+                    continue
+                pid = data.get("id") or PurePosixPath(rel).stem
+                self.add_node(
+                    f"provider:{pid}",
+                    "provider",
+                    pid,
+                    data.get("display_name") or pid,
+                    file=rel,
+                    unit="contract",
+                    summary=f"Provider {data.get('display_name', pid)} ({data.get('kind', '')})",
+                    metadata={"kind": data.get("kind"), "provider_group": data.get("provider_group")},
+                )
+            elif rel.startswith("api/contract/harnesses/") and rel.endswith(".json"):
+                text = read_text_safe(self.root / rel)
+                if not text:
+                    continue
+                try:
+                    data = json.loads(text)
+                except json.JSONDecodeError:
+                    continue
+                hid = data.get("id") or PurePosixPath(rel).stem
+                self.add_node(
+                    f"harness:{hid}",
+                    "harness",
+                    hid,
+                    data.get("display_name") or hid,
+                    file=rel,
+                    unit="contract",
+                    summary=f"Harness {data.get('display_name', hid)}",
+                    metadata={"runtime": data.get("runtime"), "accepts_logins": data.get("accepts_logins", [])},
+                )
+                for prov in data.get("accepts_logins", []):
+                    if isinstance(prov, str):
+                        self.add_edge(f"harness:{hid}", f"provider:{prov}", "accepts_provider", file=rel)
+
+        # Generated Swift contract files
+        gen_script = "scripts/generate_swift_contract.py"
+        if (self.root / gen_script).is_file():
+            for rel in tracked:
+                if rel.startswith("mac/Sources/LeverageKit/Generated/") or rel == "mac/Tests/StandIns/providers.json":
+                    self.add_edge(f"file:{gen_script}", f"file:{rel}", "generates", file=gen_script)
+                    self.add_edge(f"file:{reg_rel}", f"file:{rel}", "generates", file=gen_script)
+
+    def _find_json_refs(self, obj):
+        refs = set()
+        stack = [obj]
+        while stack:
+            cur = stack.pop()
+            if isinstance(cur, dict):
+                ref = cur.get("$ref")
+                if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
+                    refs.add(ref.rsplit("/", 1)[-1])
+                stack.extend(cur.values())
+            elif isinstance(cur, list):
+                stack.extend(cur)
+        return refs
+
+    def extract_schemas(self):
+        # 1. api/db/structure.sql
+        api_sql = "api/db/structure.sql"
+        text = read_text_safe(self.root / api_sql)
+        if text:
+            current_table = None
+            current_cols = []
+            current_start = None
+            alter_table = None
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                if current_table is not None:
+                    if line.startswith(");"):
+                        tid = f"table:api:{current_table}"
+                        self.known_tables[("api", current_table)] = tid
+                        self.table_by_name[current_table].append(tid)
+                        self.add_node(
+                            tid,
+                            "table",
+                            current_table,
+                            f"api.{current_table}",
+                            file=api_sql,
+                            line=current_start,
+                            end_line=lineno,
+                            unit="api",
+                            summary=f"PostgreSQL table api.{current_table} ({len(current_cols)} columns)",
+                            metadata={"service": "api", "columns": current_cols},
+                        )
+                        current_table = None
+                        current_cols = []
+                    else:
+                        col_m = re.match(r"^\s+([a-z_][a-z0-9_]*)\s+", line)
+                        if col_m and col_m.group(1).upper() not in ("CONSTRAINT", "PRIMARY", "UNIQUE", "CHECK"):
+                            current_cols.append(col_m.group(1))
+                    continue
+
+                m_ct = SQL_CREATE_TABLE_RE.match(line)
+                if m_ct:
+                    current_table = m_ct.group(1)
+                    current_cols = []
+                    current_start = lineno
+                    continue
+
+                m_at = SQL_ALTER_TABLE_RE.match(line)
+                if m_at:
+                    alter_table = m_at.group(1)
+                    continue
+
+                if alter_table:
+                    m_fk = SQL_FK_RE.search(line)
+                    if m_fk:
+                        col, ref_table, ref_col = m_fk.group(1).strip(), m_fk.group(2), m_fk.group(3).strip()
+                        self.add_edge(
+                            f"table:api:{alter_table}",
+                            f"table:api:{ref_table}",
+                            "foreign_key",
+                            file=api_sql,
+                            line=lineno,
+                            metadata={"column": col, "ref_column": ref_col},
+                        )
+                    if ";" in line:
+                        alter_table = None
+
+        # 2. accounts/db/schema.rb
+        acc_schema = "accounts/db/schema.rb"
+        text = read_text_safe(self.root / acc_schema)
+        if text:
+            current_table = None
+            current_cols = []
+            current_start = None
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                if current_table is not None:
+                    if re.match(r"^\s*end\s*$", line):
+                        tid = f"table:accounts:{current_table}"
+                        self.known_tables[("accounts", current_table)] = tid
+                        self.table_by_name[current_table].append(tid)
+                        self.add_node(
+                            tid,
+                            "table",
+                            current_table,
+                            f"accounts.{current_table}",
+                            file=acc_schema,
+                            line=current_start,
+                            end_line=lineno,
+                            unit="accounts",
+                            summary=f"PostgreSQL table accounts.{current_table} ({len(current_cols)} columns)",
+                            metadata={"service": "accounts", "columns": current_cols},
+                        )
+                        current_table = None
+                        current_cols = []
+                    else:
+                        cm = re.search(r"""t\.\w+\s+["']([a-z_][a-z0-9_]*)["']""", line)
+                        if cm:
+                            current_cols.append(cm.group(1))
+                    continue
+                m_ct = SCHEMA_RB_TABLE_RE.match(line)
+                if m_ct:
+                    current_table = m_ct.group(1)
+                    current_cols = []
+                    current_start = lineno
+                    continue
+                m_fk = SCHEMA_RB_FK_RE.match(line)
+                if m_fk:
+                    src_t, dst_t = m_fk.group(1), m_fk.group(2)
+                    self.add_edge(
+                        f"table:accounts:{src_t}",
+                        f"table:accounts:{dst_t}",
+                        "foreign_key",
+                        file=acc_schema,
+                        line=lineno,
+                    )
+
+    def extract_routes_and_transitions(self):
+        # 1. api/lib/leverage/http/route_table.rb
+        rt_rel = "api/lib/leverage/http/route_table.rb"
+        text = read_text_safe(self.root / rt_rel)
+        if text:
+            route_re = re.compile(r"""["']([a-z0-9_]+)["']\s*=>\s*["']([a-z0-9_/]+)#([a-z0-9_]+)["']""")
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                m = route_re.search(line)
+                if not m:
+                    continue
+                op_id, ctrl_path, action = m.group(1), m.group(2), m.group(3)
+                ctrl_file = f"api/app/controllers/{ctrl_path}_controller.rb"
+                route_id = f"route:api:{op_id}"
+                self.add_node(
+                    route_id,
+                    "route",
+                    f"{ctrl_path}#{action}",
+                    f"api:{op_id} -> {ctrl_path}#{action}",
+                    file=rt_rel,
+                    line=lineno,
+                    unit="api",
+                    summary=f"Route for {op_id}: {ctrl_path}_controller.rb#{action}",
+                    metadata={"operation_id": op_id, "controller": ctrl_path, "action": action},
+                )
+                self.add_edge(f"op:{op_id}", route_id, "routed_to", file=rt_rel, line=lineno)
+                if (self.root / ctrl_file).is_file():
+                    self.add_edge(route_id, f"file:{ctrl_file}", "handled_by", file=rt_rel, line=lineno)
+                    self.add_edge(f"op:{op_id}", f"file:{ctrl_file}", "handled_by", file=rt_rel, line=lineno)
+
+        # 2. api/lib/leverage/transitions/table.rb -> entries/<command>.rb
+        tt_rel = "api/lib/leverage/transitions/table.rb"
+        text = read_text_safe(self.root / tt_rel)
+        if text:
+            for cmd in sorted(self.known_commands):
+                entry_rel = f"api/lib/leverage/transitions/entries/{cmd}.rb"
+                if (self.root / entry_rel).is_file():
+                    self.add_edge(f"command:{cmd}", f"file:{entry_rel}", "handled_by", file=tt_rel)
+
+        # 3. accounts/config/routes.rb (basic controller references)
+        acc_routes = "accounts/config/routes.rb"
+        text = read_text_safe(self.root / acc_routes)
+        if text:
+            to_re = re.compile(r"""(?:get|post|put|patch|delete|root)\s+["']([^"']+)["'](?:\s*,\s*to:\s*["']([a-z0-9_/]+)#([a-z0-9_]+)["'])?""")
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                m = to_re.search(line)
+                if m and m.group(2):
+                    path_str, ctrl, act = m.group(1), m.group(2), m.group(3)
+                    route_id = f"route:accounts:{ctrl}#{act}"
+                    self.add_node(
+                        route_id,
+                        "route",
+                        f"{ctrl}#{act}",
+                        f"accounts:{path_str} -> {ctrl}#{act}",
+                        file=acc_routes,
+                        line=lineno,
+                        unit="accounts",
+                        summary=f"Accounts route {path_str} -> {ctrl}#{act}",
+                    )
+                    ctrl_file = f"accounts/app/controllers/{ctrl}_controller.rb"
+                    if (self.root / ctrl_file).is_file():
+                        self.add_edge(route_id, f"file:{ctrl_file}", "handled_by", file=acc_routes, line=lineno)
+
+    # --- Per-file extraction -----------------------------------------------
+
+    def extract_file(self, rel, text, unit, language, role):
+        file_node = f"file:{rel}"
+        lines = text.splitlines()
+        summary = self._file_summary(rel, lines, language, role)
+        self.add_node(
+            file_node,
+            "file",
+            PurePosixPath(rel).name,
+            rel,
+            file=rel,
+            line=1,
+            end_line=len(lines),
+            unit=unit,
+            summary=summary,
+            metadata={"language": language, "role": role, "lines": len(lines)},
+        )
+        self.add_edge(file_node, f"unit:{unit}", "belongs_to", file=rel)
+
+        # Cross-cutting citations (requirements, ADRs, architecture rules)
+        self._extract_citations(file_node, rel, text, role)
+
+        if language == "ruby":
+            self._extract_ruby(file_node, rel, text, unit, role)
+        elif language == "swift":
+            self._extract_swift(file_node, rel, text, unit, role)
+        elif language == "python":
+            self._extract_python(file_node, rel, text, unit, role)
+        elif language == "shell":
+            self._extract_shell(file_node, rel, text, unit, role)
+        elif language == "javascript":
+            self._extract_js(file_node, rel, text, unit, role)
+        elif language == "markdown":
+            self._extract_markdown(file_node, rel, text, unit, role)
+
+    def _file_summary(self, rel, lines, language, role):
+        for line in lines[:12]:
+            s = line.strip()
+            if not s or s.startswith("#!") or s.startswith("frozen_string_literal"):
+                continue
+            if language == "markdown" and s.startswith("# "):
+                return s[2:].strip()[:160]
+            if language in ("ruby", "python", "shell") and s.startswith("#"):
+                txt = s.lstrip("#").strip()
+                if txt and not txt.startswith("rubocop:") and not txt.startswith("noqa"):
+                    return txt[:160]
+            if language == "swift" and (s.startswith("///") or s.startswith("//")):
+                txt = s.lstrip("/").strip()
+                if txt:
+                    return txt[:160]
+            if language == "python" and s.startswith('"""'):
+                txt = s.strip('"').strip()
+                if txt:
+                    return txt[:160]
+        return f"{role} ({language})"
+
+    def _extract_citations(self, file_node, rel, text, role):
+        # Skip massive changelog or golden trace payloads for citation noise
+        if rel == "CHANGELOG.md" or rel.startswith("api/contract/traces/"):
+            return
+        for req in set(REQ_ID_RE.findall(text)):
+            if req in self.known_reqs:
+                self.add_edge(file_node, f"req:{req}", "cites_requirement", file=rel)
+        for ar in set(AR_ID_RE.findall(text)):
+            if ar in self.known_rules:
+                self.add_edge(file_node, f"rule:{ar}", "cites_rule", file=rel)
+        for num in set(ADR_REF_RE.findall(text)):
+            adr_id = f"ADR-{int(num):04d}"
+            if adr_id in self.known_adrs and rel != f"docs/adr/{int(num):04d}-":
+                if not rel.startswith(f"docs/adr/{int(num):04d}-"):
+                    self.add_edge(file_node, f"adr:{adr_id}", "cites_adr", file=rel)
+
+    def _extract_ruby(self, file_node, rel, text, unit, role):
+        # Track nested module/class scope using indentation heuristic
+        scope_stack = []  # [(indent, name, kind)]
+        service = "accounts" if rel.startswith("accounts/") else ("hosting" if rel.startswith("hosting/") else "api")
+        in_doc = False
+        is_model = rel.startswith(("api/app/models/", "accounts/app/models/"))
+        is_controller = rel.startswith(("api/app/controllers/", "accounts/app/controllers/"))
+        is_entry = rel.startswith("api/lib/leverage/transitions/entries/")
+        current_class_node = None
+
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            if in_doc:
+                if line.startswith("=end"):
+                    in_doc = False
+                continue
+            if line.startswith("=begin"):
+                in_doc = True
+                continue
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+
+            indent = len(line) - len(line.lstrip(" "))
+            if stripped == "end" or stripped.startswith("end "):
+                while scope_stack and scope_stack[-1][0] >= indent:
+                    scope_stack.pop()
+                continue
+
+            # require / require_relative
+            for m in RUBY_LOAD_RE.finditer(line):
+                method = m.group(1).split()[0].split("(")[0]
+                target = m.group(3)
+                if method == "require_relative":
+                    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(rel), target))
+                    if not resolved.endswith(".rb"):
+                        resolved_rb = resolved + ".rb"
+                    else:
+                        resolved_rb = resolved
+                    if (self.root / resolved_rb).is_file():
+                        self.add_edge(file_node, f"file:{resolved_rb}", "imports", file=rel, line=lineno)
+
+            # module
+            m_mod = RUBY_MODULE_RE.match(line)
+            if m_mod:
+                while scope_stack and scope_stack[-1][0] >= indent:
+                    scope_stack.pop()
+                name = m_mod.group(2)
+                qname = "::".join([s[1] for s in scope_stack] + [name])
+                sym_id = f"sym:{rel}:{qname}"
+                self.add_node(sym_id, "symbol", name, qname, file=rel, line=lineno, unit=unit, summary=f"Ruby module {qname}", metadata={"symbol_kind": "module", "language": "ruby"})
+                self.add_edge(sym_id, file_node, "defined_in", file=rel, line=lineno)
+                self.file_symbols[rel].append(sym_id)
+                self.symbol_by_qname[qname] = sym_id
+                self.ruby_const_by_qname[qname] = sym_id
+                scope_stack.append((indent, name, "module"))
+                continue
+
+            # class
+            m_cls = RUBY_CLASS_RE.match(line)
+            if m_cls:
+                while scope_stack and scope_stack[-1][0] >= indent:
+                    scope_stack.pop()
+                name = m_cls.group(2)
+                super_name = m_cls.group(3)
+                qname = "::".join([s[1] for s in scope_stack] + [name])
+                sym_id = f"sym:{rel}:{qname}"
+                self.add_node(
+                    sym_id,
+                    "symbol",
+                    name,
+                    qname,
+                    file=rel,
+                    line=lineno,
+                    unit=unit,
+                    summary=f"Ruby class {qname}" + (f" < {super_name}" if super_name else ""),
+                    metadata={"symbol_kind": "class", "language": "ruby", "superclass": super_name},
+                )
+                self.add_edge(sym_id, file_node, "defined_in", file=rel, line=lineno)
+                self.file_symbols[rel].append(sym_id)
+                self.symbol_by_qname[qname] = sym_id
+                self.ruby_const_by_qname[qname] = sym_id
+                current_class_node = sym_id
+                scope_stack.append((indent, name, "class"))
+                # ActiveRecord model -> table
+                if is_model and super_name in ("ApplicationRecord", "ActiveRecord::Base"):
+                    inferred = pluralize_simple(re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower())
+                    tid = self.known_tables.get((service, inferred))
+                    if tid:
+                        self.add_edge(file_node, tid, "maps_table", file=rel, line=lineno)
+                        self.add_edge(sym_id, tid, "maps_table", file=rel, line=lineno)
+                # Transition entry class -> command
+                if is_entry:
+                    cmd_name = PurePosixPath(rel).stem
+                    if cmd_name in self.known_commands:
+                        self.add_edge(f"command:{cmd_name}", sym_id, "handled_by", file=rel, line=lineno)
+                continue
+
+            # def
+            m_def = RUBY_DEF_RE.match(line)
+            if m_def:
+                is_self = bool(m_def.group(2))
+                name = m_def.group(3)
+                sep = "." if is_self else "#"
+                prefix = "::".join(s[1] for s in scope_stack)
+                qname = f"{prefix}{sep}{name}" if prefix else name
+                sym_id = f"sym:{rel}:{qname}:{lineno}"
+                # Keep top-level/class methods; skip overly generic boilerplate only if needed
+                if role != "test" or name.startswith("test_"):
+                    self.add_node(
+                        sym_id,
+                        "symbol",
+                        name,
+                        qname,
+                        file=rel,
+                        line=lineno,
+                        unit=unit,
+                        summary=f"Ruby method {qname}",
+                        metadata={"symbol_kind": "method", "language": "ruby", "class_method": is_self},
+                    )
+                    self.add_edge(sym_id, file_node, "defined_in", file=rel, line=lineno)
+                    self.file_symbols[rel].append(sym_id)
+                # Controller run("op", "cmd") on same line
+                if is_controller:
+                    m_run = RUBY_RUN_OP_RE.search(line)
+                    if m_run:
+                        op_id, cmd = m_run.group(1), m_run.group(2)
+                        if op_id in self.known_operations:
+                            self.add_edge(f"op:{op_id}", sym_id, "handled_by", file=rel, line=lineno)
+                        if cmd in self.known_commands:
+                            self.add_edge(file_node, f"command:{cmd}", "dispatches_command", file=rel, line=lineno)
+                continue
+
+            # Explicit self.table_name
+            if is_model:
+                m_tn = RUBY_TABLE_NAME_RE.match(line)
+                if m_tn:
+                    tid = self.known_tables.get((service, m_tn.group(1)))
+                    if tid:
+                        self.add_edge(file_node, tid, "maps_table", file=rel, line=lineno)
+                        if current_class_node:
+                            self.add_edge(current_class_node, tid, "maps_table", file=rel, line=lineno)
+                m_assoc = RUBY_ASSOC_RE.match(line)
+                if m_assoc:
+                    assoc_name = m_assoc.group(2)
+                    cand = pluralize_simple(assoc_name) if m_assoc.group(1) in ("belongs_to", "has_one") else assoc_name
+                    tid = self.known_tables.get((service, cand))
+                    if tid:
+                        self.add_edge(file_node, tid, "references_table", file=rel, line=lineno)
+
+            # Controller run("op", "cmd") multi-line
+            if is_controller:
+                m_run = RUBY_RUN_OP_RE.search(line)
+                if m_run:
+                    op_id, cmd = m_run.group(1), m_run.group(2)
+                    if op_id in self.known_operations:
+                        self.add_edge(f"op:{op_id}", file_node, "handled_by", file=rel, line=lineno)
+                    if cmd in self.known_commands:
+                        self.add_edge(file_node, f"command:{cmd}", "dispatches_command", file=rel, line=lineno)
+
+            # Mixins (recorded for later resolution)
+            m_mix = RUBY_MIXIN_RE.match(line)
+            if m_mix and current_class_node:
+                self.nodes[current_class_node]["metadata"].setdefault("mixins", []).append(m_mix.group(2))
+
+            # Event string references (e.g. emit("task.claimed", ...))
+            for ev in RUBY_EVENT_STR_RE.findall(line):
+                if ev in self.known_events:
+                    edge_kind = "emits_event" if (is_entry or "emit" in line) else "references_event"
+                    self.add_edge(file_node, f"event:{ev}", edge_kind, file=rel, line=lineno)
+
+        # Qualified Ruby constant references (e.g. Leverage::Holds, Leverage::Reads::Board)
+        refs = set(RUBY_QUALIFIED_CONST_RE.findall(text))
+        if refs:
+            self.nodes[file_node]["metadata"]["ruby_refs"] = sorted(refs)
+
+        # Table references via ActiveRecord model names in transitions/reads/lib
+        if role == "source" and not is_model:
+            for (svc, tname), tid in self.known_tables.items():
+                if svc != service:
+                    continue
+                model_cls = snake_to_pascal(singularize_simple(tname))
+                if len(model_cls) >= 4 and re.search(rf"\b{re.escape(model_cls)}\.(?:where|find|create|insert|update|delete|lock|joins|select|exists\?|count)", text):
+                    self.add_edge(file_node, tid, "references_table", file=rel)
+
+    def _extract_swift(self, file_node, rel, text, unit, role):
+        blanked = swift_blanked_lines(text)
+        brace_depth = 0
+        type_stack = []  # [(open_depth, name)]
+        imported_units = set()
+
+        for lineno, line in enumerate(blanked, start=1):
+            stripped = line.strip()
+            if not stripped:
+                continue
+
+            # Imports
+            for stmt in line.split(";"):
+                m_imp = SWIFT_IMPORT_RE.match(stmt)
+                if m_imp:
+                    mod = m_imp.group(1)
+                    if mod in self.units:
+                        imported_units.add(mod)
+                        self.add_edge(file_node, f"unit:{mod}", "imports", file=rel, line=lineno)
+
+            # Type declarations
+            m_type = SWIFT_TYPE_RE.match(line)
+            if m_type:
+                kind_kw, name, conform = m_type.group(1), m_type.group(2), m_type.group(3)
+                parent_prefix = ".".join(t[1] for t in type_stack)
+                qname = f"{parent_prefix}.{name}" if (parent_prefix and kind_kw != "extension") else name
+                sym_id = f"sym:{rel}:{kind_kw}:{qname}:{lineno}"
+                conformances = []
+                if conform:
+                    for part in conform.split(","):
+                        cname = part.strip().split("<", 1)[0].strip()
+                        if cname and re.match(r"^[A-Z][A-Za-z0-9_.]*$", cname):
+                            conformances.append(cname)
+                self.add_node(
+                    sym_id,
+                    "symbol",
+                    name,
+                    f"{unit}.{qname}",
+                    file=rel,
+                    line=lineno,
+                    unit=unit,
+                    summary=f"Swift {kind_kw} {qname}" + (f": {', '.join(conformances[:4])}" if conformances else ""),
+                    metadata={
+                        "symbol_kind": kind_kw,
+                        "language": "swift",
+                        "conformances": conformances,
+                    },
+                )
+                self.add_edge(sym_id, file_node, "defined_in", file=rel, line=lineno)
+                self.file_symbols[rel].append(sym_id)
+                if kind_kw != "extension":
+                    self.swift_type_by_name[name].append((sym_id, rel, unit))
+                if "{" in line:
+                    type_stack.append((brace_depth + line.count("{") - line.count("}"), name))
+            else:
+                m_fn = SWIFT_FUNC_RE.match(line)
+                if m_fn and (role != "test" or m_fn.group(1).startswith("test")):
+                    fn_name = m_fn.group(1)
+                    parent_prefix = ".".join(t[1] for t in type_stack)
+                    qname = f"{parent_prefix}.{fn_name}" if parent_prefix else fn_name
+                    sym_id = f"sym:{rel}:func:{qname}:{lineno}"
+                    self.add_node(
+                        sym_id,
+                        "symbol",
+                        fn_name,
+                        f"{unit}.{qname}",
+                        file=rel,
+                        line=lineno,
+                        unit=unit,
+                        summary=f"Swift func {qname}",
+                        metadata={"symbol_kind": "func", "language": "swift"},
+                    )
+                    self.add_edge(sym_id, file_node, "defined_in", file=rel, line=lineno)
+                    self.file_symbols[rel].append(sym_id)
+
+            # Operation invocations (.claimNextTask etc.)
+            for m_op in SWIFT_TRANSPORT_OP_RE.finditer(line):
+                op_id = self.camel_to_op.get(m_op.group(1))
+                if op_id:
+                    self.add_edge(file_node, f"op:{op_id}", "calls_operation", file=rel, line=lineno)
+
+            # Brace tracking
+            brace_depth += line.count("{") - line.count("}")
+            if brace_depth < 0:
+                brace_depth = 0
+            while type_stack and brace_depth < type_stack[-1][0]:
+                type_stack.pop()
+
+        # Also catch explicit Operation.<case> or multi-line transport.command(\n .opName)
+        if not rel.startswith("mac/Sources/LeverageKit/Generated/"):
+            joined_blanked = "\n".join(blanked)
+            for m_op in re.finditer(r"(?:Operation|command|read)\s*\(\s*\.([a-z][A-Za-z0-9]*)\b", joined_blanked):
+                op_id = self.camel_to_op.get(m_op.group(1))
+                if op_id:
+                    self.add_edge(file_node, f"op:{op_id}", "calls_operation", file=rel)
+            # Detect event string literals in Swift (e.g. "task.claimed")
+            for ev in RUBY_EVENT_STR_RE.findall(text):
+                if ev in self.known_events:
+                    self.add_edge(file_node, f"event:{ev}", "references_event", file=rel)
+
+        # Store candidate Swift type tokens for Pass-2 cross-file type resolution
+        if not rel.startswith("mac/Sources/LeverageKit/Generated/"):
+            # UpperCamelCase tokens with >= 5 chars to avoid noise like UUID/Date/View/Text
+            tokens = set(re.findall(r"\b([A-Z][A-Za-z0-9]{4,})\b", "\n".join(blanked)))
+            if tokens:
+                self.nodes[file_node]["metadata"]["_swift_tokens"] = sorted(tokens)
+
+    def _extract_python(self, file_node, rel, text, unit, role):
+        try:
+            tree = ast.parse(text, filename=rel)
+        except SyntaxError:
+            return
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                sym_id = f"sym:{rel}:{node.name}"
+                self.add_node(
+                    sym_id,
+                    "symbol",
+                    node.name,
+                    f"{rel}:{node.name}",
+                    file=rel,
+                    line=node.lineno,
+                    end_line=getattr(node, "end_lineno", node.lineno),
+                    unit=unit,
+                    summary=f"Python class {node.name}",
+                    metadata={"symbol_kind": "class", "language": "python"},
+                )
+                self.add_edge(sym_id, file_node, "defined_in", file=rel, line=node.lineno)
+                self.file_symbols[rel].append(sym_id)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                # Only top-level functions (or test methods) to keep graph crisp
+                if node.col_offset == 0 or (role == "test" and node.name.startswith("test_")):
+                    sym_id = f"sym:{rel}:{node.name}:{node.lineno}"
+                    self.add_node(
+                        sym_id,
+                        "symbol",
+                        node.name,
+                        f"{rel}:{node.name}",
+                        file=rel,
+                        line=node.lineno,
+                        end_line=getattr(node, "end_lineno", node.lineno),
+                        unit=unit,
+                        summary=f"Python def {node.name}",
+                        metadata={"symbol_kind": "function", "language": "python"},
+                    )
+                    self.add_edge(sym_id, file_node, "defined_in", file=rel, line=node.lineno)
+                    self.file_symbols[rel].append(sym_id)
+            elif isinstance(node, ast.Call):
+                # Leverage sibling loader pattern: _load_sibling("check_rules")
+                if isinstance(node.func, ast.Name) and node.func.id == "_load_sibling" and node.args:
+                    arg0 = node.args[0]
+                    if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                        sib = posixpath.normpath(posixpath.join(posixpath.dirname(rel), arg0.value + ".py"))
+                        if (self.root / sib).is_file():
+                            self.add_edge(file_node, f"file:{sib}", "imports", file=rel, line=node.lineno)
+            elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                mod_names = []
+                if isinstance(node, ast.Import):
+                    mod_names = [a.name for a in node.names]
+                elif node.module:
+                    mod_names = [node.module]
+                for mod in mod_names:
+                    cand = posixpath.normpath(posixpath.join(posixpath.dirname(rel), mod.replace(".", "/") + ".py"))
+                    if (self.root / cand).is_file():
+                        self.add_edge(file_node, f"file:{cand}", "imports", file=rel, line=node.lineno)
+
+        # Repo file path references in scripts (e.g. api/contract/registry.json, docs/PRD.md)
+        for ref_path in set(REPO_PATH_RE.findall(text)):
+            if ref_path != rel and (self.root / ref_path).is_file():
+                self.add_edge(file_node, f"file:{ref_path}", "references_file", file=rel)
+
+    def _extract_shell(self, file_node, rel, text, unit, role):
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            m = SH_FUNC_RE.match(line)
+            if m:
+                fn = m.group(1)
+                sym_id = f"sym:{rel}:{fn}:{lineno}"
+                self.add_node(sym_id, "symbol", fn, f"{rel}:{fn}", file=rel, line=lineno, unit=unit, summary=f"Shell function {fn}", metadata={"symbol_kind": "function", "language": "shell"})
+                self.add_edge(sym_id, file_node, "defined_in", file=rel, line=lineno)
+        for ref_path in set(REPO_PATH_RE.findall(text)):
+            if ref_path != rel and (self.root / ref_path).is_file():
+                self.add_edge(file_node, f"file:{ref_path}", "references_file", file=rel)
+
+    def _extract_js(self, file_node, rel, text, unit, role):
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            for rx, sk in ((JS_CLASS_RE, "class"), (JS_FUNC_RE, "function")):
+                m = rx.match(line)
+                if m:
+                    name = m.group(1)
+                    sym_id = f"sym:{rel}:{name}:{lineno}"
+                    self.add_node(sym_id, "symbol", name, f"{rel}:{name}", file=rel, line=lineno, unit=unit, summary=f"JS {sk} {name}", metadata={"symbol_kind": sk, "language": "javascript"})
+                    self.add_edge(sym_id, file_node, "defined_in", file=rel, line=lineno)
+            for m in JS_IMPORT_RE.finditer(line):
+                target = m.group(1)
+                if target.startswith("."):
+                    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(rel), target))
+                    for ext in ("", ".js", ".mjs", ".cjs"):
+                        if (self.root / (resolved + ext)).is_file():
+                            self.add_edge(file_node, f"file:{resolved + ext}", "imports", file=rel, line=lineno)
+                            break
+
+    def _extract_markdown(self, file_node, rel, text, unit, role):
+        if rel == "CHANGELOG.md":
+            return
+        parent = posixpath.dirname(rel)
+        for target in set(MD_LINK_RE.findall(text)):
+            if "://" in target or target.startswith(("mailto:", "#")):
+                continue
+            resolved = posixpath.normpath(posixpath.join(parent, target)) if parent else posixpath.normpath(target)
+            if resolved != rel and (self.root / resolved).is_file():
+                self.add_edge(file_node, f"file:{resolved}", "links_to", file=rel)
+
+    # --- Pass 2: cross-file symbol, inheritance, and test resolution -------
+
+    def resolve_cross_links(self, tracked):
+        tracked_set = set(tracked)
+
+        # 1. Ruby qualified constant references & superclass/mixins
+        for nid, node in list(self.nodes.items()):
+            meta = node["metadata"]
+            if node["kind"] == "file" and "ruby_refs" in meta:
+                for qref in meta.pop("ruby_refs"):
+                    target = self.ruby_const_by_qname.get(qref)
+                    if target and self.nodes[target]["file"] != node["file"]:
+                        self.add_edge(nid, target, "references_symbol", file=node["file"])
+                        self.add_edge(nid, f"file:{self.nodes[target]['file']}", "references_file", file=node["file"])
+            elif node["kind"] == "symbol" and meta.get("language") == "ruby":
+                sup = meta.get("superclass")
+                if sup and sup in self.ruby_const_by_qname:
+                    self.add_edge(nid, self.ruby_const_by_qname[sup], "inherits", file=node["file"], line=node["line"])
+                for mix in meta.get("mixins", []):
+                    if mix in self.ruby_const_by_qname:
+                        self.add_edge(nid, self.ruby_const_by_qname[mix], "includes", file=node["file"], line=node["line"])
+
+        # 2. Swift cross-file type references & protocol conformances
+        # Only resolve unambiguously-named Swift types defined in Leverage product units
+        unique_swift_types = {}
+        for tname, entries in self.swift_type_by_name.items():
+            # Keep product-unit definitions; allow up to 2 defs if distinct units
+            prod_entries = [e for e in entries if not e[1].startswith("mac/Tests/")]
+            if len(prod_entries) == 1:
+                unique_swift_types[tname] = prod_entries[0]  # (sym_id, rel, unit)
+
+        for nid, node in list(self.nodes.items()):
+            meta = node["metadata"]
+            if node["kind"] == "symbol" and meta.get("language") == "swift":
+                for conf in meta.get("conformances", []):
+                    short = conf.rsplit(".", 1)[-1]
+                    if short in unique_swift_types:
+                        t_sym, t_rel, _ = unique_swift_types[short]
+                        if t_sym != nid:
+                            self.add_edge(nid, t_sym, "conforms_to", file=node["file"], line=node["line"])
+            elif node["kind"] == "file" and "_swift_tokens" in meta:
+                tokens = meta.pop("_swift_tokens")
+                src_unit = node["unit"]
+                allowed_units = {src_unit}
+                if src_unit in self.units:
+                    allowed_units |= self.units[src_unit][1]
+                for tok in tokens:
+                    if tok in unique_swift_types:
+                        t_sym, t_rel, t_unit = unique_swift_types[tok]
+                        if t_rel != node["file"] and t_unit in allowed_units:
+                            edge_kind = "tests" if meta.get("role") == "test" else "references_symbol"
+                            self.add_edge(nid, t_sym, edge_kind, file=node["file"])
+                            if meta.get("role") == "test":
+                                self.add_edge(nid, f"file:{t_rel}", "tests", file=node["file"])
+                            else:
+                                self.add_edge(nid, f"file:{t_rel}", "references_file", file=node["file"])
+
+        # 3. Convention-based test -> source file links
+        for rel in tracked:
+            fnode = self.nodes.get(f"file:{rel}")
+            if not fnode or fnode["metadata"].get("role") != "test":
+                continue
+            name = PurePosixPath(rel).name
+            candidates = []
+            # Python: scripts/test_foo.py -> scripts/foo.py
+            if name.startswith("test_") and rel.endswith(".py"):
+                base = posixpath.join(posixpath.dirname(rel), name[len("test_"):])
+                candidates.append(base)
+            # Shell: scripts/test_foo.sh -> scripts/foo.sh or scripts/foo.py
+            if name.startswith("test_") and rel.endswith(".sh"):
+                stem = name[len("test_"):-3]
+                candidates.append(posixpath.join(posixpath.dirname(rel), stem + ".sh"))
+                candidates.append(posixpath.join(posixpath.dirname(rel), stem + ".py"))
+            # Ruby: <unit>/test/<subpath>/<name>_test.rb -> lib/ or app/
+            if rel.endswith("_test.rb") and "/test/" in rel:
+                prefix, rest = rel.split("/test/", 1)
+                stem_path = rest[:-len("_test.rb")] + ".rb"
+                candidates.extend([
+                    f"{prefix}/lib/{stem_path}",
+                    f"{prefix}/lib/leverage/{stem_path}",
+                    f"{prefix}/lib/hosting/{stem_path}",
+                    f"{prefix}/app/{stem_path}",
+                    f"{prefix}/app/models/{stem_path}",
+                    f"{prefix}/app/controllers/{stem_path}",
+                ])
+                if rest.startswith("engine/entries/"):
+                    entry_stem = rest[len("engine/entries/"):-len("_test.rb")] + ".rb"
+                    candidates.append(f"{prefix}/lib/leverage/transitions/entries/{entry_stem}")
+                elif rest.startswith("engine/"):
+                    eng_stem = rest[len("engine/"):-len("_test.rb")] + ".rb"
+                    candidates.extend([
+                        f"{prefix}/lib/leverage/{eng_stem}",
+                        f"{prefix}/lib/leverage/transitions/{eng_stem}",
+                        f"{prefix}/lib/leverage/rules/{eng_stem}",
+                        f"{prefix}/lib/leverage/reads/{eng_stem}",
+                    ])
+                elif rest.startswith("interfaces/"):
+                    iface_stem = rest[len("interfaces/"):-len("_test.rb")] + ".rb"
+                    candidates.extend([
+                        f"{prefix}/lib/leverage/http/{iface_stem}",
+                        f"{prefix}/lib/leverage/reads/{iface_stem}",
+                        f"{prefix}/app/controllers/v1/agent/{iface_stem}",
+                        f"{prefix}/app/controllers/v1/owner/{iface_stem}",
+                    ])
+            # Swift: mac/Tests/<Target>Tests/<Name>Tests.swift -> mac/Sources/<Target>/<Name>.swift
+            if rel.startswith("mac/Tests/") and name.endswith("Tests.swift"):
+                parts = rel.split("/")
+                if len(parts) >= 4 and parts[2].endswith("Tests"):
+                    target = parts[2][:-len("Tests")]
+                    src_name = name[:-len("Tests.swift")] + ".swift"
+                    candidates.append(f"mac/Sources/{target}/{src_name}")
+            for cand in candidates:
+                if cand in tracked_set:
+                    self.add_edge(f"file:{rel}", f"file:{cand}", "tests", file=rel)
+
+    # --- Build & Persist ---------------------------------------------------
+
+    def build_full(self):
+        tracked = git_tracked_files(self.root)
+        file_stats, fingerprint = compute_file_stats(self.root, tracked)
+
+        self.extract_architecture()
+        self.extract_requirements(tracked)
+        self.extract_adrs(tracked)
+        self.extract_contract(tracked)
+        self.extract_schemas()
+        self.extract_routes_and_transitions()
+
+        file_rows = []
+        for rel in tracked:
+            if rel not in file_stats:
+                continue
+            mtime_ns, size = file_stats[rel]
+            lang = detect_language(rel)
+            unit = self.unit_for_path(rel)
+            role = detect_role(rel)
+            line_count = 0
+            if is_text_indexable(lang) and size <= 2_500_000:
+                text = read_text_safe(self.root / rel)
+                if text is not None:
+                    line_count = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+                    self.extract_file(rel, text, unit, lang, role)
+            else:
+                self.add_node(
+                    f"file:{rel}",
+                    "file",
+                    PurePosixPath(rel).name,
+                    rel,
+                    file=rel,
+                    unit=unit,
+                    summary=f"{role} ({lang}, binary/large)",
+                    metadata={"language": lang, "role": role, "size": size},
+                )
+                self.add_edge(f"file:{rel}", f"unit:{unit}", "belongs_to", file=rel)
+            file_rows.append((rel, lang, unit, role, mtime_ns, size, line_count))
+
+        self.resolve_cross_links(tracked)
+
+        # Drop any dangling edges whose endpoints were never created as nodes
+        valid_edges = [
+            e for e in self.edges.values()
+            if e["src"] in self.nodes and e["dst"] in self.nodes
+        ]
+        meta = {
+            "schema_version": SCHEMA_VERSION,
+            "git_head": git_head_sha(self.root),
+            "fingerprint": fingerprint,
+            "built_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+            "file_count": str(len(file_rows)),
+            "node_count": str(len(self.nodes)),
+            "edge_count": str(len(valid_edges)),
+        }
+        return meta, file_rows, list(self.nodes.values()), valid_edges
+
+
+def write_sqlite_atomic(db_path, meta, file_rows, nodes, edges):
+    db_path = Path(db_path)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".graph-", suffix=".sqlite", dir=str(db_path.parent))
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        conn = sqlite3.connect(str(tmp_path))
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.executescript(DB_SCHEMA_SQL)
+        has_fts = True
+        try:
+            conn.executescript(FTS_SCHEMA_SQL)
+        except sqlite3.OperationalError:
+            has_fts = False
+        meta["has_fts"] = "1" if has_fts else "0"
+
+        with conn:
+            conn.executemany(
+                "INSERT INTO meta (key, value) VALUES (?, ?)",
+                list(meta.items()),
+            )
+            conn.executemany(
+                "INSERT INTO files (path, language, unit, role, mtime_ns, size, line_count) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                file_rows,
+            )
+            conn.executemany(
+                "INSERT INTO nodes (id, kind, name, qualified_name, file, line, end_line, unit, summary, metadata_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        n["id"], n["kind"], n["name"], n["qualified_name"],
+                        n["file"], n["line"], n["end_line"], n["unit"],
+                        n["summary"], json.dumps(n["metadata"], sort_keys=True),
+                    )
+                    for n in nodes
+                ],
+            )
+            if has_fts:
+                conn.executemany(
+                    "INSERT INTO nodes_fts (id, name, qualified_name, summary, file, kind, unit) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        (
+                            n["id"], n["name"], n["qualified_name"], n["summary"],
+                            n["file"] or "", n["kind"], n["unit"] or "",
+                        )
+                        for n in nodes
+                    ],
+                )
+            conn.executemany(
+                "INSERT INTO edges (src, dst, kind, file, line, metadata_json) VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        e["src"], e["dst"], e["kind"], e["file"], e["line"],
+                        json.dumps(e["metadata"], sort_keys=True),
+                    )
+                    for e in edges
+                ],
+            )
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        conn.close()
+        os.replace(tmp_path, db_path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def is_structural_file(rel):
+    if rel in STRUCTURAL_AUTHORITY_FILES:
+        return True
+    if rel.endswith("/PRD.md") and rel.startswith("docs/"):
+        return True
+    if rel.startswith("docs/adr/"):
+        return True
+    return any(rel.startswith(p) for p in STRUCTURAL_AUTHORITY_PREFIXES)
+
+
+def open_db(db_path):
+    conn = sqlite3.connect(str(db_path), timeout=5.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 5000")
+    return conn
+
+
+def ensure_fresh(root, db_path, force=False, refresh=True):
+    """Ensure the SQLite graph exists and matches current tracked files."""
+    root = Path(root)
+    db_path = Path(db_path)
+
+    if not force and db_path.is_file():
+        if not refresh:
+            return {"action": "skipped", "db": str(db_path)}
+        try:
+            conn = open_db(db_path)
+            meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+            if meta.get("schema_version") == SCHEMA_VERSION:
+                tracked = git_tracked_files(root)
+                current_stats, current_fp = compute_file_stats(root, tracked)
+                if meta.get("fingerprint") == current_fp:
+                    conn.close()
+                    return {"action": "up_to_date", "db": str(db_path), "meta": meta}
+
+                # Check if incremental update is possible (no structural authority changed)
+                old_files = {
+                    row["path"]: (row["mtime_ns"], row["size"])
+                    for row in conn.execute("SELECT path, mtime_ns, size FROM files")
+                }
+                changed = [p for p, st in current_stats.items() if old_files.get(p) != st]
+                removed = [p for p in old_files if p not in current_stats]
+                touched = changed + removed
+                if touched and len(touched) <= 40 and not any(is_structural_file(p) for p in touched):
+                    res = _apply_incremental(conn, root, touched, changed, removed, current_stats, current_fp, meta)
+                    conn.close()
+                    if res is not None:
+                        return {"action": "incremental", "updated_files": len(touched), "db": str(db_path), "meta": res}
+            conn.close()
+        except sqlite3.DatabaseError:
+            pass
+
+    builder = GraphBuilder(root)
+    meta, file_rows, nodes, edges = builder.build_full()
+    write_sqlite_atomic(db_path, meta, file_rows, nodes, edges)
+    return {"action": "rebuilt", "db": str(db_path), "meta": meta}
+
+
+def _apply_incremental(conn, root, touched, changed, removed, current_stats, current_fp, meta):
+    """Incrementally re-extract a small set of non-structural files in place."""
+    builder = GraphBuilder(root)
+    # Seed builder lookup tables from existing DB so citations/events/ops/tables resolve
+    for row in conn.execute("SELECT id, kind, name, metadata_json FROM nodes WHERE kind IN ('unit','event','operation','command','table','requirement','adr','rule')"):
+        k, name = row["kind"], row["name"]
+        m = json.loads(row["metadata_json"])
+        if k == "unit" and m.get("declared"):
+            builder.units[name] = (m.get("folder", ""), set(m.get("allowed_imports", [])))
+        elif k == "event":
+            builder.known_events.add(name)
+        elif k == "operation":
+            builder.known_operations[name] = m
+            builder.camel_to_op[snake_to_camel(name)] = name
+        elif k == "command":
+            builder.known_commands.add(name)
+        elif k == "table":
+            svc = m.get("service", "api")
+            builder.known_tables[(svc, name)] = row["id"]
+            builder.table_by_name[name].append(row["id"])
+        elif k == "requirement":
+            builder.known_reqs.add(name)
+        elif k == "adr":
+            builder.known_adrs.add(name)
+        elif k == "rule":
+            builder.known_rules.add(name)
+
+    has_fts = meta.get("has_fts") == "1"
+    file_rows = []
+    for rel in changed:
+        if rel not in current_stats:
+            continue
+        mtime_ns, size = current_stats[rel]
+        lang = detect_language(rel)
+        unit = builder.unit_for_path(rel)
+        role = detect_role(rel)
+        line_count = 0
+        if is_text_indexable(lang) and size <= 2_500_000:
+            text = read_text_safe(root / rel)
+            if text is not None:
+                line_count = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+                builder.extract_file(rel, text, unit, lang, role)
+        else:
+            builder.add_node(f"file:{rel}", "file", PurePosixPath(rel).name, rel, file=rel, unit=unit, summary=f"{role} ({lang})", metadata={"language": lang, "role": role, "size": size})
+            builder.add_edge(f"file:{rel}", f"unit:{unit}", "belongs_to", file=rel)
+        file_rows.append((rel, lang, unit, role, mtime_ns, size, line_count))
+
+    # Strip temporary token metadata
+    for n in builder.nodes.values():
+        n["metadata"].pop("_swift_tokens", None)
+        n["metadata"].pop("ruby_refs", None)
+
+    with conn:
+        for rel in touched:
+            old_node_ids = [r[0] for r in conn.execute("SELECT id FROM nodes WHERE file = ? AND kind IN ('file','symbol')", (rel,))]
+            conn.execute("DELETE FROM files WHERE path = ?", (rel,))
+            conn.execute("DELETE FROM edges WHERE file = ?", (rel,))
+            if old_node_ids:
+                placeholders = ",".join("?" * len(old_node_ids))
+                conn.execute(f"DELETE FROM edges WHERE src IN ({placeholders}) OR dst IN ({placeholders})", old_node_ids + old_node_ids)
+                conn.execute(f"DELETE FROM nodes WHERE id IN ({placeholders})", old_node_ids)
+                if has_fts:
+                    conn.execute(f"DELETE FROM nodes_fts WHERE id IN ({placeholders})", old_node_ids)
+
+        conn.executemany(
+            "INSERT OR REPLACE INTO files (path, language, unit, role, mtime_ns, size, line_count) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            file_rows,
+        )
+        new_nodes = [n for n in builder.nodes.values() if n["file"] in set(changed)]
+        conn.executemany(
+            "INSERT OR REPLACE INTO nodes (id, kind, name, qualified_name, file, line, end_line, unit, summary, metadata_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    n["id"], n["kind"], n["name"], n["qualified_name"],
+                    n["file"], n["line"], n["end_line"], n["unit"],
+                    n["summary"], json.dumps(n["metadata"], sort_keys=True),
+                )
+                for n in new_nodes
+            ],
+        )
+        if has_fts:
+            conn.executemany(
+                "INSERT INTO nodes_fts (id, name, qualified_name, summary, file, kind, unit) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (n["id"], n["name"], n["qualified_name"], n["summary"], n["file"] or "", n["kind"], n["unit"] or "")
+                    for n in new_nodes
+                ],
+            )
+        existing_ids = {r[0] for r in conn.execute("SELECT id FROM nodes")}
+        valid_edges = [e for e in builder.edges.values() if e["src"] in existing_ids and e["dst"] in existing_ids]
+        conn.executemany(
+            "INSERT OR IGNORE INTO edges (src, dst, kind, file, line, metadata_json) VALUES (?, ?, ?, ?, ?, ?)",
+            [(e["src"], e["dst"], e["kind"], e["file"], e["line"], json.dumps(e["metadata"], sort_keys=True)) for e in valid_edges],
+        )
+
+        new_meta = dict(meta)
+        new_meta["git_head"] = git_head_sha(root)
+        new_meta["fingerprint"] = current_fp
+        new_meta["built_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        new_meta["file_count"] = str(conn.execute("SELECT COUNT(*) FROM files").fetchone()[0])
+        new_meta["node_count"] = str(conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0])
+        new_meta["edge_count"] = str(conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0])
+        conn.executemany("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", list(new_meta.items()))
+    return new_meta
+
+
+# ---------------------------------------------------------------------------
+# Query Engine
+# ---------------------------------------------------------------------------
+
+class CodeGraphQuery:
+    def __init__(self, root, db_path=None, refresh=True):
+        self.root = Path(root)
+        self.db_path = Path(db_path) if db_path else (self.root / DEFAULT_DB_REL)
+        self.refresh_info = ensure_fresh(self.root, self.db_path, refresh=refresh)
+        self.conn = open_db(self.db_path)
+
+    def close(self):
+        self.conn.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+
+    def _row_to_node(self, row):
+        return {
+            "id": row["id"],
+            "kind": row["kind"],
+            "name": row["name"],
+            "qualified_name": row["qualified_name"],
+            "file": row["file"],
+            "line": row["line"],
+            "end_line": row["end_line"],
+            "unit": row["unit"],
+            "summary": row["summary"],
+            "metadata": json.loads(row["metadata_json"] or "{}"),
+        }
+
+    def status(self):
+        meta = dict(self.conn.execute("SELECT key, value FROM meta").fetchall())
+        by_node_kind = dict(
+            self.conn.execute("SELECT kind, COUNT(*) FROM nodes GROUP BY kind ORDER BY COUNT(*) DESC").fetchall()
+        )
+        by_edge_kind = dict(
+            self.conn.execute("SELECT kind, COUNT(*) FROM edges GROUP BY kind ORDER BY COUNT(*) DESC").fetchall()
+        )
+        by_lang = dict(
+            self.conn.execute("SELECT language, COUNT(*) FROM files GROUP BY language ORDER BY COUNT(*) DESC").fetchall()
+        )
+        return {
+            "db": str(self.db_path),
+            "refresh": self.refresh_info.get("action"),
+            "meta": meta,
+            "nodes_by_kind": by_node_kind,
+            "edges_by_kind": by_edge_kind,
+            "files_by_language": by_lang,
+        }
+
+    def summary(self):
+        st = self.status()
+        units = []
+        for row in self.conn.execute(
+            "SELECT u.name, u.metadata_json, "
+            "(SELECT COUNT(*) FROM files f WHERE f.unit = u.name) AS files, "
+            "(SELECT COUNT(*) FROM nodes n WHERE n.unit = u.name AND n.kind = 'symbol') AS symbols "
+            "FROM nodes u WHERE u.kind = 'unit' ORDER BY files DESC, u.name ASC"
+        ):
+            meta = json.loads(row["metadata_json"] or "{}")
+            units.append({
+                "unit": row["name"],
+                "declared": bool(meta.get("declared")),
+                "folder": meta.get("folder"),
+                "allowed_imports": meta.get("allowed_imports", []),
+                "files": row["files"],
+                "symbols": row["symbols"],
+            })
+
+        # Top hub files ("god nodes") by inbound degree, excluding tests and generated files
+        hubs = []
+        for row in self.conn.execute(
+            "SELECT n.id, n.qualified_name, n.unit, COUNT(e.src) AS in_degree "
+            "FROM nodes n JOIN edges e ON e.dst = n.id "
+            "WHERE n.kind = 'file' AND n.file NOT LIKE 'docs/%' "
+            "AND n.file NOT LIKE '%/Generated/%' "
+            "AND e.kind IN ('imports', 'references_file', 'handled_by', 'tests') "
+            "GROUP BY n.id ORDER BY in_degree DESC LIMIT 15"
+        ):
+            hubs.append({"file": row["qualified_name"], "unit": row["unit"], "in_degree": row["in_degree"]})
+
+        return {
+            "meta": st["meta"],
+            "nodes_by_kind": st["nodes_by_kind"],
+            "edges_by_kind": st["edges_by_kind"],
+            "units": units,
+            "top_hub_files": hubs,
+        }
+
+    def search(self, query, kind=None, unit=None, limit=20):
+        q = query.strip()
+        if not q:
+            return []
+        results = []
+        seen = set()
+
+        def add_rows(rows):
+            for row in rows:
+                if row["id"] in seen:
+                    continue
+                if kind and row["kind"] != kind:
+                    continue
+                if unit and row["unit"] != unit:
+                    continue
+                seen.add(row["id"])
+                results.append(self._row_to_node(row))
+                if len(results) >= limit:
+                    return True
+            return False
+
+        # 1. Exact ID / name / qualified_name
+        exact = self.conn.execute(
+            "SELECT * FROM nodes WHERE id = ? OR name = ? OR qualified_name = ? LIMIT ?",
+            (q, q, q, limit * 2),
+        ).fetchall()
+        if add_rows(exact):
+            return results
+
+        # 2. FTS5 search if available
+        has_fts = self.conn.execute("SELECT value FROM meta WHERE key = 'has_fts'").fetchone()
+        if has_fts and has_fts[0] == "1":
+            fts_tokens = [f'"{tok}"*' for tok in re.findall(r"[A-Za-z0-9_.-]+", q) if tok]
+            if fts_tokens:
+                fts_q = " AND ".join(fts_tokens)
+                try:
+                    fts_rows = self.conn.execute(
+                        "SELECT n.* FROM nodes_fts f JOIN nodes n ON n.id = f.id "
+                        "WHERE nodes_fts MATCH ? LIMIT ?",
+                        (fts_q, limit * 3),
+                    ).fetchall()
+                    if add_rows(fts_rows):
+                        return results
+                except sqlite3.OperationalError:
+                    pass
+
+        # 3. Substring LIKE fallback
+        like = f"%{q}%"
+        like_rows = self.conn.execute(
+            "SELECT * FROM nodes WHERE name LIKE ? OR qualified_name LIKE ? OR file LIKE ? OR summary LIKE ? "
+            "ORDER BY CASE WHEN name LIKE ? THEN 0 WHEN qualified_name LIKE ? THEN 1 ELSE 2 END, length(qualified_name) "
+            "LIMIT ?",
+            (like, like, like, like, f"{q}%", f"{q}%", limit * 3),
+        ).fetchall()
+        add_rows(like_rows)
+        return results
+
+    def resolve_target(self, target, preferred_kinds=None):
+        """Resolve a user/agent string (ID, path, op, req, symbol) to matching node IDs."""
+        t = target.strip()
+        if not t:
+            return []
+        row = self.conn.execute("SELECT id FROM nodes WHERE id = ?", (t,)).fetchone()
+        if row:
+            return [row["id"]]
+
+        # Common shorthand prefixes
+        candidates = [
+            f"file:{t}",
+            f"op:{t}",
+            f"command:{t}",
+            f"event:{t}",
+            f"req:{t}",
+            f"adr:{t}",
+            f"rule:{t}",
+            f"unit:{t}",
+            f"table:api:{t}",
+            f"table:accounts:{t}",
+            f"hook:{t}",
+            f"hold:{t}",
+            f"job:{t}",
+            f"provider:{t}",
+            f"harness:{t}",
+            f"schema:{t}",
+        ]
+        found = []
+        for cid in candidates:
+            r = self.conn.execute("SELECT id, kind FROM nodes WHERE id = ?", (cid,)).fetchone()
+            if r:
+                found.append((r["id"], r["kind"]))
+        if found:
+            if preferred_kinds:
+                found.sort(key=lambda x: (0 if x[1] in preferred_kinds else 1, x[0]))
+            return [f[0] for f in found]
+
+        # Exact name or qualified_name match
+        rows = self.conn.execute(
+            "SELECT id, kind FROM nodes WHERE name = ? OR qualified_name = ? ORDER BY kind, id LIMIT 10",
+            (t, t),
+        ).fetchall()
+        if rows:
+            ids = [(r["id"], r["kind"]) for r in rows]
+            if preferred_kinds:
+                ids.sort(key=lambda x: (0 if x[1] in preferred_kinds else 1, x[0]))
+            return [i[0] for i in ids]
+
+        # Path match for operations (e.g. /v1/board)
+        if t.startswith("/"):
+            op_rows = self.conn.execute(
+                "SELECT id FROM nodes WHERE kind = 'operation' AND qualified_name LIKE ? LIMIT 10",
+                (f"% {t} %",),
+            ).fetchall()
+            if op_rows:
+                return [r["id"] for r in op_rows]
+
+        # Fallback: top search hit
+        hits = self.search(t, limit=5)
+        if preferred_kinds:
+            hits.sort(key=lambda n: 0 if n["kind"] in preferred_kinds else 1)
+        return [h["id"] for h in hits[:1]]
+
+    def inspect(self, target):
+        ids = self.resolve_target(target)
+        if not ids:
+            return {"found": False, "target": target, "suggestions": [n["id"] for n in self.search(target, limit=5)]}
+        node_id = ids[0]
+        node = self._row_to_node(self.conn.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone())
+
+        outbound = collections.defaultdict(list)
+        for row in self.conn.execute(
+            "SELECT e.kind AS ekind, e.line, n.id, n.kind, n.name, n.qualified_name, n.file, n.unit "
+            "FROM edges e JOIN nodes n ON n.id = e.dst WHERE e.src = ? ORDER BY e.kind, n.qualified_name",
+            (node_id,),
+        ):
+            outbound[row["ekind"]].append({
+                "id": row["id"],
+                "kind": row["kind"],
+                "name": row["qualified_name"],
+                "file": row["file"],
+                "unit": row["unit"],
+                "line": row["line"],
+            })
+
+        inbound = collections.defaultdict(list)
+        for row in self.conn.execute(
+            "SELECT e.kind AS ekind, e.line, n.id, n.kind, n.name, n.qualified_name, n.file, n.unit "
+            "FROM edges e JOIN nodes n ON n.id = e.src WHERE e.dst = ? ORDER BY e.kind, n.qualified_name",
+            (node_id,),
+        ):
+            inbound[row["ekind"]].append({
+                "id": row["id"],
+                "kind": row["kind"],
+                "name": row["qualified_name"],
+                "file": row["file"],
+                "unit": row["unit"],
+                "line": row["line"],
+            })
+
+        return {
+            "found": True,
+            "node": node,
+            "other_matches": ids[1:],
+            "outbound": dict(outbound),
+            "inbound": dict(inbound),
+        }
+
+    def neighbors(self, target, depth=1, direction="both", edge_kind=None, limit=100):
+        ids = self.resolve_target(target)
+        if not ids:
+            return {"found": False, "target": target}
+        start = ids[0]
+        visited = {start: 0}
+        queue = collections.deque([(start, 0)])
+        collected_edges = []
+
+        while queue and len(visited) < limit:
+            cur, d = queue.popleft()
+            if d >= depth:
+                continue
+            queries = []
+            if direction in ("both", "out"):
+                queries.append(("out", "SELECT src, dst, kind, file, line FROM edges WHERE src = ?"))
+            if direction in ("both", "in"):
+                queries.append(("in", "SELECT src, dst, kind, file, line FROM edges WHERE dst = ?"))
+            for dir_label, sql in queries:
+                for row in self.conn.execute(sql, (cur,)):
+                    if edge_kind and row["kind"] != edge_kind:
+                        continue
+                    nxt = row["dst"] if dir_label == "out" else row["src"]
+                    # Skip unit hub explosion unless specifically requested
+                    if nxt.startswith("unit:") and not edge_kind and d > 0:
+                        continue
+                    collected_edges.append({
+                        "src": row["src"],
+                        "dst": row["dst"],
+                        "kind": row["kind"],
+                        "file": row["file"],
+                        "line": row["line"],
+                    })
+                    if nxt not in visited and len(visited) < limit:
+                        visited[nxt] = d + 1
+                        queue.append((nxt, d + 1))
+
+        node_rows = {}
+        if visited:
+            placeholders = ",".join("?" * len(visited))
+            for r in self.conn.execute(f"SELECT * FROM nodes WHERE id IN ({placeholders})", list(visited.keys())):
+                n = self._row_to_node(r)
+                n["distance"] = visited[r["id"]]
+                node_rows[r["id"]] = n
+        return {
+            "found": True,
+            "root": start,
+            "depth": depth,
+            "direction": direction,
+            "nodes": sorted(node_rows.values(), key=lambda n: (n["distance"], n["kind"], n["id"])),
+            "edges": collected_edges[: limit * 3],
+        }
+
+    def impact(self, targets, depth=2):
+        """Compute blast radius (affected files, units, seams, and tests)."""
+        if isinstance(targets, str):
+            targets = [targets]
+        seed_ids = []
+        unresolved = []
+        for t in targets:
+            ids = self.resolve_target(t)
+            if ids:
+                seed_ids.extend(ids[:2])
+            else:
+                unresolved.append(t)
+        seed_ids = list(dict.fromkeys(seed_ids))
+        if not seed_ids:
+            return {"found": False, "targets": targets, "unresolved": unresolved}
+
+        # Expand seed files to include symbols defined in those files
+        expanded_seeds = set(seed_ids)
+        for sid in list(seed_ids):
+            if sid.startswith("file:"):
+                for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'defined_in'", (sid,)):
+                    expanded_seeds.add(r["src"])
+
+        visited = {s: 0 for s in expanded_seeds}
+        queue = collections.deque((s, 0) for s in expanded_seeds)
+
+        # Follow dependency & cross-boundary edges (avoid exploding through shared hubs)
+        SKIP_INBOUND = {"belongs_to", "links_to", "cites_rule", "cites_adr", "emits_event", "opens_hold", "closes_hold"}
+        SEAM_BRIDGE_KINDS = {"handled_by", "routed_to", "executes_command"}
+        while queue:
+            cur, d = queue.popleft()
+            if d >= depth:
+                continue
+            # Inbound: who depends on cur?
+            for r in self.conn.execute("SELECT src, kind FROM edges WHERE dst = ?", (cur,)):
+                if r["kind"] in SKIP_INBOUND or r["src"].startswith("unit:"):
+                    continue
+                # Don't fan out from a shared controller file reached indirectly into unrelated ops
+                if d > 0 and cur.startswith("file:") and r["kind"] == "handled_by":
+                    continue
+                step = 0 if (r["kind"] in SEAM_BRIDGE_KINDS and r["src"].startswith(("command:", "op:", "route:"))) else 1
+                next_d = d + step
+                if next_d <= depth and (r["src"] not in visited or next_d < visited[r["src"]]):
+                    visited[r["src"]] = next_d
+                    queue.append((r["src"], next_d))
+            # Outbound structural seams (op -> route/command -> entry -> event, generator -> generated)
+            for r in self.conn.execute(
+                "SELECT dst, kind FROM edges WHERE src = ? AND kind IN "
+                "('routed_to', 'executes_command', 'handled_by', 'emits_event', 'triggers_hook', 'generates', 'dispatches_command', 'maps_table')",
+                (cur,),
+            ):
+                if d > 0 and r["kind"] == "dispatches_command":
+                    continue
+                step = 0 if (r["kind"] in SEAM_BRIDGE_KINDS and r["dst"].startswith(("command:", "op:", "route:"))) else 1
+                next_d = d + step
+                if next_d <= depth and (r["dst"] not in visited or next_d < visited[r["dst"]]):
+                    visited[r["dst"]] = next_d
+                    queue.append((r["dst"], next_d))
+
+        affected_files = set()
+        affected_tests = set()
+        affected_units = set()
+        affected_ops = set()
+        affected_cmds = set()
+        affected_events = set()
+        affected_reqs = set()
+        affected_tables = set()
+
+        placeholders = ",".join("?" * len(visited))
+        for r in self.conn.execute(f"SELECT id, kind, name, qualified_name, file, unit, metadata_json FROM nodes WHERE id IN ({placeholders})", list(visited.keys())):
+            k = r["kind"]
+            if r["unit"]:
+                affected_units.add(r["unit"])
+            if k == "file":
+                meta = json.loads(r["metadata_json"] or "{}")
+                if meta.get("role") == "test":
+                    affected_tests.add(r["file"])
+                else:
+                    affected_files.add(r["file"])
+            elif k == "symbol" and r["file"]:
+                f_row = self.conn.execute("SELECT role FROM files WHERE path = ?", (r["file"],)).fetchone()
+                if f_row and f_row["role"] == "test":
+                    affected_tests.add(r["file"])
+                else:
+                    affected_files.add(r["file"])
+            elif k == "operation":
+                affected_ops.add(r["name"])
+            elif k == "command":
+                affected_cmds.add(r["name"])
+            elif k == "event":
+                affected_events.add(r["name"])
+            elif k == "requirement":
+                affected_reqs.add(r["name"])
+            elif k == "table":
+                affected_tables.add(r["qualified_name"])
+
+        return {
+            "found": True,
+            "seeds": seed_ids,
+            "unresolved": unresolved,
+            "depth": depth,
+            "units": sorted(affected_units),
+            "operations": sorted(affected_ops),
+            "commands": sorted(affected_cmds),
+            "events": sorted(affected_events),
+            "tables": sorted(affected_tables),
+            "requirements": sorted(affected_reqs),
+            "affected_files": sorted(affected_files),
+            "tests_to_run": sorted(affected_tests),
+        }
+
+    def changed_impact(self, base="origin/main", depth=2):
+        changed = set()
+        for cmd in (
+            ["git", "-C", str(self.root), "diff", "--name-only", f"{base}...HEAD"],
+            ["git", "-C", str(self.root), "diff", "--name-only"],
+            ["git", "-C", str(self.root), "diff", "--name-only", "--cached"],
+        ):
+            proc = subprocess.run(cmd, capture_output=True, check=False)
+            if proc.returncode == 0:
+                for line in proc.stdout.decode("utf-8").splitlines():
+                    if line.strip():
+                        changed.add(line.strip())
+        if not changed:
+            return {"found": True, "base": base, "changed_files": [], "impact": None}
+        res = self.impact(sorted(changed), depth=depth)
+        return {"found": True, "base": base, "changed_files": sorted(changed), "impact": res}
+
+    def trace_operation(self, target):
+        ids = self.resolve_target(target, preferred_kinds={"operation"})
+        op_id = next((i for i in ids if i.startswith("op:")), None)
+        if not op_id:
+            return {"found": False, "target": target}
+        op_node = self._row_to_node(self.conn.execute("SELECT * FROM nodes WHERE id = ?", (op_id,)).fetchone())
+
+        routes = [r["dst"] for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'routed_to'", (op_id,))]
+        handlers = set()
+        for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'handled_by'", (op_id,)):
+            handlers.add(r["dst"])
+        for rt in routes:
+            for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'handled_by'", (rt,)):
+                handlers.add(r["dst"])
+
+        commands = [r["dst"] for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'executes_command'", (op_id,))]
+        entries, events, hooks, holds, tables = set(), set(), set(), set(), set()
+        for cmd in commands:
+            for r in self.conn.execute("SELECT dst, kind FROM edges WHERE src = ?", (cmd,)):
+                if r["kind"] == "handled_by":
+                    entries.add(r["dst"])
+                elif r["kind"] == "emits_event":
+                    events.add(r["dst"])
+                elif r["kind"] == "triggers_hook":
+                    hooks.add(r["dst"])
+                elif r["kind"] in ("opens_hold", "closes_hold"):
+                    holds.add((r["kind"], r["dst"]))
+        for entry in list(entries):
+            if entry.startswith("file:"):
+                for r in self.conn.execute("SELECT dst, kind FROM edges WHERE src = ?", (entry,)):
+                    if r["kind"] == "references_table":
+                        tables.add(r["dst"])
+                    elif r["kind"] == "emits_event":
+                        events.add(r["dst"])
+
+        schemas = [r["dst"] for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'uses_schema'", (op_id,))]
+        swift_callers = [r["src"] for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'calls_operation'", (op_id,))]
+
+        # Requirements and tests touching the controllers, entries, or callers
+        related_files = set()
+        for nid in list(handlers) + list(entries) + swift_callers:
+            row = self.conn.execute("SELECT file FROM nodes WHERE id = ?", (nid,)).fetchone()
+            if row and row["file"]:
+                related_files.add(f"file:{row['file']}")
+        reqs = set()
+        tests = set()
+        for rf in related_files:
+            for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'cites_requirement'", (rf,)):
+                reqs.add(r["dst"])
+            for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'tests'", (rf,)):
+                tests.add(r["src"])
+            f_row = self.conn.execute("SELECT role, path FROM files WHERE path = ?", (rf.removeprefix("file:"),)).fetchone()
+            if f_row and f_row["role"] == "test":
+                tests.add(rf)
+
+        return {
+            "found": True,
+            "operation": op_node,
+            "routes": sorted(routes),
+            "controllers": sorted(handlers),
+            "commands": sorted(commands),
+            "transition_entries": sorted(entries),
+            "events": sorted(events),
+            "hooks": sorted(hooks),
+            "holds": [{"kind": k, "hold": h} for k, h in sorted(holds)],
+            "tables": sorted(tables),
+            "schemas": sorted(schemas),
+            "swift_callers": sorted(swift_callers),
+            "requirements": sorted(reqs),
+            "tests": sorted(tests),
+        }
+
+    def trace_requirement(self, req):
+        ids = self.resolve_target(req, preferred_kinds={"requirement"})
+        req_id = next((i for i in ids if i.startswith("req:")), None)
+        if not req_id:
+            return {"found": False, "target": req}
+        node = self._row_to_node(self.conn.execute("SELECT * FROM nodes WHERE id = ?", (req_id,)).fetchone())
+        by_unit = collections.defaultdict(list)
+        tests = []
+        adrs = []
+        for r in self.conn.execute(
+            "SELECT n.id, n.kind, n.qualified_name, n.file, n.unit, n.metadata_json "
+            "FROM edges e JOIN nodes n ON n.id = e.src WHERE e.dst = ? AND e.kind = 'cites_requirement' "
+            "ORDER BY n.unit, n.qualified_name",
+            (req_id,),
+        ):
+            meta = json.loads(r["metadata_json"] or "{}")
+            role = meta.get("role")
+            if role == "adr":
+                adrs.append(r["qualified_name"])
+            elif role == "test":
+                tests.append(r["qualified_name"])
+            else:
+                by_unit[r["unit"] or "other"].append(r["qualified_name"])
+        return {
+            "found": True,
+            "requirement": node,
+            "adrs": adrs,
+            "references_by_unit": dict(by_unit),
+            "tests": tests,
+        }
+
+    def trace_event(self, event_name):
+        ids = self.resolve_target(event_name, preferred_kinds={"event"})
+        ev_id = next((i for i in ids if i.startswith("event:")), None)
+        if not ev_id:
+            return {"found": False, "target": event_name}
+        node = self._row_to_node(self.conn.execute("SELECT * FROM nodes WHERE id = ?", (ev_id,)).fetchone())
+        payload_files = [r["dst"] for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'schema_file'", (ev_id,))]
+        emitters = []
+        readers = []
+        tests = []
+        for r in self.conn.execute(
+            "SELECT e.kind AS ekind, n.id, n.kind, n.qualified_name, n.unit, n.metadata_json "
+            "FROM edges e JOIN nodes n ON n.id = e.src WHERE e.dst = ? ORDER BY e.kind, n.qualified_name",
+            (ev_id,),
+        ):
+            meta = json.loads(r["metadata_json"] or "{}")
+            if meta.get("role") == "test":
+                tests.append(r["qualified_name"])
+            elif r["ekind"] == "emits_event":
+                emitters.append({"id": r["id"], "kind": r["kind"], "name": r["qualified_name"]})
+            else:
+                readers.append({"id": r["id"], "kind": r["kind"], "name": r["qualified_name"], "unit": r["unit"]})
+        return {
+            "found": True,
+            "event": node,
+            "payload_schemas": sorted(payload_files),
+            "emitters": emitters,
+            "references": readers,
+            "tests": sorted(set(tests)),
+        }
+
+    def trace_table(self, table_name):
+        ids = self.resolve_target(table_name, preferred_kinds={"table"})
+        t_ids = [i for i in ids if i.startswith("table:")]
+        if not t_ids:
+            return {"found": False, "target": table_name}
+        results = []
+        for tid in t_ids:
+            node = self._row_to_node(self.conn.execute("SELECT * FROM nodes WHERE id = ?", (tid,)).fetchone())
+            fk_out = [
+                {"table": r["dst"], "metadata": json.loads(r["metadata_json"] or "{}")}
+                for r in self.conn.execute("SELECT dst, metadata_json FROM edges WHERE src = ? AND kind = 'foreign_key'", (tid,))
+            ]
+            fk_in = [
+                {"table": r["src"], "metadata": json.loads(r["metadata_json"] or "{}")}
+                for r in self.conn.execute("SELECT src, metadata_json FROM edges WHERE dst = ? AND kind = 'foreign_key'", (tid,))
+            ]
+            models = [r["src"] for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'maps_table'", (tid,))]
+            refs = [r["src"] for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'references_table'", (tid,))]
+            results.append({
+                "table": node,
+                "foreign_keys_out": fk_out,
+                "foreign_keys_in": fk_in,
+                "models": sorted(models),
+                "referenced_by": sorted(refs),
+            })
+        return {"found": True, "tables": results}
+
+    def shortest_path(self, source, target, max_depth=6):
+        s_ids = self.resolve_target(source)
+        t_ids = self.resolve_target(target)
+        if not s_ids or not t_ids:
+            return {"found": False, "source": source, "target": target, "resolved_source": s_ids, "resolved_target": t_ids}
+        start, goal = s_ids[0], t_ids[0]
+        if start == goal:
+            return {"found": True, "path": [start], "hops": []}
+
+        # Undirected BFS avoiding noisy unit hubs
+        parent = {start: None}
+        queue = collections.deque([(start, 0)])
+        while queue:
+            cur, d = queue.popleft()
+            if d >= max_depth:
+                continue
+            for row in self.conn.execute(
+                "SELECT src, dst, kind FROM edges WHERE src = ? OR dst = ?",
+                (cur, cur),
+            ):
+                if row["kind"] == "belongs_to":
+                    continue
+                nxt = row["dst"] if row["src"] == cur else row["src"]
+                if nxt.startswith("unit:") and nxt != goal:
+                    continue
+                if nxt not in parent:
+                    parent[nxt] = (cur, row["src"], row["dst"], row["kind"])
+                    if nxt == goal:
+                        hops = []
+                        node_cur = goal
+                        while parent[node_cur] is not None:
+                            prev, esrc, edst, ekind = parent[node_cur]
+                            hops.append({"src": esrc, "dst": edst, "kind": ekind})
+                            node_cur = prev
+                        hops.reverse()
+                        return {"found": True, "source": start, "target": goal, "length": len(hops), "hops": hops}
+                    queue.append((nxt, d + 1))
+        return {"found": False, "source": start, "target": goal, "max_depth": max_depth}
+
+    def unit_deps(self, unit_filter=None):
+        units = []
+        for row in self.conn.execute("SELECT name, metadata_json FROM nodes WHERE kind = 'unit' ORDER BY name"):
+            meta = json.loads(row["metadata_json"] or "{}")
+            if not meta.get("declared"):
+                continue
+            uname = row["name"]
+            if unit_filter and uname != unit_filter:
+                continue
+            observed_imports = [
+                r["target_unit"]
+                for r in self.conn.execute(
+                    "SELECT DISTINCT CASE WHEN e.dst LIKE 'unit:%' THEN substr(e.dst, 6) ELSE n2.unit END AS target_unit "
+                    "FROM edges e "
+                    "JOIN nodes n1 ON n1.id = e.src "
+                    "JOIN nodes n2 ON n2.id = e.dst "
+                    "WHERE n1.unit = ? AND e.kind = 'imports' "
+                    "AND (CASE WHEN e.dst LIKE 'unit:%' THEN substr(e.dst, 6) ELSE n2.unit END) != ? "
+                    "ORDER BY target_unit",
+                    (uname, uname),
+                )
+            ]
+            op_calls = self.conn.execute(
+                "SELECT COUNT(DISTINCT e.dst) FROM edges e JOIN nodes n ON n.id = e.src "
+                "WHERE n.unit = ? AND e.kind = 'calls_operation'",
+                (uname,),
+            ).fetchone()[0]
+            units.append({
+                "unit": uname,
+                "folder": meta.get("folder"),
+                "allowed_imports": meta.get("allowed_imports", []),
+                "observed_imports": observed_imports,
+                "api_operations_called": op_calls,
+            })
+        return {"units": units}
+
+
+# ---------------------------------------------------------------------------
+# Compact Text Formatting (token-efficient for terminal agents)
+# ---------------------------------------------------------------------------
+
+def format_text(command, data):
+    if command == "build":
+        m = data.get("meta", {})
+        return (
+            f"Code graph {data.get('action')}: {data.get('db')}\n"
+            f"  head={m.get('git_head', '')[:12]} files={m.get('file_count')} "
+            f"nodes={m.get('node_count')} edges={m.get('edge_count')}"
+        )
+
+    if command == "status":
+        m = data["meta"]
+        lines = [
+            f"DB: {data['db']} ({data['refresh']})",
+            f"HEAD: {m.get('git_head', '')[:12]}  Built: {m.get('built_at')}  "
+            f"Files: {m.get('file_count')}  Nodes: {m.get('node_count')}  Edges: {m.get('edge_count')}",
+            "Nodes: " + ", ".join(f"{k}={v}" for k, v in data["nodes_by_kind"].items()),
+            "Edges: " + ", ".join(f"{k}={v}" for k, v in data["edges_by_kind"].items()),
+        ]
+        return "\n".join(lines)
+
+    if command == "summary":
+        m = data["meta"]
+        nbk = data["nodes_by_kind"]
+        lines = [
+            f"# Leverage Code Graph ({m.get('git_head', '')[:12]})",
+            f"Files: {m.get('file_count')} | Nodes: {m.get('node_count')} | Edges: {m.get('edge_count')}",
+            "",
+            "## Contract & Domain",
+            (
+                f"operations={nbk.get('operation', 0)}, commands={nbk.get('command', 0)}, "
+                f"events={nbk.get('event', 0)}, schemas={nbk.get('schema', 0)}, "
+                f"tables={nbk.get('table', 0)}, routes={nbk.get('route', 0)}, "
+                f"requirements={nbk.get('requirement', 0)}, adrs={nbk.get('adr', 0)}, "
+                f"rules={nbk.get('rule', 0)}, hooks={nbk.get('hook', 0)}, "
+                f"holds={nbk.get('hold_reason', 0)}, providers={nbk.get('provider', 0)}, "
+                f"harnesses={nbk.get('harness', 0)}"
+            ),
+            "",
+            "## Units",
+        ]
+        for u in data["units"]:
+            if u["files"] == 0 and not u["declared"]:
+                continue
+            allow = ", ".join(u["allowed_imports"]) if u["allowed_imports"] else "nothing"
+            tag = f" [may import: {allow}]" if u["declared"] else ""
+            lines.append(f"- {u['unit']}: {u['files']} files, {u['symbols']} symbols{tag}")
+        lines.append("")
+        lines.append("## Top hub files (inbound refs)")
+        for h in data["top_hub_files"]:
+            lines.append(f"- {h['file']} ({h['unit']}, in={h['in_degree']})")
+        return "\n".join(lines)
+
+    if command == "search":
+        if not data:
+            return "No matches."
+        lines = []
+        for n in data:
+            loc = f" ({n['file']}:{n['line']})" if n.get("file") and n.get("line") else (f" ({n['file']})" if n.get("file") else "")
+            lines.append(f"[{n['kind']}] {n['id']} — {n['qualified_name']}{loc}")
+            if n.get("summary"):
+                lines.append(f"    {n['summary']}")
+        return "\n".join(lines)
+
+    if command == "inspect":
+        if not data.get("found"):
+            sugg = ", ".join(data.get("suggestions", []))
+            return f"Not found: {data.get('target')}" + (f"\nSuggestions: {sugg}" if sugg else "")
+        n = data["node"]
+        lines = [
+            f"[{n['kind']}] {n['id']}",
+            f"Name: {n['qualified_name']} | Unit: {n['unit']} | File: {n['file']}:{n['line'] or ''}",
+        ]
+        if n.get("summary"):
+            lines.append(f"Summary: {n['summary']}")
+        if data.get("other_matches"):
+            lines.append("Other matches: " + ", ".join(data["other_matches"][:5]))
+        for label, group in (("Outbound", data["outbound"]), ("Inbound", data["inbound"])):
+            if group:
+                lines.append(f"\n{label}:")
+                for ek, items in group.items():
+                    preview = ", ".join(i["id"] for i in items[:15])
+                    more = f" (+{len(items) - 15} more)" if len(items) > 15 else ""
+                    lines.append(f"  {ek} ({len(items)}): {preview}{more}")
+        return "\n".join(lines)
+
+    if command == "neighbors":
+        if not data.get("found"):
+            return f"Not found: {data.get('target')}"
+        lines = [f"Neighbors of {data['root']} (depth={data['depth']}, dir={data['direction']}, nodes={len(data['nodes'])}):"]
+        for n in data["nodes"]:
+            if n["id"] == data["root"]:
+                continue
+            lines.append(f"  d={n['distance']} [{n['kind']}] {n['id']} ({n['unit']})")
+        return "\n".join(lines)
+
+    if command == "impact":
+        if not data.get("found"):
+            return f"Not found: {data.get('targets')}"
+        lines = [
+            f"Impact for {', '.join(data['seeds'])} (depth={data['depth']}):",
+            f"  Units ({len(data['units'])}): {', '.join(data['units'])}",
+        ]
+        for key, label in (
+            ("operations", "Operations"),
+            ("commands", "Commands"),
+            ("events", "Events"),
+            ("tables", "Tables"),
+            ("requirements", "Requirements"),
+        ):
+            if data[key]:
+                lines.append(f"  {label} ({len(data[key])}): {', '.join(data[key][:20])}")
+        lines.append(f"  Affected source files ({len(data['affected_files'])}):")
+        for f in data["affected_files"][:25]:
+            lines.append(f"    - {f}")
+        if len(data["affected_files"]) > 25:
+            lines.append(f"    ... +{len(data['affected_files']) - 25} more")
+        lines.append(f"  Tests to run ({len(data['tests_to_run'])}):")
+        for t in data["tests_to_run"][:25]:
+            lines.append(f"    - {t}")
+        if len(data["tests_to_run"]) > 25:
+            lines.append(f"    ... +{len(data['tests_to_run']) - 25} more")
+        return "\n".join(lines)
+
+    if command == "changed-impact":
+        if not data["changed_files"]:
+            return f"No changed files relative to {data['base']}."
+        head = f"Changed files vs {data['base']} ({len(data['changed_files'])}): {', '.join(data['changed_files'][:15])}\n"
+        return head + format_text("impact", data["impact"])
+
+    if command == "trace-op":
+        if not data.get("found"):
+            return f"Operation not found: {data.get('target')}"
+        op = data["operation"]
+        lines = [
+            f"# Operation {op['name']}: {op['qualified_name']}",
+            f"Summary: {op['summary']}",
+        ]
+        for key, label in (
+            ("routes", "Routes"),
+            ("controllers", "Controllers"),
+            ("commands", "Commands"),
+            ("transition_entries", "Transition entries"),
+            ("events", "Events"),
+            ("hooks", "Hooks"),
+            ("tables", "Tables"),
+            ("schemas", "OpenAPI schemas"),
+            ("swift_callers", "Swift callers"),
+            ("requirements", "Requirements"),
+            ("tests", "Tests"),
+        ):
+            vals = data[key]
+            if vals:
+                lines.append(f"  {label} ({len(vals)}): {', '.join(vals[:20])}" + (f" (+{len(vals) - 20} more)" if len(vals) > 20 else ""))
+        if data["holds"]:
+            lines.append("  Holds: " + ", ".join(f"{h['kind']}:{h['hold']}" for h in data["holds"]))
+        return "\n".join(lines)
+
+    if command == "trace-req":
+        if not data.get("found"):
+            return f"Requirement not found: {data.get('target')}"
+        req = data["requirement"]
+        lines = [f"# {req['name']} ({req['file']}:{req['line']})", f"Summary: {req['summary']}"]
+        if data["adrs"]:
+            lines.append("  ADRs: " + ", ".join(data["adrs"]))
+        for u, items in data["references_by_unit"].items():
+            lines.append(f"  [{u}] ({len(items)}): {', '.join(items[:15])}" + (f" (+{len(items) - 15} more)" if len(items) > 15 else ""))
+        if data["tests"]:
+            lines.append(f"  Tests ({len(data['tests'])}): {', '.join(data['tests'][:15])}")
+        return "\n".join(lines)
+
+    if command == "trace-event":
+        if not data.get("found"):
+            return f"Event not found: {data.get('target')}"
+        ev = data["event"]
+        lines = [f"# Event {ev['name']}", f"Summary: {ev['summary']}"]
+        if data["payload_schemas"]:
+            lines.append("  Schemas: " + ", ".join(data["payload_schemas"]))
+        if data["emitters"]:
+            lines.append("  Emitters: " + ", ".join(e["id"] for e in data["emitters"][:20]))
+        if data["references"]:
+            lines.append("  References: " + ", ".join(r["id"] for r in data["references"][:20]))
+        if data["tests"]:
+            lines.append(f"  Tests ({len(data['tests'])}): {', '.join(data['tests'][:15])}")
+        return "\n".join(lines)
+
+    if command == "trace-table":
+        if not data.get("found"):
+            return f"Table not found: {data.get('target')}"
+        lines = []
+        for entry in data["tables"]:
+            t = entry["table"]
+            cols = t["metadata"].get("columns", [])
+            lines.append(f"# Table {t['qualified_name']} ({t['file']}:{t['line']})")
+            lines.append(f"  Columns ({len(cols)}): {', '.join(cols[:25])}" + (" ..." if len(cols) > 25 else ""))
+            if entry["foreign_keys_out"]:
+                lines.append("  FK -> : " + ", ".join(f"{fk['table']}({fk['metadata'].get('column', '')})" for fk in entry["foreign_keys_out"]))
+            if entry["foreign_keys_in"]:
+                lines.append("  FK <- : " + ", ".join(f"{fk['table']}({fk['metadata'].get('column', '')})" for fk in entry["foreign_keys_in"]))
+            if entry["models"]:
+                lines.append("  Models: " + ", ".join(entry["models"]))
+            if entry["referenced_by"]:
+                lines.append(f"  Referenced by ({len(entry['referenced_by'])}): {', '.join(entry['referenced_by'][:20])}")
+        return "\n".join(lines)
+
+    if command == "path":
+        if not data.get("found"):
+            return f"No path found between {data.get('source')} and {data.get('target')}."
+        lines = [f"Shortest path ({data['length']} hops): {data['source']} <-> {data['target']}"]
+        for h in data["hops"]:
+            lines.append(f"  {h['src']} --[{h['kind']}]--> {h['dst']}")
+        return "\n".join(lines)
+
+    if command == "unit-deps":
+        lines = ["# Declared code unit dependencies (AR-005)"]
+        for u in data["units"]:
+            allow = ", ".join(u["allowed_imports"]) or "nothing"
+            obs = ", ".join(u["observed_imports"]) or "none"
+            ops = f", calls {u['api_operations_called']} API ops" if u["api_operations_called"] else ""
+            lines.append(f"- {u['unit']} ({u['folder']}): allowed=[{allow}] | observed=[{obs}]{ops}")
+        return "\n".join(lines)
+
+    return json.dumps(data, indent=2)
+
+
+# ---------------------------------------------------------------------------
+# CLI Entrypoint
+# ---------------------------------------------------------------------------
+
+def build_parser():
+    default_root = str(Path(__file__).resolve().parent.parent)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--root", default=default_root, help="Repository root directory")
+    common.add_argument("--db", default=None, help="Path to SQLite graph file (default: <root>/.code-graph/graph.sqlite)")
+    common.add_argument("--no-refresh", action="store_true", help="Query existing DB without checking file freshness")
+    common.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
+
+    parser = argparse.ArgumentParser(description="Leverage repository code and contract graph CLI")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_build = sub.add_parser("build", parents=[common], help="Build or refresh the SQLite code graph")
+    p_build.add_argument("--force", action="store_true", help="Force a full clean rebuild")
+
+    sub.add_parser("status", parents=[common], help="Show index status and counts")
+    sub.add_parser("summary", parents=[common], help="Show high-level repository map and top hubs")
+
+    p_search = sub.add_parser("search", parents=[common], help="Search nodes across code, contract, schema, and docs")
+    p_search.add_argument("query")
+    p_search.add_argument("--kind", default=None)
+    p_search.add_argument("--unit", default=None)
+    p_search.add_argument("--limit", type=int, default=20)
+
+    p_inspect = sub.add_parser("inspect", parents=[common], help="Inspect a node and its inbound/outbound edges")
+    p_inspect.add_argument("target")
+
+    p_neigh = sub.add_parser("neighbors", parents=[common], help="Traverse neighbors of a node")
+    p_neigh.add_argument("target")
+    p_neigh.add_argument("--depth", type=int, default=1)
+    p_neigh.add_argument("--direction", choices=("both", "in", "out"), default="both")
+    p_neigh.add_argument("--edge-kind", default=None)
+    p_neigh.add_argument("--limit", type=int, default=100)
+
+    p_imp = sub.add_parser("impact", parents=[common], help="Compute blast radius and tests to run for targets")
+    p_imp.add_argument("targets", nargs="+")
+    p_imp.add_argument("--depth", type=int, default=2)
+
+    p_chg = sub.add_parser("changed-impact", parents=[common], help="Compute blast radius for current git diff")
+    p_chg.add_argument("--base", default="origin/main")
+    p_chg.add_argument("--depth", type=int, default=2)
+
+    p_op = sub.add_parser("trace-op", parents=[common], help="Trace an HTTP operation end to end across API, contract, DB, Swift, and tests")
+    p_op.add_argument("target")
+
+    p_req = sub.add_parser("trace-req", parents=[common], help="Trace a PRD requirement (FR-/NFR-/HA-) across ADRs, code, and tests")
+    p_req.add_argument("target")
+
+    p_ev = sub.add_parser("trace-event", parents=[common], help="Trace an event type across schemas, commands, emitters, and tests")
+    p_ev.add_argument("target")
+
+    p_tbl = sub.add_parser("trace-table", parents=[common], help="Trace a database table across foreign keys, models, and references")
+    p_tbl.add_argument("target")
+
+    p_path = sub.add_parser("path", parents=[common], help="Find shortest path between two nodes")
+    p_path.add_argument("source")
+    p_path.add_argument("target")
+    p_path.add_argument("--max-depth", type=int, default=6)
+
+    p_ud = sub.add_parser("unit-deps", parents=[common], help="Show declared vs observed code unit dependencies")
+    p_ud.add_argument("--unit", default=None)
+
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    root = Path(args.root).resolve()
+    db_path = Path(args.db) if args.db else (root / DEFAULT_DB_REL)
+
+    if args.command == "build":
+        res = ensure_fresh(root, db_path, force=args.force, refresh=True)
+        print(json.dumps(res, indent=2) if args.as_json else format_text("build", res))
+        return 0
+
+    with CodeGraphQuery(root, db_path=db_path, refresh=not args.no_refresh) as g:
+        if args.command == "status":
+            data = g.status()
+        elif args.command == "summary":
+            data = g.summary()
+        elif args.command == "search":
+            data = g.search(args.query, kind=args.kind, unit=args.unit, limit=args.limit)
+        elif args.command == "inspect":
+            data = g.inspect(args.target)
+        elif args.command == "neighbors":
+            data = g.neighbors(args.target, depth=args.depth, direction=args.direction, edge_kind=args.edge_kind, limit=args.limit)
+        elif args.command == "impact":
+            data = g.impact(args.targets, depth=args.depth)
+        elif args.command == "changed-impact":
+            data = g.changed_impact(base=args.base, depth=args.depth)
+        elif args.command == "trace-op":
+            data = g.trace_operation(args.target)
+        elif args.command == "trace-req":
+            data = g.trace_requirement(args.target)
+        elif args.command == "trace-event":
+            data = g.trace_event(args.target)
+        elif args.command == "trace-table":
+            data = g.trace_table(args.target)
+        elif args.command == "path":
+            data = g.shortest_path(args.source, args.target, max_depth=args.max_depth)
+        elif args.command == "unit-deps":
+            data = g.unit_deps(unit_filter=args.unit)
+        else:
+            parser.error(f"Unknown command: {args.command}")
+            return 2
+
+    print(json.dumps(data, indent=2) if args.as_json else format_text(args.command, data))
+    if isinstance(data, dict) and data.get("found") is False:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

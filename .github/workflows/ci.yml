@@ -619,6 +619,8 @@ jobs:
         run: python3 -I scripts/check_imports.py
       - name: Self-test of the import check
         run: python3 -I scripts/test_check_imports.py
+      - name: Self-test of the local code graph and MCP server
+        run: python3 -I scripts/test_code_graph.py
       # No tracked file names a real user's home folder (/Users/<name>,
       # /home/<name>): only the made-up names tests and docs use.
       - name: No home folder in the tree

@@ -351,7 +351,10 @@ research, and the following code and checks.
   runner and runs the conformance suites and a stand-in run of it; FR-076),
   `speed_run.sh`, `secret_scan.py`, `make_env.py` (makes `.env` with
   values of its own), `check_home_paths.py`, `generate_swift_contract.py`,
-  `app_compose.py`, `changelog.py` (checks, renders and releases the
+  `app_compose.py`, `code_graph.py` (builds and queries the gitignored local
+  SQLite code and contract graph under `.code-graph/graph.sqlite`),
+  `code_graph_mcp.py` (optional read-only stdio MCP server for that graph),
+  `changelog.py` (checks, renders and releases the
   changelog fragments in `changelog.d/`), and the maintainer's runs on
   real tools,
   `eval_rule.sh` (both suites, scored by `eval_score.py`),
@@ -393,6 +396,11 @@ Read [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) before any work. It
 says which milestone is in flight, how the build is being run, and what is
 waiting for the owner. A pull request that starts, finishes or changes the
 plan for a milestone updates it.
+
+To orient quickly or trace an operation, requirement, event, table or change
+blast radius across Ruby, Swift, the contract and docs, query the local code
+graph with `python3 -I scripts/code_graph.py` (see the
+[code-graph skill](.agents/skills/code-graph/SKILL.md)).
 
 ## Source of truth
 
@@ -513,6 +521,7 @@ python3 -I scripts/changelog.py --check --base origin/main  # changelog.d/ fragm
 python3 -I scripts/test_changelog.py                 # self-test of that script
 python3 scripts/check_imports.py                     # dependency directions
 python3 scripts/test_check_imports.py                # self-test of that check
+python3 -I scripts/test_code_graph.py                # self-test of the local code graph and MCP server
 python3 scripts/check_registry.py                    # PRD lists vs the registry
 python3 scripts/test_check_registry.py               # self-test of that check
 python3 -I scripts/check_provider_ids.py             # provider IDs in the contract, provider names in code
