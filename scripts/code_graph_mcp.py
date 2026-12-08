@@ -22,17 +22,29 @@ sys.path[:] = [
 ]
 
 import argparse  # noqa: E402
+import hashlib  # noqa: E402
 import importlib.util  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 
+def _private_cg_module_name(target_real):
+    digest = hashlib.sha256(target_real.encode("utf-8", errors="surrogateescape")).hexdigest()[:16]
+    return f"_leverage_code_graph_core_{digest}"
+
+
 def _load_code_graph():
-    spec = importlib.util.spec_from_file_location("code_graph", os.path.join(_HERE, "code_graph.py"))
+    target = os.path.join(_HERE, "code_graph.py")
+    target_real = os.path.realpath(target)
+    mod_name = _private_cg_module_name(target_real)
+    existing = sys.modules.get(mod_name)
+    if existing is not None:
+        return existing
+    spec = importlib.util.spec_from_file_location(mod_name, target)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod
+    return sys.modules.setdefault(mod_name, mod)
 
 
 CG = _load_code_graph()
@@ -48,6 +60,13 @@ MAX_ARG_STR_LEN = 2048
 MAX_IMPACT_TARGETS = 50
 _EOF = object()
 _DIGITS_RE = re.compile(rb"^[0-9]+$")
+# RFC 9110 Section 5.6.2 field-name token grammar (1*tchar immediately followed by ':'; no whitespace before ':').
+_LSP_HEADER_RE = re.compile(rb"^([!#$%&'*+\-.^_`|~0-9A-Za-z]+):")
+# Detect malformed LSP header lines that place whitespace before ':' or omit ':'
+# on the known `Content-Length` framing header so they fail fatally as LSP frames
+# instead of falling through to recoverable JSONL parsing.
+_MALFORMED_LSP_HEADER_RE = re.compile(rb"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+\s+:")
+_MALFORMED_CL_NO_COLON_RE = re.compile(rb"^content-length(?![:A-Za-z-])", re.IGNORECASE)
 
 
 class FrameError(Exception):
@@ -314,6 +333,14 @@ def validate_tool_arguments(name, arguments):
         if not base or base != base.strip() or base.startswith("-") or any(c in base for c in ("\x00", "\n", "\r")):
             raise InvalidToolParams(f"Invalid git base revision: {base!r}")
 
+    if name == "graph_search":
+        distinct_terms = list(dict.fromkeys(tok for tok in clean["query"].split() if tok))
+        if len(distinct_terms) > CG.MAX_SEARCH_TERMS:
+            raise InvalidToolParams(
+                f"Argument 'query' exceeds maximum of {CG.MAX_SEARCH_TERMS} distinct terms "
+                f"(got {len(distinct_terms)})"
+            )
+
     return clean
 
 
@@ -488,31 +515,6 @@ def handle_request(root, db_path, msg):
     }
 
 
-def _drain_line(stream, max_drain=MAX_FRAME_BYTES * 4):
-    """Consume remaining bytes of an oversized line in bounded chunks until newline or EOF."""
-    drained = 0
-    while drained < max_drain:
-        chunk = stream.readline(65536)
-        if not chunk:
-            return False
-        drained += len(chunk)
-        if chunk.endswith(b"\n"):
-            return True
-    return False
-
-
-def _drain_headers(stream):
-    """Consume remaining header lines up to the blank separator line (bounded)."""
-    for _ in range(MAX_HEADER_LINES):
-        hdr = stream.readline(MAX_HEADER_LINE_BYTES + 1)
-        if not hdr or hdr in (b"\r\n", b"\n"):
-            return True
-        if len(hdr) > MAX_HEADER_LINE_BYTES and not hdr.endswith(b"\n"):
-            _drain_line(stream)
-            return False
-    return False
-
-
 def _check_json_depth(text, max_depth=MAX_JSON_DEPTH):
     depth = 0
     in_str = False
@@ -555,6 +557,33 @@ def _read_exact(stream, length):
     return bytes(buf)
 
 
+_CTRL_AND_SPACE = bytes(range(0x21)) + b"\x7f"
+
+
+def _strip_single_eol(raw):
+    if raw.endswith(b"\r\n"):
+        return raw[:-2]
+    if raw.endswith(b"\n"):
+        return raw[:-1]
+    return raw
+
+
+def _parse_header_value(raw_val):
+    """Trim HTTP OWS (SP/HTAB) only and reject invalid control bytes (RFC 9110 §5.5)."""
+    val = raw_val.strip(b" \t")
+    if any((b < 0x20 and b != 0x09) or b == 0x7F for b in val):
+        raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
+    return val
+
+
+def _is_lsp_header_like(raw):
+    return bool(
+        _LSP_HEADER_RE.match(raw)
+        or _MALFORMED_LSP_HEADER_RE.match(raw)
+        or _MALFORMED_CL_NO_COLON_RE.match(raw)
+    )
+
+
 def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
     """Read one JSON-RPC message (newline-delimited JSON or Content-Length framed)."""
     while True:
@@ -562,43 +591,57 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
         if not line:
             return _EOF, "jsonl"
         if len(line) > max_frame_bytes:
-            resynced = line.endswith(b"\n") or _drain_line(stream)
+            lead = line.lstrip(_CTRL_AND_SPACE)
+            is_lsp_hdr = _is_lsp_header_like(lead)
             raise FrameError(
                 f"Frame exceeds maximum size ({max_frame_bytes} bytes)",
-                code=-32600,
-                framing="jsonl",
-                fatal=not resynced,
+                code=-32700,
+                framing="lsp" if is_lsp_hdr else "jsonl",
+                fatal=True,
             )
+        line_no_eol = _strip_single_eol(line)
         stripped = line.strip()
         if not stripped:
             continue
 
-        if re.match(rb"^[A-Za-z][A-Za-z0-9-]*\s*:", stripped):
+        first_hdr = _LSP_HEADER_RE.match(line_no_eol)
+        if not first_hdr:
+            if _MALFORMED_LSP_HEADER_RE.match(line_no_eol) or _MALFORMED_CL_NO_COLON_RE.match(line_no_eol):
+                raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
+            lead_stripped = line_no_eol.lstrip(_CTRL_AND_SPACE)
+            if line_no_eol and (line_no_eol[0] <= 0x20 or line_no_eol[0] == 0x7F) and _is_lsp_header_like(lead_stripped):
+                raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
+
+        if first_hdr:
             if len(line) > MAX_HEADER_LINE_BYTES:
-                _drain_headers(stream)
-                raise FrameError("Header line exceeds maximum size", code=-32600, framing="lsp", fatal=True)
-            headers = [stripped]
+                raise FrameError("Header line exceeds maximum size", code=-32700, framing="lsp", fatal=True)
+            headers = [(first_hdr.group(1).lower(), _parse_header_value(line_no_eol[first_hdr.end():]))]
             for _ in range(MAX_HEADER_LINES):
                 hdr = stream.readline(MAX_HEADER_LINE_BYTES + 1)
                 if not hdr:
                     raise FrameError("Unexpected EOF in frame headers", code=-32700, framing="lsp", fatal=True)
                 if len(hdr) > MAX_HEADER_LINE_BYTES:
-                    _drain_headers(stream)
-                    raise FrameError("Header line exceeds maximum size", code=-32600, framing="lsp", fatal=True)
+                    raise FrameError("Header line exceeds maximum size", code=-32700, framing="lsp", fatal=True)
                 if hdr in (b"\r\n", b"\n"):
                     break
-                headers.append(hdr.strip())
+                hdr_stripped = _strip_single_eol(hdr)
+                hdr_match = _LSP_HEADER_RE.match(hdr_stripped)
+                if not hdr_match:
+                    raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
+                headers.append((hdr_match.group(1).lower(), _parse_header_value(hdr_stripped[hdr_match.end():])))
             else:
                 raise FrameError("Too many headers in frame", code=-32600, framing="lsp", fatal=True)
 
             length = None
-            for hline in headers:
-                if hline.lower().startswith(b"content-length:"):
-                    raw_len = hline.split(b":", 1)[1].strip()
-                    if not _DIGITS_RE.fullmatch(raw_len):
+            for field_name, field_value in headers:
+                if field_name == b"content-length":
+                    if not _DIGITS_RE.fullmatch(field_value):
+                        raise FrameError("Invalid Content-Length header", code=-32700, framing="lsp", fatal=True)
+                    trimmed_digits = field_value.lstrip(b"0") or b"0"
+                    if len(trimmed_digits) > 20:
                         raise FrameError("Invalid Content-Length header", code=-32700, framing="lsp", fatal=True)
                     try:
-                        parsed_len = int(raw_len.decode("ascii"))
+                        parsed_len = int(trimmed_digits.decode("ascii"))
                     except ValueError as exc:
                         raise FrameError("Invalid Content-Length header", code=-32700, framing="lsp", fatal=True) from exc
                     if length is not None and length != parsed_len:
@@ -667,8 +710,14 @@ def main(argv=None):
     parser.add_argument("--root", default=default_root, help="Repository root directory")
     parser.add_argument("--db", default=None, help="Path to SQLite graph file")
     args = parser.parse_args(argv)
-    root = Path(args.root).resolve()
+    root = Path(args.root)
     db_path = Path(args.db) if args.db else (root / CG.DEFAULT_DB_REL)
+    try:
+        CG._check_raw_path_no_symlinks(root)
+        CG._check_raw_path_no_symlinks(db_path)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
     serve(root, db_path)
     return 0
 
