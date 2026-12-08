@@ -98,9 +98,11 @@ RUBY_ASSOC_RE = re.compile(r"""^\s*(belongs_to|has_many|has_one)\s+:([a-z_][a-z0
 RUBY_RUN_OP_RE = re.compile(r"""\brun\(\s*["']([a-z0-9_]+)["']\s*,\s*["']([a-z0-9_]+)["']""")
 RUBY_QUALIFIED_CONST_RE = re.compile(r"\b((?:Leverage|Hosting|V1)(?:::[A-Z][A-Za-z0-9_]*)+)\b")
 RUBY_EVENT_STR_RE = re.compile(r"""["']([a-z][a-z0-9_]*\.[a-z][a-z0-9_]*)["']""")
+RUBY_WORD_ARRAY_RE = re.compile(r"%[wW]\s*[\[\(\{<](.*?)[\]\)\}>]", re.DOTALL)
 
 # Swift patterns
 SWIFT_STRING_RE = re.compile(r'(#*)("""|")')
+SWIFT_ENUM_CASE_RE = re.compile(r"(?<![A-Za-z0-9_)\]])\.([a-z][A-Za-z0-9]{2,})\b")
 SWIFT_IMPORT_RE = re.compile(
     r"^\s*(?:@\w+(?:\([^)]*\))?\s*)*"
     r"(?:(?:public|package|internal|fileprivate|private|open)\s+)?"
@@ -220,7 +222,16 @@ def snake_to_pascal(value):
     return "".join(p[:1].upper() + p[1:] for p in value.split("_") if p)
 
 
+IRREGULAR_SINGULARS = {
+    "criteria": "criterion",
+    "evidence": "evidence",
+}
+IRREGULAR_PLURALS = {v: k for k, v in IRREGULAR_SINGULARS.items()}
+
+
 def singularize_simple(table):
+    if table in IRREGULAR_SINGULARS:
+        return IRREGULAR_SINGULARS[table]
     if table.endswith("ies") and len(table) > 3:
         return table[:-3] + "y"
     if table.endswith("ses") and len(table) > 3:
@@ -231,11 +242,17 @@ def singularize_simple(table):
 
 
 def pluralize_simple(word):
+    if word in IRREGULAR_PLURALS:
+        return IRREGULAR_PLURALS[word]
     if word.endswith("y") and len(word) > 1 and word[-2] not in "aeiou":
         return word[:-1] + "ies"
     if word.endswith(("s", "x", "z", "ch", "sh")):
         return word + "es"
     return word + "s"
+
+
+def event_to_swift_case(event_type):
+    return snake_to_camel(event_type.replace(".", "_"))
 
 
 def detect_language(rel_path):
@@ -434,6 +451,7 @@ class GraphBuilder:
         self.edges = {}
         self.units = {}  # unit_name -> (folder, set(allowed))
         self.known_events = set()
+        self.camel_to_event = {}  # swift enum case -> event_type
         self.known_operations = {}  # op_id -> op dict
         self.camel_to_op = {}  # camelCase -> op_id
         self.known_commands = set()
@@ -691,6 +709,7 @@ class GraphBuilder:
             if not ev_type:
                 continue
             self.known_events.add(ev_type)
+            self.camel_to_event[event_to_swift_case(ev_type)] = ev_type
             self.add_node(
                 f"event:{ev_type}",
                 "event",
@@ -1391,6 +1410,12 @@ class GraphBuilder:
                     edge_kind = "emits_event" if (is_entry or "emit" in line) else "references_event"
                     self.add_edge(file_node, f"event:{ev}", edge_kind, file=rel, line=lineno)
 
+        # Event names inside Ruby %w[...] / %W[...] word arrays (single- or multi-line)
+        for m_wa in RUBY_WORD_ARRAY_RE.finditer(text):
+            for tok in m_wa.group(1).split():
+                if tok in self.known_events:
+                    self.add_edge(file_node, f"event:{tok}", "references_event", file=rel)
+
         # Qualified Ruby constant references (e.g. Leverage::Holds, Leverage::Reads::Board)
         refs = set(RUBY_QUALIFIED_CONST_RE.findall(text))
         if refs:
@@ -1504,6 +1529,11 @@ class GraphBuilder:
             for ev in RUBY_EVENT_STR_RE.findall(text):
                 if ev in self.known_events:
                     self.add_edge(file_node, f"event:{ev}", "references_event", file=rel)
+            # Detect generated Swift EventType enum cases (e.g. .reviewFailed, .taskSubmitted)
+            for m_ev in SWIFT_ENUM_CASE_RE.finditer(joined_blanked):
+                ev_type = self.camel_to_event.get(m_ev.group(1))
+                if ev_type:
+                    self.add_edge(file_node, f"event:{ev_type}", "references_event", file=rel)
 
         # Store candidate Swift type tokens for Pass-2 cross-file type resolution
         if not rel.startswith("mac/Sources/LeverageKit/Generated/"):
@@ -1932,6 +1962,7 @@ def _apply_incremental(conn, root, touched, changed, removed, current_stats, cur
             builder.units[name] = (m.get("folder", ""), set(m.get("allowed_imports", [])))
         elif k == "event":
             builder.known_events.add(name)
+            builder.camel_to_event[event_to_swift_case(name)] = name
         elif k == "operation":
             builder.known_operations[name] = m
             builder.camel_to_op[snake_to_camel(name)] = name

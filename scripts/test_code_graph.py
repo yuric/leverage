@@ -211,6 +211,11 @@ CREATE TABLE public.tasks (
     state text NOT NULL
 );
 
+CREATE TABLE public.criteria (
+    id uuid NOT NULL,
+    task_id uuid NOT NULL
+);
+
 ALTER TABLE ONLY public.tasks
     ADD CONSTRAINT fk_tasks_workspace FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id);
 """,
@@ -274,6 +279,7 @@ end
       class Claim < Entry
         def perform(ctx)
           Task.where(state: "ready").first
+          Criterion.where(task_id: 1).count
           ctx.emit("task.claimed", {})
         end
       end
@@ -302,8 +308,9 @@ end
         "api/lib/leverage/replay.rb",
         """module Leverage
   class Replay
+    EVENTS = %w[task.claimed].freeze
     def apply(ev)
-      return if ev == "task.claimed"
+      return if EVENTS.include?(ev)
     end
   end
 end
@@ -341,6 +348,7 @@ public struct AgentClient {
 
 public struct TaskBoardView {
     let client: AgentClient
+    let important = [.taskClaimed]
     public func refresh() {}
 }
 """,
@@ -408,6 +416,7 @@ class FixtureCodeGraphTests(unittest.TestCase):
             self.assertIn("event:task.claimed", tr["events"])
             self.assertIn("hook:task.before_claim", tr["hooks"])
             self.assertIn("table:api:tasks", tr["tables"])
+            self.assertIn("table:api:criteria", tr["tables"])
             self.assertIn("schema:ClaimResult", tr["schemas"])
             self.assertIn("file:mac/Sources/LeverageKit/AgentClient.swift", tr["swift_callers"])
             self.assertIn("req:FR-001", tr["requirements"])
@@ -427,6 +436,7 @@ class FixtureCodeGraphTests(unittest.TestCase):
             self.assertIn("file:api/lib/leverage/transitions/entries/claim.rb", emitter_ids)
             ref_ids = {r["id"] for r in ev["references"]}
             self.assertIn("file:api/lib/leverage/replay.rb", ref_ids)
+            self.assertIn("file:mac/Sources/LeverageApp/TaskBoardView.swift", ref_ids)
 
             tbl = g.trace_table("tasks")
             self.assertTrue(tbl["found"])
@@ -594,6 +604,15 @@ class LiveRepositoryCodeGraphTests(unittest.TestCase):
         api_tasks = next(t for t in tbl["tables"] if t["table"]["id"] == "table:api:tasks")
         self.assertIn("file:api/app/models/task.rb", api_tasks["models"])
         self.assertGreaterEqual(len(api_tasks["foreign_keys_in"]), 10)
+
+        # Verify %w[...] event arrays, Swift .camelCase event enums, and irregular criteria plural
+        ev = self.graph.trace_event("review.failed")
+        self.assertTrue(ev["found"])
+        ref_ids = {r["id"] for r in ev["references"]}
+        self.assertIn("file:api/lib/leverage/reclaim_wait.rb", ref_ids)
+        self.assertIn("file:mac/Sources/LeverageApp/TaskPage/TaskLog.swift", ref_ids)
+        gv = self.graph.trace_operation("give_verdict")
+        self.assertIn("table:api:criteria", gv["tables"])
 
 
 if __name__ == "__main__":
