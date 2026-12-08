@@ -1542,6 +1542,187 @@ export function boot() {}
                 self.assertIn(edge["src"], node_ids)
                 self.assertIn(edge["dst"], node_ids)
 
+    def test_grandparent_symlink_rejected_and_corrupt_default_cache_recovers_on_force(self):
+        # B2: Grandparent symlink must be rejected even when nearest existing ancestor is a real dir.
+        with tempfile.TemporaryDirectory() as outer_tmp:
+            outer = Path(outer_tmp)
+            real_target = outer / "real_target"
+            (real_target / "real_sub").mkdir(parents=True)
+            link_dir = outer / "evil_link"
+            os.symlink(real_target, link_dir)
+            with self.assertRaises(ValueError):
+                CG.ensure_fresh(self.root, link_dir / "real_sub" / "new_sub" / "graph.sqlite")
+
+        # B2 (macOS): /tmp -> private/tmp OS root alias must not be falsely rejected.
+        if sys.platform == "darwin":
+            mac_tmp_db = Path("/tmp") / f"leverage_cg_test_{os.getpid()}.sqlite"
+            try:
+                res = CG.ensure_fresh(self.root, mac_tmp_db, force=True)
+                self.assertEqual(res["action"], "rebuilt")
+            finally:
+                for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                    Path(str(mac_tmp_db) + suf).unlink(missing_ok=True)
+
+        # B3: Truncated or 0-byte default cache recovers under build --force,
+        # while arbitrary user files and foreign SQLite DBs remain refused.
+        self.db.parent.mkdir(parents=True, exist_ok=True)
+        self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
+        res = CG.ensure_fresh(self.root, self.db, force=True)
+        self.assertEqual(res["action"], "rebuilt")
+
+        self.db.write_bytes(b"")
+        res2 = CG.ensure_fresh(self.root, self.db, force=True)
+        self.assertEqual(res2["action"], "rebuilt")
+
+        # Non-SQLite file must still be refused even under --force
+        self.db.write_text("not a sqlite database", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            CG.ensure_fresh(self.root, self.db, force=True)
+
+    def test_wal_checkpoint_truncates_and_parsers_handle_edge_cases(self):
+        # H1: Repeated live rebuilds should leave -wal truncated (<= 4 KiB).
+        for _ in range(3):
+            CG.ensure_fresh(self.root, self.db, force=True)
+        wal_path = Path(str(self.db) + "-wal")
+        if wal_path.exists():
+            self.assertEqual(wal_path.stat().st_size, 0)
+
+        # H2: Ruby one-line class, class << self, paired %w delimiters, Swift single-line struct & @Test
+        _write(
+            self.root,
+            "api/lib/leverage/sample_edge.rb",
+            """module Leverage
+  module SampleEdge
+    class CustomErr < StandardError; end
+    PIPE_EVENTS = %w|task.claimed|.freeze
+    NESTED_EVENTS = %w[a(b) task.claimed].freeze
+    class << self
+      def helper_one
+        Task.order(:id).first
+      end
+    end
+  end
+end
+""",
+        )
+        _write(
+            self.root,
+            "mac/Sources/LeverageApp/SingleLineBox.swift",
+            """import LeverageKit
+public struct SingleLineBox { let value: Int }
+public struct NextType {
+    public func runBox() {}
+}
+""",
+        )
+        _write(
+            self.root,
+            "mac/Tests/LeverageKitTests/SwiftTestingSampleTests.swift",
+            """import Testing
+import LeverageKit
+
+struct SwiftTestingSampleTests {
+    @Test("claims a task cleanly")
+    func claimsCleanly() {}
+
+    @Test func inlineAttrCase() {}
+}
+""",
+        )
+        subprocess.run(["git", "-C", str(self.root), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "parser edge cases"], check=True)
+
+        CG.ensure_fresh(self.root, self.db)
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+            # One-line class must not pollute helper_one scope; class << self must mark class_method
+            rows = g.conn.execute(
+                "SELECT qualified_name, metadata_json FROM nodes WHERE file = 'api/lib/leverage/sample_edge.rb' AND name = 'helper_one'"
+            ).fetchall()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["qualified_name"], "Leverage::SampleEdge.helper_one")
+            self.assertTrue(json.loads(rows[0]["metadata_json"])["class_method"])
+
+            # Paired %w delimiters resolved task.claimed
+            ev_edges = g.conn.execute(
+                "SELECT dst FROM edges WHERE src = 'file:api/lib/leverage/sample_edge.rb' AND kind = 'references_event'"
+            ).fetchall()
+            self.assertIn("event:task.claimed", {r["dst"] for r in ev_edges})
+
+            # Swift single-line struct must not nest NextType inside SingleLineBox
+            next_rows = g.conn.execute(
+                "SELECT qualified_name FROM nodes WHERE file = 'mac/Sources/LeverageApp/SingleLineBox.swift' AND name = 'NextType'"
+            ).fetchall()
+            self.assertEqual([r["qualified_name"] for r in next_rows], ["LeverageApp.NextType"])
+
+            # Swift Testing @Test functions indexed
+            st_funcs = {
+                r["name"]
+                for r in g.conn.execute(
+                    "SELECT name FROM nodes WHERE file = 'mac/Tests/LeverageKitTests/SwiftTestingSampleTests.swift' AND kind = 'symbol'"
+                ).fetchall()
+            }
+            self.assertIn("claimsCleanly", st_funcs)
+            self.assertIn("inlineAttrCase", st_funcs)
+
+            # H4: FTS5 1000-token query is bounded and fast; NUL & quote queries do not explode
+            t0 = time.monotonic()
+            _ = g.search("a " * 1000, limit=5)
+            self.assertLess(time.monotonic() - t0, 0.5)
+            self.assertEqual(g.search("task\x00claimed"), [])
+            self.assertEqual(g.search('nonexistent"quoted'), [])
+
+            # M4: unit_deps exposes violations list
+            ud = g.unit_deps()
+            self.assertTrue(all("violations" in u for u in ud["units"]))
+
+    def test_changed_impact_handles_deleted_files_and_cli_bounds(self):
+        # H3: Deleting a tracked entry file must still report downstream blast radius
+        CG.ensure_fresh(self.root, self.db)
+        (self.root / "api/lib/leverage/transitions/entries/claim.rb").unlink()
+        with CG.CodeGraphQuery(self.root, db_path=self.db) as g:
+            ci = g.changed_impact(base="HEAD")
+            self.assertTrue(ci["found"])
+            self.assertIn("api/lib/leverage/transitions/entries/claim.rb", ci.get("deleted_files", []))
+            self.assertIsNotNone(ci["impact"])
+            self.assertTrue(ci["impact"]["found"])
+            self.assertIn("claim_next_task", ci["impact"]["operations"])
+            self.assertIn("api/test/engine/entries/claim_test.rb", ci["impact"]["tests_to_run"])
+
+        # M5: CLI rejects out-of-range numeric bounds
+        bad = subprocess.run(
+            [sys.executable, "-I", str(REPO_ROOT / "scripts/code_graph.py"), "impact", "claim_next_task", "--depth", "99", "--root", str(self.root), "--db", str(self.db)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(bad.returncode, 2)
+
+    def test_mcp_protocol_strictness_and_arbitrary_lsp_headers(self):
+        CG.ensure_fresh(self.root, self.db)
+        # Missing/invalid jsonrpc, explicit id=null, oversized protocolVersion
+        requests = [
+            {"id": 1, "method": "ping"},
+            {"jsonrpc": "1.0", "id": 2, "method": "ping"},
+            {"jsonrpc": "2.0", "id": None, "method": "ping"},
+            {"jsonrpc": "2.0", "id": 3, "method": "initialize", "params": {"protocolVersion": "x" * 100}},
+        ]
+        in_buf = io.BytesIO(("\n".join(json.dumps(r) for r in requests) + "\n").encode("utf-8"))
+        out_buf = io.BytesIO()
+        MCP.serve(self.root, self.db, stdin=in_buf, stdout=out_buf)
+        replies = [json.loads(line) for line in out_buf.getvalue().decode("utf-8").splitlines() if line.strip()]
+        self.assertEqual(len(replies), 4)
+        self.assertEqual(replies[0]["error"]["code"], -32600)
+        self.assertEqual(replies[1]["error"]["code"], -32600)
+        self.assertEqual(replies[2]["error"]["code"], -32600)
+        self.assertEqual(replies[3]["error"]["code"], -32602)
+
+        # Arbitrary leading LSP header before Content-Length
+        body = json.dumps({"jsonrpc": "2.0", "id": 7, "method": "ping"}).encode("utf-8")
+        frame = f"X-Custom: ok\r\nContent-Length: {len(body)}\r\n\r\n".encode("ascii") + body
+        lsp_out = io.BytesIO()
+        MCP.serve(self.root, self.db, stdin=io.BytesIO(frame), stdout=lsp_out)
+        self.assertIn(b'"id":7', lsp_out.getvalue())
+
 
 class LiveRepositoryCodeGraphTests(unittest.TestCase):
     @classmethod
@@ -1662,6 +1843,27 @@ class LiveRepositoryCodeGraphTests(unittest.TestCase):
             "SELECT id FROM nodes WHERE kind = 'symbol' AND metadata_json LIKE '%\"Codabl\"%'"
         ).fetchall()
         self.assertEqual(codabl, [])
+
+        # 5. Live parser accuracy regressions (H2):
+        # - api/lib/leverage/transitions/table.rb methods not mis-scoped under UnknownCommand
+        bad_table_syms = self.graph.conn.execute(
+            "SELECT qualified_name FROM nodes WHERE file = 'api/lib/leverage/transitions/table.rb' AND qualified_name LIKE '%UnknownCommand#%'"
+        ).fetchall()
+        self.assertEqual(bad_table_syms, [])
+        # - table:api:jobs has real callers (> 10)
+        jobs_tbl = self.graph.trace_table("jobs")
+        self.assertTrue(jobs_tbl["found"])
+        api_jobs = next(t for t in jobs_tbl["tables"] if t["table"]["id"] == "table:api:jobs")
+        self.assertGreaterEqual(len(api_jobs["referenced_by"]), 10)
+        # - Swift Testing @Test functions indexed (> 500 across mac/Tests/)
+        swift_test_funcs = self.graph.conn.execute(
+            "SELECT COUNT(*) FROM nodes WHERE kind = 'symbol' AND file LIKE 'mac/Tests/%' AND metadata_json LIKE '%\"symbol_kind\": \"func\"%'"
+        ).fetchone()[0]
+        self.assertGreaterEqual(swift_test_funcs, 500)
+        # - Read-only operation traces PostgreSQL tables
+        board_op = self.graph.trace_operation("get_board")
+        self.assertTrue(board_op["found"])
+        self.assertGreater(len(board_op["tables"]), 0)
 
 
 if __name__ == "__main__":

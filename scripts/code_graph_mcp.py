@@ -389,6 +389,20 @@ def handle_request(root, db_path, msg):
             "error": {"code": -32600, "message": "Invalid Request: invalid id"},
         }
 
+    if msg.get("jsonrpc") != "2.0":
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id if has_id else None,
+            "error": {"code": -32600, "message": "Invalid Request: jsonrpc must be '2.0'"},
+        }
+
+    if has_id and req_id is None:
+        return {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32600, "message": "Invalid Request: id must not be null"},
+        }
+
     method = msg.get("method")
     if not isinstance(method, str) or not method:
         return {
@@ -397,8 +411,8 @@ def handle_request(root, db_path, msg):
             "error": {"code": -32600, "message": "Invalid Request: method must be a non-empty string"},
         }
 
-    # Notifications have no id and expect no reply.
-    if not has_id or req_id is None:
+    # Notifications omit "id" and expect no reply.
+    if not has_id:
         return None
 
     raw_params = msg.get("params")
@@ -415,12 +429,16 @@ def handle_request(root, db_path, msg):
 
     if method == "initialize":
         proto = params.get("protocolVersion")
-        if proto is not None and not isinstance(proto, str):
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "error": {"code": -32602, "message": "Invalid params: protocolVersion must be a string"},
-            }
+        if proto is not None:
+            if not isinstance(proto, str) or not proto.strip() or len(proto) > 64:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {
+                        "code": -32602,
+                        "message": "Invalid params: protocolVersion must be a non-empty string (<= 64 chars)",
+                    },
+                }
         return {
             "jsonrpc": "2.0",
             "id": req_id,
@@ -446,7 +464,7 @@ def handle_request(root, db_path, msg):
         try:
             result = dispatch_tool(root, db_path, tool_name, arguments)
             return {"jsonrpc": "2.0", "id": req_id, "result": result}
-        except (KeyError, InvalidToolParams) as exc:
+        except InvalidToolParams as exc:
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
@@ -522,8 +540,7 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
         if not stripped:
             continue
 
-        lower = stripped.lower()
-        if lower.startswith(b"content-length:") or lower.startswith(b"content-type:"):
+        if re.match(rb"^[A-Za-z][A-Za-z0-9-]*\s*:", stripped):
             if len(line) > MAX_HEADER_LINE_BYTES:
                 _drain_headers(stream)
                 raise FrameError("Header line exceeds maximum size", code=-32600, framing="lsp", fatal=True)

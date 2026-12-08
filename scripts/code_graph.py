@@ -81,6 +81,8 @@ RUBY_MODULE_RE = re.compile(r"^(\s*)module\s+([A-Z][A-Za-z0-9_:]*)\b")
 RUBY_CLASS_RE = re.compile(
     r"^(\s*)class\s+([A-Z][A-Za-z0-9_:]*)(?:\s*<\s*([A-Z][A-Za-z0-9_:]*))?\b"
 )
+RUBY_SINGLETON_CLASS_RE = re.compile(r"^(\s*)class\s*<<\s*self\b")
+RUBY_ONELINE_END_RE = re.compile(r";\s*end(?:\s*(?:#.*)?)?$")
 RUBY_DEF_RE = re.compile(r"^(\s*)def\s+(self\.)?([A-Za-z_][A-Za-z0-9_]*[!?=]?)(?=\s|\(|;|#|$)")
 RUBY_MIXIN_RE = re.compile(r"^\s*(include|extend|prepend)\s+([A-Z][A-Za-z0-9_:]*)\b")
 RUBY_LOAD_RE = re.compile(
@@ -93,7 +95,10 @@ RUBY_ASSOC_RE = re.compile(r"""^\s*(belongs_to|has_many|has_one)\s+:([a-z_][a-z0
 RUBY_RUN_OP_RE = re.compile(r"""\brun\(\s*["']([a-z0-9_]+)["']\s*,\s*["']([a-z0-9_]+)["']""")
 RUBY_QUALIFIED_CONST_RE = re.compile(r"\b((?:Leverage|Hosting|V1)(?:::[A-Z][A-Za-z0-9_]*)+)\b")
 RUBY_EVENT_STR_RE = re.compile(r"""["']([a-z][a-z0-9_]*\.[a-z][a-z0-9_]*)["']""")
-RUBY_WORD_ARRAY_RE = re.compile(r"%[wW]\s*[\[\(\{<](.*?)[\]\)\}>]", re.DOTALL)
+RUBY_WORD_ARRAY_RE = re.compile(
+    r"%[wW](?:\[([^\]]*)\]|\(([^)]*)\)|\{([^}]*)\}|<([^>]*)>|\|([^|]*)\||/([^/]*)/)",
+    re.DOTALL,
+)
 
 # Swift patterns
 SWIFT_STRING_RE = re.compile(r'(#*)("""|")')
@@ -359,13 +364,16 @@ def _open_root_dir_fd(repo_root):
     return os.open(str(Path(repo_root).resolve()), dir_flags)
 
 
-def _open_repo_file_fd(repo_root, rel_path, root_fd=None):
+def _open_repo_file_fd(repo_root, rel_path, root_fd=None, dir_fd_cache=None):
     """Open a repository-relative POSIX regular file via descriptor-relative traversal.
 
     Walks every directory segment using `os.open(..., dir_fd=fd)` with
     `O_RDONLY | O_DIRECTORY | O_NOFOLLOW` and opens the final leaf with
     `O_RDONLY | O_NOFOLLOW`, verifying `S_ISREG` via `os.fstat`. Eliminates
     pathname-reopen TOCTOU across both ancestor directories and the leaf file.
+    When `dir_fd_cache` is provided (mapping relative dir path -> validated fd,
+    owned by the caller), reuses validated directory fds across files in the
+    same scan without reopening ancestor segments per file.
     Returns `(fd, stat_result)` on success, or `(None, None)` otherwise.
     """
     if not isinstance(rel_path, str) or not rel_path:
@@ -391,23 +399,65 @@ def _open_repo_file_fd(repo_root, rel_path, root_fd=None):
         owns_cur = False
 
     try:
-        for seg in parts[:-1]:
-            try:
-                next_fd = os.open(seg, step_dir_flags, dir_fd=cur_fd)
-            except OSError:
+        dir_parts = parts[:-1]
+        if dir_fd_cache is not None and dir_parts:
+            dir_key = "/".join(dir_parts)
+            cached = dir_fd_cache.get(dir_key)
+            if cached is False:
                 return None, None
-            if owns_cur:
+            if cached is not None:
+                cur_fd = cached
+                owns_cur = False
+            else:
+                prefix_parts = []
+                for seg in dir_parts:
+                    prefix_parts.append(seg)
+                    pkey = "/".join(prefix_parts)
+                    existing = dir_fd_cache.get(pkey)
+                    if existing is False:
+                        return None, None
+                    if existing is not None:
+                        cur_fd = existing
+                        owns_cur = False
+                        continue
+                    try:
+                        next_fd = os.open(seg, step_dir_flags, dir_fd=cur_fd)
+                    except OSError:
+                        dir_fd_cache[pkey] = False
+                        return None, None
+                    try:
+                        if not stat.S_ISDIR(os.fstat(next_fd).st_mode):
+                            os.close(next_fd)
+                            dir_fd_cache[pkey] = False
+                            return None, None
+                    except OSError:
+                        try:
+                            os.close(next_fd)
+                        except OSError:
+                            pass
+                        dir_fd_cache[pkey] = False
+                        return None, None
+                    dir_fd_cache[pkey] = next_fd
+                    cur_fd = next_fd
+                    owns_cur = False
+        else:
+            for seg in dir_parts:
                 try:
-                    os.close(cur_fd)
+                    next_fd = os.open(seg, step_dir_flags, dir_fd=cur_fd)
                 except OSError:
-                    pass
-            cur_fd = next_fd
-            owns_cur = True
-            try:
-                if not stat.S_ISDIR(os.fstat(cur_fd).st_mode):
                     return None, None
-            except OSError:
-                return None, None
+                if owns_cur:
+                    try:
+                        os.close(cur_fd)
+                    except OSError:
+                        pass
+                cur_fd = next_fd
+                owns_cur = True
+                try:
+                    if not stat.S_ISDIR(os.fstat(cur_fd).st_mode):
+                        return None, None
+                except OSError:
+                    return None, None
 
         try:
             leaf_fd = os.open(parts[-1], leaf_flags, dir_fd=cur_fd)
@@ -449,14 +499,14 @@ def _read_fd_bounded(fd, max_bytes):
     return data
 
 
-def _read_repo_file_and_stat(repo_root, rel_path, max_bytes=MAX_TEXT_FILE_BYTES, root_fd=None):
+def _read_repo_file_and_stat(repo_root, rel_path, max_bytes=MAX_TEXT_FILE_BYTES, root_fd=None, dir_fd_cache=None):
     """Open a confined repo file once and return `(stat_result, raw_bytes_or_none)`.
 
     Returns `(None, None)` if the path is invalid, missing, symlinked, or non-regular.
     Returns `(fst, None)` if the regular file exceeds `max_bytes`.
     Returns `(fst, data)` if the regular file was read within `max_bytes`.
     """
-    fd, fst = _open_repo_file_fd(repo_root, rel_path, root_fd=root_fd)
+    fd, fst = _open_repo_file_fd(repo_root, rel_path, root_fd=root_fd, dir_fd_cache=dir_fd_cache)
     if fd is None:
         return None, None
     try:
@@ -526,10 +576,11 @@ def scan_repo_files(root, tracked, git_head=None, collect_bytes=False):
         root_fd = _open_root_dir_fd(root)
     except OSError:
         root_fd = None
+    dir_fd_cache = {} if root_fd is not None else None
     try:
         for rel in tracked:
             fst, raw = _read_repo_file_and_stat(
-                root, rel, max_bytes=MAX_TEXT_FILE_BYTES, root_fd=root_fd
+                root, rel, max_bytes=MAX_TEXT_FILE_BYTES, root_fd=root_fd, dir_fd_cache=dir_fd_cache
             )
             if fst is None:
                 continue
@@ -544,6 +595,13 @@ def scan_repo_files(root, tracked, git_head=None, collect_bytes=False):
                 stats[rel] = (fst.st_mtime_ns, fst.st_size)
                 h.update(f"{rel}\t{fst.st_size}\t{fst.st_mtime_ns}\n".encode("utf-8"))
     finally:
+        if dir_fd_cache is not None:
+            for fd in dir_fd_cache.values():
+                if isinstance(fd, int) and not isinstance(fd, bool):
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
         if root_fd is not None:
             try:
                 os.close(root_fd)
@@ -1513,6 +1571,7 @@ class GraphBuilder:
     def _extract_ruby(self, file_node, rel, text, unit, role):
         # Track nested module/class scope using indentation heuristic
         scope_stack = []  # [(indent, name, kind)]
+        singleton_indents = []  # [indent] for active `class << self` blocks
         service = "accounts" if rel.startswith("accounts/") else ("hosting" if rel.startswith("hosting/") else "api")
         in_doc = False
         is_model = rel.startswith(("api/app/models/", "accounts/app/models/"))
@@ -1534,8 +1593,16 @@ class GraphBuilder:
 
             indent = len(line) - len(line.lstrip(" "))
             if stripped == "end" or stripped.startswith("end "):
+                while singleton_indents and singleton_indents[-1] >= indent:
+                    singleton_indents.pop()
                 while scope_stack and scope_stack[-1][0] >= indent:
                     scope_stack.pop()
+                continue
+
+            # class << self
+            if RUBY_SINGLETON_CLASS_RE.match(line):
+                if not RUBY_ONELINE_END_RE.search(line):
+                    singleton_indents.append(indent)
                 continue
 
             # require / require_relative
@@ -1554,6 +1621,8 @@ class GraphBuilder:
             # module
             m_mod = RUBY_MODULE_RE.match(line)
             if m_mod:
+                while singleton_indents and singleton_indents[-1] >= indent:
+                    singleton_indents.pop()
                 while scope_stack and scope_stack[-1][0] >= indent:
                     scope_stack.pop()
                 name = m_mod.group(2)
@@ -1564,12 +1633,15 @@ class GraphBuilder:
                 self.file_symbols[rel].append(sym_id)
                 self.symbol_by_qname[qname] = sym_id
                 self.ruby_const_by_qname[qname] = sym_id
-                scope_stack.append((indent, name, "module"))
+                if not RUBY_ONELINE_END_RE.search(line):
+                    scope_stack.append((indent, name, "module"))
                 continue
 
             # class
             m_cls = RUBY_CLASS_RE.match(line)
             if m_cls:
+                while singleton_indents and singleton_indents[-1] >= indent:
+                    singleton_indents.pop()
                 while scope_stack and scope_stack[-1][0] >= indent:
                     scope_stack.pop()
                 name = m_cls.group(2)
@@ -1592,7 +1664,8 @@ class GraphBuilder:
                 self.symbol_by_qname[qname] = sym_id
                 self.ruby_const_by_qname[qname] = sym_id
                 current_class_node = sym_id
-                scope_stack.append((indent, name, "class"))
+                if not RUBY_ONELINE_END_RE.search(line):
+                    scope_stack.append((indent, name, "class"))
                 # ActiveRecord model -> table
                 if is_model and super_name in ("ApplicationRecord", "ActiveRecord::Base"):
                     inferred = pluralize_simple(re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower())
@@ -1610,7 +1683,7 @@ class GraphBuilder:
             # def
             m_def = RUBY_DEF_RE.match(line)
             if m_def:
-                is_self = bool(m_def.group(2))
+                is_self = bool(m_def.group(2)) or bool(singleton_indents)
                 name = m_def.group(3)
                 sep = "." if is_self else "#"
                 prefix = "::".join(s[1] for s in scope_stack)
@@ -1680,9 +1753,10 @@ class GraphBuilder:
                     edge_kind = "emits_event" if (is_entry or "emit" in line) else "references_event"
                     self.add_edge(file_node, f"event:{ev}", edge_kind, file=rel, line=lineno)
 
-        # Event names inside Ruby %w[...] / %W[...] word arrays (single- or multi-line)
+        # Event names inside Ruby %w[...] / %W[...] word arrays (paired delimiters)
         for m_wa in RUBY_WORD_ARRAY_RE.finditer(text):
-            for tok in m_wa.group(1).split():
+            body = next((g for g in m_wa.groups() if g is not None), "")
+            for tok in body.split():
                 if tok in self.known_events:
                     self.add_edge(file_node, f"event:{tok}", "references_event", file=rel)
 
@@ -1697,7 +1771,10 @@ class GraphBuilder:
                 if svc != service:
                     continue
                 model_cls = snake_to_pascal(singularize_simple(tname))
-                if len(model_cls) >= 4 and re.search(rf"\b{re.escape(model_cls)}\.(?:where|find|create|insert|update|delete|lock|joins|select|exists\?|count)", text):
+                if len(model_cls) >= 3 and re.search(
+                    rf"\b{re.escape(model_cls)}\.(?:where|find|find_by|create|insert|update|delete|destroy|lock|joins|select|exists\?|count|order|first|last|all|pluck|upsert|includes|new)\b",
+                    text,
+                ):
                     self.add_edge(file_node, tid, "references_table", file=rel)
 
     def _extract_swift(self, file_node, rel, text, unit, role):
@@ -1705,6 +1782,7 @@ class GraphBuilder:
         brace_depth = 0
         type_stack = []  # [(open_depth, name)]
         imported_units = set()
+        prev_test_attr = False
 
         for lineno, line in enumerate(blanked, start=1):
             stripped = line.strip()
@@ -1719,6 +1797,8 @@ class GraphBuilder:
                     if mod in self.units:
                         imported_units.add(mod)
                         self.add_edge(file_node, f"unit:{mod}", "imports", file=rel, line=lineno)
+
+            line_has_test_attr = bool(re.search(r"@Test\b", line))
 
             # Type declarations
             m_type = SWIFT_TYPE_RE.match(line)
@@ -1752,11 +1832,12 @@ class GraphBuilder:
                 self.file_symbols[rel].append(sym_id)
                 if kind_kw != "extension":
                     self.swift_type_by_name[name].append((sym_id, rel, unit))
-                if "{" in line:
+                if line.count("{") > line.count("}"):
                     type_stack.append((brace_depth + line.count("{") - line.count("}"), name))
+                prev_test_attr = False
             else:
                 m_fn = SWIFT_FUNC_RE.match(line)
-                if m_fn and (role != "test" or m_fn.group(1).startswith("test")):
+                if m_fn and (role != "test" or m_fn.group(1).startswith("test") or line_has_test_attr or prev_test_attr):
                     fn_name = m_fn.group(1)
                     parent_prefix = ".".join(t[1] for t in type_stack)
                     qname = f"{parent_prefix}.{fn_name}" if parent_prefix else fn_name
@@ -1774,6 +1855,11 @@ class GraphBuilder:
                     )
                     self.add_edge(sym_id, file_node, "defined_in", file=rel, line=lineno)
                     self.file_symbols[rel].append(sym_id)
+                    prev_test_attr = False
+                elif line_has_test_attr:
+                    prev_test_attr = True
+                elif not stripped.startswith("@"):
+                    prev_test_attr = False
 
             # Operation invocations (.claimNextTask etc.)
             for m_op in SWIFT_TRANSPORT_OP_RE.finditer(line):
@@ -2128,13 +2214,54 @@ def _sqlite_uri(db_path, mode):
     return f"file:{urllib.parse.quote(os.path.abspath(str(db_path)), safe='/:')}?mode={mode}"
 
 
+_DARWIN_OS_ROOT_SYMLINKS = (
+    {Path("/tmp"), Path("/var"), Path("/etc")} if sys.platform == "darwin" else set()
+)
+
+
+def _is_default_cache_path(root, db_path):
+    return os.path.abspath(str(db_path)) == os.path.abspath(str(Path(root) / DEFAULT_DB_REL))
+
+
+def _is_recoverable_corrupt_sqlite(db_path):
+    """True if `db_path` (already closed by SQLite) is a regular non-symlink file that
+    is 0 bytes or begins with the SQLite magic header, never an arbitrary user file."""
+    try:
+        st = os.lstat(db_path)
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode):
+        return False
+    if st.st_size == 0:
+        return True
+    try:
+        with open(db_path, "rb") as fh:
+            return fh.read(16) == b"SQLite format 3\x00"
+    except OSError:
+        return False
+
+
+def _unlink_corrupt_cache_and_sidecars(db_path):
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        p = Path(str(db_path) + suffix)
+        try:
+            st = os.lstat(p)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(st.st_mode):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+
+
 def _validate_db_path(root, db_path):
     """Reject symlinked DB paths, symlinked cache directories, symlinked sidecars,
     and orphan SQLite sidecars when creating a new database."""
     root = Path(root)
     db_path = Path(db_path)
 
-    # 1. Never allow a symlinked DB file, non-regular DB file, symlinked parent, or bad sidecars.
+    # 1. Never allow a symlinked DB file, non-regular DB file, symlinked parent/ancestors, or bad sidecars.
     db_exists = False
     try:
         st = os.lstat(db_path)
@@ -2148,24 +2275,25 @@ def _validate_db_path(root, db_path):
         db_exists = True
 
     parent = db_path.parent
-    if os.path.islink(parent):
+    abs_parent = Path(os.path.abspath(str(parent)))
+    if os.path.islink(abs_parent) and abs_parent not in _DARWIN_OS_ROOT_SYMLINKS:
         raise ValueError(f"Refusing symlinked directory for graph database: {parent}")
     if os.path.lexists(parent):
-        pst = os.lstat(parent)
+        pst = os.stat(parent) if abs_parent in _DARWIN_OS_ROOT_SYMLINKS else os.lstat(parent)
         if not stat.S_ISDIR(pst.st_mode):
             raise ValueError(f"Graph database parent is not a directory: {parent}")
-    else:
-        # Check nearest existing ancestor of parent so mkdir cannot follow a symlinked dir.
-        anc = parent
-        while True:
-            next_anc = anc.parent
-            if next_anc == anc:
-                break
-            anc = next_anc
-            if os.path.lexists(anc):
-                if os.path.islink(anc):
-                    raise ValueError(f"Refusing symlinked ancestor directory for graph database: {anc}")
-                break
+
+    # Walk ALL ancestors up to filesystem root (not just the nearest existing one)
+    # so a symlinked grandparent cannot be traversed when creating or writing a DB.
+    # On macOS, allow the OS root aliases (/tmp -> private/tmp, /var -> private/var).
+    anc = abs_parent
+    while True:
+        next_anc = anc.parent
+        if next_anc == anc:
+            break
+        anc = next_anc
+        if os.path.islink(anc) and anc not in _DARWIN_OS_ROOT_SYMLINKS:
+            raise ValueError(f"Refusing symlinked ancestor directory for graph database: {anc}")
 
     for suffix in ("-wal", "-shm", "-journal", ".lock"):
         sidecar = Path(str(db_path) + suffix)
@@ -2437,11 +2565,23 @@ def _write_graph_in_transaction(conn, meta, file_rows, nodes, edges):
 
 
 def _ensure_wal_mode(conn):
-    """Enable WAL mode on an already-committed, ownership-verified connection."""
+    """Enable WAL mode on an already-committed, ownership-verified connection and checkpoint."""
     row = conn.execute("PRAGMA journal_mode").fetchone()
     if not row or str(row[0]).lower() != "wal":
         conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
+    # Non-blocking truncate checkpoint: set busy_timeout=0 so concurrent readers are
+    # never delayed, while idle rebuilds truncate -wal back to 0 bytes immediately.
+    try:
+        conn.execute("PRAGMA busy_timeout = 0")
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    except sqlite3.OperationalError:
+        pass
+    finally:
+        try:
+            conn.execute("PRAGMA busy_timeout = 30000")
+        except sqlite3.OperationalError:
+            pass
 
 
 def _cleanup_empty_new_db(db_path):
@@ -2534,8 +2674,9 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
         except ValueError:
             # If our writer lock file exists, a concurrent initial creator may still be
             # committing or an interrupted first build may have left a 0-page stub.
-            # Serialize on the lock before deciding.
-            if _lock_file_exists(lock_path):
+            # Also allow `build --force` on the repo's default cache to inspect and
+            # recover a 0-byte or truncated SQLite cache inside the write lock.
+            if _lock_file_exists(lock_path) or (force and _is_default_cache_path(root, db_path)):
                 meta = None
                 schema_ok = False
             else:
@@ -2568,6 +2709,21 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
 
     with _acquire_db_lock(root, db_path):
         _validate_db_path(root, db_path)
+        # Under `build --force` on the default cache only, if SQLite itself reports a
+        # corrupted/truncated DB or 0-byte file, unlink and recreate cleanly (never
+        # overwriting arbitrary non-SQLite files or valid foreign-schema databases).
+        if force and os.path.lexists(db_path) and _is_default_cache_path(root, db_path):
+            try:
+                _inspect_existing_db_readonly(db_path)
+            except ValueError as exc:
+                msg = str(exc).lower()
+                is_corrupt_msg = "corrupted" in msg or "unrecognized" in msg
+                try:
+                    is_empty_file = os.lstat(db_path).st_size == 0
+                except OSError:
+                    is_empty_file = False
+                if (is_empty_file or is_corrupt_msg) and _is_recoverable_corrupt_sqlite(db_path):
+                    _unlink_corrupt_cache_and_sidecars(db_path)
         creating_new = not os.path.lexists(db_path)
         mode = "rwc" if creating_new else "rw"
 
@@ -2803,7 +2959,7 @@ class CodeGraphQuery:
 
     def search(self, query, kind=None, unit=None, limit=20):
         q = query.strip()
-        if not q or limit <= 0:
+        if not q or "\x00" in q or limit <= 0:
             return []
         results = []
         seen = set()
@@ -2837,21 +2993,25 @@ class CodeGraphQuery:
             if add_rows(exact):
                 return results
 
-            # 2. FTS5 search if available. Skip FTS for single-token queries containing
-            # punctuation/LIKE metacharacters that unicode61 discards (e.g. `_` vs `-`),
-            # and post-filter multi-word FTS results when punctuation is present.
+            # 2. FTS5 search if available. Skip FTS for queries containing LIKE/FTS
+            # operator characters or single-token punctuation that unicode61 discards
+            # (e.g. `_` vs `-`), cap token count against CPU DoS, and rank with bm25().
             has_fts = self.conn.execute("SELECT value FROM meta WHERE key = 'has_fts'").fetchone()
-            has_punct = any(ch in q for ch in ("%", "\\", "_", "-", ".", "/", ":"))
+            has_fts_special = any(ch in q for ch in ("%", "\\", '"', "*", "^", "(", ")"))
+            has_punct = any(ch in q for ch in ("_", "-", ".", "/", ":"))
             has_space = any(ch.isspace() for ch in q)
-            if has_fts and has_fts[0] == "1" and not any(ch in q for ch in ("%", "\\")) and (not has_punct or has_space):
-                fts_tokens = [f'"{tok}"*' for tok in re.findall(r"[A-Za-z0-9_.-]+", q) if tok]
+            if has_fts and has_fts[0] == "1" and not has_fts_special and (not has_punct or has_space):
+                raw_tokens = [tok for tok in re.findall(r"[A-Za-z0-9_.-]+", q) if tok]
+                # Deduplicate preserving order and cap to 16 tokens to bound FTS5 CPU cost.
+                fts_tokens = [f'"{tok}"*' for tok in list(dict.fromkeys(raw_tokens))[:16]]
                 if fts_tokens:
                     fts_q = " AND ".join(fts_tokens)
                     try:
                         fetch_cap = (limit + len(seen)) * (4 if has_punct else 1)
                         fts_rows = self.conn.execute(
                             "SELECT n.* FROM nodes_fts f JOIN nodes n ON n.id = f.id "
-                            f"WHERE nodes_fts MATCH ?{filter_sql} LIMIT ?",
+                            f"WHERE nodes_fts MATCH ?{filter_sql} "
+                            "ORDER BY bm25(nodes_fts) LIMIT ?",
                             (fts_q, *filter_params, fetch_cap),
                         ).fetchall()
                         if has_punct:
@@ -3126,7 +3286,10 @@ class CodeGraphQuery:
                     next_d = d + step
                     if next_d <= depth and (r["src"] not in visited or next_d < visited[r["src"]]):
                         visited[r["src"]] = next_d
-                        queue.append((r["src"], next_d))
+                        if step == 0:
+                            queue.appendleft((r["src"], next_d))
+                        else:
+                            queue.append((r["src"], next_d))
                 # Outbound structural seams (op -> route/command -> entry -> event, generator -> generated)
                 for r in self.conn.execute(
                     "SELECT dst, kind FROM edges WHERE src = ? AND kind IN "
@@ -3139,7 +3302,10 @@ class CodeGraphQuery:
                     next_d = d + step
                     if next_d <= depth and (r["dst"] not in visited or next_d < visited[r["dst"]]):
                         visited[r["dst"]] = next_d
-                        queue.append((r["dst"], next_d))
+                        if step == 0:
+                            queue.appendleft((r["dst"], next_d))
+                        else:
+                            queue.append((r["dst"], next_d))
 
             affected_files = set()
             affected_tests = set()
@@ -3150,33 +3316,39 @@ class CodeGraphQuery:
             affected_reqs = set()
             affected_tables = set()
 
-            placeholders = ",".join("?" * len(visited))
-            for r in self.conn.execute(f"SELECT id, kind, name, qualified_name, file, unit, metadata_json FROM nodes WHERE id IN ({placeholders})", list(visited.keys())):
-                k = r["kind"]
-                if r["unit"]:
-                    affected_units.add(r["unit"])
-                if k == "file":
-                    meta = json.loads(r["metadata_json"] or "{}")
-                    if meta.get("role") == "test":
-                        affected_tests.add(r["file"])
-                    else:
-                        affected_files.add(r["file"])
-                elif k == "symbol" and r["file"]:
-                    f_row = self.conn.execute("SELECT role FROM files WHERE path = ?", (r["file"],)).fetchone()
-                    if f_row and f_row["role"] == "test":
-                        affected_tests.add(r["file"])
-                    else:
-                        affected_files.add(r["file"])
-                elif k == "operation":
-                    affected_ops.add(r["name"])
-                elif k == "command":
-                    affected_cmds.add(r["name"])
-                elif k == "event":
-                    affected_events.add(r["name"])
-                elif k == "requirement":
-                    affected_reqs.add(r["name"])
-                elif k == "table":
-                    affected_tables.add(r["qualified_name"])
+            file_roles = dict(self.conn.execute("SELECT path, role FROM files").fetchall())
+            visited_ids = list(visited.keys())
+            for offset in range(0, len(visited_ids), 500):
+                chunk = visited_ids[offset:offset + 500]
+                placeholders = ",".join("?" * len(chunk))
+                for r in self.conn.execute(
+                    f"SELECT id, kind, name, qualified_name, file, unit, metadata_json FROM nodes WHERE id IN ({placeholders})",
+                    chunk,
+                ):
+                    k = r["kind"]
+                    if r["unit"]:
+                        affected_units.add(r["unit"])
+                    if k == "file":
+                        meta = json.loads(r["metadata_json"] or "{}")
+                        if meta.get("role") == "test":
+                            affected_tests.add(r["file"])
+                        else:
+                            affected_files.add(r["file"])
+                    elif k == "symbol" and r["file"]:
+                        if file_roles.get(r["file"]) == "test":
+                            affected_tests.add(r["file"])
+                        else:
+                            affected_files.add(r["file"])
+                    elif k == "operation":
+                        affected_ops.add(r["name"])
+                    elif k == "command":
+                        affected_cmds.add(r["name"])
+                    elif k == "event":
+                        affected_events.add(r["name"])
+                    elif k == "requirement":
+                        affected_reqs.add(r["name"])
+                    elif k == "table":
+                        affected_tables.add(r["qualified_name"])
 
         return {
             "found": True,
@@ -3220,7 +3392,51 @@ class CodeGraphQuery:
         if not changed and not non_utf8_formatted:
             return {"found": True, "base": base, "base_sha": base_sha, "changed_files": [], "impact": None}
 
-        res = self.impact(sorted(changed), depth=depth) if changed else None
+        deleted_files = []
+        existing_changed = []
+        for rel in sorted(changed):
+            if (self.root / rel).exists():
+                existing_changed.append(rel)
+            else:
+                deleted_files.append(rel)
+
+        # For deleted files no longer in the live graph, infer still-present graph seeds
+        # (commands, events, routes, or convention-named test files) so deletions still
+        # report their downstream blast radius instead of returning found=False.
+        deleted_seeds = []
+        if deleted_files:
+            with self._read_snapshot():
+                for rel in deleted_files:
+                    stem = PurePosixPath(rel).stem
+                    cands = []
+                    if rel.startswith("api/lib/leverage/transitions/entries/") and rel.endswith(".rb"):
+                        cands.append(f"command:{stem}")
+                        cands.append(f"file:api/test/engine/entries/{stem}_test.rb")
+                    elif rel.startswith("api/app/controllers/") and rel.endswith("_controller.rb"):
+                        ctrl = rel[len("api/app/controllers/"):-len("_controller.rb")]
+                        for r in self.conn.execute(
+                            "SELECT id FROM nodes WHERE kind = 'route' AND name LIKE ?", (f"{ctrl}#%",)
+                        ):
+                            cands.append(r["id"])
+                    elif rel.endswith(".rb") and not rel.endswith("_test.rb"):
+                        for r in self.conn.execute(
+                            "SELECT id FROM nodes WHERE kind = 'file' AND file LIKE ?", (f"%/{stem}_test.rb",)
+                        ):
+                            cands.append(r["id"])
+                    elif rel.endswith(".swift") and not rel.endswith("Tests.swift"):
+                        for r in self.conn.execute(
+                            "SELECT id FROM nodes WHERE kind = 'file' AND file LIKE ?", (f"%/{stem}Tests.swift",)
+                        ):
+                            cands.append(r["id"])
+                    elif rel.endswith(".py") and not PurePosixPath(rel).name.startswith("test_"):
+                        test_py = posixpath.join(posixpath.dirname(rel), f"test_{PurePosixPath(rel).name}")
+                        cands.append(f"file:{test_py}")
+                    for cid in cands:
+                        if self.conn.execute("SELECT 1 FROM nodes WHERE id = ?", (cid,)).fetchone():
+                            deleted_seeds.append(cid)
+
+        impact_targets = existing_changed + list(dict.fromkeys(deleted_seeds))
+        res = self.impact(impact_targets, depth=depth) if impact_targets else None
         out = {
             "found": True,
             "base": base,
@@ -3228,6 +3444,8 @@ class CodeGraphQuery:
             "changed_files": sorted(changed),
             "impact": res,
         }
+        if deleted_files:
+            out["deleted_files"] = deleted_files
         if non_utf8_formatted:
             out["non_utf8_changed_files"] = non_utf8_formatted
         return out
@@ -3270,6 +3488,24 @@ class CodeGraphQuery:
                             tables.add(r["dst"])
                         elif r["kind"] == "emits_event":
                             events.add(r["dst"])
+            # For read-only operations (and controllers touching tables directly), also follow
+            # controller -> references_table and controller -> Leverage::Reads::* -> references_table.
+            if not commands:
+                ctrl_files = {h for h in handlers if h.startswith("file:")}
+                read_files = set(ctrl_files)
+                for cf in ctrl_files:
+                    for r in self.conn.execute(
+                        "SELECT dst FROM edges WHERE src = ? AND kind = 'references_file'",
+                        (cf,),
+                    ):
+                        if r["dst"].startswith("file:api/lib/leverage/reads/"):
+                            read_files.add(r["dst"])
+                for rf in read_files:
+                    for r in self.conn.execute(
+                        "SELECT dst FROM edges WHERE src = ? AND kind = 'references_table'",
+                        (rf,),
+                    ):
+                        tables.add(r["dst"])
 
             schemas = [r["dst"] for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'uses_schema'", (op_id,))]
             swift_callers = [r["src"] for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'calls_operation'", (op_id,))]
@@ -3485,11 +3721,14 @@ class CodeGraphQuery:
                     "WHERE n.unit = ? AND e.kind = 'calls_operation'",
                     (uname,),
                 ).fetchone()[0]
+                allowed = meta.get("allowed_imports", [])
+                violations = sorted(set(observed_imports) - set(allowed))
                 units.append({
                     "unit": uname,
                     "folder": meta.get("folder"),
-                    "allowed_imports": meta.get("allowed_imports", []),
+                    "allowed_imports": allowed,
                     "observed_imports": observed_imports,
+                    "violations": violations,
                     "api_operations_called": op_calls,
                 })
         return {"units": units}
@@ -3730,7 +3969,8 @@ def format_text(command, data):
             allow = ", ".join(u["allowed_imports"]) or "nothing"
             obs = ", ".join(u["observed_imports"]) or "none"
             ops = f", calls {u['api_operations_called']} API ops" if u["api_operations_called"] else ""
-            lines.append(f"- {u['unit']} ({u['folder']}): allowed=[{allow}] | observed=[{obs}]{ops}")
+            viol = f" VIOLATIONS=[{', '.join(u['violations'])}]" if u.get("violations") else ""
+            lines.append(f"- {u['unit']} ({u['folder']}): allowed=[{allow}] | observed=[{obs}]{ops}{viol}")
         return "\n".join(lines)
 
     return json.dumps(data, indent=2)
@@ -3811,6 +4051,12 @@ def main(argv=None):
     db_path = Path(args.db) if args.db else (root / DEFAULT_DB_REL)
 
     try:
+        if hasattr(args, "depth") and not (1 <= args.depth <= 6):
+            raise ValueError("--depth must be between 1 and 6")
+        if hasattr(args, "max_depth") and not (1 <= args.max_depth <= 10):
+            raise ValueError("--max-depth must be between 1 and 10")
+        if hasattr(args, "limit") and not (1 <= args.limit <= 500):
+            raise ValueError("--limit must be between 1 and 500")
         if args.command == "build":
             res = ensure_fresh(root, db_path, force=args.force, refresh=True)
             print(json.dumps(res, indent=2) if args.as_json else format_text("build", res))
