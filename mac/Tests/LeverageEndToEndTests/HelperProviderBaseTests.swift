@@ -32,12 +32,27 @@ struct HelperProviderBaseTests {
     @Test("a helper started with no provider address is given the harness's own loopback listener")
     func omittedOverride() async throws {
         let folder = try TestFolder("provider-base")
-        // The harness's own initializer, with the address left out; the
-        // child is `env`, which prints the environment it was given.
+        // The harness's own initializer, with the address left out. Like
+        // the real helper, the child reads its token line first, and echoes
+        // it to standard error; it then runs `env`, which prints the
+        // environment it was given. A child that never read the line could
+        // exit before the launch wrote it, which fails the launch.
+        let child = try folder.folder("bin").appendingPathComponent("reads-token-then-env")
+        try Data("#!/bin/sh\nIFS= read -r line || exit 9\nprintf '%s\\n' \"$line\" >&2\nexec /usr/bin/env\n".utf8)
+            .write(to: child)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: child.path)
         let helper = try RunningHelper(
-            token: Self.launcherToken, folder: folder, tools: nil, executable: "/usr/bin/env")
+            token: Self.launcherToken, folder: folder, tools: nil, executable: child.path)
         let sink = try #require(helper.providerSink)
-        let printed = String(decoding: (await helper.process.wait()).standardOutput, as: UTF8.self)
+        let result = await helper.process.wait()
+        #expect(result.termination == .exited(0))
+        var readToken: String?
+        let firstLine = result.standardError.split(separator: 0x0A).first.map { Data($0) }
+        if case .helperToken(let token)? = firstLine.flatMap({ try? LocalHelperMessage.decodeLine($0) }) {
+            readToken = token
+        }
+        #expect(readToken == Self.launcherToken)
+        let printed = String(decoding: result.standardOutput, as: UTF8.self)
         let prefix = EnvironmentKeys.providerAPIBase + "="
         let received = printed.split(separator: "\n").filter { $0.hasPrefix(prefix) }
             .map { String($0.dropFirst(prefix.count)) }
