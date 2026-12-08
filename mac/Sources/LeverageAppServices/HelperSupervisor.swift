@@ -194,10 +194,12 @@ public actor HelperSupervisor: HelperSupervising {
         let started: RunningSubprocess
         do {
             // The token is the first line, written before any other
-            // message can be. The encoded copy is zeroed once written.
-            var line = try LocalHelperMessage.helperToken(token: token).encodeLine()
-            defer { line.resetBytes(in: 0..<line.count) }
-            started = try Subprocess.startSession(request(apiBaseURL: apiBaseURL), firstLine: line)
+            // message can be. Its encoded copy goes to the start, which
+            // zeroes it once written. The start does not suspend, so no
+            // stop or start comes between the check above and the helper
+            // being taken on below.
+            let line = try LocalHelperMessage.helperToken(token: token).encodeLine()
+            started = try Subprocess.startSession(request(apiBaseURL: apiBaseURL), firstLine: consume line)
         } catch {
             log.error("the helper could not be started: \(error)")
             return await restartOrGiveUp()

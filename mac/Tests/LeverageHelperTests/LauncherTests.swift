@@ -266,6 +266,39 @@ struct LauncherTests {
         }
     }
 
+    @Test("a run that cannot be started fails its start, and the helper's log says why")
+    func startFailureIsLogged() async throws {
+        let rig = try HelperRig()
+        let log = CapturedLog()
+        // A file where the logs folder goes, so the start fails before the
+        // runner does; any start error takes this path.
+        let logs = rig.settings.logsFolder
+        try FileManager.default.createDirectory(at: logs.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: logs)
+        // The error the launcher will meet, as this system words it.
+        var met: String?
+        do {
+            try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        } catch {
+            met = "\(error)"
+        }
+        // Up to the address of the error under it, which differs each time.
+        let reason = try #require(met?.components(separatedBy: "NSUnderlyingError=0x").first)
+        let launcher = Launcher(api: rig.api, settings: rig.settings, timings: fastTimings, log: log.log)
+        let seat = Seat()
+
+        let result = await launcher.start(try startRequest(rig, seat))
+
+        #expect(result.outcome == .failed)
+        #expect(try rig.tools.runnerStarts().isEmpty)
+        // The error itself follows the colon.
+        #expect(reason.contains(logs.lastPathComponent))
+        #expect(
+            log.text.contains("could not start the run of seat \(seat.seat.contractString): \(reason)"),
+            "\(log.text)")
+        #expect(!log.text.contains("lvs_"))
+    }
+
     @Test("a refused seat-token pickup starts no run")
     func refusedPickupStartsNoRun() async throws {
         let rig = try HelperRig()
