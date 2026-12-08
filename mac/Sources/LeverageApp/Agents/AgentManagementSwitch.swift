@@ -1,10 +1,11 @@
 import Foundation
 import LeverageKit
 
-/// What the app knows of the server's agent management switch (FR-207,
-/// proposed). The app never sets it: the switch is on only when the owner
-/// settings read carries `agent_management`. While the read lacks it, or
-/// cannot be made, the answer is off and nothing here sends anything.
+/// What the app knows of the server's agent management kill switch (FR-207),
+/// which is on by default. The app never sets it: the switch counts as on only
+/// when the owner settings read carries `agent_management`, which the server
+/// leaves out while the operator has turned it off. While the read lacks it,
+/// or cannot be made, the answer is off and nothing here sends anything.
 ///
 /// While the switch is on, this also sends the plan's agents count
 /// (FR-193) when it differs from the one the server last heard, with each

@@ -23,7 +23,7 @@ module Leverage
       Page = Data.define(:role, :seat_name, :address, :operations, :calls, :lease_seconds, :mcp_command, :permissions, :models, :enabled, :comments_renew_claim, :subagents_enabled, :board_projects, :manage_agents, :added) do
         def article = role == "orchestrator" ? "an" : "a"
         def builds? = Roles.acts_as?(role, "builder")
-        # FR-208 (proposed): an agent a seat added only builds.
+        # FR-208: an agent a seat added only builds.
         def reviews? = !added && Roles.acts_as?(role, "reviewer")
         def works_on_jobs? = !added && (Roles.acts_as?(role, "orchestrator") || Roles.acts_as?(role, "planner"))
         def manages_agents? = !manage_agents.nil?
@@ -88,13 +88,14 @@ module Leverage
         Roles::DEFINITIONS.fetch(seat.role).fetch("operations").select { |operation| GATES[operation]&.call }
       end
 
-      # FR-207, FR-208 (proposed): only while the switch is on, the seat's
-      # Manage agents limits and the seat that added it.
+      # FR-207, FR-208: only while the switch is on, the seat's Manage
+      # agents limits, the default ones included, and the seat that added it.
       def management_fields(seat)
         return {} unless AgentManagement.enabled?
 
         fields = {}
-        fields[:manage_agents] = seat.manage_agents if seat.manage_agents.present?
+        limits = AgentManagement.limits(seat)
+        fields[:manage_agents] = limits if limits
         fields[:added_by_seat_id] = seat.added_by_seat_id if seat.added_by_seat_id
         fields
       end

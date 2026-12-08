@@ -45,9 +45,10 @@ enum AgentsCopy: OwnerFacingCopy {
     case copy
     case landingTitle, landingNote, landingLoading, landingRetry
     case done
-    // Manage agents (FR-207, proposed), shown only while the server's switch is on, and Added by (FR-208).
-    case manageAgentsLabel, manageAgentsNote, manageRolesLabel, manageRolesBuilderOnly, manageCredentialsLabel, manageNoCredentials
-    case manageProvidersLabel, manageProvidersNote, manageMostLabel, manageMostChoose, manageChooseNote
+    // Manage agents (FR-207), on by default and shown unless the server's kill switch is off, and Added by (FR-208).
+    case manageAgentsLabel, manageAgentsNote, manageRolesLabel, manageRolesNote, manageCredentialsLabel, manageNoCredentials
+    case manageProvidersLabel, manageProvidersNote, manageMostLabel, manageMostChoose, manageChooseNote, manageChooseRoleNote
+    case manageLimitsLabel, manageLimitsDefault, manageLimitsChoose, manageDefaultsNote
     case addedBy
 
     var text: String {
@@ -208,7 +209,7 @@ enum AgentsCopy: OwnerFacingCopy {
         case .manageAgentsLabel: "Manage agents"
         case .manageAgentsNote: "May connect, change, pause, resume and remove agents, within the limits below."
         case .manageRolesLabel: "Agents it adds"
-        case .manageRolesBuilderOnly: "Builders only. They never review, check, answer or approve."
+        case .manageRolesNote: "Whatever their role, they only build. They never review, check, answer or approve."
         case .manageCredentialsLabel: "Logins and tokens it may put an agent on"
         case .manageNoCredentials: "No login or token that runs work is added yet."
         case .manageProvidersLabel: "Tools an agent that connects on its own may name"
@@ -216,6 +217,12 @@ enum AgentsCopy: OwnerFacingCopy {
         case .manageMostLabel: "Most agents at once"
         case .manageMostChoose: "Choose a number"
         case .manageChooseNote: "Choose the most agents it may have at once."
+        case .manageChooseRoleNote: "Choose at least one role."
+        case .manageLimitsLabel: "Limits"
+        case .manageLimitsDefault: "Default"
+        case .manageLimitsChoose: "Choose my own"
+        case .manageDefaultsNote:
+            "Builder or General agents, on the logins and tokens this agent may use itself, or connecting on their own with a tool you have a login or token for. At most 3 at once. They only build."
         case .addedBy: "Added by {name}"
         }
     }

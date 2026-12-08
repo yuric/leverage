@@ -58,7 +58,7 @@ module Leverage
 
         def load(ctx)
           @params = ctx.request.params
-          # FR-208 (proposed): a seat with Manage agents changes an agent it
+          # FR-208: a seat with Manage agents changes an agent it
           # added (change_agent, which names it); report_model names none.
           @manager = AgentManagement.manager(ctx)
           @manager_refusal = @manager && AgentManagement.call_refusal(@manager)
@@ -189,7 +189,7 @@ module Leverage
         end
 
         # The columns the request sets.
-        # The owner's Manage agents change (FR-207, proposed). A seat never
+        # The owner's Manage agents change (FR-207). A seat never
         # sets it: its limit refusals forbid any value but null.
         def owner_manage_change? = !@manager && !@report && @params.key?("manage_agents")
 

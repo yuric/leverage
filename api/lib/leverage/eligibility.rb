@@ -42,14 +42,13 @@ module Leverage
         seat.workspace_id == @review.workspace_id && @builders.include?(seat.id)
       end
 
-      # FR-208 (proposed): whether the judging rules let the seat judge the
-      # review's task. While the switch is off, a workspace with no seat
-      # another added is read once per review, so the reviewers' count adds
-      # no statement.
+      # FR-208: whether the judging rules let the seat judge the review's
+      # task. A workspace with no seat another added is read once per
+      # review, so the reviewers' count adds no statement.
       def may_judge?(seat)
         return false if AgentManagement.added?(seat)
         @linked = AgentManagement.linked_workspace?(@review.workspace_id) if @linked.nil?
-        return true unless @linked || AgentManagement.enabled?
+        return true unless @linked
 
         AgentManagement.may_judge_task?(seat, @review.task_id)
       end

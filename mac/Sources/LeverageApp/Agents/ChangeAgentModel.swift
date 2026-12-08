@@ -56,8 +56,9 @@ final class ChangeAgentModel {
     private(set) var boardProjects: [Project] = []
     /// Manage agents as the seat has it now, to change its limits or turn it off (FR-207).
     var manage: ManageAgentsDraft
-    /// Whether the server's agent management switch is on; the form offers
-    /// Manage agents, and the request carries it, only then.
+    /// Whether the server's agent management kill switch is on, as it is by
+    /// default; the form offers Manage agents, and the request carries it,
+    /// only then.
     let offersManageAgents: Bool
 
     private(set) var phase: Phase = .editing

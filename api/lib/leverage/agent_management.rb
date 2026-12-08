@@ -1,15 +1,23 @@
 require "json_schemer"
 
 module Leverage
-  # Agents that manage agents (PRD FR-207 to FR-209, proposed; ADR 0042,
-  # Proposed). A seat the owner gives Manage agents, with its limits, may
-  # connect, change, pause, resume and remove the agents it added, through
-  # the owner's own commands run with the seat as actor: this module holds
-  # the switch, the limits, the added refusals of those commands, and the
-  # two judging rules every claim and every verdict or result reads.
+  # Agents that manage agents (PRD FR-207 to FR-209; ADR 0042, as amended
+  # by the owner on 2026-12-08). A seat with Manage agents may connect,
+  # change, pause, resume and remove the agents it added, within its
+  # limits, through the owner's own commands run with the seat as actor:
+  # this module holds the switch, the limits, the added refusals of those
+  # commands, and the two judging rules every claim and every verdict or
+  # result reads.
   #
-  # Everything here sits behind the server switch
-  # LEVERAGE_AGENT_MANAGEMENT_ENABLED, on only when it is "true". The
+  # Manage agents is on by default (grant): a seat whose stored value is
+  # null has the default limits, derived when they are read, so nothing
+  # is written for a seat that never had a setting. The owner's off is
+  # stored as false and wins; the owner's limits are stored as they are.
+  # A seat another seat added never has the default: only the owner gives
+  # it Manage agents.
+  #
+  # Everything here sits behind the server's kill switch
+  # LEVERAGE_AGENT_MANAGEMENT_ENABLED, on unless it is exactly "false". The
   # operator sets it; no app, owner or agent call does. While it is off the
   # agent calls answer 404 as paths that do not exist, the owner's Manage
   # agents field is 422 invalid, even as null, with the message the body's
@@ -25,10 +33,13 @@ module Leverage
     # agents (FR-208, FR-209).
     COMMANDS = %w[connect_seat change_seat pause_seat resume_seat remove_seat issue_landing_prompt].freeze
 
-    # The role a seat may give an agent: an agent a seat adds is a builder
-    # (ADR 0042 as ruled: no judging role, and General is not given either).
-    ROLES = %w[builder].freeze
+    # The roles a seat may give an agent: Builder or General, never a
+    # judging role (ADR 0042 item 2). Whatever its role, an agent a seat
+    # added only builds (item 6).
+    ROLES = %w[builder general].freeze
     MOST_AT_ONCE = (1..10)
+    # The default limits' most agents at once (owner, 2026-12-08).
+    DEFAULT_MOST_AT_ONCE = 3
     WINDOW = 60.minutes
 
     # The jobs that judge a task's work: the lineage rule keeps a seat from
@@ -50,7 +61,9 @@ module Leverage
 
     module_function
 
-    def enabled? = ENV.fetch(SWITCH, nil) == "true"
+    # On unless the operator sets the switch to exactly "false" (owner,
+    # 2026-12-08): unset, empty or any other value is on.
+    def enabled? = ENV.fetch(SWITCH, nil) != "false"
 
     # What Http::RequestSchema answered for a body with this field before
     # the field existed, made by the same validator: while the switch is off
@@ -58,6 +71,13 @@ module Leverage
     def unknown_field(name)
       error = JSONSchemer.schema({ "type" => "object", "additionalProperties" => false }).validate({ name => nil }).first
       "The body does not match the contract: #{error.fetch("data_pointer")} #{error.fetch("error")}"
+    end
+
+    # The providers an agent that connects on its own may name in the
+    # limits (the interface schema's ManageAgents), in that order.
+    def own_providers
+      @own_providers ||= Contract.openapi.dig("components", "schemas", "ManageAgents", "properties", "providers",
+        "items", "enum").freeze
     end
 
     # --- the grant -------------------------------------------------------------
@@ -72,8 +92,33 @@ module Leverage
     # The seats of a relation that no seat added.
     def not_added(seats) = links? ? seats.where(added_by_seat_id: nil) : seats
 
-    # The seat's limits while the switch is on and it has Manage agents.
-    def limits(seat) = (seat.manage_agents if enabled? && seat&.manage_agents.present?)
+    # The seat's limits while the switch is on and it has Manage agents,
+    # else nil (FR-207). The stored value decides: the owner's limits as
+    # stored; false, the owner's off, which wins over the default; null,
+    # the default limits, except for a seat another seat added, which never
+    # has the default, so that no chain of seats grows past what the owner
+    # gave (ADR 0042 item 3).
+    def limits(seat)
+      return unless enabled? && seat&.has_attribute?(:manage_agents)
+
+      stored = seat.manage_agents
+      return stored if stored.is_a?(Hash)
+      return if stored == false || added?(seat)
+
+      default_limits(seat)
+    end
+
+    # The default limits (owner, 2026-12-08), read each time: Builder and
+    # General; the credentials the seat itself may run on (its candidates,
+    # none for a seat that connects on its own); for an agent that connects
+    # on its own, the provider of any credential the workspace has; and 3
+    # agents at once.
+    def default_limits(seat)
+      credentials = Candidates.for(seat).map(&:id)
+      providers = own_providers & Credential.added.where(workspace_id: seat.workspace_id).distinct.pluck(:provider)
+      { "roles" => ROLES.dup, "credential_ids" => credentials, "providers" => providers,
+        "most_at_once" => DEFAULT_MOST_AT_ONCE }
+    end
 
     # Whether the request is a seat's call of FR-208 or FR-209: one of the
     # owner's seat commands sent by a seat. report_model also runs
@@ -94,7 +139,7 @@ module Leverage
     # Manage agents (FR-207), and, as a second guard behind the routes'
     # 404, while the switch is off; else nil.
     def call_refusal(seat)
-      usable = enabled? && seat.enabled && !seat.paused && seat.removed_at.nil? && seat.manage_agents.present?
+      usable = enabled? && seat.enabled && !seat.paused && seat.removed_at.nil? && limits(seat).present?
       "forbidden" unless usable
     end
 
@@ -116,15 +161,16 @@ module Leverage
       refusal ? [ refusal, nil ] : [ nil, own_agent!(ctx, seat, id) ]
     end
 
-    # The owner's Manage agents value from a Connect or Change body: nil
-    # for off, else the limits, stored with their keys in a fixed order.
+    # The owner's Manage agents value from a Connect or Change body: false
+    # for off (null in the body), which is stored and wins over the
+    # default, else the limits, stored with their keys in a fixed order.
     # 422 invalid while the switch is off, or for a credential outside
     # Credentials. The body's schema has checked the shape. While the
     # switch is off the field is refused even as null, with the message the
     # body's schema gave an unknown field before Manage agents existed.
     def owner_value(ctx, value)
       raise Transitions::Invalid, unknown_field("manage_agents") unless enabled?
-      return nil if value.nil?
+      return false if value.nil?
 
       ids = value.fetch("credential_ids")
       known = Credential.where(workspace_id: ctx.workspace.id, id: ids).count
@@ -132,7 +178,7 @@ module Leverage
 
       most = value.fetch("most_at_once")
       raise Transitions::Invalid, "Manage agents allows from 1 to 10 agents at once." unless MOST_AT_ONCE.cover?(most)
-      raise Transitions::Invalid, "Manage agents gives Builder only." unless (value.fetch("roles") - ROLES).empty?
+      raise Transitions::Invalid, "Manage agents gives Builder or General only." unless (value.fetch("roles") - ROLES).empty?
 
       { "roles" => value.fetch("roles"), "credential_ids" => ids, "providers" => value.fetch("providers"),
         "most_at_once" => most }
@@ -140,14 +186,14 @@ module Leverage
 
     # forbidden when an agent with these fields would be outside the
     # manager's limits or its own standing (FR-208): a role other than
-    # Builder or one its limits do not name, a credential outside
-    # them, connecting on its own naming a provider outside them, a
-    # permission the manager lacks, Manage agents at all, or a strength rank
-    # above the manager's. fields holds only what the call sets; for
-    # Connect, the defaults the owner's Connect would give. own: the agent
-    # connects on its own.
+    # Builder or General or one its limits do not name, a credential
+    # outside them, connecting on its own naming a provider outside them, a
+    # permission the manager lacks, Manage agents at all, Read the board at
+    # all, or a strength rank above the manager's. fields holds only what
+    # the call sets; for Connect, the defaults the owner's Connect would
+    # give. own: the agent connects on its own.
     def limit_refusals(manager, fields, own:)
-      grant = manager.manage_agents || {}
+      grant = limits(manager) || {}
       forbidden = false
       if fields.key?(:role)
         forbidden ||= !ROLES.include?(fields[:role]) || !grant.fetch("roles", []).include?(fields[:role])
@@ -160,6 +206,7 @@ module Leverage
         forbidden ||= fields[:permissions].any? { |column, on| on && !manager.public_send(column) }
       end
       forbidden ||= !fields[:manage_agents].nil? if fields.key?(:manage_agents)
+      forbidden ||= fields[:board_read] == true
       forbidden ||= fields[:strength_rank].to_i > manager.strength_rank if fields.key?(:strength_rank)
       forbidden ? [ "forbidden" ] : []
     end
@@ -169,7 +216,7 @@ module Leverage
     # removed ones included; the roster's seats not removed at the plan's
     # agents count the app last sent; or no count sent yet.
     def connect_refusals(ctx, manager)
-      most = manager.manage_agents.fetch("most_at_once")
+      most = limits(manager).fetch("most_at_once")
       added = Seat.where(workspace_id: ctx.workspace.id, added_by_seat_id: manager.id)
       workspace = ctx.workspace
       limited = added.where(removed_at: nil).count >= most ||
@@ -200,7 +247,7 @@ module Leverage
       return {} unless enabled?
 
       adder = seat.added_by_seat_id && Seat.find_by(id: seat.added_by_seat_id, workspace_id: seat.workspace_id)
-      { manage_agents: seat.manage_agents, added_by_seat_id: seat.added_by_seat_id, added_by_name: adder&.name }
+      { manage_agents: limits(seat), added_by_seat_id: seat.added_by_seat_id, added_by_name: adder&.name }
     end
 
     # --- the token in stored text (FR-209) -------------------------------------
@@ -249,16 +296,17 @@ module Leverage
     # Whether any seat of the workspace was added by a seat.
     def linked_workspace?(workspace_id) = links? && Seat.where(workspace_id: workspace_id).where.not(added_by_seat_id: nil).exists?
 
-    # Whether the lineage rule reads anything for the seat: while the
-    # switch is on, and while it is off for a seat linked to another, a
-    # grant stored while it was on. With neither, the existing rules
-    # already keep a seat from what it built, and nothing changes.
+    # The seat's lineage when it is linked to another seat by "added by",
+    # whether the switch is on or off, else nil: the lineage rule reads
+    # nothing for a seat that added no agent and that no seat added, and
+    # the existing rules keep it from what it built, as before Manage
+    # agents. With Manage agents on by default, a workspace where no seat
+    # has added an agent judges work exactly as it did (ADR 0042, amended
+    # 2026-12-08).
     def lineage_for(seat)
       linked = links? && (added?(seat) ||
         Seat.where(workspace_id: seat.workspace_id, added_by_seat_id: seat.id).exists?)
-      return unless enabled? || linked
-
-      linked ? lineage_ids(seat) : [ seat.id ]
+      lineage_ids(seat) if linked
     end
 
     # The ids of the tasks whose work the seat may not judge (a relation of

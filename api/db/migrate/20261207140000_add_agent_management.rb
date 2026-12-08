@@ -1,12 +1,15 @@
-# FR-207 to FR-209 (proposed, ADR 0042): Manage agents, a fourth seat
-# permission, off (null) for every seat, existing ones included, and its
-# limits, which have no default; the seat that added a seat, which replay rebuilds from
+# FR-207 to FR-209 (ADR 0042): Manage agents, a fourth seat permission,
+# and its limits; the seat that added a seat, which replay rebuilds from
 # seat.connected's actor; and the plan's agents count the owner's app sends.
-# Everything is unused while LEVERAGE_AGENT_MANAGEMENT_ENABLED is off.
+# Manage agents is on by default (owner, 2026-12-08), derived when it is
+# read: null stores no choice of the owner's, so no row is written for the
+# seats already there. Everything is unused while
+# LEVERAGE_AGENT_MANAGEMENT_ENABLED is "false".
 class AddAgentManagement < ActiveRecord::Migration[8.1]
   def change
     change_table :seats, bulk: true do |t|
-      # Null: Manage agents is off. Else its limits, none with a default:
+      # Null: the default limits, unless a seat added this one (then off).
+      # false: the owner turned it off. Else the owner's limits:
       # {"roles": [...], "credential_ids": [...], "providers": [...],
       # "most_at_once": 1..10}.
       t.jsonb :manage_agents

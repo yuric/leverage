@@ -5,8 +5,6 @@ class JoinTest < ActionDispatch::IntegrationTest
   include OpenapiAssertions
 
   ADDRESS = "http://127.0.0.1:41234".freeze
-  MANAGE_AGENTS = %w[connect_agent list_agents change_agent pause_agent resume_agent remove_agent
-                     issue_agent_landing_prompt].freeze
   MCP_FALLBACK = "Ask your user for the path of LeverageMCP, inside the Leverage app.".freeze
   NEXT_KINDS = {
     "builder" => %w[command briefing_changed resume answer action rework mention task none],
@@ -71,10 +69,9 @@ class JoinTest < ActionDispatch::IntegrationTest
 
         # Read the board is off for a new seat, and its server setting is
         # off here, so the board read is never listed (FR-213, proposed;
-        # ProjectBoardTest lists it with both on). The calls of a seat with
-        # Manage agents are listed only while the server switch is on and
-        # the seat has it (FR-207).
-        allowed = entry.fetch("operations") - %w[get_project_board] - MANAGE_AGENTS
+        # ProjectBoardTest lists it with both on). Manage agents is on by
+        # default, so its calls are listed for every new seat (FR-207).
+        allowed = entry.fetch("operations") - %w[get_project_board]
         if connection == "http"
           assert_includes text, seat.name
           assert_includes text, ADDRESS

@@ -136,7 +136,7 @@ struct RosterRow: Identifiable, Equatable, Sendable {
 
 /// What the confirmation before Remove says.
 struct PendingRemoval: Equatable, Sendable {
-    /// An agent the seat being removed added (FR-208, proposed).
+    /// An agent the seat being removed added (FR-208).
     struct AddedAgent: Equatable, Sendable {
         let id: UUID
         let name: String

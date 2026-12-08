@@ -1,10 +1,11 @@
 require "test_helper"
 require_relative "entries/jobs_support"
 
-# Agents that manage agents (PRD FR-207 to FR-209, proposed; ADR 0042,
-# Proposed), behind LEVERAGE_AGENT_MANAGEMENT_ENABLED. A security boundary:
-# every limit is tested, and that nothing changes while the switch is off.
-# Every value is made up.
+# Agents that manage agents (PRD FR-207 to FR-209; ADR 0042, amended by
+# the owner on 2026-12-08: on by default), behind the kill switch
+# LEVERAGE_AGENT_MANAGEMENT_ENABLED. A security boundary: every limit is
+# tested, the default limits included, and that nothing changes while the
+# switch is off. Every value is made up.
 class AgentManagementTest < ActiveSupport::TestCase
   include JobsSupport
 
@@ -33,6 +34,13 @@ class AgentManagementTest < ActiveSupport::TestCase
     scenario.seat(role: role, strength_rank: strength_rank, manage_agents: grant, **columns)
   end
 
+  # A seat with no Manage agents value of the owner's, as every seat
+  # connected before it existed: it has the default limits.
+  def default_manager(role: "general", strength_rank: 2, **columns)
+    scenario.workspace.update!(plan_agents_count: nil, plan_agents_count_sent_at: scenario.database_now)
+    scenario.seat(role: role, strength_rank: strength_rank, **columns)
+  end
+
   def agent_body(**fields)
     { "name" => "Made-up agent #{SecureRandom.hex(2)}", "role" => "builder", "provider" => "codex", "model" => nil,
       "effort" => nil, "strength_rank" => nil, "credential_id" => nil, "address" => ADDRESS }
@@ -48,16 +56,16 @@ class AgentManagementTest < ActiveSupport::TestCase
 
   # --- the switch ----------------------------------------------------------------
 
-  test "the switch is on only when it is exactly true" do
-    [ nil, "", "1", "TRUE", "yes", "true " ].each do |value|
-      with_switch(value) { assert_not AM.enabled?, value.inspect }
+  test "the kill switch is on when absent or true, and off only when it is exactly false" do
+    [ nil, "", "true", "1", "FALSE", "no", "false " ].each do |value|
+      with_switch(value) { assert AM.enabled?, value.inspect }
     end
-    on { assert AM.enabled? }
+    with_switch("false") { assert_not AM.enabled? }
   end
 
   test "while the switch is off the owner cannot give Manage agents, at Connect or at Change" do
     seat = scenario.seat(role: "builder")
-    with_switch(nil) do
+    with_switch("false") do
       assert_raises(T::Invalid) do
         owner_command("connect_seat", { "name" => "Made-up", "role" => "builder", "provider" => "codex", "model" => nil,
           "effort" => nil, "strength_rank" => nil, "credential_id" => nil, "manage_agents" => @grant })
@@ -77,7 +85,7 @@ class AgentManagementTest < ActiveSupport::TestCase
   test "while the switch is off a seat with stored limits is offered no agent call and no Agents you may add" do
     seat = manager
     %w[http mcp].each do |connection|
-      with_switch(nil) do
+      with_switch("false") do
         join = Leverage::Reads::JoinInstructions.call(seat: seat, address: ADDRESS, connection: connection)
         assert_not_includes join.fetch(:text), "Agents you may add", connection
         Leverage::Reads::JoinInstructions::MANAGE_OPERATIONS.each do |operation|
@@ -94,31 +102,155 @@ class AgentManagementTest < ActiveSupport::TestCase
     end
   end
 
-  test "Manage agents is off for every seat until the owner turns it on" do
-    on do
-      seat = scenario.seat(role: "general")
-      assert_nil seat.manage_agents
-      assert_refused("forbidden", connect(seat))
-      assert_completed(owner_command("change_seat", { "id" => seat.id, "manage_agents" => @grant }))
-      assert_equal @grant, seat.reload.manage_agents
+  # --- on by default (owner, 2026-12-08) ---------------------------------------------
+
+  test "a seat connected before Manage agents existed has it on with the default limits, and nothing is written" do
+    seat = default_manager(credential: @login)
+    later = scenario.credential(provider: "codex")
+    events = Event.where(workspace_id: scenario.workspace_id).count
+    replay = Leverage::Replay.diff(scenario.workspace_id)
+    [ nil, "true" ].each do |value|
+      with_switch(value) do
+        expected = { "roles" => %w[builder general], "credential_ids" => [ @login.id, later.id ],
+                     "providers" => %w[claude codex], "most_at_once" => 3 }
+        assert_equal expected, AM.limits(seat.reload)
+        assert_equal expected, Leverage::Reads::Shapes.seat(seat, present: nil, restart_pending: nil).fetch(:manage_agents)
+        join = Leverage::Reads::JoinInstructions.call(seat: seat, address: ADDRESS, connection: "http")
+        assert_equal expected, join.fetch(:manage_agents)
+        assert_includes join.fetch(:text), "Agents you may add"
+        assert_nil AM.call_refusal(seat)
+      end
     end
+    assert_nil seat.reload.manage_agents
+    assert_equal events, Event.where(workspace_id: scenario.workspace_id).count
+    assert_equal replay, Leverage::Replay.diff(scenario.workspace_id)
   end
 
-  test "the owner's grant is checked: known credentials, 1 to 10 at once, Builder only" do
+  test "a seat with the default limits connects a Builder or a General on its own credentials" do
+    boss = default_manager(credential: @login)
+    builder = added(boss, credential_id: @login.id, provider: nil)
+    general = added(boss, role: "general", provider: "claude")
+    assert_equal [ "builder", @login.id, boss.id ], [ builder.role, builder.credential_id, builder.added_by_seat_id ]
+    assert_equal [ "general", nil, boss.id ], [ general.role, general.credential_id, general.added_by_seat_id ]
+  end
+
+  test "an Orchestrator with the default limits adds a Builder, and the Builder has no Manage agents" do
+    boss = default_manager(role: "orchestrator", credential: @login)
+    agent = added(boss, credential_id: @login.id, provider: nil)
+    assert_equal [ "builder", boss.id ], [ agent.role, agent.added_by_seat_id ]
+    assert_nil agent.reload.manage_agents
+    assert_nil AM.limits(agent)
+    assert_nil Leverage::Reads::Shapes.seat(agent, present: nil, restart_pending: nil).fetch(:manage_agents)
+    assert_refused("forbidden", connect(agent, credential_id: @login.id, provider: nil))
+  end
+
+  test "an agent a seat added never gets Manage agents by default, so no chain of seats forms" do
+    boss = default_manager(credential: @login)
+    child = added(boss, role: "general", credential_id: @login.id, provider: nil)
+    assert_nil child.reload.manage_agents
+    assert_nil AM.limits(child)
+    assert_equal "forbidden", AM.call_refusal(child)
+    assert_refused("forbidden", connect(child, credential_id: @login.id, provider: nil))
+    join = Leverage::Reads::JoinInstructions.call(seat: child, address: ADDRESS, connection: "mcp")
+    assert_not join.key?(:manage_agents)
+    assert_not_includes join.fetch(:text), "Agents you may add"
+    Leverage::Reads::JoinInstructions::MANAGE_OPERATIONS.each { |operation| assert_not_includes join.fetch(:text), operation }
+    assert_empty Seat.where(added_by_seat_id: child.id)
+    # Only the owner gives it Manage agents.
+    assert_completed(owner_command("change_seat", { "id" => child.id, "manage_agents" => @grant }))
+    assert_equal @grant, AM.limits(child.reload)
+  end
+
+  test "the owner's off is stored, wins over the default and stays until the owner sets limits" do
+    seat = default_manager(credential: @login)
+    assert_completed(owner_command("change_seat", { "id" => seat.id, "manage_agents" => nil }))
+    assert_equal false, seat.reload.manage_agents
+    assert_nil AM.limits(seat)
+    assert_refused("forbidden", connect(seat, credential_id: @login.id, provider: nil))
+    assert_completed(owner_command("change_seat", { "id" => seat.id, "name" => "Made-up renamed" }))
+    assert_equal false, seat.reload.manage_agents
+    assert_nil Leverage::Reads::Shapes.seat(seat, present: nil, restart_pending: nil).fetch(:manage_agents)
+    join = Leverage::Reads::JoinInstructions.call(seat: seat, address: ADDRESS, connection: "http")
+    assert_not join.key?(:manage_agents)
+    assert_not_includes join.fetch(:text), "Agents you may add"
+    # Off at Connect too.
+    off = Seat.find(assert_completed(owner_command("connect_seat", { "name" => "Made-up off", "role" => "general",
+      "provider" => "codex", "model" => nil, "effort" => nil, "strength_rank" => nil, "credential_id" => nil,
+      "manage_agents" => nil })).result.fetch("seat_id"))
+    assert_equal false, off.manage_agents
+    assert_nil AM.limits(off)
+    assert_completed(owner_command("change_seat", { "id" => seat.id, "manage_agents" => @grant }))
+    assert_equal @grant, AM.limits(seat.reload)
+  end
+
+  test "the default never exceeds the seat's own credentials, permissions or rank" do
+    earlier = scenario.credential(provider: "codex")
+    own = scenario.credential(provider: "claude")
+    boss = default_manager(credential: own, strength_rank: 2, may_deliver: false)
+    assert_equal [ own.id ], AM.limits(boss).fetch("credential_ids")
+    assert_refused("forbidden", connect(boss, credential_id: earlier.id, provider: nil,
+      permissions: { "work" => true, "deliver" => false, "create" => true }))
+    assert_refused("forbidden", connect(boss, credential_id: own.id, provider: nil))
+    assert_refused("forbidden", connect(boss, credential_id: own.id, provider: nil, strength_rank: 3,
+      permissions: { "work" => true, "deliver" => false, "create" => true }))
+    agent = added(boss, credential_id: own.id, provider: nil, strength_rank: 2,
+      permissions: { "work" => true, "deliver" => false, "create" => true })
+    assert_refused("forbidden", seat_command(boss, "change_seat", { "id" => agent.id,
+      "permissions" => { "work" => true, "deliver" => true, "create" => true } }))
+    assert_refused("forbidden", seat_command(boss, "change_seat", { "id" => agent.id, "credential_id" => earlier.id }))
+    # A seat that connects on its own may run on no credential, so the
+    # default gives it none.
+    prompt = default_manager(provider: "claude")
+    assert_empty AM.limits(prompt).fetch("credential_ids")
+    assert_refused("forbidden", connect(prompt, credential_id: own.id, provider: nil))
+  end
+
+  test "the default allows 3 agents at once" do
+    boss = default_manager(credential: @login)
+    3.times { added(boss, credential_id: @login.id, provider: nil) }
+    assert_refused("agent_limit", connect(boss, credential_id: @login.id, provider: nil))
+  end
+
+  test "under the default limits a seat acts only on its own agents: another seat's is not found" do
+    boss = default_manager(credential: @login)
+    rival = default_manager(credential: @login)
+    theirs = added(rival, credential_id: @login.id, provider: nil)
+    %w[pause_seat resume_seat remove_seat].each do |command|
+      assert_raises(T::NotFound) { seat_command(boss, command, { "id" => theirs.id }) }
+    end
+    assert_raises(T::NotFound) { seat_command(boss, "change_seat", { "id" => theirs.id, "name" => "Renamed" }) }
+    assert_raises(T::NotFound) { seat_command(boss, "issue_landing_prompt", { "id" => theirs.id, "address" => ADDRESS }) }
+    assert_nil theirs.reload.removed_at
+  end
+
+  test "a seat never gives an agent Read the board" do
+    boss = default_manager(credential: @login)
+    agent = added(boss, credential_id: @login.id, provider: nil)
+    saved = ENV.fetch("LEVERAGE_BOARD_READ_ENABLED", nil)
+    ENV["LEVERAGE_BOARD_READ_ENABLED"] = "true"
+    assert_refused("forbidden", seat_command(boss, "change_seat", { "id" => agent.id,
+      "board_read" => { "on" => true, "project_ids" => [] } }))
+    assert_not agent.reload.may_read_board
+  ensure
+    ENV["LEVERAGE_BOARD_READ_ENABLED"] = saved
+  end
+
+  test "the owner's grant is checked: known credentials, 1 to 10 at once, Builder or General only" do
     seat = scenario.seat(role: "general")
     on do
       [ @grant.merge("credential_ids" => [ SecureRandom.uuid ]), @grant.merge("most_at_once" => 0),
         @grant.merge("most_at_once" => 11), @grant.merge("roles" => [ "reviewer" ]),
-        @grant.merge("roles" => [ "general" ]), @grant.merge("roles" => %w[builder orchestrator]) ].each do |grant|
+        @grant.merge("roles" => %w[builder orchestrator]) ].each do |grant|
         assert_raises(T::Invalid) { owner_command("change_seat", { "id" => seat.id, "manage_agents" => grant }) }
       end
+      assert_completed(owner_command("change_seat", { "id" => seat.id, "manage_agents" => @grant.merge("roles" => %w[builder general]) }))
     end
   end
 
   test "while the switch is off a seat that has Manage agents is refused every agent command" do
     boss = manager
     agent = on { added(boss) }
-    with_switch(nil) do
+    with_switch("false") do
       assert_refused("forbidden", connect(boss))
       %w[pause_seat resume_seat remove_seat].each do |command|
         assert_refused("forbidden", seat_command(boss, command, { "id" => agent.id }))
@@ -142,7 +274,7 @@ class AgentManagementTest < ActiveSupport::TestCase
 
   test "while the switch is off reads carry no new field" do
     seat = scenario.seat(role: "general")
-    with_switch(nil) do
+    with_switch("false") do
       shaped = Leverage::Reads::Shapes.seat(seat, present: nil, restart_pending: nil)
       assert_not shaped.key?(:manage_agents)
       assert_not shaped.key?(:added_by_seat_id)
@@ -158,7 +290,7 @@ class AgentManagementTest < ActiveSupport::TestCase
   end
 
   test "while the switch is off the plan count cannot be sent" do
-    with_switch(nil) do
+    with_switch("false") do
       assert_raises(T::Invalid) { owner_command("change_workspace_settings", { "plan_agents_count" => 3 }) }
     end
     on do
@@ -203,7 +335,7 @@ class AgentManagementTest < ActiveSupport::TestCase
     end
   end
 
-  test "an agent is a builder: never General, a reviewer, a planner or an orchestrator" do
+  test "an agent has a role its limits name, and never a judging role" do
     boss = manager
     on do
       %w[general reviewer planner orchestrator].each do |role|
@@ -251,15 +383,17 @@ class AgentManagementTest < ActiveSupport::TestCase
     end
   end
 
-  test "a seat never changes its agent's role away from Builder, even with a grant stored otherwise" do
-    boss = manager(grant: @grant.merge("roles" => %w[builder general orchestrator]))
+  test "a seat never gives its agent a judging role, even with a grant stored otherwise" do
+    boss = manager(grant: @grant.merge("roles" => %w[builder general orchestrator reviewer planner]))
     on do
       agent = added(boss)
-      %w[general reviewer planner orchestrator].each do |role|
+      %w[reviewer planner orchestrator].each do |role|
         assert_refused("forbidden", seat_command(boss, "change_seat", { "id" => agent.id, "role" => role }))
         assert_refused("forbidden", connect(boss, role: role))
       end
       assert_equal "builder", agent.reload.role
+      assert_completed(seat_command(boss, "change_seat", { "id" => agent.id, "role" => "general" }))
+      assert_equal "general", agent.reload.role
     end
   end
 
@@ -433,7 +567,7 @@ class AgentManagementTest < ActiveSupport::TestCase
     mention = Mention.new(routed_as_orchestrator: true)
     %w[general orchestrator].each do |role|
       agent.update!(role: role)
-      [ nil, "true" ].each { |value| with_switch(value) { assert_not Leverage::MentionTargets.can_name_seats?(agent, mention) } }
+      [ "false", nil, "true" ].each { |value| with_switch(value) { assert_not Leverage::MentionTargets.can_name_seats?(agent, mention) } }
     end
     owners = scenario.seat(role: "orchestrator")
     assert Leverage::MentionTargets.can_name_seats?(owners, mention)
@@ -476,7 +610,7 @@ class AgentManagementTest < ActiveSupport::TestCase
       assert AM.may_judge_task?(reviewer_ok, other.id)
     end
     # The rule still holds while the switch is off, for seats linked then.
-    with_switch(nil) { assert_not AM.may_judge_task?(boss, built.id) }
+    with_switch("false") { assert_not AM.may_judge_task?(boss, built.id) }
   end
 
   test "a lineage seat's verdict is refused not_eligible at the result, and the review goes back" do
@@ -600,7 +734,7 @@ class AgentManagementTest < ActiveSupport::TestCase
     builder = scenario.seat(role: "builder")
     task = scenario.task(state: "working", builder: builder)
     token = "lvs_#{"a" * 43}"
-    with_switch(nil) do
+    with_switch("false") do
       assert_completed(seat_command(builder, "add_comment", { "id" => task.id, "text" => "here: #{token}" }))
       assert_completed(owner_command("change_seat", { "id" => builder.id, "name" => "Named #{token}" }))
     end

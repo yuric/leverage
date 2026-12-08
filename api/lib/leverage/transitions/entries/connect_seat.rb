@@ -26,9 +26,9 @@ module Leverage
       # is stored as "". The strength rank defaults to 1 (AP-24), and all
       # permissions default on (UX-10).
       #
-      # Manage agents (FR-207 to FR-209, proposed): the owner may turn it on
-      # with "manage_agents", its limits, only while the server switch is on
-      # (AgentManagement). A seat with Manage agents runs this command too,
+      # Manage agents (FR-207 to FR-209): on by default; the owner may set
+      # its limits, or with null turn it off, in "manage_agents", only while
+      # the server switch is on (AgentManagement). A seat with Manage agents runs this command too,
       # through connect_agent, with itself as actor: the same checks, events
       # and effects, then its limits as added refusals, and the new seat
       # records it as the seat that added it. An agent that connects on its

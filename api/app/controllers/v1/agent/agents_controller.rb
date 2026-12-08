@@ -1,10 +1,10 @@
 module V1
   module Agent
-    # The calls of a seat with Manage agents (PRD FR-208, FR-209, proposed;
+    # The calls of a seat with Manage agents (PRD FR-208, FR-209;
     # ADR 0042): each runs the owner's seat command of the same name with
     # the seat as caller, and the entry adds the seat's limits as refusals
     # (Leverage::AgentManagement). While LEVERAGE_AGENT_MANAGEMENT_ENABLED
-    # is off every call answers as a path that does not exist: after the
+    # is "false" every call answers as a path that does not exist: after the
     # release permit, as every path is checked (503 when it is denied), and
     # before the token is read, so nothing differs from a server without
     # them.

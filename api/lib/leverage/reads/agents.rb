@@ -1,6 +1,6 @@
 module Leverage
   module Reads
-    # list_agents (PRD FR-208, proposed): the agents the seat added that are
+    # list_agents (PRD FR-208): the agents the seat added that are
     # not removed, in the order they were connected, each as the roster
     # shows it, with the seat's limits now. Only seats it added: nothing
     # about the rest of the roster.
@@ -15,7 +15,7 @@ module Leverage
             present = (RolePresence.polled?(agent, at) unless agent.credential_id)
             Shapes.seat(agent, present: present, restart_pending: SeatRestarts.pending(agent, at, needs_owner: false))
           end
-          { agents: shaped, manage_agents: seat.manage_agents, as_of_seq: as_of_seq }
+          { agents: shaped, manage_agents: AgentManagement.limits(seat), as_of_seq: as_of_seq }
         end
       end
     end

@@ -74,11 +74,13 @@ struct ManageAgentsModelsTests {
         #expect(added.addedBySeatID == UUID(uuidString: "00000000-0000-4000-8000-000000000002"))
     }
 
-    @Test("Connect sends manage_agents only when given, with every limit")
+    @Test("Connect leaves manage_agents out for the default limits, sends null for off, and every limit when set")
     func connectRequest() throws {
         let without = try #require(json(ConnectSeatRequest(name: "a", role: .builder)).objectValue)
         #expect(without["manage_agents"] == nil)
-        let with = try #require(json(ConnectSeatRequest(name: "a", role: .general, manageAgents: limits)).objectValue)
+        let off = try #require(json(ConnectSeatRequest(name: "a", role: .builder, manageAgents: .clear)).objectValue)
+        #expect(off["manage_agents"] == .null)
+        let with = try #require(json(ConnectSeatRequest(name: "a", role: .general, manageAgents: .set(limits))).objectValue)
         let written = try #require(with["manage_agents"]?.objectValue)
         #expect(written["roles"] == .array([.string("builder")]))
         #expect(written["credential_ids"] == .array([.string(credential.contractString)]))

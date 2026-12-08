@@ -61,8 +61,8 @@ class CallerInterfacesTest < ActionDispatch::IntegrationTest
 
     test "#{operation_id}: only the #{interface}'s token gets past sign-in" do
       # The agent management calls answer 404 before sign-in while their
-      # switch is off (FR-207, proposed); for them alone it is turned on, so
-      # that sign-in is checked. Every other call runs with it off.
+      # kill switch is "false" (FR-207); it is on by default, and set on here
+      # for them, so that sign-in is checked whatever the environment says.
       ENV[Leverage::AgentManagement::SWITCH] = "true" if HttpCalls.operation(operation_id).fetch("caller") == "agent_manager"
       before = counts
       (%i[seat owner helper] - [ interface ]).each do |other|

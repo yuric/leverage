@@ -2,9 +2,9 @@ require "test_helper"
 require "tmpdir"
 require_relative "../support/http_calls"
 
-# The agent calls of a seat with Manage agents (PRD FR-208, FR-209,
-# proposed; ADR 0042), behind LEVERAGE_AGENT_MANAGEMENT_ENABLED. Every
-# value is made up.
+# The agent calls of a seat with Manage agents (PRD FR-208, FR-209; ADR
+# 0042, on by default since the owner's amendment of 2026-12-08), behind
+# the kill switch LEVERAGE_AGENT_MANAGEMENT_ENABLED. Every value is made up.
 class AgentManagementCallsTest < ActionDispatch::IntegrationTest
   include OpenapiAssertions
   include HttpCalls
@@ -29,7 +29,7 @@ class AgentManagementCallsTest < ActionDispatch::IntegrationTest
   def body = { "name" => "Made-up agent", "role" => "builder", "provider" => "codex" }
 
   test "while the switch is off every agent call answers 404 as an unknown path, with or without a token" do
-    ENV[SWITCH] = nil
+    ENV[SWITCH] = "false"
     id = @scenario.seat(role: "builder").id
     unknown = ->(path) { post path, headers: headers, as: :json }
     unknown.call("/v1/no-such-path")
@@ -48,7 +48,7 @@ class AgentManagementCallsTest < ActionDispatch::IntegrationTest
   end
 
   test "while the switch is off a denied release permit answers on every agent call as on an unknown path" do
-    ENV[SWITCH] = nil
+    ENV[SWITCH] = "false"
     sent = headers
     Dir.mktmpdir do |folder|
       stub_const(Leverage::ReleasePermit, :BUILD, SecureRandom.uuid) do
@@ -66,7 +66,7 @@ class AgentManagementCallsTest < ActionDispatch::IntegrationTest
   end
 
   test "while the switch is off the owner's manage_agents and plan count get the schema's message for an unknown field" do
-    ENV[SWITCH] = nil
+    ENV[SWITCH] = "false"
     owner = { "Authorization" => "Bearer #{@scenario.owner_token}" }
     connect = { "name" => "Made-up", "role" => "builder", "provider" => "codex", "model" => nil, "effort" => nil,
                 "strength_rank" => nil, "credential_id" => nil }
@@ -100,10 +100,30 @@ class AgentManagementCallsTest < ActionDispatch::IntegrationTest
     assert_equal "Made-up agent", Seat.find(first).name
   end
 
-  test "a seat without Manage agents gets 404 even with the switch on" do
-    ENV[SWITCH] = "true"
-    get "/v1/agents", headers: headers(@scenario.seat(role: "general"))
-    assert_response :not_found
+  test "a seat the owner turned Manage agents off for gets 404 with the switch on or absent" do
+    [ "true", nil ].each do |value|
+      ENV[SWITCH] = value
+      get "/v1/agents", headers: headers(@scenario.seat(role: "general", manage_agents: false))
+      assert_response :not_found
+    end
+  end
+
+  test "with the switch absent a seat connected before Manage agents lists its agents with the default limits" do
+    ENV[SWITCH] = nil
+    login = @scenario.credential(provider: "claude")
+    seat = @scenario.seat(role: "orchestrator", credential: login)
+    post "/v1/agents", params: { "name" => "Made-up builder", "role" => "builder", "credential_id" => login.id },
+      headers: headers(seat), as: :json
+    assert_response :ok
+    assert_response_matches_contract
+    added = response.parsed_body.dig("result", "seat_id")
+    get "/v1/agents", headers: headers(seat)
+    assert_response :ok
+    assert_response_matches_contract
+    assert_equal [ added ], response.parsed_body.fetch("agents").map { |agent| agent.fetch("id") }
+    assert_equal({ "roles" => %w[builder general], "credential_ids" => [ login.id ], "providers" => [ "claude" ],
+                   "most_at_once" => 3 }, response.parsed_body.fetch("manage_agents"))
+    assert_nil response.parsed_body.fetch("agents").first.fetch("manage_agents")
   end
 
   test "with the switch on a seat connects an agent, gets its prompt once and lists only its own agents" do

@@ -350,10 +350,11 @@ public struct SeatPermissions: Codable, Equatable, Sendable {
     }
 }
 
-/// `ManageAgents` (FR-207, proposed): the limits a seat with Manage agents
-/// works within. All four are the owner's choice and none has a default.
+/// `ManageAgents` (FR-207): the limits a seat with Manage agents works
+/// within. A seat with no limits of the owner's has the server's default
+/// ones, which the reads carry as these four.
 public struct ManageAgents: Codable, Equatable, Sendable {
-    /// The roles the seat may give: Builder only, as the server enforces.
+    /// The roles the seat may give: Builder or General, as the server enforces.
     public var roles: [SeatRole]
     public var credentialIDs: [UUID]
     /// The providers an agent that connects on its own may name.
@@ -434,7 +435,8 @@ public struct Seat: Codable, Equatable, Sendable {
     public let restartPending: Bool?
     /// The seat's board read; nil when the server does not offer it.
     public let boardRead: BoardReadPermission?
-    /// Present only while the server's agent management switch is on (FR-207).
+    /// The seat's limits now, the default ones included; nil while Manage
+    /// agents is off for it. Absent while the server's kill switch is off (FR-207).
     public let manageAgents: ManageAgents?
     /// The seat that added this one (FR-208); nil when the owner did, or when
     /// the server's switch is off and the field is absent.

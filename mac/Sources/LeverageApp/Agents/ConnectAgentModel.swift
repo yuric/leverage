@@ -107,7 +107,7 @@ final class ConnectAgentModel {
     private(set) var boardReadOffered = false
     /// The workspace's projects, read only while the board read is offered.
     private(set) var boardProjects: [Project] = []
-    /// Manage agents with its limits, off and with none chosen (FR-207).
+    /// Manage agents, on with the default limits (FR-207, owner, 2026-12-08).
     var manage = ManageAgentsDraft()
     /// Whether the server's agent management switch is on: only then does the
     /// form offer Manage agents. Read when the form loads.
@@ -342,7 +342,8 @@ final class ConnectAgentModel {
 
     private func makeRequest() -> ConnectSeatRequest? {
         let typed = trimmedName
-        let manageAgents = offersManageAgents ? manage.limits : nil
+        // Manage agents is on by default: nothing sent gives the default limits.
+        let manageAgents: Setting<ManageAgents> = offersManageAgents ? (manage.connectSetting ?? .keep) : .keep
         let effortText = effortChoices.contains { $0.value == effort } ? effort : ""
         switch mode {
         case .runOnLogin:

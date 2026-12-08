@@ -7,10 +7,11 @@ import Testing
 
 private typealias Fixtures = AgentFixtures
 
-/// Manage agents on the Mac (FR-207 to FR-209, proposed), behind the server's
-/// switch: Connect and Change offer it, the roster says who added an agent,
-/// and the plan's agents count goes to the server, only while the settings
-/// read says the switch is on.
+/// Manage agents on the Mac (FR-207 to FR-209), on by default since the
+/// owner's ruling of 2026-12-08, behind the server's kill switch: Connect and
+/// Change offer it, the roster says who added an agent, and the plan's agents
+/// count goes to the server, only while the settings read says the switch is
+/// on.
 @MainActor
 @Suite("Manage agents")
 struct ManageAgentsAppTests {
@@ -26,44 +27,66 @@ struct ManageAgentsAppTests {
 
     // MARK: the draft
 
-    @Test("a new draft is off, with nothing chosen and no number preset")
-    func draftStartsOff() {
+    @Test("a new draft is on with the default limits, which send nothing")
+    func draftStartsOnWithDefaults() {
         let draft = ManageAgentsDraft()
-        #expect(!draft.isOn && draft.credentialIDs.isEmpty && draft.providers.isEmpty)
-        #expect(draft.mostAtOnce == nil)
+        #expect(draft.isOn && draft.usesDefaults)
+        #expect(draft.roles == [.builder, .general] && draft.credentialIDs.isEmpty && draft.providers.isEmpty)
+        #expect(draft.mostAtOnce == 3)
         #expect(draft.limits == nil)
         #expect(draft.isComplete)
-        #expect(ManageAgentsDraft.roleChoices == [.builder])
+        #expect(draft.connectSetting == .keep)
+        #expect(ManageAgentsDraft.roleChoices == [.builder, .general])
         #expect(ManageAgentsDraft.providerChoices == [.claude, .codex, .gemini, .grok])
         #expect(ManageAgentsDraft.mostAtOnceChoices == Array(1...10))
     }
 
-    @Test("on, it is complete only with a number; it always gives Builder alone; credentials and providers may stay empty")
-    func draftNeedsNumber() {
+    @Test("limits of the owner's own need a role and a number; credentials and providers may stay empty")
+    func draftOwnLimits() {
         var draft = ManageAgentsDraft()
-        draft.isOn = true
-        #expect(!draft.isComplete && draft.limits == nil)
-        draft.mostAtOnce = 2
+        draft.usesDefaults = false
         #expect(draft.isComplete)
+        #expect(draft.limits == ManageAgents(roles: [.builder, .general], credentialIDs: [], providers: [], mostAtOnce: 3))
+        #expect(draft.connectSetting == .set(ManageAgents(
+            roles: [.builder, .general], credentialIDs: [], providers: [], mostAtOnce: 3)))
+        draft.roles = [.builder]
+        draft.mostAtOnce = 2
         #expect(draft.limits == ManageAgents(roles: [.builder], credentialIDs: [], providers: [], mostAtOnce: 2))
         draft.mostAtOnce = 11
+        #expect(!draft.isComplete && draft.connectSetting == nil)
+        draft.mostAtOnce = nil
         #expect(!draft.isComplete)
+        draft.mostAtOnce = 2
+        draft.roles = []
+        #expect(!draft.isComplete && draft.connectSetting == nil)
+    }
+
+    @Test("turned off, Connect sends null, which the server keeps as the owner's off")
+    func draftOff() {
+        var draft = ManageAgentsDraft()
+        draft.isOn = false
+        #expect(draft.isComplete && draft.connectSetting == .clear)
     }
 
     @Test("a stored seat's draft matches it; Change keeps, sets or clears against it")
     func draftChange() {
         var draft = ManageAgentsDraft(stored)
-        #expect(draft.isOn && draft.matches(stored))
+        #expect(draft.isOn && !draft.usesDefaults && draft.matches(stored))
         #expect(draft.change(from: stored) == .keep)
         draft.mostAtOnce = 4
         #expect(draft.change(from: stored) == .set(ManageAgents(
             roles: [.builder], credentialIDs: [AgentFixtures.loginID], providers: [.claude], mostAtOnce: 4)))
         draft.isOn = false
         #expect(draft.change(from: stored) == .clear)
-        #expect(ManageAgentsDraft().change(from: nil) == .keep)
-        var fresh = ManageAgentsDraft()
-        fresh.isOn = true
-        #expect(fresh.change(from: nil) == nil)
+        let off = ManageAgentsDraft(nil)
+        #expect(!off.isOn && !off.usesDefaults)
+        #expect(off.change(from: nil) == .keep)
+        var turnedOn = off
+        turnedOn.isOn = true
+        #expect(turnedOn.change(from: nil) == .set(ManageAgents(
+            roles: [.builder, .general], credentialIDs: [], providers: [], mostAtOnce: 3)))
+        turnedOn.roles = []
+        #expect(turnedOn.change(from: nil) == nil)
     }
 
     // MARK: Connect
@@ -86,7 +109,7 @@ struct ManageAgentsAppTests {
         await model.load()
         #expect(!model.offersManageAgents)
         model.name = "Agent"
-        model.manage.isOn = true
+        model.manage.isOn = false
         #expect(model.canConnect)
         await model.connect()
         #expect(body(owner, .connectSeat)?["manage_agents"] == nil)
@@ -101,16 +124,28 @@ struct ManageAgentsAppTests {
         #expect(Fixtures.calls(owner, .getWorkspaceSettings).isEmpty)
     }
 
-    @Test("with the switch on, turning Manage agents on blocks Connect until each limit is chosen")
-    func connectSwitchOn() async {
+    @Test("with the switch on, Manage agents shows on with the default limits, and Connect sends nothing for it")
+    func connectDefaultsOn() async {
         let (model, owner) = connectModel(switchOn: true)
         await model.load()
         #expect(model.offersManageAgents)
-        #expect(!model.manage.isOn)
+        #expect(model.manage.isOn && model.manage.usesDefaults)
         model.name = "Agent"
         #expect(model.canConnect)
-        model.manage.isOn = true
+        await model.connect()
+        let sent = body(owner, .connectSeat)
+        #expect(sent != nil && sent?["manage_agents"] == nil)
+    }
+
+    @Test("with the switch on, limits of the owner's own block Connect until complete, then are sent")
+    func connectOwnLimits() async {
+        let (model, owner) = connectModel(switchOn: true)
+        await model.load()
+        model.name = "Agent"
+        model.manage.usesDefaults = false
+        model.manage.roles = []
         #expect(!model.canConnect)
+        model.manage.roles = [.builder]
         model.manage.mostAtOnce = 2
         model.manage.credentialIDs = [AgentFixtures.loginID]
         model.manage.providers = [.codex, .claude]
@@ -123,13 +158,14 @@ struct ManageAgentsAppTests {
         #expect(sent?["most_at_once"] == .number(2))
     }
 
-    @Test("with the switch on and Manage agents left off, none is sent")
-    func connectLeftOff() async {
+    @Test("with the switch on and Manage agents turned off, null is sent")
+    func connectTurnedOff() async {
         let (model, owner) = connectModel(switchOn: true)
         await model.load()
         model.name = "Agent"
+        model.manage.isOn = false
         await model.connect()
-        #expect(body(owner, .connectSeat)?["manage_agents"] == nil)
+        #expect(body(owner, .connectSeat)?["manage_agents"] == .null)
     }
 
     // MARK: Change
@@ -150,6 +186,17 @@ struct ManageAgentsAppTests {
             credentialID: Fixtures.loginID, manageAgents: managing)
     }
 
+    @Test("Change shows a seat's default limits as on and leaves them out unless changed")
+    func changeShowsDefaults() async {
+        let defaults = ManageAgents(
+            roles: [.builder, .general], credentialIDs: [AgentFixtures.loginID], providers: [.claude], mostAtOnce: 3)
+        let (model, owner) = changeModel(seat: seat(managing: defaults))
+        #expect(model.manage.isOn && model.manage.matches(defaults))
+        model.name = "Boss two"
+        await model.save()
+        #expect(body(owner, .changeSeat) == ["name": .string("Boss two")])
+    }
+
     @Test("Change leaves manage_agents out when unchanged, and turning it off sends null")
     func changeOffAndKeep() async {
         let (model, owner) = changeModel(seat: seat(managing: stored))
@@ -161,11 +208,14 @@ struct ManageAgentsAppTests {
         #expect(sent == ["manage_agents": .null])
     }
 
-    @Test("Change turns Manage agents on only with every limit chosen, then sends them")
+    @Test("Change turns Manage agents on again only with a role and a number, then sends them")
     func changeOn() async {
         let (model, owner) = changeModel(seat: seat(managing: nil))
+        #expect(!model.manage.isOn)
         model.manage.isOn = true
+        model.manage.roles = []
         #expect(!model.canSave)
+        model.manage.roles = [.builder]
         model.manage.mostAtOnce = 5
         #expect(model.canSave)
         await model.save()
