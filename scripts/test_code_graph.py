@@ -2525,6 +2525,9 @@ struct SwiftTestingSampleTests {
         gc.collect()
         self.assertNotIn(a_inode, CG._active_sqlite_inodes())
 
+        # Verify embedded MCP and direct code_graph share ONE process-wide SQLite lock registry.
+        self.assertIs(CG._SQLITE_REGISTRY, MCP.CG._SQLITE_REGISTRY)
+
         # Failed os.fstat(leaf_fd) while a SQLite connection is active must NOT call os.close(leaf_fd).
         conn_fstat = CG.open_db(cache_a)
         fstat_opened = []
@@ -2898,10 +2901,12 @@ struct SwiftTestingSampleTests {
                 sublink.unlink(missing_ok=True)
 
         # Concurrent replacement racing between pre-stat and quarantine rename MUST restore
-        # the healthy replacement losslessly and refuse recovery!
+        # ONLY the healthy replacement DB and NEVER pair the predecessor's old WAL onto it!
         self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
         corrupt_st = os.lstat(self.db)
         corrupt_inode = (corrupt_st.st_dev, corrupt_st.st_ino)
+        old_wal = Path(str(self.db) + "-wal")
+        old_wal.write_bytes(b"predecessor stale wal bytes")
         replacement_db = self.root / ".code-graph" / "replacement_healthy.sqlite"
         CG.ensure_fresh(self.root, replacement_db, force=True)
         replacement_bytes = replacement_db.read_bytes()
@@ -2919,10 +2924,48 @@ struct SwiftTestingSampleTests {
                     CG._unlink_corrupt_cache_and_sidecars_pinned(dst_fd, self.db.name, corrupt_inode, self.db)
         finally:
             os.close(dst_fd)
-        # Healthy replacement MUST be restored intact at self.db with zero data loss!
+        # Healthy replacement MUST be restored intact AND predecessor WAL must NOT be paired with it!
         self.assertTrue(self.db.exists())
         self.assertEqual(self.db.read_bytes(), replacement_bytes)
+        self.assertFalse(old_wal.exists())
         self.db.unlink()
+        for leftover in self.db.parent.glob(f".{self.db.name}*.recover-*"):
+            leftover.unlink(missing_ok=True)
+
+        # FIFO at main DB path must return False immediately in header probe (O_NONBLOCK), never hang.
+        fifo_db = self.root / ".code-graph" / "fifo_probe.sqlite"
+        os.mkfifo(str(fifo_db))
+        dst_fd_fifo = CG._open_parent_dir_fd(fifo_db.parent)
+        try:
+            fst_fifo = os.lstat(fifo_db)
+            self.assertFalse(
+                CG._is_recoverable_corrupt_sqlite_pinned(dst_fd_fifo, fifo_db.name, (fst_fifo.st_dev, fst_fifo.st_ino))
+            )
+        finally:
+            os.close(dst_fd_fifo)
+            fifo_db.unlink(missing_ok=True)
+
+        # Existing-cache rebuild MUST refuse to overwrite if a different valid graph DB is
+        # swapped into `db_path` during repo scan!
+        CG.ensure_fresh(self.root, self.db, force=True)
+        other_valid = self.root / ".code-graph" / "other_valid_swap.sqlite"
+        CG.ensure_fresh(self.root, other_valid, force=True)
+        other_valid_bytes = other_valid.read_bytes()
+        orig_scan_fn = CG.scan_repo_files
+
+        def swap_valid_db_mid_scan(*args, **kwargs):
+            res = orig_scan_fn(*args, **kwargs)
+            os.replace(other_valid, self.db)
+            return res
+
+        with unittest.mock.patch.object(CG, "scan_repo_files", side_effect=swap_valid_db_mid_scan):
+            with self.assertRaises(ValueError) as swap_ctx:
+                CG.ensure_fresh(self.root, self.db, force=True)
+        self.assertIn("changed identity", str(swap_ctx.exception))
+        self.assertEqual(self.db.read_bytes(), other_valid_bytes)
+        for suf in ("", "-wal", "-shm", "-journal"):
+            Path(str(self.db) + suf).unlink(missing_ok=True)
+            Path(str(other_valid) + suf).unlink(missing_ok=True)
 
         # Concurrent sidecar replacement racing between pre-stat and sidecar quarantine MUST
         # restore the replacement WAL losslessly and refuse recovery!
@@ -3055,6 +3098,10 @@ struct SwiftTestingSampleTests {
             tr_ws = g.trace_operation(" op:claim_next_task ")
             self.assertTrue(tr_ws["found"])
             self.assertEqual(tr_ws["operation"]["id"], "op:claim_next_task")
+            # Generic impact for exact filename `" op:claim_next_task "` seeds ONLY that file, NOT the op!
+            op_ws_imp = g.impact(op_ws_file)
+            self.assertEqual(op_ws_imp["seeds"], [f"file:{op_ws_file}"])
+            self.assertNotIn("claim_next_task", op_ws_imp["operations"])
             f_ins = g.inspect("file:claim_next_task")
             self.assertTrue(f_ins["found"])
             self.assertEqual(f_ins["node"]["kind"], "file")
@@ -3087,6 +3134,19 @@ struct SwiftTestingSampleTests {
             self.assertTrue(ci["impact"]["found"])
             self.assertIn("claim_next_task", ci["impact"]["operations"])
             self.assertIn("api/test/engine/entries/claim_test.rb", ci["impact"]["tests_to_run"])
+
+        # Replacing a tracked regular source file with a symlink (`T` typechange) must ALSO
+        # run deleted-source test inference after the refreshed graph excludes the symlink.
+        subprocess.run(["git", "-C", str(self.root), "reset", "-q", "HEAD", "--", claim_rel], check=True)
+        (self.root / claim_rel).unlink()
+        os.symlink("README.md", self.root / claim_rel)
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=True) as g:
+            ci_sym = g.changed_impact(base="HEAD")
+            self.assertTrue(ci_sym["found"])
+            self.assertIn(claim_rel, ci_sym.get("deleted_files", []))
+            self.assertIsNotNone(ci_sym["impact"])
+            self.assertIn("claim_next_task", ci_sym["impact"]["operations"])
+            self.assertIn("api/test/engine/entries/claim_test.rb", ci_sym["impact"]["tests_to_run"])
 
     def test_round5_markdown_percent_encoded_links_and_ruby_swift_byte_tests(self):
         # M5: Markdown links TO percent-encoded byte filenames decode to raw bytes first.
@@ -3170,6 +3230,27 @@ struct SwiftTestingSampleTests {
         )
         test_pairs3 = {(e["src"], e["dst"], e["kind"]) for e in edges3}
         self.assertIn((f"file:{swift_test}", f"file:{swift_src}", "tests"), test_pairs3)
+
+        # Non-UTF-8 Ruby file under accounts/ must resolve table edges against `accounts`, NOT `api`.
+        acct_nonutf8 = "non-utf8://accounts/lib/dir_%FE/acct_lookup.rb"
+        builder_acct = CG.GraphBuilder(self.root)
+        acct_file_bytes = {
+            "accounts/db/schema.rb": b'create_table "users" do |t|\nend\n',
+            "api/db/structure.sql": b"CREATE TABLE public.users (id bigint);\n",
+            acct_nonutf8: b"class AcctLookup\n  def run\n    User.where(active: true)\n  end\nend\n",
+        }
+        acct_file_stats = {k: (1, len(v)) for k, v in acct_file_bytes.items()}
+        _, _, _, acct_edges = builder_acct.build_full(
+            tracked=sorted(acct_file_bytes.keys()),
+            file_stats=acct_file_stats,
+            files_fp="fp_acct",
+            full_fp="fullfp_acct",
+            head_sha="0" * 40,
+            file_bytes=acct_file_bytes,
+        )
+        acct_tbl_edges = {(e["src"], e["dst"], e["kind"]) for e in acct_edges}
+        self.assertIn((f"file:{acct_nonutf8}", "table:accounts:users", "references_table"), acct_tbl_edges)
+        self.assertNotIn((f"file:{acct_nonutf8}", "table:api:users", "references_table"), acct_tbl_edges)
 
         # Medium #5 (deleted Ruby, Ruby controller, & Swift ASCII basenames in non-UTF-8 directories match UTF-8 tests):
         _write(self.root, "api/test/byte_dir_widget_test.rb", "class ByteDirWidgetTest\nend\n")

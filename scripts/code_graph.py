@@ -45,6 +45,7 @@ import collections  # noqa: E402
 import contextlib  # noqa: E402
 import datetime  # noqa: E402
 import errno  # noqa: E402
+import gc  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import posixpath  # noqa: E402
@@ -55,6 +56,7 @@ import stat  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 import threading  # noqa: E402
+import types  # noqa: E402
 import urllib.parse  # noqa: E402
 import weakref  # noqa: E402
 from pathlib import Path, PurePosixPath  # noqa: E402
@@ -121,26 +123,47 @@ class CorruptDatabaseError(ValueError):
     """Existing SQLite file triggered an explicit SQLite corruption error."""
 
 
-_SQLITE_REGISTRY_LOCK = threading.Lock()
-_ACTIVE_DB_PATH_COUNTS = collections.Counter()
-_ACTIVE_DB_INODE_COUNTS = collections.Counter()
-_DEFERRED_CLOSE_FDS = collections.defaultdict(list)
-_PENDING_GC_RELEASES = collections.deque()
+# Process-wide singleton registry stored in sys.modules so embedded MCP and direct
+# code_graph callers in the same process always share one lock/inode/deferred-close table.
+_SQLITE_REGISTRY_MOD_KEY = "_leverage_code_graph_sqlite_registry"
+_SQLITE_REGISTRY = sys.modules.get(_SQLITE_REGISTRY_MOD_KEY)
+if _SQLITE_REGISTRY is None:
+    _SQLITE_REGISTRY = types.ModuleType(_SQLITE_REGISTRY_MOD_KEY)
+    _SQLITE_REGISTRY.lock = threading.Lock()
+    _SQLITE_REGISTRY.active_db_path_counts = collections.Counter()
+    _SQLITE_REGISTRY.active_db_inode_counts = collections.Counter()
+    _SQLITE_REGISTRY.active_states = {}
+    _SQLITE_REGISTRY.deferred_close_fds = collections.defaultdict(list)
+    _SQLITE_REGISTRY.pending_gc_releases = collections.deque()
+    _SQLITE_REGISTRY.gc_in_progress = 0
 
+    def _on_gc_event(phase, _info):
+        if phase == "start":
+            _SQLITE_REGISTRY.gc_in_progress += 1
+        elif phase == "stop" and _SQLITE_REGISTRY.gc_in_progress > 0:
+            _SQLITE_REGISTRY.gc_in_progress -= 1
 
-def _flush_deferred_close_fds_all():
-    with _SQLITE_REGISTRY_LOCK:
-        _drain_pending_gc_releases_locked()
-        fds = [fd for fd_list in _DEFERRED_CLOSE_FDS.values() for fd in fd_list]
-        _DEFERRED_CLOSE_FDS.clear()
-        for fd in fds:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
+    gc.callbacks.append(_on_gc_event)
 
+    def _flush_deferred_close_fds_all():
+        with _SQLITE_REGISTRY.lock:
+            fds = [fd for fd_list in _SQLITE_REGISTRY.deferred_close_fds.values() for fd in fd_list]
+            _SQLITE_REGISTRY.deferred_close_fds.clear()
+            for fd in fds:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
 
-atexit.register(_flush_deferred_close_fds_all)
+    atexit.register(_flush_deferred_close_fds_all)
+    sys.modules[_SQLITE_REGISTRY_MOD_KEY] = _SQLITE_REGISTRY
+
+_SQLITE_REGISTRY_LOCK = _SQLITE_REGISTRY.lock
+_ACTIVE_DB_PATH_COUNTS = _SQLITE_REGISTRY.active_db_path_counts
+_ACTIVE_DB_INODE_COUNTS = _SQLITE_REGISTRY.active_db_inode_counts
+_ACTIVE_TRACKING_STATES = _SQLITE_REGISTRY.active_states
+_DEFERRED_CLOSE_FDS = _SQLITE_REGISTRY.deferred_close_fds
+_PENDING_GC_RELEASES = _SQLITE_REGISTRY.pending_gc_releases
 
 A = re.ASCII
 CODE_SPAN = re.compile(r"`([^`]+)`")
@@ -482,10 +505,11 @@ def _parse_git_z_paths(stdout_bytes):
 
 
 def _parse_git_z_name_status(stdout_bytes):
-    """Parse `git diff --name-status -z` output into `(changed_paths, deleted_paths)`."""
+    """Parse `git diff --name-status -z` output into `(changed_paths, deleted_paths, typechanged_paths)`."""
     tokens = stdout_bytes.split(b"\x00")
     changed = set()
     deleted = set()
+    typechanged = set()
     idx = 0
     n = len(tokens)
     while idx < n:
@@ -517,7 +541,9 @@ def _parse_git_z_name_status(stdout_bytes):
             changed.add(path_key)
             if code == b"D":
                 deleted.add(path_key)
-    return changed, deleted
+            elif code == b"T":
+                typechanged.add(path_key)
+    return changed, deleted, typechanged
 
 
 _FCHDIR_GIT_STUB = (
@@ -676,6 +702,7 @@ def _apply_release_state_locked(state):
     if state["released"] or state["abs_path"] is None:
         return False
     state["released"] = True
+    _ACTIVE_TRACKING_STATES.pop(id(state), None)
     abs_path = state["abs_path"]
     tracked_inodes = state["inodes"]
     if _ACTIVE_DB_PATH_COUNTS.get(abs_path, 0) > 1:
@@ -693,11 +720,13 @@ def _apply_release_state_locked(state):
 def _drain_pending_gc_releases_locked():
     """Apply any GC-queued connection releases and drain unreferenced parked fds.
 
-    Caller MUST hold `_SQLITE_REGISTRY_LOCK`. Because `_gc_release_tracking_state`
-    only appends to `_PENDING_GC_RELEASES` without acquiring the mutex or closing
-    fds during GC, cyclic collection can neither deadlock the registry lock nor
-    drain parked fds before CPython's `tp_dealloc` closes the native SQLite handle.
+    Caller MUST hold `_SQLITE_REGISTRY_LOCK`. Skips draining while any cyclic GC
+    cycle is still executing (`gc_in_progress > 0`) so another finalizer in the
+    same GC pass can never drain parked descriptors before CPython's `tp_dealloc`
+    closes the native SQLite handle.
     """
+    if _SQLITE_REGISTRY.gc_in_progress > 0:
+        return
     released_any = False
     while True:
         try:
@@ -708,6 +737,21 @@ def _drain_pending_gc_releases_locked():
             released_any = True
     if released_any:
         _drain_deferred_fds_locked()
+
+
+def _pin_dynamic_sidecar_inode_locked(inode):
+    """Ensure a newly observed sidecar inode is pinned to its live connection state(s).
+
+    If a `-wal`/`-shm` file was created after initial connection registration and
+    its parent directory is later renamed, pinning `inode` onto the owning live
+    connection's `inodes` set prevents an unrelated connection close from
+    sweeping the parked descriptor prematurely. Caller holds `_SQLITE_REGISTRY_LOCK`.
+    """
+    for st in _ACTIVE_TRACKING_STATES.values():
+        abs_path = st.get("abs_path")
+        if abs_path and inode not in st["inodes"] and inode in _db_and_sidecar_inodes(abs_path):
+            st["inodes"].add(inode)
+            _ACTIVE_DB_INODE_COUNTS[inode] += 1
 
 
 def _active_sqlite_inodes_locked():
@@ -743,6 +787,7 @@ def _safe_close_repo_fd(fd, inode):
                 _DEFERRED_CLOSE_FDS[None].append(fd)
                 return False
         elif inode in _active_sqlite_inodes_locked():
+            _pin_dynamic_sidecar_inode_locked(inode)
             _DEFERRED_CLOSE_FDS[inode].append(fd)
             return False
         try:
@@ -835,6 +880,7 @@ class _TrackedSQLiteConnection(sqlite3.Connection):
             all_inodes = set(initial_inodes) | post_inodes
             self._tracking_state["abs_path"] = canonical_path
             self._tracking_state["inodes"] = all_inodes
+            _ACTIVE_TRACKING_STATES[id(self._tracking_state)] = self._tracking_state
             for ino in post_inodes - set(initial_inodes):
                 _ACTIVE_DB_INODE_COUNTS[ino] += 1
         # Allocate finalizer OUTSIDE _SQLITE_REGISTRY_LOCK so GC triggered during
@@ -1191,6 +1237,7 @@ def _open_repo_file_fd(repo_root, rel_path, root_fd=None, dir_fd_cache=None, ski
         if leaf_inode in active_now:
             # Never call os.close(leaf_fd) while an active SQLite connection may hold
             # POSIX fcntl locks on this inode; defer closing and abort the raced scan.
+            _pin_dynamic_sidecar_inode_locked(leaf_inode)
             _DEFERRED_CLOSE_FDS[leaf_inode].append(leaf_fd)
             raise ValueError(
                 f"Refusing scan: tracked path {rel_path!r} concurrently resolved to an active SQLite database inode"
@@ -2325,11 +2372,12 @@ class GraphBuilder:
         # Track nested module/class scope using indentation heuristic
         scope_stack = []  # [(indent, name, kind)]
         singleton_indents = []  # [indent] for active `class << self` blocks
-        service = "accounts" if rel.startswith("accounts/") else ("hosting" if rel.startswith("hosting/") else "api")
+        norm_rel = _strip_non_utf8_prefix(rel)
+        service = "accounts" if norm_rel.startswith("accounts/") else ("hosting" if norm_rel.startswith("hosting/") else "api")
         in_doc = False
-        is_model = rel.startswith(("api/app/models/", "accounts/app/models/"))
-        is_controller = rel.startswith(("api/app/controllers/", "accounts/app/controllers/"))
-        is_entry = rel.startswith("api/lib/leverage/transitions/entries/")
+        is_model = norm_rel.startswith(("api/app/models/", "accounts/app/models/"))
+        is_controller = norm_rel.startswith(("api/app/controllers/", "accounts/app/controllers/"))
+        is_entry = norm_rel.startswith("api/lib/leverage/transitions/entries/")
         current_class_node = None
 
         for lineno, line in enumerate(text.splitlines(), start=1):
@@ -2626,7 +2674,8 @@ class GraphBuilder:
                 type_stack.pop()
 
         # Also catch explicit Operation.<case> or multi-line transport.command(\n .opName)
-        if not rel.startswith("mac/Sources/LeverageKit/Generated/"):
+        norm_rel = _strip_non_utf8_prefix(rel)
+        if not norm_rel.startswith("mac/Sources/LeverageKit/Generated/"):
             joined_blanked = "\n".join(blanked)
             for m_op in re.finditer(r"(?:Operation|command|read)\s*\(\s*\.([a-z][A-Za-z0-9]*)\b", joined_blanked):
                 op_id = self.camel_to_op.get(m_op.group(1))
@@ -2643,7 +2692,7 @@ class GraphBuilder:
                     self.add_edge(file_node, f"event:{ev_type}", "references_event", file=rel)
 
         # Store candidate Swift type tokens for Pass-2 cross-file type resolution
-        if not rel.startswith("mac/Sources/LeverageKit/Generated/"):
+        if not norm_rel.startswith("mac/Sources/LeverageKit/Generated/"):
             # UpperCamelCase tokens with >= 5 chars to avoid noise like UUID/Date/View/Text
             tokens = set(re.findall(r"\b([A-Z][A-Za-z0-9]{4,})\b", "\n".join(blanked)))
             if tokens:
@@ -3056,7 +3105,7 @@ def _is_recoverable_corrupt_sqlite_pinned(dst_fd, db_name, expected_inode):
     Never returns True for 0-byte, replaced, or arbitrary non-SQLite user files."""
     if expected_inode is None:
         return False
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(db_name, flags, dir_fd=dst_fd)
     except OSError:
@@ -3088,32 +3137,54 @@ def _is_recoverable_corrupt_sqlite_pinned(dst_fd, db_name, expected_inode):
                         pass
 
 
-def _restore_quarantined_entries(dst_fd, quarantined):
+def _restore_quarantined_entries(dst_fd, quarantined, abort_on_first_failure=False):
     """Best-effort lossless restoration of quarantined `(orig_name, q_name, q_inode)` entries.
 
-    Uses `os.rename` when `orig_name` is vacant so regular files, symlinks, and
-    directories alike are restored without losing replacement data.
+    For regular files, uses atomic `os.link` (which fails with `EEXIST` rather than
+    ever overwriting a concurrently created entry) followed by verified `os.unlink`.
+    For non-regular entries (symlinks or directories), restores via `os.rename` only
+    when `orig_name` is vacant. When `abort_on_first_failure=True`, stops restoring
+    remaining entries (e.g. sidecars) if the first entry (main DB) could not be restored.
     """
     for orig_name, q_name, q_inode in reversed(quarantined):
+        restored = False
         try:
             q_st = os.stat(q_name, dir_fd=dst_fd, follow_symlinks=False)
         except OSError:
+            if abort_on_first_failure:
+                return False
             continue
         if q_inode is not None and (q_st.st_dev, q_st.st_ino) != q_inode:
+            if abort_on_first_failure:
+                return False
             continue
-        try:
-            os.stat(orig_name, dir_fd=dst_fd, follow_symlinks=False)
-        except FileNotFoundError:
-            pass
-        except OSError:
-            continue
+        if stat.S_ISREG(q_st.st_mode):
+            try:
+                os.link(q_name, orig_name, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+                restored = True
+            except OSError:
+                restored = False
+            if restored:
+                try:
+                    cur_q = os.stat(q_name, dir_fd=dst_fd, follow_symlinks=False)
+                    if stat.S_ISREG(cur_q.st_mode) and (cur_q.st_dev, cur_q.st_ino) == (q_st.st_dev, q_st.st_ino):
+                        os.unlink(q_name, dir_fd=dst_fd)
+                except OSError:
+                    pass
         else:
-            # Never clobber an entry that already exists at orig_name.
-            continue
-        try:
-            os.rename(q_name, orig_name, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
-        except OSError:
-            continue
+            try:
+                os.stat(orig_name, dir_fd=dst_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                try:
+                    os.rename(q_name, orig_name, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+                    restored = True
+                except OSError:
+                    restored = False
+            except OSError:
+                restored = False
+        if not restored and abort_on_first_failure:
+            return False
+    return True
 
 
 def _unlink_corrupt_cache_and_sidecars_pinned(dst_fd, db_name, expected_inode, db_path_display):
@@ -3228,7 +3299,7 @@ def _unlink_corrupt_cache_and_sidecars_pinned(dst_fd, db_name, expected_inode, d
     try:
         q_st = os.stat(q_main, dir_fd=dst_fd, follow_symlinks=False)
     except OSError as exc:
-        _restore_quarantined_entries(dst_fd, quarantined + [(db_name, q_main, None)])
+        _restore_quarantined_entries(dst_fd, quarantined + [(db_name, q_main, None)], abort_on_first_failure=True)
         raise OSError(
             exc.errno,
             f"Failed to verify quarantined database {db_path_display}: {exc.strerror}",
@@ -3236,18 +3307,21 @@ def _unlink_corrupt_cache_and_sidecars_pinned(dst_fd, db_name, expected_inode, d
         ) from exc
     q_main_inode = (q_st.st_dev, q_st.st_ino)
     if not stat.S_ISREG(q_st.st_mode) or q_main_inode != expected_inode:
-        # A concurrent replacement raced between pre-stat and rename; restore everything losslessly.
-        _restore_quarantined_entries(dst_fd, quarantined + [(db_name, q_main, q_main_inode)])
+        # A concurrent replacement raced between pre-stat and rename: restore ONLY the
+        # replacement main DB (NEVER restore the predecessor's quarantined WAL/sidecars
+        # onto a different database!).
+        _restore_quarantined_entries(dst_fd, [(db_name, q_main, q_main_inode)], abort_on_first_failure=True)
         raise ValueError(
             f"Refusing recovery: database at {db_path_display} changed identity after inspection"
         )
     quarantined.append((db_name, q_main, q_main_inode))
 
-    # Step 3: Unlink quarantined main DB first; restore full set if unlink fails.
+    # Step 3: Unlink quarantined main DB first; restore full set (main first, stopping if
+    # main cannot be restored so orphan sidecars are never restored alone).
     try:
         os.unlink(q_main, dir_fd=dst_fd)
     except OSError as exc:
-        _restore_quarantined_entries(dst_fd, quarantined)
+        _restore_quarantined_entries(dst_fd, quarantined, abort_on_first_failure=True)
         raise OSError(
             exc.errno,
             f"Failed to unlink corrupt database {db_path_display}: {exc.strerror}",
@@ -4124,18 +4198,63 @@ def _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_f
                 pass
 
 
-def _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges):
-    """Atomically verify ownership and rebuild an existing DB on a single pinned connection."""
+def _open_pinned_existing_rw(db_path, dst_fd=None, expected_inode=None):
+    """Open an existing DB in `rw` mode pinned to `(dst_fd, expected_inode)` and verify identity."""
     db_path = Path(db_path)
-    _validate_db_path(root, db_path, check_orphan_sidecars=True)
-    conn = _connect_sqlite(db_path, "rw")
+    owns_dst_fd = dst_fd is None
+    if owns_dst_fd:
+        dst_fd, parent_real, db_name = _open_pinned_db_parent(db_path)
+    else:
+        parent_real = _verify_pinned_parent_realpath(dst_fd, db_path.parent)
+        db_name = db_path.name
     try:
+        st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"Refusing non-regular file at graph database path: {db_path}")
+        cur_inode = (st.st_dev, st.st_ino)
+        if expected_inode is not None and cur_inode != expected_inode:
+            raise ValueError(f"Graph database changed identity before write: {db_path}")
+        target_inode = expected_inode if expected_inode is not None else cur_inode
+        pinned_path = os.path.join(parent_real, db_name)
+        conn = _connect_sqlite(pinned_path, "rw")
         try:
             conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
             conn.execute("BEGIN IMMEDIATE")
         except sqlite3.DatabaseError as exc:
+            conn.close()
             _raise_typed_sqlite_error(db_path, exc)
+        try:
+            post_dir = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
+            post_path = os.lstat(pinned_path)
+            if (
+                not stat.S_ISREG(post_dir.st_mode)
+                or (post_dir.st_dev, post_dir.st_ino) != target_inode
+                or (post_path.st_dev, post_path.st_ino) != target_inode
+            ):
+                raise ValueError(f"Graph database changed identity during write open: {db_path}")
+        except Exception:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.DatabaseError:
+                    pass
+            conn.close()
+            raise
+        return conn
+    finally:
+        if owns_dst_fd:
+            try:
+                os.close(dst_fd)
+            except OSError:
+                pass
 
+
+def _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges, dst_fd=None, expected_inode=None):
+    """Atomically verify ownership and rebuild an existing DB on a single pinned connection."""
+    db_path = Path(db_path)
+    _validate_db_path(root, db_path, check_orphan_sidecars=True)
+    conn = _open_pinned_existing_rw(db_path, dst_fd=dst_fd, expected_inode=expected_inode)
+    try:
         try:
             _verify_open_db_is_code_graph(conn, db_path)
             _write_graph_in_transaction(conn, meta, file_rows, nodes, edges)
@@ -4217,12 +4336,10 @@ def open_db(db_path):
         return conn
 
 
-def _promote_existing_db_to_wal(db_path):
+def _promote_existing_db_to_wal(db_path, dst_fd=None, expected_inode=None):
     """Verify ownership on a pinned connection and promote an existing non-WAL DB to WAL."""
-    conn = _connect_sqlite(db_path, "rw")
+    conn = _open_pinned_existing_rw(db_path, dst_fd=dst_fd, expected_inode=expected_inode)
     try:
-        conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
-        conn.execute("BEGIN IMMEDIATE")
         try:
             _verify_open_db_is_code_graph(conn, db_path)
         finally:
@@ -4233,12 +4350,10 @@ def _promote_existing_db_to_wal(db_path):
         conn.close()
 
 
-def _update_existing_db_head(db_path, head_sha, full_fp):
+def _update_existing_db_head(db_path, head_sha, full_fp, dst_fd=None, expected_inode=None):
     """Update only git_head and fingerprint on an ownership-verified existing DB."""
-    conn = _connect_sqlite(db_path, "rw")
+    conn = _open_pinned_existing_rw(db_path, dst_fd=dst_fd, expected_inode=expected_inode)
     try:
-        conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
-        conn.execute("BEGIN IMMEDIATE")
         try:
             _verify_open_db_is_code_graph(conn, db_path)
             conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('git_head', ?)", (head_sha,))
@@ -4351,6 +4466,7 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
 
         insp = _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=dst_fd)
         db_exists = insp.status != "missing"
+        existing_inode = insp.inode if db_exists else None
         existing_meta = {}
         schema_ok = False
         journal_mode = ""
@@ -4400,9 +4516,11 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
         ):
             if existing_meta.get("git_head") == head_sha and existing_meta.get("fingerprint") == full_fp:
                 if journal_mode != "wal":
-                    _promote_existing_db_to_wal(db_path)
+                    _promote_existing_db_to_wal(db_path, dst_fd=dst_fd, expected_inode=existing_inode)
                 return {"action": "up_to_date", "db": str(db_path), "meta": existing_meta}
-            new_meta = _update_existing_db_head(db_path, head_sha, full_fp)
+            new_meta = _update_existing_db_head(
+                db_path, head_sha, full_fp, dst_fd=dst_fd, expected_inode=existing_inode
+            )
             return {"action": "updated_head", "db": str(db_path), "meta": new_meta}
 
         # Build the full graph completely in memory before touching SQLite.
@@ -4419,7 +4537,9 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
         if not db_exists:
             _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_fd=dst_fd)
         else:
-            _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges)
+            _write_existing_sqlite_live(
+                root, db_path, meta, file_rows, nodes, edges, dst_fd=dst_fd, expected_inode=existing_inode
+            )
         return {"action": "rebuilt", "db": str(db_path), "meta": meta}
 
 
@@ -4666,11 +4786,15 @@ class CodeGraphQuery:
                 return [raw_row["id"]]
 
             t = target.strip()
-            # Check exact unstripped `file:{target}` first so that when a filename
-            # with leading/trailing whitespace exists, we do NOT also seed the
-            # different trimmed file `file:{t}` (while still allowing explicit trimmed
-            # non-file node IDs like `op:claim_next_task` and typed shorthand ranking).
+            # Check exact unstripped `file:{target}` first. For generic lookups
+            # (`preferred_kinds is None`), an exact filename match returns ONLY that
+            # file so generic `impact` never seeds an unrelated trimmed file or op.
+            # For typed lookups (`preferred_kinds` set), include trimmed explicit
+            # non-file node IDs and typed shorthand candidates so `preferred_kinds`
+            # still ranks typed matches ahead of colliding filenames.
             raw_file_row = self.conn.execute("SELECT id, kind FROM nodes WHERE id = ?", (f"file:{target}",)).fetchone()
+            if raw_file_row is not None and not preferred_kinds:
+                return [raw_file_row["id"]]
             candidates = []
             if raw_file_row is not None:
                 candidates.append(raw_file_row["id"])
@@ -5022,6 +5146,7 @@ class CodeGraphQuery:
 
             changed = set()
             git_deleted = set()
+            git_typechanged = set()
             for git_args in (
                 ["diff", "--name-status", "-z", f"{base_sha}...{head_sha}", "--"],
                 ["diff", "--name-status", "-z", "--cached", "--"],
@@ -5031,9 +5156,10 @@ class CodeGraphQuery:
                 if proc.returncode != 0:
                     git_err = proc.stderr.decode("utf-8", errors="replace").strip() or f"git diff exited with {proc.returncode}"
                     return {"found": False, "base": base, "error": git_err, "changed_files": [], "impact": None}
-                ch, dl = _parse_git_z_name_status(proc.stdout)
+                ch, dl, tc = _parse_git_z_name_status(proc.stdout)
                 changed.update(ch)
                 git_deleted.update(dl)
+                git_typechanged.update(tc)
 
             if not changed:
                 return {"found": True, "base": base, "base_sha": base_sha, "changed_files": [], "impact": None}
@@ -5096,9 +5222,14 @@ class CodeGraphQuery:
                 if has_node:
                     existing_seed_ids.append(fid)
                 # Distinguish index membership from working-tree presence so staged
-                # deletions (`git rm --cached`, kept on disk) still run deleted-file
-                # inference while newly added files and tracked symlinks do not.
-                if rel in git_deleted and (rel not in tracked_now or disk_states.get(rel) == "missing"):
+                # deletions (`git rm --cached`, kept on disk) and tracked regular files
+                # replaced by symlinks (`T` typechange, excluded from refreshed graph)
+                # run deleted-file inference while newly added files/symlinks do not.
+                if (
+                    rel in git_deleted and (rel not in tracked_now or disk_states.get(rel) == "missing")
+                ) or (
+                    rel in git_typechanged and not has_node and disk_states.get(rel) == "excluded"
+                ):
                     deleted_files.append(rel)
 
             # For deleted files no longer in the live graph, infer still-present graph seeds
