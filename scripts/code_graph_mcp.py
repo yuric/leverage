@@ -601,10 +601,13 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
             length = None
             for field_name, field_value in headers:
                 if field_name == b"content-length":
-                    if not _DIGITS_RE.fullmatch(field_value) or len(field_value) > 20:
+                    if not _DIGITS_RE.fullmatch(field_value):
+                        raise FrameError("Invalid Content-Length header", code=-32700, framing="lsp", fatal=True)
+                    trimmed_digits = field_value.lstrip(b"0") or b"0"
+                    if len(trimmed_digits) > 20:
                         raise FrameError("Invalid Content-Length header", code=-32700, framing="lsp", fatal=True)
                     try:
-                        parsed_len = int(field_value.decode("ascii"))
+                        parsed_len = int(trimmed_digits.decode("ascii"))
                     except ValueError as exc:
                         raise FrameError("Invalid Content-Length header", code=-32700, framing="lsp", fatal=True) from exc
                     if length is not None and length != parsed_len:

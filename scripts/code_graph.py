@@ -66,7 +66,7 @@ try:
 except ImportError:  # pragma: no cover
     fcntl = None
 
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "3"
 GRAPH_MAGIC = "leverage-code-graph"
 KNOWN_GRAPH_TABLES = frozenset({"meta", "files", "nodes", "edges", "nodes_fts"})
 REQUIRED_TABLE_COLUMNS = {
@@ -3370,13 +3370,22 @@ def _format_corrupt_db_message(db_path, detail):
     )
 
 
-def _raise_typed_sqlite_error(db_path, exc):
+def _raise_typed_sqlite_error(db_path, exc, preserve_operational=False):
     if _is_sqlite_lock_error(exc):
         raise LockedDatabaseError(f"Database is locked or busy at {db_path}: {exc}") from exc
     if _is_sqlite_corruption_error(exc):
         raise CorruptDatabaseError(
             _format_corrupt_db_message(db_path, f"Corrupted SQLite database at {db_path}: {exc}")
         ) from exc
+    if preserve_operational:
+        err = type(exc)(f"SQLite error on {db_path}: {exc}")
+        for attr in ("sqlite_errorcode", "sqlite_errorname"):
+            if hasattr(exc, attr):
+                try:
+                    setattr(err, attr, getattr(exc, attr))
+                except Exception:
+                    pass
+        raise err from exc
     raise ForeignDatabaseError(
         f"Refusing to overwrite unrecognized database at {db_path}: {exc}"
     ) from exc
@@ -3764,28 +3773,30 @@ def _acquire_db_lock(root, db_path):
 
 
 def _db_has_current_schema(conn):
-    """Verify all required tables and columns exist for the current schema version."""
-    try:
-        tables = {
-            row[0]
-            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
-        }
-        for tbl, required_cols in REQUIRED_TABLE_COLUMNS.items():
-            if tbl not in tables:
-                return False
-            cols = {row[1] for row in conn.execute(f"PRAGMA table_info({tbl})")}
-            if not required_cols.issubset(cols):
-                return False
-        has_fts_row = conn.execute("SELECT value FROM meta WHERE key = 'has_fts'").fetchone()
-        if has_fts_row and has_fts_row[0] == "1":
-            if "nodes_fts" not in tables:
-                return False
-            fts_cols = {row[1] for row in conn.execute("PRAGMA table_info(nodes_fts)")}
-            if not REQUIRED_FTS_COLUMNS.issubset(fts_cols):
-                return False
-        return True
-    except sqlite3.DatabaseError:
-        return False
+    """Verify all required tables and columns exist for the current schema version.
+
+    Returns False ONLY when the schema is cleanly inspected and missing required
+    tables or columns; lets `sqlite3.DatabaseError` propagate so corruption or I/O
+    errors are never mistaken for a missing schema and dropped.
+    """
+    tables = {
+        row[0]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    for tbl, required_cols in REQUIRED_TABLE_COLUMNS.items():
+        if tbl not in tables:
+            return False
+        cols = {row[1] for row in conn.execute(f"PRAGMA table_info({tbl})")}
+        if not required_cols.issubset(cols):
+            return False
+    has_fts_row = conn.execute("SELECT value FROM meta WHERE key = 'has_fts'").fetchone()
+    if has_fts_row and has_fts_row[0] == "1":
+        if "nodes_fts" not in tables:
+            return False
+        fts_cols = {row[1] for row in conn.execute("PRAGMA table_info(nodes_fts)")}
+        if not REQUIRED_FTS_COLUMNS.issubset(fts_cols):
+            return False
+    return True
 
 
 def _db_has_fts_table(conn):
@@ -4095,6 +4106,22 @@ def _publish_serialized_sqlite_pinned(dst_fd, db_name, db_path_display, raw_byte
             raise ValueError(
                 f"Refusing to overwrite unexpected file created concurrently at {db_path_display}"
             ) from exc
+        except OSError:
+            all_absent = True
+            for suf in ("", "-wal", "-shm", "-journal"):
+                try:
+                    os.stat(db_name + suf, dir_fd=dst_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    all_absent = False
+                    break
+                else:
+                    all_absent = False
+                    break
+            if all_absent:
+                _clear_pending_marker()
+            raise
 
         pub_st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
         if not stat.S_ISREG(pub_st.st_mode) or (pub_st.st_dev, pub_st.st_ino) != tmp_inode:
@@ -4218,7 +4245,7 @@ def _open_pinned_existing_rw(db_path, dst_fd=None, expected_inode=None):
             conn.execute("BEGIN IMMEDIATE")
         except sqlite3.DatabaseError as exc:
             conn.close()
-            _raise_typed_sqlite_error(db_path, exc)
+            _raise_typed_sqlite_error(db_path, exc, preserve_operational=True)
         try:
             post_dir = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
             post_path = os.lstat(pinned_path)
@@ -4268,7 +4295,7 @@ def _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges, ds
                     conn.execute("ROLLBACK")
                 except sqlite3.DatabaseError:
                     pass
-            _raise_typed_sqlite_error(db_path, exc)
+            _raise_typed_sqlite_error(db_path, exc, preserve_operational=True)
         except Exception:
             if conn.in_transaction:
                 try:
@@ -4286,15 +4313,19 @@ def write_sqlite_live(root, db_path, meta, file_rows, nodes, edges):
     with _acquire_db_lock(root, db_path) as dst_fd:
         _validate_db_path(root, db_path, check_orphan_sidecars=True)
         _check_no_pending_publication_pinned(dst_fd, db_path.name, db_path)
-        try:
-            os.stat(db_path.name, dir_fd=dst_fd, follow_symlinks=False)
-            exists = True
-        except FileNotFoundError:
-            exists = False
-        if not exists:
+        insp = _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=dst_fd)
+        if insp.status == "missing":
             _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_fd=dst_fd)
+        elif insp.status == "ok":
+            _write_existing_sqlite_live(
+                root, db_path, meta, file_rows, nodes, edges, dst_fd=dst_fd, expected_inode=insp.inode
+            )
+        elif insp.status == "locked":
+            raise LockedDatabaseError(insp.error)
+        elif insp.status == "corrupt":
+            raise CorruptDatabaseError(_format_corrupt_db_message(db_path, insp.error))
         else:
-            _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges, dst_fd=dst_fd)
+            raise ForeignDatabaseError(insp.error)
 
 
 def open_db(db_path):
@@ -4368,7 +4399,7 @@ def _promote_existing_db_to_wal(db_path, dst_fd=None, expected_inode=None):
                         pass
             _ensure_wal_mode(conn)
         except sqlite3.DatabaseError as exc:
-            _raise_typed_sqlite_error(db_path, exc)
+            _raise_typed_sqlite_error(db_path, exc, preserve_operational=True)
     finally:
         conn.close()
 
@@ -4397,7 +4428,7 @@ def _update_existing_db_head(db_path, head_sha, full_fp, dst_fd=None, expected_i
                     conn.execute("ROLLBACK")
                 except sqlite3.DatabaseError:
                     pass
-            _raise_typed_sqlite_error(db_path, exc)
+            _raise_typed_sqlite_error(db_path, exc, preserve_operational=True)
         except Exception:
             if conn.in_transaction:
                 try:
@@ -5238,6 +5269,7 @@ class CodeGraphQuery:
         deleted_files = []
         existing_seed_ids = []
         deleted_seeds = []
+        unresolved_files = []
         with self._read_snapshot():
             for rel in sorted_changed:
                 fid = f"file:{rel}"
@@ -5254,6 +5286,8 @@ class CodeGraphQuery:
                     rel in git_typechanged and not has_node and disk_states.get(rel) == "excluded"
                 ):
                     deleted_files.append(rel)
+                elif not has_node and disk_states.get(rel) == "regular":
+                    unresolved_files.append(rel)
 
             # For deleted files no longer in the live graph, infer still-present graph seeds
             # (commands, events, routes, or convention-named test files) inside the SAME
@@ -5310,8 +5344,13 @@ class CodeGraphQuery:
 
             all_seed_ids = list(dict.fromkeys(existing_seed_ids + deleted_seeds))
             res = (
-                self._impact_from_seed_ids(all_seed_ids, targets=all_seed_ids, depth=depth)
-                if all_seed_ids
+                self._impact_from_seed_ids(
+                    all_seed_ids,
+                    targets=all_seed_ids + unresolved_files,
+                    unresolved=unresolved_files,
+                    depth=depth,
+                )
+                if (all_seed_ids or unresolved_files)
                 else None
             )
 

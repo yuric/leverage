@@ -1144,9 +1144,20 @@ export function boot() {}
             parsed.append(msg)
 
         codes = [m["error"]["code"] for m in parsed[:-1]]
-        expected_huge_int_code = -32700 if hasattr(sys, "get_int_max_str_digits") else -32600
+        effective_limit = sys.get_int_max_str_digits() if hasattr(sys, "get_int_max_str_digits") else 0
+        expected_huge_int_code = -32700 if (effective_limit > 0 and 5000 > effective_limit) else -32600
         self.assertEqual(codes, [-32600, -32600, -32600, -32602, -32700, -32700, -32700, expected_huge_int_code])
         self.assertEqual(parsed[-1], {"jsonrpc": "2.0", "id": 99, "result": {}})
+
+        # 1a. Valid zero-padded Content-Length (>20 chars total, <=20 significant digits) succeeds.
+        ping_body = b'{"jsonrpc":"2.0","id":101,"method":"ping"}'
+        padded_len = str(len(ping_body)).zfill(25).encode("ascii")
+        padded_stream = b"Content-Length: " + padded_len + b"\r\n\r\n" + ping_body
+        padded_out = io.BytesIO()
+        MCP.serve(self.root, self.db, stdin=io.BytesIO(padded_stream), stdout=padded_out, max_frame_bytes=8192)
+        padded_resp, padded_framing = MCP.read_message(io.BytesIO(padded_out.getvalue()))
+        self.assertEqual(padded_framing, "lsp")
+        self.assertEqual(padded_resp, {"jsonrpc": "2.0", "id": 101, "result": {}})
 
         # 1b. M4/M5: Oversized lines (JSONL OR first LSP header line) are ALWAYS fatal (-32700)
         # so an oversized header can NEVER drain and desynchronize into executing trailing bytes.
@@ -1931,18 +1942,48 @@ export function boot() {}
             CG.ensure_fresh(self.root, self.db, force=True)
         self.assertIn(str(self.db), str(dmg_force_ctx.exception))
         self.assertIn("manually", str(dmg_force_ctx.exception).lower())
-        # Also verify live rebuild translates mid-write SQLITE_CORRUPT into CorruptDatabaseError.
+        # Also verify live rebuild translates mid-write SQLITE_CORRUPT (including inside
+        # `_db_has_current_schema`) into CorruptDatabaseError without dropping tables,
+        # and preserves non-corruption operational errors like SQLITE_FULL (never ForeignDatabaseError).
         for suf in ("", "-wal", "-shm", "-journal"):
             Path(str(self.db) + suf).unlink(missing_ok=True)
         CG.ensure_fresh(self.root, self.db, force=True)
         corrupt_write_err = sqlite3.DatabaseError("database disk image is malformed")
         if hasattr(corrupt_write_err, "sqlite_errorcode"):
             corrupt_write_err.sqlite_errorcode = 11
-        with unittest.mock.patch.object(CG, "_write_graph_in_transaction", side_effect=corrupt_write_err):
-            with self.assertRaises(CG.CorruptDatabaseError) as mid_write_ctx:
+        with unittest.mock.patch.object(CG, "_db_has_current_schema", side_effect=corrupt_write_err):
+            with self.assertRaises(CG.CorruptDatabaseError) as schema_cor_ctx:
                 CG.ensure_fresh(self.root, self.db, force=True)
-        self.assertIn(str(self.db), str(mid_write_ctx.exception))
-        self.assertIn("manually", str(mid_write_ctx.exception).lower())
+        self.assertIn(str(self.db), str(schema_cor_ctx.exception))
+        self.assertIn("manually", str(schema_cor_ctx.exception).lower())
+        # Verify `_db_has_current_schema` itself does NOT swallow sqlite3.DatabaseError.
+        class _CorruptProbeConn:
+            def execute(self, sql, *args, **kwargs):
+                raise corrupt_write_err
+        with self.assertRaises(sqlite3.DatabaseError):
+            CG._db_has_current_schema(_CorruptProbeConn())
+        # Verify SQLITE_FULL during live write stays OperationalError (not ForeignDatabaseError).
+        disk_full_err = sqlite3.OperationalError("database or disk is full")
+        if hasattr(disk_full_err, "sqlite_errorcode"):
+            disk_full_err.sqlite_errorcode = 13
+        with unittest.mock.patch.object(CG, "_write_graph_in_transaction", side_effect=disk_full_err):
+            with self.assertRaises(sqlite3.OperationalError) as full_ctx:
+                CG.ensure_fresh(self.root, self.db, force=True)
+        self.assertNotIsInstance(full_ctx.exception, CG.ForeignDatabaseError)
+        self.assertIn(str(self.db), str(full_ctx.exception))
+        self.assertIs(full_ctx.exception.__cause__, disk_full_err)
+        # Verify direct write_sqlite_live also rejects non-SQLite files with ForeignDatabaseError.
+        plain_target = self.root / "plain_readme.md"
+        plain_target.write_text("# Keep me\n", encoding="utf-8")
+        try:
+            with self.assertRaises(CG.ForeignDatabaseError) as direct_ctx:
+                CG.write_sqlite_live(self.root, plain_target, {}, [], [], [])
+            self.assertIn("--db", str(direct_ctx.exception))
+            self.assertNotIn(f"remove {plain_target}", str(direct_ctx.exception))
+            self.assertEqual(plain_target.read_text(encoding="utf-8"), "# Keep me\n")
+        finally:
+            plain_target.unlink(missing_ok=True)
+            Path(str(plain_target) + ".lock").unlink(missing_ok=True)
 
     def test_wal_checkpoint_truncates_and_parsers_handle_edge_cases(self):
         # H1: Repeated live rebuilds should leave -wal truncated (<= 4 KiB).
@@ -2250,6 +2291,33 @@ struct SwiftTestingSampleTests {
             if fsync_pending.exists():
                 fsync_pending.rmdir()
             fsync_db.unlink(missing_ok=True)
+
+        # Failed os.link (e.g. ENOSPC) leaving destination & sidecars absent MUST clear
+        # the owned pending marker so a subsequent retry succeeds cleanly.
+        enospc_db = self.root / ".code-graph" / "enospc_retry.sqlite"
+        enospc_pending = enospc_db.parent / CG._pending_publication_name(enospc_db.name)
+        dst_fd_enospc = CG._open_parent_dir_fd(enospc_db.parent)
+        try:
+            with unittest.mock.patch.object(
+                os, "link", side_effect=OSError(errno.ENOSPC, "No space left on device")
+            ):
+                with self.assertRaises(OSError) as enospc_ctx:
+                    CG._publish_serialized_sqlite_pinned(dst_fd_enospc, enospc_db.name, enospc_db, sample_bytes)
+            self.assertEqual(enospc_ctx.exception.errno, errno.ENOSPC)
+            self.assertFalse(enospc_db.exists())
+            self.assertFalse(enospc_pending.exists())
+            # Retry now succeeds without manual marker cleanup.
+            CG._publish_serialized_sqlite_pinned(dst_fd_enospc, enospc_db.name, enospc_db, sample_bytes)
+            self.assertTrue(enospc_db.exists())
+            self.assertFalse(enospc_pending.exists())
+        finally:
+            os.close(dst_fd_enospc)
+            if (enospc_pending / "state.json").exists():
+                (enospc_pending / "state.json").unlink()
+            if enospc_pending.exists():
+                enospc_pending.rmdir()
+            for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                Path(str(enospc_db) + suf).unlink(missing_ok=True)
 
         # Concurrent reader + first-build publisher: pause publisher RIGHT AFTER os.link
         # (before post-link verification clears the pending marker) and launch a concurrent
@@ -2927,6 +2995,18 @@ struct SwiftTestingSampleTests {
             self.assertIn("docs/linked_doc.md", ci_stale["changed_files"])
             self.assertNotIn("docs/new_unindexed.md", ci_stale.get("deleted_files", []))
             self.assertNotIn("docs/linked_doc.md", ci_stale.get("deleted_files", []))
+            self.assertIsNotNone(ci_stale["impact"])
+            self.assertFalse(ci_stale["impact"]["found"])
+            self.assertIn("docs/new_unindexed.md", ci_stale["impact"]["unresolved"])
+            # Mixed indexed + unindexed changes under --no-refresh keep both seeds and unresolved.
+            _write(self.root, spaced_rel, "# Spaced doc edited again\nMentions FR-001.\n")
+            try:
+                ci_mixed = g.changed_impact(base="HEAD~1")
+                self.assertTrue(ci_mixed["impact"]["found"])
+                self.assertIn(f"file:{spaced_rel}", ci_mixed["impact"]["seeds"])
+                self.assertIn("docs/new_unindexed.md", ci_mixed["impact"]["unresolved"])
+            finally:
+                subprocess.run(["git", "-C", str(self.root), "checkout", "--", spaced_rel], check=True)
 
         # 3. Single consistent read snapshot across classification and traversal in changed_impact.
         _write(self.root, "scripts/tx_target.py", "def tx_target_fn():\n    return 1\n")
