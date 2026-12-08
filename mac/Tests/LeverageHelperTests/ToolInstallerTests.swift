@@ -109,7 +109,15 @@ struct ToolInstallerTests {
     func refusesSudo() async throws {
         let rig = try HelperRig()
         let script = rig.folder.path("sudo-installer.sh")
-        try Data("#!/bin/bash\nsudo -n /usr/bin/true || exit 9\ntouch \"$HOME/escalated\"\n".utf8).write(to: script)
+        // Records which sudo the script would run and what it said, so that
+        // the test does not rest on the Mac's own sudo refusing `-n`.
+        try Data("""
+            #!/bin/bash
+            command -v sudo > "$HOME/which-sudo"
+            sudo -n /usr/bin/true 2> "$HOME/sudo-said" || exit 9
+            touch "$HOME/escalated"
+
+            """.utf8).write(to: script)
         let installer = ToolInstaller(
             settings: rig.settings, timings: fastTimings, fetch: Downloads(file: script).fetch)
 
@@ -117,6 +125,12 @@ struct ToolInstallerTests {
             try await installer.install(claude, from: claude.installer.value!)
         }
         #expect(!FileManager.default.fileExists(atPath: rig.home.appendingPathComponent("escalated").path))
+        let which = try String(contentsOf: rig.home.appendingPathComponent("which-sudo"), encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(which.hasPrefix(rig.support.appendingPathComponent("downloads").path) && which.hasSuffix("/guard/sudo"),
+                "install() puts its refusing sudo first on PATH, not /usr/bin/sudo: \(which)")
+        #expect(try String(contentsOf: rig.home.appendingPathComponent("sudo-said"), encoding: .utf8)
+            .contains("Leverage installs tools without administrator rights."))
 
         let guarded = try rig.folder.folder("guard")
         let request = installer.scriptRequest(shell: "/bin/bash", script: script, guardFolder: guarded)
@@ -234,6 +248,36 @@ struct ToolInstallerTests {
         #expect(captured.text.contains("does not name team 5Y6N3AJ54S, or it is not notarized"))
     }
 
+    @Test("a Grok download that is a link, not a regular file, is never checked, run or installed")
+    func grokDownloadLinkRefused() async throws {
+        let grok = try GrokInstall()
+        let real = grok.rig.folder.path("real-program")
+        try Data(grok.program(reporting: "1.0.106").utf8).write(to: real)
+        let checked = Locked([String]())
+        let fetch: ToolInstaller.Fetch = { address, folder in
+            let file = folder.appendingPathComponent(address.lastPathComponent)
+            if address.absoluteString == GrokInstall.stable {
+                try Data("1.0.106\n".utf8).write(to: file)
+            } else {
+                try FileManager.default.createSymbolicLink(at: file, withDestinationURL: real)
+            }
+            return file
+        }
+        let installer = ToolInstaller(
+            settings: grok.rig.settings, timings: fastTimings, fetch: fetch,
+            verifySignature: { program, team in
+                checked.update { $0.append("\(program.lastPathComponent) \(team)") }
+                return true
+            }, log: quietLog)
+
+        let result = await installer.handle(helperRequest(.installTool, params: .init(provider: .grok)))
+
+        #expect(result.checks == [.init(check: .toolInstalled, passed: false, failure: nil)])
+        #expect(checked.value.isEmpty, "codesign never reads a link")
+        #expect(!FileManager.default.fileExists(atPath: grok.ran.path))
+        #expect(!FileManager.default.fileExists(atPath: grok.bin.appendingPathComponent("grok").path))
+    }
+
     @Test("a Grok program that reports another version than x.ai named fails its version check and is removed")
     func grokVersionMismatch() async throws {
         let grok = try GrokInstall()
@@ -249,15 +293,19 @@ struct ToolInstallerTests {
         #expect(captured.text.contains("does not report version 1.0.106; removed it"))
     }
 
-    @Test("an installed Grok program is checked where the helper put it, not a grok found earlier in the search")
+    @Test("an installed Grok program is the one found afterwards, even with a broken grok in a shared folder")
     func grokCheckedWhereInstalled() async throws {
         let grok = try GrokInstall()
-        // A decoy earlier in the search that fails every version check.
-        let decoyFolder = try grok.rig.folder.folder("decoy")
-        let decoy = decoyFolder.appendingPathComponent("grok")
-        try Data("#!/bin/sh\nexit 1\n".utf8).write(to: decoy)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: decoy.path)
-        grok.rig.settings.toolDir = decoyFolder.path
+        // The real search, on the rig's home, not the stand-ins' folder. The
+        // rig's PATH is /usr/bin:/bin, so no grok of the Mac's is found.
+        grok.rig.settings.toolDir = nil
+        // A grok in ~/.local/bin, a shared folder, that fails every version
+        // check, such as an unrelated program of that name.
+        let shadow = grok.rig.home.appendingPathComponent(".local/bin/grok")
+        try FileManager.default.createDirectory(
+            at: shadow.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\nexit 1\n".utf8).write(to: shadow)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shadow.path)
         let answers = Answers([GrokInstall.stable: "1.0.106\n", GrokInstall.program: grok.program(reporting: "1.0.106")])
 
         let result = await grok.installer(answers, signed: true, checked: Locked([String]()))
@@ -265,7 +313,34 @@ struct ToolInstallerTests {
 
         #expect(result.outcome == .finished)
         #expect(result.toolVersion == "grok 1.0.106")
-        #expect(FileManager.default.isExecutableFile(atPath: grok.bin.appendingPathComponent("grok").path))
+        let installed = grok.bin.appendingPathComponent("grok").path
+        let grokEntry = try #require(ProviderCatalog.entry(for: "grok"))
+        // What Add credential's wait, the sign-in checks, the usage read and
+        // the launcher (and so the runner) use.
+        let locator = ToolLocator(settings: grok.rig.settings, timings: fastTimings)
+        #expect(locator.find(grokEntry) == installed, "the installed program is found ahead of ~/.local/bin/grok")
+        let located = await locator.locate(grokEntry)
+        #expect(located == LocatedTool(path: installed, version: "grok 1.0.106"))
+    }
+
+    @Test("a Grok program already in its install folder is reported installed, ahead of a broken grok in a shared folder")
+    func grokInstallFolderFirst() async throws {
+        let grok = try GrokInstall()
+        grok.rig.settings.toolDir = nil
+        for folder in [".local/bin", ".grok/bin"] {
+            let tool = grok.rig.home.appendingPathComponent("\(folder)/grok")
+            try FileManager.default.createDirectory(
+                at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let body = folder == ".grok/bin" ? grok.program(reporting: "1.0.106") : "#!/bin/sh\nexit 1\n"
+            try Data(body.utf8).write(to: tool)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        }
+
+        let installed = await grok.installer(Answers([:]), signed: true, checked: Locked([String]()))
+            .handle(helperRequest(.installTool, params: .init(provider: .grok)))
+
+        #expect(installed.outcome == .finished, "an install already there is reported, and nothing is fetched")
+        #expect(installed.toolVersion == "grok 1.0.106")
     }
 
     @Test("a version answer over 64 bytes fails before any program is fetched")

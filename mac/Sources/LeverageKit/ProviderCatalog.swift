@@ -294,20 +294,31 @@ public enum ProviderCatalog {
     }
 
     /// Where a provider's tool is looked for, in order (PV-3): only
-    /// `toolDir` when it is set (the stand-ins in tests); otherwise where
-    /// Leverage installs an archive, then the folders the vendors' installers
-    /// and package managers use, then its own harness's extra search folders
-    /// under `home` (harnesses/<id>.json `tool.extra_search_folders`), which
-    /// no other tool's search or `PATH` holds.
+    /// `toolDir` when it is set (the stand-ins in tests); otherwise, for a
+    /// tool the helper installs as a signed program, its install folder
+    /// first, so that the program whose signature was checked is the one
+    /// every later search finds; then where Leverage installs an archive,
+    /// the folders the vendors' installers and package managers use, then
+    /// its own harness's extra search folders under `home`
+    /// (harnesses/<id>.json `tool.extra_search_folders`), which no other
+    /// tool's search or `PATH` holds. No folder is listed twice.
     public static func searchFolders(
         for id: String, home: String, supportFolder: String, toolDir: String?
     ) -> [String] {
         if let toolDir, !toolDir.isEmpty { return [toolDir] }
-        let extras = Provider(rawValue: id)
-            .flatMap { ProviderTables.generated.harness(for: $0)?.tool?.extraSearchFolders.value } ?? []
-        return [
+        let tool = Provider(rawValue: id).flatMap { ProviderTables.generated.harness(for: $0)?.tool }
+        var first: [String] = []
+        if case .binary(_, let installFolder, _, _) = tool?.installer.value?.kind {
+            first.append("\(home)/\(installFolder)")
+        }
+        let extras = tool?.extraSearchFolders.value ?? []
+        var folders: [String] = []
+        for folder in first + [
             "\(supportFolder)/tools/\(id)", "\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin",
-        ] + extras.map { "\(home)/\($0)" }
+        ] + extras.map({ "\(home)/\($0)" }) where !folders.contains(folder) {
+            folders.append(folder)
+        }
+        return folders
     }
 
     /// The whole environment of a provider's tool (CL-10): `PATH` is the

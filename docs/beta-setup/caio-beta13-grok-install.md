@@ -57,8 +57,9 @@ Install".
 
    - Verified by, over SSH: `~/.grok/bin/grok` is a file, not a link;
      `~/.grok/bin` holds no `agent` or `gork`; `~/.zshrc` has no
-     `grok installer` block; `"$HOME/.grok/bin/grok" --version` names the
-     version in the log; `codesign -dv ~/.grok/bin/grok` names
+     `grok installer` block;
+     `GROK_DISABLE_AUTOUPDATER=1 "$HOME/.grok/bin/grok" --version` names
+     the version in the log; `codesign -dv ~/.grok/bin/grok` names
      TeamIdentifier 5Y6N3AJ54S; `shasum -a 256 ~/.grok/bin/grok` matches the
      log's sha256.
 3. Do not sign in to Grok in this step. The Grok sign-in check is a later

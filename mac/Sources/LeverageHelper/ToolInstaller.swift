@@ -169,6 +169,12 @@ struct ToolInstaller: Sendable {
         }
         log.info("Downloading \(entry.id) \(version) from \(address.absoluteString)")
         let program = try await download(address, from: installer, into: downloads, limit: Self.downloadLimit)
+        // A link, or anything but a plain file, is never checked or put in
+        // place: what codesign reads must be what is renamed.
+        guard Self.isRegularFile(program) else {
+            log.warning("Refused \(entry.id) \(version): the download is not a regular file")
+            throw Failure.failed
+        }
         let (size, digest) = try Self.measure(program)
         log.info("Downloaded \(address.absoluteString): \(size) bytes, sha256 \(digest)")
 
@@ -194,13 +200,19 @@ struct ToolInstaller: Sendable {
             throw Failure.failed
         }
         // rename(2) replaces the tool, or a link of that name, in one step.
-        guard rename(staged.path, tool.path) == 0 else {
+        guard Self.isRegularFile(staged), rename(staged.path, tool.path) == 0 else {
             log.warning("Could not install \(entry.id) as \(folder)/\(entry.toolName); errno \(errno)")
             try? files.removeItem(at: staged)
             throw Failure.failed
         }
         log.info("Installed \(entry.id) \(version) as ~/\(folder)/\(entry.toolName)")
         return Installed(version: version, path: tool.path)
+    }
+
+    /// True when `file` itself, not what a link names, is a regular file.
+    static func isRegularFile(_ file: URL) -> Bool {
+        var status = stat()
+        return lstat(file.path, &status) == 0 && (status.st_mode & S_IFMT) == S_IFREG
     }
 
     /// Removes programs an earlier install staged in `folder` and never
@@ -374,8 +386,10 @@ struct HTTPSDownload: Sendable {
     }
 
     /// Fetches `address` into `folder`, refusing an answer over
-    /// `maximumBytes`: by its stated length before the body is kept, and by
-    /// what arrived.
+    /// `maximumBytes` by its stated length or by what arrived. Both are
+    /// judged after the whole body is in memory, so the limit keeps an
+    /// oversized answer off the disk but does not bound the memory it uses
+    /// while it downloads; the session's resource timeout bounds that.
     func fetch(_ address: URL, into folder: URL, maximumBytes: Int = ToolInstaller.downloadLimit) async throws
         -> URL {
         guard installer.permits(address) else { throw ToolInstaller.Failure.refusedAddress }

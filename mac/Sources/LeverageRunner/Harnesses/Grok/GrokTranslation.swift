@@ -28,10 +28,13 @@ import LeverageKit
 /// can fake one. Only a run that exited by itself with a status other than
 /// 0 is read: its standard error and the message of the tool's own error
 /// object. Grok's real limit words have not been seen (HD-8): the limit
-/// words are matched broadly and their replies invented. Only "You are not
-/// authenticated.", which `grok models` printed signed out, is a sign-out;
-/// any other failure is left to the sign-in probe. A failure no rule names
-/// is noted as "Grok stopped: <exit code>".
+/// words are matched broadly and their replies invented. Only a line of
+/// standard error, or an error object's message, that begins with "You are
+/// not authenticated" (what `grok models` printed signed out) is a
+/// sign-out; the same words inside another program's message, such as
+/// `gh: You are not authenticated`, and any other failure are left to the
+/// sign-in probe. A failure no rule names is noted as "Grok stopped: <exit
+/// code>".
 ///
 /// A mention reply or a recommendation (FR-131) runs the review's arguments,
 /// passing `--permission-mode plan`: best-effort isolation, which the owner
@@ -125,24 +128,42 @@ struct GrokTranslation: IsolatedHarnessTranslation {
         ]
     }
 
-    /// Only the words `grok models` printed signed out on this Mac. Any
-    /// other failure, a 401 from an MCP server included, is a plain failure,
-    /// after which the sign-in probe (`grok models`) decides: with one Grok
-    /// login per Mac a wrong sign-out would stop all Grok work.
-    static let signedOutPhrases = ["you are not authenticated"]
+    /// The words `grok models` printed signed out on this Mac, matched only
+    /// at the start of a line of standard error or of an error object's
+    /// message, trimmed and in any case. Any other failure, a 401 from an
+    /// MCP server or another program's "You are not authenticated" inside a
+    /// longer message included, is a plain failure, after which the sign-in
+    /// probe (`grok models`) decides: with one Grok login per Mac a wrong
+    /// sign-out would stop all Grok work.
+    static let signedOutStart = "you are not authenticated"
 
     func outcome(of evidence: RunEvidence, at now: Date) -> RunOutcome {
         guard case .process(let run) = evidence, run.endedByItself, !run.exitedZero else { return .failed }
-        return ReplyReading.outcome(errorText: Self.errorText(of: run), signedOutPhrases: Self.signedOutPhrases)
+        if Self.signedOut(run) { return .signedOut }
+        // No sign-out phrase: the shared reading would match it anywhere.
+        return ReplyReading.outcome(errorText: Self.errorText(of: run), signedOutPhrases: [])
+    }
+
+    /// True when a line of standard error, or the message of the tool's own
+    /// error object, begins with Grok's signed-out words.
+    static func signedOut(_ run: ToolRunRecord) -> Bool {
+        (run.errorText.split(whereSeparator: \.isNewline).map(String.init) + errorMessages(of: run)).contains {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix(signedOutStart)
+        }
+    }
+
+    /// The messages of the tool's own error objects on standard output;
+    /// never the agent's answer.
+    static func errorMessages(of run: ToolRunRecord) -> [String] {
+        ReplyReading.jsonObjects(in: run.outputText)
+            .filter { $0["type"] as? String == "error" }
+            .compactMap { HarnessTranslations.string($0["message"]) }
     }
 
     /// Standard error and the message of the tool's own error object on
     /// standard output; never the agent's answer.
     static func errorText(of run: ToolRunRecord) -> String {
-        let messages = ReplyReading.jsonObjects(in: run.outputText)
-            .filter { $0["type"] as? String == "error" }
-            .compactMap { HarnessTranslations.string($0["message"]) }
-        return ([run.errorText] + messages).joined(separator: "\n")
+        ([run.errorText] + errorMessages(of: run)).joined(separator: "\n")
     }
 
     func stoppedNote(_ run: ToolRunRecord) -> String? {

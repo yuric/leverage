@@ -87,13 +87,31 @@ struct GrokTranslationTests {
         #expect(error.entries == [.init(.note, "The tool reported an error: Couldn't start session")])
     }
 
-    @Test("Grok's own signed-out words are a sign-out, on standard error or in the tool's error object")
-    func signedOut() {
+    @Test("Grok's own signed-out words are a sign-out, at the start of a line of standard error or of the tool's error message",
+          arguments: ["You are not authenticated.", "  you are NOT authenticated", "You are not authenticated. Run grok login"])
+    func signedOut(_ text: String) {
         let grok = GrokTranslation()
-        let text = "Error: You are not authenticated."
         #expect(grok.outcome(of: Self.failed(exit: 1, stderr: text), at: Date()) == .signedOut)
+        #expect(grok.outcome(of: Self.failed(exit: 1, stderr: "Starting session\n\(text)\nbye"), at: Date())
+            == .signedOut)
         let object = #"{"type":"error","message":"\#(text)"}"#
         #expect(grok.outcome(of: Self.failed(exit: 1, stdout: object, stderr: ""), at: Date()) == .signedOut)
+    }
+
+    @Test("another program's \"You are not authenticated\" inside a longer line is a plain failure, left to the sign-in probe",
+          arguments: [
+              "gh: You are not authenticated",
+              "Error: You are not authenticated.",
+              "MCP server github failed: You are not authenticated with this server",
+          ])
+    func signedOutWordsElsewhereFail(_ text: String) {
+        let grok = GrokTranslation()
+        #expect(grok.outcome(of: Self.failed(exit: 1, stderr: text), at: Date()) == .failed, "\(text)")
+        let object = #"{"type":"error","message":"\#(text)"}"#
+        #expect(grok.outcome(of: Self.failed(exit: 1, stdout: object, stderr: ""), at: Date()) == .failed, "\(text)")
+        let mcpError = #"{"type":"error","message":"tool call failed","error":{"message":"You are not authenticated"}}"#
+        #expect(grok.outcome(of: Self.failed(exit: 1, stdout: mcpError, stderr: ""), at: Date()) == .failed,
+                "only the error object's own message is read")
     }
 
     @Test("other auth words are a plain failure, left to the sign-in probe, so a stray 401 stops no Grok work",
@@ -130,6 +148,17 @@ struct GrokTranslationTests {
     ])
     func limits(_ text: String, _ expected: RunOutcome) {
         #expect(GrokTranslation().outcome(of: Self.failed(exit: 1, stderr: text), at: Date()) == expected)
+    }
+
+    /// The shared reading takes "limit" beside a window's words anywhere on
+    /// standard error, so another program's words can read as a limit. A
+    /// limit holds the login until its reset; it stops no work for good.
+    /// Kept as it is, and shown here, until Grok's real limit words are seen.
+    @Test("the broad limit match also reads another program's words beside a window as a limit")
+    func broadLimitMatch() {
+        let text = "weekly digest job hit its retry limit"
+        #expect(GrokTranslation().outcome(of: Self.failed(exit: 1, stderr: text), at: Date())
+            == .limit(window: .weekly, resetAt: nil))
     }
 
     @Test("the agent's own answer never reads as a sign-out, even in a JSON answer")

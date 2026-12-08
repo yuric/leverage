@@ -1495,7 +1495,10 @@ A tool is looked for in `<support folder>/tools/<provider>/`,
 `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`, then in its own
 harness's `tool.extra_search_folders`, which are relative to the home
 folder (Grok Build's `~/.grok/bin` and opencode's `~/.opencode/bin`), and last on the helper's
-`PATH`. Its `PATH` is its own folder, those folders without the helper's
+`PATH`. A tool the helper installs as a signed program (Grok Build) is
+looked for first in the folder it installs into, so the program whose
+signature was checked is the one the add checks, sign-in and runs find,
+not another of that name in a shared folder. Its `PATH` is its own folder, those folders without the helper's
 `PATH`, and `/usr/bin:/bin`, so no tool sees another harness's extra
 folders. With `LEVERAGE_TOOL_DIR` set, that folder is the only one.
 

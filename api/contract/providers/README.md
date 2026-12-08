@@ -365,12 +365,17 @@ step 10), with nothing calling them for a run yet:
    folders, relative to the home folder and with no `.` or `..` part,
    where only this tool is looked for and which only its `PATH` holds,
    after the folders every tool shares; `[]` when the shared ones are
-   enough. Never add a folder there for another harness's tool.
+   enough. Never add a folder there for another harness's tool. A
+   `binary` installer's install folder is looked in before every other
+   folder, so the program whose signature the helper checked is the one
+   found.
    `tool.set_environment`, optional, names variables every run of the
    tool is given with a fixed value, such as Grok's
    `GROK_DISABLE_AUTOUPDATER`; they never replace `PATH` or the account
    folder variable, and they override the same name in Leverage's own
-   environment.
+   environment. The schema refuses `PATH`, `HOME`, `TMPDIR`, `LANG`,
+   `USER` and any `LEVERAGE_` or `DYLD_` variable there, and a contract
+   test refuses the harness's key or account folder variable.
 2. `api/contract/openapi.json`: the harness in `HelperRequestParams`'s
    `harness` enum. Regenerate; the generated `Harness` enum gains the case.
 3. Its translation,
