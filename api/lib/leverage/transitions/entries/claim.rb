@@ -93,7 +93,7 @@ module Leverage
           @seat.enabled && Permissions.builds?(@seat) && !@seat.paused && @seat.removed_at.nil? &&
             Finishing.waiting_for(@seat).empty? && Eligibility.placed_for?(@seat, @task, ctx.at) &&
             Eligibility.claim_standing?(@seat, @task) &&
-            !Eligibility.give_back?(@seat, @task)
+            !Eligibility.give_back?(@seat, @task) && !TaskTags.waiting?(@task)
         end
 
         def record_give_back(ctx, task)

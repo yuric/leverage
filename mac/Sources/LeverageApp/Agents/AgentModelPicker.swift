@@ -88,6 +88,8 @@ struct AgentModelPicker: View {
 struct AgentPermissionsFields: View {
     @Binding var permissions: SeatPermissions
     var deliverNote: String? = nil
+    /// Add outward actions: shown only while the server's switch is on (FR-210).
+    var mayAddActions: Binding<Bool>? = nil
 
     var body: some View {
         FormField(label: AgentsCopy.permissionHeading.text) {
@@ -100,6 +102,12 @@ struct AgentPermissionsFields: View {
                         .foregroundStyle(Tokens.Palette.text2)
                 }
                 Toggle(AgentsCopy.mayCreate.text, isOn: $permissions.create)
+                if let mayAddActions {
+                    Toggle(AgentsCopy.mayAddActions.text, isOn: mayAddActions)
+                    Text(AgentsCopy.mayAddActionsHelp.text)
+                        .font(.system(size: Tokens.FontSize.small))
+                        .foregroundStyle(Tokens.Palette.text2)
+                }
             }
             .toggleStyle(.checkbox)
         }

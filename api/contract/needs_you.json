@@ -37,7 +37,7 @@
       "prd_item": "Stopped action",
       "about": "task",
       "hold_reason": "action_stopped",
-      "prd_choices": "Waive the action, return the task for rework (only while no action has been announced as started or reported done), or cancel. When a rule check stopped the action: override that check once, which approves the action; for Deploy a live app it only clears the check, and the owner then approves the digest as a separate step. Other adds a task comment.",
+      "prd_choices": "Waive the action, return the task for rework (only while no action has been announced as started or reported done), or cancel. When a rule check stopped the action: override that check once, which approves the action; for Deploy a live app, and for an action an agent added (FR-212), it only clears the check, and the owner then approves the digest or the action as a separate step. Other adds a task comment.",
       "choices": [
         {"choice": "waive", "operation_id": "waive_action", "when": null, "solution": "Finish without this action.", "values": []},
         {"choice": "return_for_rework", "operation_id": "return_for_rework", "when": "no_action_started", "solution": "Send the task back for changes.", "values": ["criterion_ids"]},
@@ -440,6 +440,23 @@
       "closes": "When an enabled seat declares image_tool with POST /v1/seat/capabilities, which closes every open no_image_tool hold of the workspace and resolves its item with no choice (FR-038), or when change_seat turns on a seat whose declaration includes image_tool. The reference runner declares image_tool when its run starts on a harness whose descriptor has has_image_tool true; a seat that connects on its own by HTTP declares it itself; the MCP server sends its own fixed list without it. Cancel closes it too. Open Agents opens the roster and leaves the item open.",
       "initial_revision": 1,
       "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result"]
+    },
+    {
+      "item": "wait_cancelled",
+      "prd_item": "Waits for a cancelled task",
+      "about": "task",
+      "hold_reason": null,
+      "prd_choices": "Remove the wait, open the task, or cancel it. Other adds a task comment. It closes on its own when no open Wait tag on the task names a cancelled task, or when the task is cancelled or its content is deleted.",
+      "choices": [
+        {"choice": "remove_wait", "operation_id": "remove_wait", "when": null, "solution": "Remove the wait for the cancelled task.", "values": []},
+        {"choice": "open_task", "operation_id": null, "when": null, "solution": "Open the task.", "values": []},
+        {"choice": "cancel", "operation_id": "cancel_task", "when": null, "solution": "Cancel the task.", "values": []},
+        {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
+      ],
+      "facts": {"type": "object", "additionalProperties": false, "properties": {"cancelled_task_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "minItems": 1, "uniqueItems": true, "description": "The cancelled tasks this task still waits for, in id order."}}, "required": ["cancelled_task_ids"]},
+      "closes": "Remove the wait removes every open Wait tag of the task that names a cancelled task and resolves the item. The item also resolves on its own when the owner removes, resolves or changes the last such tag, when the task is cancelled, or when its content is deleted (FR-224). The Wait tag stays open until then, so the task is never offered on a cancelled task's account.",
+      "initial_revision": 1,
+      "revision_bumped_by": ["cancel", "remove_tag", "change_tag", "resolve_tag", "edit_contract", "add_comment", "delete_content", "submit_job_result"]
     }
   ]
 }

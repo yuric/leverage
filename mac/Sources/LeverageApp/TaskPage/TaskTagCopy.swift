@@ -18,18 +18,35 @@ enum TaskTagCopy {
     static let warning = "Warning"
     static let close = "Close"
     static func relatedTitle(_ title: String, state: TaskState) -> String { "\(title) · \(AnalyticsCopy.state(state).text)" }
-    static func changeLabel(_ label: String, from kind: TagKind) -> String {
-        "\(label) → \(kind == .blocked ? warning : blocked)"
-    }
+    static let wait = "Wait"
+    static func changeLabel(_ label: String, to kind: TagKind) -> String { "\(label) → \(name(kind))" }
 
-    static func name(_ kind: TagKind) -> String { kind == .blocked ? blocked : warning }
+    static func name(_ kind: TagKind) -> String {
+        switch kind {
+        case .blocked: blocked
+        case .warning: warning
+        case .wait: wait
+        }
+    }
     static func label(kind: TagKind, title: String?, statement: String?) -> String {
-        if let title { return kind == .blocked ? "Blocked by \(title)" : "Depends on \(title)" }
-        return kind == .blocked ? "Blocked by \(statement ?? "Deleted")" : "Warning: \(statement ?? "Deleted")"
+        switch kind {
+        case .wait: return "Waits for \(title ?? statement ?? "Deleted")"
+        case .blocked:
+            if let title { return "Blocked by \(title)" }
+            return "Blocked by \(statement ?? "Deleted")"
+        case .warning:
+            if let title { return "Depends on \(title)" }
+            return "Warning: \(statement ?? "Deleted")"
+        }
     }
     static func inverse(_ entry: OwnerTaskTag) -> String {
-        entry.tag.kind == .blocked ? "Blocks \(entry.sourceTask.title)" : "Affects \(entry.sourceTask.title)"
+        switch entry.tag.kind {
+        case .blocked: "Blocks \(entry.sourceTask.title)"
+        case .warning: "Affects \(entry.sourceTask.title)"
+        case .wait: "Comes before \(entry.sourceTask.title)"
+        }
     }
+    static func waiting(_ count: Int) -> String { "Waiting for \(count) \(count == 1 ? "task" : "tasks")" }
     static func unblocking(_ name: String) -> String { "\(name) is unblocking" }
     static func offer(_ names: String) -> String { "Offer it to \(names) again" }
     static func history(_ tag: TaskTag, events: [EventRecord], names: [LogName]) -> String? {

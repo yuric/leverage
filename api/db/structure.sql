@@ -119,7 +119,12 @@ CREATE TABLE public.actions (
     image_digest text,
     grant_id text,
     app_address text,
+    added_by_seat_id uuid,
+    condition text,
+    start_evidence jsonb,
     CONSTRAINT actions_app_address_is_https CHECK (((app_address IS NULL) OR (app_address ~ '^https://'::text))),
+    CONSTRAINT actions_condition_length CHECK (((condition IS NULL) OR ((char_length(condition) >= 1) AND (char_length(condition) <= 500)))),
+    CONSTRAINT actions_deploy_is_the_owners CHECK (((kind <> 'deploy'::text) OR ((condition IS NULL) AND (added_by_seat_id IS NULL)))),
     CONSTRAINT actions_hosted_fields_only_on_a_deploy CHECK (((kind = 'deploy'::text) OR ((image_digest IS NULL) AND (grant_id IS NULL) AND (app_address IS NULL)))),
     CONSTRAINT actions_image_digest_is_sha256 CHECK (((image_digest IS NULL) OR (image_digest ~ '^[0-9a-f]{64}$'::text)))
 );
@@ -882,7 +887,8 @@ CREATE TABLE public.seats (
     run_restart_request_id uuid,
     run_started_at timestamp with time zone,
     may_read_board boolean DEFAULT false NOT NULL,
-    board_project_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL
+    board_project_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    may_add_actions boolean DEFAULT false NOT NULL
 );
 
 
@@ -1048,12 +1054,13 @@ CREATE TABLE public.task_tags (
     content_deleted_at timestamp with time zone,
     CONSTRAINT task_tags_added_by CHECK ((((added_by_kind = 'owner'::text) AND (added_by_seat_id IS NULL)) OR ((added_by_kind = 'seat'::text) AND (added_by_seat_id IS NOT NULL)))),
     CONSTRAINT task_tags_deleted_content CHECK (((content_deleted_at IS NULL) OR (num_nonnulls(statement, downgrade_reason, resolution_evidence) = 0))),
-    CONSTRAINT task_tags_kind CHECK ((kind = ANY (ARRAY['blocked'::text, 'warning'::text]))),
+    CONSTRAINT task_tags_kind CHECK ((kind = ANY (ARRAY['blocked'::text, 'warning'::text, 'wait'::text]))),
     CONSTRAINT task_tags_one_target_or_statement CHECK (((num_nonnulls(target_task_id, statement) <= 1) AND ((content_deleted_at IS NOT NULL) OR (num_nonnulls(target_task_id, statement) = 1)))),
     CONSTRAINT task_tags_positive_revision CHECK ((revision > 0)),
     CONSTRAINT task_tags_resolution_source CHECK ((resolution_source = ANY (ARRAY['holder'::text, 'owner'::text, 'named_task_done'::text]))),
     CONSTRAINT task_tags_state CHECK ((state = ANY (ARRAY['open'::text, 'resolved'::text]))),
-    CONSTRAINT task_tags_statement_length CHECK (((char_length(statement) >= 1) AND (char_length(statement) <= 200)))
+    CONSTRAINT task_tags_statement_length CHECK (((char_length(statement) >= 1) AND (char_length(statement) <= 200))),
+    CONSTRAINT task_tags_wait_names_a_task CHECK (((kind <> 'wait'::text) OR ((statement IS NULL) AND ((target_task_id IS NOT NULL) OR (content_deleted_at IS NOT NULL)))))
 );
 
 
@@ -1089,6 +1096,7 @@ CREATE TABLE public.tasks (
     imaginarium_catalog_version integer,
     delegate_seat_id uuid,
     state_changed_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    added_from_task_id uuid,
     CONSTRAINT tasks_imaginarium_source CHECK ((((imaginarium_entry_id IS NULL) AND (imaginarium_catalog_version IS NULL)) OR ((imaginarium_entry_id IS NOT NULL) AND (imaginarium_catalog_version IS NOT NULL) AND (imaginarium_catalog_version > 0))))
 );
 
@@ -3905,6 +3913,8 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261207140000'),
+('20261207130000'),
 ('20261207120000'),
 ('20261204120000'),
 ('20261203120000'),

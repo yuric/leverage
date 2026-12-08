@@ -118,7 +118,7 @@ module Leverage
           permissions: Permissions.to_h(seat), paused: seat.paused, last_polled_at: time(seat.last_polled_at), run_state: seat.run_state,
           removed_at: time(seat.removed_at), wanted_running: seat.wanted_running,
           run_credential_id: seat.run_credential_id, run_stop_reason: seat.run_stop_reason,
-          present: present, restart_pending: restart_pending }.merge(board_read(seat))
+          present: present, restart_pending: restart_pending }.merge(add_actions(seat)).merge(board_read(seat))
       end
 
       # FR-213 (proposed): Read the board, only while the server setting is
@@ -127,6 +127,9 @@ module Leverage
         set = Permissions.board_read(seat)
         set ? { board_read: set } : {}
       end
+
+      # FR-210, FR-211: Add outward actions, read only while the switch is on.
+      def add_actions(seat) = AgentActions.enabled? ? { may_add_actions: seat.may_add_actions } : {}
 
       def credential(credential)
         { id: credential.id, kind: credential.kind, provider: credential.provider, name: credential.name,

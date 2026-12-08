@@ -163,6 +163,7 @@ module Leverage
       return false unless Permissions.builds?(seat)
       return false if seat.paused || !idle_for_claim?(seat, at: at)
       return false if task.holder_seat_id || on_hold?(task) || PendingTransitions.of(task)
+      return false if TaskTags.waiting?(task) # FR-223
       return false if task.project_id && Project.exists?(id: task.project_id, paused: true)
       excluded_task_ids ||= excluded_builds(seat)
       return false if excluded_task_ids.include?(task.id)
@@ -309,6 +310,7 @@ module Leverage
       return false unless seat && Roles.acts_as?(seat.role, "reviewer") && seat.enabled && !seat.paused && seat.removed_at.nil?
       return false unless Permissions.works?(seat)
       return false if facts.built_by?(seat)
+      return false if AgentActions.review_excluded?(seat, review.task_id)
       if check_give_back && (rule = Rules::Checkers::GiveBackExclusion.blocking(seat.workspace_id))
         return false if give_back?(seat, Task.find(review.task_id), review: review, rule: rule)
       end
@@ -425,13 +427,23 @@ module Leverage
     # A task with Deploy a live app is offered once its work snapshot is
     # recorded (FR-173).
     def open_reviews(seat)
-      Review.joins("JOIN tasks ON tasks.id = reviews.task_id AND tasks.round = reviews.round")
+      reviews = unexcluded_reviews(seat)
+      reviews.joins("JOIN tasks ON tasks.id = reviews.task_id AND tasks.round = reviews.round")
         .where(workspace_id: seat.workspace_id, verdict: nil, reviewer_seat_id: nil, tasks: { state: "in_review" })
         .where.not(task_id: open_hold_task_ids(seat.workspace_id))
         .where("reviews.snapshot_hash IS NOT NULL OR NOT EXISTS (SELECT 1 FROM actions WHERE actions.task_id = reviews.task_id " \
                "AND actions.kind = ? AND actions.state NOT IN (?))", HostedApps::DEPLOY, HostedApps::ENDED)
         .where.not(task_id: built_by(seat))
         .order("reviews.created_at", "reviews.id")
+    end
+
+    # FR-211: while the switch of FR-210 is on, no seat is offered the
+    # review of a task it added, or of one added from a task it added or
+    # held (AgentActions.review_excluded_task_ids).
+    def unexcluded_reviews(seat)
+      return Review.all unless AgentActions.enabled?
+
+      Review.where.not(task_id: AgentActions.review_excluded_task_ids(seat))
     end
 
     # RD-14: the ids of those tasks on which the seat has a failed
@@ -458,7 +470,7 @@ module Leverage
       holds = Hold.where(workspace_id: workspace_id, closed_at: nil)
       pending = PendingTransition.where(workspace_id: workspace_id, state: "pending").select(:task_id)
       ready = tasks.where(state: "ready", holder_seat_id: nil)
-        .where.not(id: holds.select(:task_id)).where.not(id: pending)
+        .where.not(id: holds.select(:task_id)).where.not(id: pending).where.not(id: waiting_task_ids(workspace_id))
       if expired_task_ids.any?
         remaining = holds.where.not(reason: Holds::SEAT_BOUND)
         if withdrawn_checks.any?
@@ -469,6 +481,11 @@ module Leverage
       end
       ready.where("tasks.project_id IS NULL OR tasks.project_id NOT IN (SELECT id FROM projects WHERE paused)")
         .order(PRIORITY_ORDER, :created_at, :id)
+    end
+
+    # The tasks with an open Wait tag, which are offered to nobody (FR-223).
+    def waiting_task_ids(workspace_id)
+      TaskTag.where(workspace_id: workspace_id, kind: "wait", state: "open", removed_at: nil).select(:task_id)
     end
 
     def open_hold_task_ids(workspace_id)

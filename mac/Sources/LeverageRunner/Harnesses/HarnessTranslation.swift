@@ -81,6 +81,9 @@ protocol HarnessTranslation: Detector {
     /// has no default, so a harness added to the contract does not compile
     /// until it says what its output shows.
     func transcript(standardOutput: Data, outputFile: Data?) -> HarnessTranscript
+    /// The transcript note of a failed run no rule of the harness names,
+    /// or nil. The default is nil: the driver's own failure note says it.
+    func stoppedNote(_ run: ToolRunRecord) -> String?
 }
 
 /// What one tool run's output showed, read by its harness's translation
@@ -108,6 +111,12 @@ struct HarnessTranscript: Equatable, Sendable {
 
     /// Output the translation could not read.
     static let unreadable = HarnessTranscript()
+
+    /// This transcript with `note` as a last note entry, when there is one.
+    func noting(_ note: String?) -> HarnessTranscript {
+        guard let note else { return self }
+        return HarnessTranscript(threadID: threadID, entries: entries + [.init(.note, note)])
+    }
 }
 
 /// The invocation of a mention reply or a recommendation (FR-131): text only,
@@ -146,6 +155,7 @@ extension HarnessTranslation {
     func environment(_ input: TranslationInput, tool: ToolSettings) -> [String: String] { tool.toolEnvironment }
     func watch(line: Data) -> OutputLine { .nothing }
     func refusal(toolVersion version: String?) -> String? { nil }
+    func stoppedNote(_ run: ToolRunRecord) -> String? { nil }
 }
 
 enum HarnessTranslations {

@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "provider": "grok",
+    "tool": "grok",
+    "tool_version": "1.0.100",
+    "date": "2026-12-07",
+    "basis": "invented",
+    "kind": "run",
+    "command": [
+      "-p",
+      "Work on criterion 1. End with LEVERAGE-EVIDENCE: <where> or LEVERAGE-CANNOT: <why>.",
+      "--cwd",
+      "<work folder>",
+      "--output-format",
+      "json",
+      "--permission-mode",
+      "acceptEdits"
+    ],
+    "shows": "a failed run whose words no rule names: a plain failure, which the transcript notes as \"Grok stopped: 3\"",
+    "expect": "failed",
+    "marker": "LVRG-REPLY-361f0bbf3e52"
+  },
+  "exit_status": 3,
+  "stdout": "",
+  "stderr": "thread 'main' panicked at an unexpected state (LVRG-REPLY-361f0bbf3e52)\n"
+}

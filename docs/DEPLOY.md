@@ -223,6 +223,25 @@ helper's rename `404`, which the card shows as a failed rename. The
 card's read of a renamed app (`read_app_name`) is not behind the switch,
 since an admin's rename can change an app's address while it is off.
 
+Outward actions an agent adds (FR-210 to FR-212, proposed in
+[ADR 0043](adr/0043-outward-actions-an-agent-adds.md)) have a switch of
+their own in the API: `LEVERAGE_AGENT_ACTIONS_ENABLED`, off unless it is
+exactly `true`. No command, workspace setting or file the Mac app writes
+sets it, and neither `compose.yaml` nor the native workspace's
+`runtime.rb` passes it, so it is off in every build until an operator
+sets it in the API's own environment by hand. While it is off an agent's
+Add task that names actions, a new or changed action condition, an
+action id or condition on a task that has neither, and turning Add
+outward actions on are refused `invalid`; `start_action` takes no body;
+the roster, rules and task page reads and the join instructions carry
+no `agent_actions_enabled`, so the Mac shows none of its controls and
+the bundled MCP server lists the agents' tools as they were before the
+switch. A database not yet migrated for these fields reads as the switch
+off, also when it is set, and refuses a condition or an agent's actions
+`invalid`. Turning it off later keeps what was added in force: an agent's
+action still waits for the owner's own approval, and a condition is still
+shown, but a start no longer needs the builder's evidence.
+
 Reading the board (FR-213 to FR-215, proposed in
 [ADR 0044](adr/0044-a-project-scoped-board-read-for-seats.md)) has a
 switch of its own in the API: `LEVERAGE_BOARD_READ_ENABLED`, off unless
@@ -931,7 +950,7 @@ folder under your home folder, are not refused.
 | A Claude or Codex login's settings | `<support folder>/accounts/<credential id>/` |
 | Pending local credential cleanup | `<support folder>/pending-removals/<credential id>`, empty files |
 | Tools Leverage unpacked | `<support folder>/tools/<provider>/` |
-| Where a provider's tool is looked for, and its `PATH` | `<support folder>/tools/<provider>/`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, then for Grok Build alone `~/.grok/bin`; the helper's own `PATH` is searched last but is not passed on. Only `LEVERAGE_TOOL_DIR` when it is set |
+| Where a provider's tool is looked for, and its `PATH` | `<support folder>/tools/<provider>/`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, then each harness's extra folders (opencode's `~/.opencode/bin`); for Grok Build alone `~/.grok/bin` comes first, where the helper installs it; the helper's own `PATH` is searched last but is not passed on. Only `LEVERAGE_TOOL_DIR` when it is set |
 | A task's folder when the task names none | `<support folder>/work/<task id>/` |
 | A run on an API token's own folder (FR-069) | `<support folder>/runs/<run id>/`, mode 0700, holding no secret; the runner removes it when the run ends and the helper empties `runs/` when it starts |
 | Logs | `<support folder>/logs/app.log` (the app: why the server or its services did not start), `logs/helper.log` (the helper) and `logs/seat-<id>.log` (each run); the public build's server writes `logs/native-workspace.log`, a source build's is read with `docker compose -p leverage-app logs api sweep` |
@@ -1800,15 +1819,16 @@ if one is.
 
 ### The Wait tag switch
 
-Proposed, not built: Wait tags (FR-222, in
-[#421](https://github.com/yuric/leverage/pull/421)) would have a switch of
-their own in the API, `LEVERAGE_WAIT_TAGS_ENABLED`, off unless it is
-`true`. The app cannot set it. While it is off the task page reports that
+Wait tags (FR-222) have a switch of their own in the API,
+`LEVERAGE_WAIT_TAGS_ENABLED`, off unless it is exactly `true`. The app, the
+owner's calls and an agent's calls cannot set it; the API reads it from its
+environment. While it is off the task page reports that
 Wait tags are not offered, so the Mac shows no Wait kind, and the API
 refuses a new Wait tag, or a change to Wait, with `invalid_state`. Turning
 it off releases no task: Wait tags already open keep their tasks waiting
 until they resolve or the owner resolves or removes them. A source build
-turns it on in `.env`, which `compose.yaml` passes to the API. The public
+turns it on in `.env`, which the API container reads through `env_file`;
+`compose.yaml` and the values in `.env.example` never set it. The public
 app's native workspace (`scripts/runtime-prototype/native/runtime.rb`)
 starts the API with an environment of its own that never sets it, so Wait
 tags stay off in every public build until a release sets it.
@@ -1867,7 +1887,7 @@ tool failures to stop the runner, lets the sweep restart it, and follows
 all three attempts through the opening of Needs you. It advances the last
 two deadlines in its test database. The script checks the log and each
 recovery time against a working bar of 900 seconds
-(not the owner's ceiling, which is not set), scans for secrets and the
+(the value of the owner's ceiling, set on 2026-12-08), scans for secrets and the
 reply files' text, and runs the restore drill on the last interruption
 case's log.
 `scripts/e2e_rule_checks.sh` runs eleven tests, each in a compose project of
@@ -2004,8 +2024,8 @@ is set, and runs on a real tool only with its switch set by hand:
 LEVERAGE_EVAL=specific-details LEVERAGE_EVAL_REAL=1 scripts/eval_rule.sh specific-details
 LEVERAGE_EVAL=approves-actions LEVERAGE_EVAL_REAL=1 scripts/eval_rule.sh approves-actions
 LEVERAGE_REAL_MCP=1 LEVERAGE_REAL_PROVIDER=claude scripts/real_mcp_run.sh claude
-LEVERAGE_REAL_PROVIDER=claude scripts/real_approval_check.sh claude   # or codex, gemini
-LEVERAGE_REAL_PROVIDER=claude scripts/real_rule_check.sh claude   # or codex, gemini
+LEVERAGE_REAL_PROVIDER=claude scripts/real_approval_check.sh claude   # or codex, gemini, grok
+LEVERAGE_REAL_PROVIDER=claude scripts/real_rule_check.sh claude   # or codex, gemini, grok
 LEVERAGE_REAL_PROVIDER=gemini scripts/real_rule_check.sh gemini --through-app
 ```
 

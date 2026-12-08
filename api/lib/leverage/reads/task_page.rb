@@ -75,6 +75,7 @@ module Leverage
         labels = Labels.by_task(workspace_id, [ task.id ]).fetch(task.id, [])
         { task: Shapes.owner_task_summary(task), delegation: delegation, tags: tags.owner(task.id), inverse_tags: tags.inverse(task.id),
           labels: labels.map { |label| Shapes.workspace_label(label) },
+          **(Leverage::TaskTags.wait_tags_enabled? ? { wait_tags_offered: true } : {}),
           blocked_release_seat_ids: TagReleaseExclusion.where(workspace_id: workspace_id, task_id: task.id).order(:seat_id).pluck(:seat_id),
           criteria: criteria.map { |criterion| Shapes.criterion(criterion, evidence.fetch(criterion.id, [])) },
           actions: actions(task, items, events),
@@ -94,8 +95,12 @@ module Leverage
           rule_checks: rule_checks(task, holds),
           pending: pending(transition),
           draft: draft(task),
-          live_app: HostedApps.card(task) }
+          live_app: HostedApps.card(task), **agent_actions_switch }
       end
+
+      # FR-210: Edit contract offers an action's condition only while this
+      # says so; a page read while the switch is off is as it was before.
+      def agent_actions_switch = AgentActions.enabled? ? { agent_actions_enabled: true } : {}
 
       def thread_mentions(task, at:)
         comments = Comments.for_task(task)
@@ -117,7 +122,7 @@ module Leverage
         Action.where(task_id: task.id).order(:position, :id).map do |action|
           Shapes.action(action).merge(position: action.position,
             approved_at: (Shapes.time(approved[action.id]&.at) if action.approved_by_kind),
-            stopped_by_rule_check_id: stopped[action.id])
+            stopped_by_rule_check_id: stopped[action.id]).merge(AgentActions.read_fields(action).symbolize_keys)
         end
       end
 

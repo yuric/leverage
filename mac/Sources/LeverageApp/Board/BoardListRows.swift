@@ -77,6 +77,9 @@ struct BoardListRows: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(verbatim: card.title).font(.body.weight(.medium))
                         Chip(text: AnalyticsCopy.state(card.state).text, tone: card.chip?.tone ?? .plain)
+                        if let waiting = card.waitingLine {
+                            Text(verbatim: waiting).font(.caption).foregroundStyle(Tokens.Tone.wait.foreground)
+                        }
                         ForEach(Array(card.tagLines.enumerated()), id: \.offset) { _, tag in
                             Text(verbatim: tag).font(.caption)
                         }

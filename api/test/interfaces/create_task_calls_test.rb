@@ -28,6 +28,31 @@ class CreateTaskCallsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # FR-210: while the agent actions switch is off the request check reads
+  # the contract without the field, so a body naming actions is refused
+  # 422 before any command runs, also from a seat that is turned off or
+  # may not add actions, and nothing is recorded against its key, as before.
+  test "with the agent actions switch off a body naming actions is refused by the schema, from any seat" do
+    saved = ENV.fetch(Leverage::AgentActions::SWITCH, nil)
+    ENV.delete(Leverage::AgentActions::SWITCH)
+    off = scenario.seat(role: "general", may_add_actions: true)
+    off.update_columns(enabled: false)
+    headers = @headers.merge("Authorization" => "Bearer #{scenario.token_for(off)}")
+    [ [ @headers, "planner" ], [ headers, "turned off" ] ].each do |sent, who|
+      key = new_key
+      actions = [ { "kind" => "publish", "description" => "Publish the made-up page" } ]
+      assert_no_difference("Task.count") do
+        post "/v1/tasks", params: @body.merge("actions" => actions), headers: sent.merge("Idempotency-Key" => key), as: :json
+      end
+      assert_response 422, who
+      assert_equal "invalid", response.parsed_body.dig("error", "code"), who
+      assert_match(%r{/actions }, response.parsed_body.dig("error", "message").to_s, who)
+      refute Command.exists?(key: key), "#{who}: nothing is recorded against the key"
+    end
+  ensure
+    ENV[Leverage::AgentActions::SWITCH] = saved
+  end
+
   { "ready" => GatedFlowSupport::PASSED, "backlog" => GatedFlowSupport::FAILED, "cancelled" => nil }.each do |state, verdict|
     test "get_command reports the created task after its pending check ends in #{state}" do
       orchestrator = online_orchestrator

@@ -13,7 +13,7 @@ module Leverage
 
         def refusals(ctx)
           codes = super
-          codes << "invalid_state" unless TaskTags.blocked?(@tag)
+          codes << "invalid_state" unless TaskTags.blocked?(@tag) || TaskTags.waiting_row?(@tag)
           codes
         end
 

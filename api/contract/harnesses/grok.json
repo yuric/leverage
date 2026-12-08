@@ -45,8 +45,21 @@
       "opens_browser_itself": "unknown",
       "reads_from_terminal": "unknown"
     },
-    "installer": null,
+    "installer": {
+      "kind": "binary",
+      "url": "https://x.ai/cli/stable",
+      "binary_url": "https://x.ai/cli/grok-{version}-macos-aarch64",
+      "allowed_hosts": [
+        "x.ai"
+      ],
+      "signing_team": "5Y6N3AJ54S",
+      "install_folder": ".grok/bin",
+      "manual_script": "https://x.ai/cli/install.sh"
+    },
     "environment": [],
+    "set_environment": {
+      "GROK_DISABLE_AUTOUPDATER": "1"
+    },
     "extra_search_folders": [
       ".grok/bin"
     ]
@@ -109,19 +122,24 @@
       "note": "`grok login --help`: \"--oauth  Force browser (loopback) login instead of device-code authentication\"."
     },
     "tool.installer": {
-      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L355-L356",
-      "evidence": "unverified",
-      "note": "The vendor's pages answered 403 and 404 again on 2026-11-19."
+      "source": "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/scripts/install.sh#L200-L252",
+      "evidence": "documented",
+      "note": "xAI's installer script reads the version from https://x.ai/cli/stable and fetches grok-<version>-<os>-<arch> beside it, falling back to storage.googleapis.com when x.ai does not answer; the README's command for macOS is `curl -fsSL https://x.ai/cli/install.sh | bash` (README.md#L41-L47 at the same commit), which Add credential offers to copy. The live script at x.ai differed from this commit's copy on 2026-12-07. The helper does not run the script, which also changes files besides grok: it fetches the two files from x.ai alone, following a redirect only to x.ai and refusing one to any other host, and installs grok as ~/.grok/bin/grok. xAI publishes no checksum. On 2026-12-07 https://x.ai/cli/stable answered 1.0.106 with no redirect, and grok-1.0.106-macos-aarch64 (192,088,800 bytes, sha256 3ee7ba24e3c1b8252882d5ccd4e30c3b0d0c245527266f81447a1ba20e80ae42), never run, was signed with Developer ID Application: X.AI Corporation, team 5Y6N3AJ54S, hardened runtime, and `codesign --verify --strict` accepted it against the requirement of team 5Y6N3AJ54S and notarized; spctl calls it notarized Developer ID."
     },
     "tool.environment": {
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L357-L358",
       "evidence": "unverified",
       "note": "Grok was not signed in on the Mac that took the facts, so no prompt has run."
     },
+    "tool.set_environment": {
+      "source": "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/14-headless-mode.md#L639-L652",
+      "evidence": "documented",
+      "note": "xAI's headless guide, Update Check Suppression: GROK_DISABLE_AUTOUPDATER=1 suppresses update checks for the process, and a falsy value counts as not set; the configuration reference (26-config-reference.md#L99 at the same commit) says the same of cli.auto_update. Every grok the helper or the runner starts, --version, the status check, the sign-in and each run, gets it, so the program the helper verified is never replaced by grok itself. Never run."
+    },
     "tool.extra_search_folders": {
-      "source": "https://github.com/yuric/leverage/blob/ec368451d29ecf58e058f43ee6957f886cd28a1b/mac/Sources/LeverageKit/ProviderCatalog.swift#L263-L271",
-      "evidence": "unverified",
-      "note": "Grok Build alone is looked for there; whether its installer uses it is unverified. Before ADR 0022 step 7 every tool's search path and PATH held it."
+      "source": "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/scripts/install.sh#L203",
+      "evidence": "documented",
+      "note": "The vendor's installer links grok into BIN_DIR, ${GROK_BIN_DIR:-$HOME/.grok/bin}, where the helper's installer also puts it. Grok Build alone is looked for there. Before ADR 0022 step 7 every tool's search path and PATH held it."
     },
     "can_disable_file_and_shell_tools": {
       "source": "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/14-headless-mode.md#L43-L98",
@@ -144,9 +162,9 @@
       "note": "In one real run on 2026-12-03 the image tool was not run: a headless run cannot ask for approval (IMPLEMENTATION.md question 36)."
     },
     "subagent_usage_read": {
-      "source": "https://github.com/yuric/leverage/blob/03a44b9842c612d0cdec274416d70b33faf6a2f5/mac/Sources/LeverageRunner/Harnesses/Grok/GrokTranslation.swift#L59",
-      "evidence": "unverified",
-      "note": "The runner reads no usage from Grok at all, so no subagent's usage is read, on any version. Read in the runner's own code."
+      "source": "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/14-headless-mode.md#L166-L200",
+      "evidence": "documented",
+      "note": "The runner reads the usage of --output-format json. xAI's headless guide says it includes subagents that finished before the turn ended, and marks usage_is_incomplete when nested subagent usage was not applied, so it may under-count them. Never run."
     },
     "subagent_off": {
       "source": "https://github.com/yuric/leverage/blob/03a44b9842c612d0cdec274416d70b33faf6a2f5/docs/adr/0046-subagents-run-inside-the-seats-run.md?plain=1#L81-L87",

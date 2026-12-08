@@ -972,7 +972,8 @@ input. No token is in a process environment the app or the helper sets,
 since any process of the same user can read another's startup
 environment. A provider's
 tool gets `PATH`, `HOME`, `TMPDIR`, `LANG`, its account folder variable,
-and `USER` for Claude.
+`USER` for Claude, and any fixed variables its descriptor sets under
+`tool.set_environment` (`GROK_DISABLE_AUTOUPDATER=1` for Grok).
 
 ## Data
 
@@ -1414,7 +1415,7 @@ documentation, never run; `unverified` is none of these. Nothing below
 | Claude (Claude Code, `claude`) | `CLAUDE_CONFIG_DIR` (`probe`); needs `USER` (`probe`) | `claude auth status`, field `loggedIn` (`probe`); `claude auth login` (`help`) | `https://claude.ai/install.sh` with `/bin/bash` (`documented`) | `claude -p <prompt> --output-format json --no-session-persistence --permission-mode dontAsk` (`probe`), with `--strict-mcp-config --setting-sources user` (`help`) | `--permission-mode acceptEdits`, `--model`, `--effort` (`help`) |
 | Codex (Codex, `codex`) | `CODEX_HOME` (`probe`) | `codex login status`, signed out when it says "Not logged in" (`probe`); `codex login` (`help`) | `https://chatgpt.com/codex/install.sh` with `/bin/sh` (`documented`) | `codex exec <prompt> --json --sandbox read-only --skip-git-repo-check --ephemeral -C <dir> -o <file>` (`probe`) | `--sandbox workspace-write`, `-m` (`help`); no effort is passed, and Connect asks for none |
 | Gemini (Antigravity, `agy`) | One sign-in for the Mac (`help`; the PRD states it) | No status or sign-in command (`help`): the test prompt is repeated | `https://antigravity.google/cli/install.sh` with `/bin/bash` (`documented`) | Not offered: `agy -p <prompt> --output-format json --print-timeout <n>s --mode plan` answered with a plan, not the word asked for (`probe`), so the runner refuses a Gemini reviewer and Connect does not list a Gemini login for one | Builder: the same without `--mode plan`, with `--mode accept-edits`, `--model`, `--effort` (`help`) |
-| Grok (Grok Build, `grok`) | Treated as one sign-in for the Mac (`unverified`) | `grok models`, signed out when it says "You are not authenticated." (`probe`); `grok login --oauth` (`help`) | None: no documented source was reachable (`unverified`) | `grok -p <prompt> --cwd <dir> --permission-mode plan` (`help`) | `--permission-mode acceptEdits`, `-m` (`help`); no effort is passed, and Connect asks for none |
+| Grok (Grok Build, `grok`) | Treated as one sign-in for the Mac (`unverified`) | `grok models`, signed out when it says "You are not authenticated." (`probe`); `grok login --oauth` (`help`) | The helper's own install, not xAI's script: the version from `https://x.ai/cli/stable`, then `https://x.ai/cli/grok-<version>-macos-aarch64`, x.ai only (a redirect to another host is refused; one within x.ai is followed), at most 512 MB, run only after `codesign --verify --strict --all-architectures` finds team 5Y6N3AJ54S and notarization, renamed into `~/.grok/bin/grok`, its `--version` matched to the version, and removed when it does not match; every run of `grok` has `GROK_DISABLE_AUTOUPDATER=1` (`documented`); by hand, `https://x.ai/cli/install.sh` with `bash` | `grok -p <prompt> --cwd <dir> --output-format json --permission-mode plan` (`help`); the answer's `text`, its `usage` read as the run's tokens, its `sessionId` as the thread (`documented`) | `--permission-mode acceptEdits`, `-m` (`help`); no effort is passed, and Connect asks for none |
 
 An API token runs on opencode, the one harness that accepts its provider's
 wire family, `openai_chat`
@@ -1453,7 +1454,7 @@ tool's default model (`probe`); Grok's has never run.
 | Claude | `claude -p <prompt> --output-format json --no-session-persistence --permission-mode dontAsk --strict-mcp-config --setting-sources user --tools ""` | `probe` |
 | Codex | `codex exec <prompt> --json --sandbox read-only --skip-git-repo-check --ephemeral -C <empty folder> -o <file>` | `probe` |
 | Gemini | `agy -p <prompt> --output-format json --print-timeout <n>s`, never `--mode plan` | `probe` |
-| Grok | `grok -p <prompt> --cwd <empty folder>` | `help` |
+| Grok | `grok -p <prompt> --cwd <empty folder> --output-format json` | `help` |
 
 The managing agent ran Claude Code 2.1.325 as a builder over MCP with
 `--mcp-config <file> --strict-mcp-config --allowedTools mcp__leverage`
@@ -1495,7 +1496,10 @@ A tool is looked for in `<support folder>/tools/<provider>/`,
 `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`, then in its own
 harness's `tool.extra_search_folders`, which are relative to the home
 folder (Grok Build's `~/.grok/bin` and opencode's `~/.opencode/bin`), and last on the helper's
-`PATH`. Its `PATH` is its own folder, those folders without the helper's
+`PATH`. A tool the helper installs as a signed program (Grok Build) is
+looked for first in the folder it installs into, so the program whose
+signature was checked is the one the add checks, sign-in and runs find,
+not another of that name in a shared folder. Its `PATH` is its own folder, those folders without the helper's
 `PATH`, and `/usr/bin:/bin`, so no tool sees another harness's extra
 folders. With `LEVERAGE_TOOL_DIR` set, that folder is the only one.
 
@@ -1892,3 +1896,4 @@ missing from this list):
 - [0050. Limiting sign-in guesses per account](adr/0050-limiting-sign-in-guesses-per-account.md) (Proposed)
 - [0051. Tokens reach the helper and the runner on standard input](adr/0051-tokens-reach-the-helper-and-runner-on-standard-input.md) (Proposed)
 - [0052. The hosting service's events carry a per-app token](adr/0052-the-hosting-services-events-carry-a-per-app-token.md) (Proposed)
+- [0053. Upgrades are paid when they are made](adr/0053-upgrades-are-paid-when-made.md) (Accepted)

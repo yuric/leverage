@@ -357,7 +357,8 @@ module Leverage
     # 0, 1, 3, 4, 5, 7 and 8 read as the letter it resembles, o, l, e, a,
     # s, t and b, or dropped, each one either way whatever the others are
     # read as, and the other digits dropped. rn reads as m and vv as w:
-    # each blocked word is searched for in every spelling these allow. One
+    # each blocked word is searched for in every spelling these allow and
+    # the prefix is read as it is written, so "ageoflevern" is refused. One
     # of LEVERAGE_NAMES is refused anywhere in the prefix read whole; one
     # of SIGN_IN_WORDS only as a whole part
     # between hyphens, each part read the same way; one of BRANDS at the

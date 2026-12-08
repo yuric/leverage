@@ -814,6 +814,10 @@ public enum SubscriptionServiceError: Error, Equatable, Sendable {
     /// manage, or one already set to end (409).
     case nothingToManage
     case reviewUnavailable
+    /// An upgrade was not paid, so the plan did not change (402): the payment
+    /// was declined, or the bank needs the owner to authenticate it. The
+    /// invoice, when the service named one, is Stripe's page to pay it on.
+    case upgradeNotPaid(needsAuthentication: Bool, invoice: URL?)
     /// The service could not be reached, was busy, or a proxy answered.
     case unreachable
     /// An answer the app does not understand.
@@ -856,8 +860,10 @@ public protocol SubscriptionServiceClient: Sendable {
     func review(_ operation: SubscriptionChangeOperation, plan: SubscriptionPlan?) async throws -> SubscriptionChangeReview
     func confirm(_ token: String) async throws -> SubscriptionSnapshot
     func billingHistory() async throws -> SubscriptionBillingHistory
-    /// Moves the subscription to `plan`; the difference in price is on the
-    /// next invoice (FR-014). Answers the subscription as it now is.
+    /// Moves the subscription to `plan`. An upgrade is charged at once and the
+    /// plan changes only once it is paid (`upgradeNotPaid` otherwise); a
+    /// downgrade is credited on the next invoice (FR-014, ADR 0053). Answers
+    /// the subscription as it now is.
     func changePlan(to plan: SubscriptionPlan) async throws -> SubscriptionSnapshot
     /// Cancels the subscription at the end of the paid period (FR-015).
     /// Answers the subscription as it now is.

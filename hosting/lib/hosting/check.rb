@@ -64,8 +64,8 @@ module Hosting
       value
     end
 
-    # A new app's short name (HA-28) follows a rename prefix's rule
-    # (Ids.rename_prefix?); refused as any other bad field.
+    # A new app's short name (HA-28): no "--" and no blocked word, as a
+    # rename's prefix (Ids.rename_prefix?); refused as any other bad field.
     def new_short_name(entry)
       bad("catalog_entry.short_name") unless entry.nil? || Ids.rename_prefix?(entry["short_name"])
       entry

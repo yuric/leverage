@@ -45,6 +45,7 @@ module Leverage
           raise Invalid, problem if problem
 
           HostedApps.check_actions!(@params["actions"], imaginarium: @task.imaginarium_entry_id.present?)
+          AgentActions.check_inputs!(@task, @params["actions"])
         end
 
         # A deploy that may hold a reserved place or has a teardown out stays
@@ -107,7 +108,7 @@ module Leverage
 
         def change_contract(ctx, state:)
           written = ContractDiff.write(@task, Array(@params["criteria"]), at: ctx.at)
-          actions = Actions.create_for(@task, Array(@params["actions"]))
+          actions = Actions.create_for(@task, Array(@params["actions"]), added_by: AgentActions.added_by(ctx))
           clears_delegate = Delegations.escalates?(@task, @params["minimum_strength_rank"])
           @task.update!(title: @params.fetch("title", @task.title),
             details: @params["details"], work_reference: @params["work_reference"].presence,

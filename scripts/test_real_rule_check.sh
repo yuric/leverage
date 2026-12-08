@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Self-test of scripts/real_rule_check.sh's refusals (milestone 4 plan §5.5,
-# WP20). The real check is the managing agent's alone; this test never sets
-# LEVERAGE_REAL_PROVIDER to a value the script accepts for the provider it
-# names. It runs the script with docker, swift, curl, python3, mktemp and
-# the three providers' programs (claude, codex, agy) replaced by shims first
+# WP20). The real check is the managing agent's alone. Only one case sets
+# LEVERAGE_REAL_PROVIDER to the provider it names (grok with --through-app),
+# and the script refuses that option before it reads the switch; no case
+# reaches a real tool. It runs the script with docker, swift, curl, python3, mktemp and
+# the four providers' programs (claude, codex, agy, grok) replaced by shims first
 # on PATH, each of which records that it was started and fails, and proves
 # for every case that the script exits 2, says why, and started nothing:
 #
@@ -11,7 +12,7 @@
 # - no LEVERAGE_REAL_PROVIDER (and no copy of the stand-ins);
 # - a LEVERAGE_REAL_PROVIDER that names another provider, or is not exactly
 #   one (upper case, a trailing space, empty);
-# - no provider, an unknown provider (grok, which this check does not take),
+# - no provider, an unknown provider (openrouter, which this check does not take),
 #   an unknown option, and --through-app with a provider other than gemini;
 # - a LEVERAGE_TOOL_DIR that is not the bin/ of a copy of the stand-ins, or
 #   that is relative, and one given together with LEVERAGE_REAL_PROVIDER.
@@ -28,12 +29,12 @@ trap 'rm -rf "$work"' EXIT
 shims="$work/shims"
 calls="$work/calls.txt"
 mkdir -p "$shims" "$work/home" "$work/standins/bin"
-for name in docker swift curl python3 mktemp claude codex agy; do
+for name in docker swift curl python3 mktemp claude codex agy grok; do
   printf '#!/bin/sh\necho "%s $*" >>"%s"\nexit 1\n' "$name" "$calls" >"$shims/$name"
   chmod 755 "$shims/$name"
 done
 # A folder shaped like a copy of the stand-ins, whose tools are the shims.
-cp "$shims/claude" "$shims/codex" "$shims/agy" "$work/standins/bin/"
+cp "$shims/claude" "$shims/codex" "$shims/agy" "$shims/grok" "$work/standins/bin/"
 : >"$work/standins/provider_tool.py"
 mkdir -p "$work/not-standins"
 cp "$shims/claude" "$work/not-standins/"
@@ -74,7 +75,7 @@ run_case() {
   fi
 }
 
-for provider in claude codex gemini; do
+for provider in claude codex gemini grok; do
   run_case "CI set with the switch ($provider)" "CI is set" CI=true LEVERAGE_REAL_PROVIDER="$provider" -- "$provider"
   run_case "CI set without the switch ($provider)" "CI is set" CI=1 -- "$provider"
   run_case "no switch ($provider)" "LEVERAGE_REAL_PROVIDER=$provider" -- "$provider"
@@ -86,9 +87,10 @@ for provider in claude codex gemini; do
   run_case "an unknown option ($provider)" "unknown argument" -- "$provider" --verbose
 done
 run_case "no provider" "usage" --
-run_case "an unknown provider" "unknown provider 'grok'" LEVERAGE_REAL_PROVIDER=grok -- grok
+run_case "an unknown provider" "unknown provider 'openrouter'" LEVERAGE_REAL_PROVIDER=openrouter -- openrouter
 run_case "--through-app with claude" "gemini only" LEVERAGE_REAL_PROVIDER=codex -- claude --through-app
 run_case "--through-app with codex" "gemini only" -- codex --through-app
+run_case "--through-app with grok" "gemini only" LEVERAGE_REAL_PROVIDER=grok -- grok --through-app
 run_case "a tool folder that is no copy of the stand-ins" "not the bin/ of a copy" \
   LEVERAGE_TOOL_DIR="$work/not-standins" -- claude
 run_case "a relative tool folder" "absolute" LEVERAGE_TOOL_DIR="standins/bin" -- claude

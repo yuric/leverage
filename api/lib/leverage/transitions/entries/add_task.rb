@@ -34,6 +34,7 @@ module Leverage
 
           @imaginarium = @params["imaginarium"]
           HostedApps.check_actions!(@params["actions"], imaginarium: @imaginarium.present?)
+          AgentActions.check_inputs!(nil, @params["actions"])
           @project = find_project(ctx.workspace)
           @criteria = Array(@params["criteria"])
           @tags = TaskTags::SetChange.new(ctx, nil, params["tags"], replace: true, project_id: @project&.id) if params.key?("tags")

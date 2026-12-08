@@ -90,7 +90,7 @@ public struct ContractDraft: Equatable, Sendable {
     }
 
     private var actionInputs: [ActionInput] {
-        actions.map { ActionInput(kind: $0.kind, description: $0.description) }
+        actions.map(\.input)
     }
 
     /// Add task: keep the details even if Complete contract has yet to run.
@@ -136,10 +136,59 @@ public struct BuildCriterionField: Equatable, Identifiable, Sendable {
 
 public struct OutwardActionDraft: Equatable, Identifiable, Sendable {
     public let id = UUID()
+    /// The existing action this is, sent back so the server keeps its row and
+    /// who added it (FR-211); nil for an action typed in the form.
+    public var actionID: UUID?
     public var kind: ActionKind = .publish
     public var description = ""
+    /// The advisory condition (FR-212); empty when there is none.
+    public var condition = ""
+    /// The agent that added the existing action this is, with the kind and
+    /// description it had (FR-211); nil for an action the owner wrote.
+    public var agentMark: AgentActionMark?
 
-    public init(kind: ActionKind = .publish, description: String = "") {
+    /// Whether the edit changed the kind or description of an action an agent
+    /// added: the server then replaces it with an action of the owner's
+    /// (FR-211), which the approval policy may approve.
+    public var losesAgentMark: Bool {
+        guard let agentMark else { return false }
+        return kind != agentMark.kind || description != agentMark.description
+    }
+
+    /// The longest condition the server takes.
+    public static let conditionLimit = 500
+
+    public init(
+        kind: ActionKind = .publish, description: String = "", actionID: UUID? = nil, condition: String = ""
+    ) {
+        self.kind = kind
+        self.description = description
+        self.actionID = actionID
+        self.condition = condition
+    }
+
+    public init(_ input: ActionInput) {
+        self.init(kind: input.kind, description: input.description, actionID: input.id, condition: input.condition ?? "")
+    }
+
+    /// What is sent: the condition trimmed and cut to the limit, nil when empty.
+    var input: ActionInput {
+        let trimmed = condition.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ActionInput(
+            kind: kind, description: description, id: actionID,
+            condition: trimmed.isEmpty ? nil : String(trimmed.prefix(Self.conditionLimit)))
+    }
+}
+
+/// Who added an existing action, and the kind and description that keep the
+/// mark (FR-211).
+public struct AgentActionMark: Equatable, Sendable {
+    public let seatID: UUID
+    public let kind: ActionKind
+    public let description: String
+
+    public init(seatID: UUID, kind: ActionKind, description: String) {
+        self.seatID = seatID
         self.kind = kind
         self.description = description
     }
@@ -175,6 +224,25 @@ public struct TagDraft: Identifiable, Equatable, Sendable {
 
     public static func allowsBlocked(_ state: TaskState) -> Bool {
         [.ideas, .backlog, .ready, .working].contains(state)
+    }
+
+    /// Whether the editors offer the Wait kind for a new tag or a change: the
+    /// server offers it and the task is in Ideas, Backlog or Ready with no
+    /// holder (FR-222). Open Wait tags that already exist show either way.
+    public static func allowsWait(_ page: TaskPage) -> Bool {
+        page.waitTagsOffered && [.ideas, .backlog, .ready].contains(page.task.state) && page.task.holderSeatID == nil
+    }
+
+    /// The kinds a picker offers for a tag of `current` kind (nil for a new
+    /// tag). A tag's own kind always stays a choice, so a Wait tag that exists
+    /// is never hidden; Wait is offered otherwise only for a tag that names a task.
+    public static func kindChoices(
+        current: TagKind?, namesTask: Bool, allowsBlocked: Bool, allowsWait: Bool
+    ) -> [TagKind] {
+        var kinds: [TagKind] = [.warning]
+        if allowsBlocked || current == .blocked { kinds.append(.blocked) }
+        if current == .wait || (allowsWait && namesTask) { kinds.append(.wait) }
+        return kinds
     }
 }
 

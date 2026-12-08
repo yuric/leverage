@@ -46,19 +46,21 @@ class CreateTaskContractTest < Minitest::Test
     end
   end
 
-  # UX-11b: no outward actions, state, minimum strength or cap.
+  # UX-11b: no state, minimum strength or cap. Outward actions only as
+  # FR-211 (proposed) allows, behind the switch of FR-210: the server
+  # refuses them forbidden while it is off (AgentActionsTest).
   def test_the_body_is_the_owner_contract_without_what_stays_the_owner
     assert_equal "CreateTaskRequest", request_component("create_task")
     shape = schemas.fetch("CreateTaskRequest")
     assert_equal false, shape["additionalProperties"]
     assert_equal %w[criteria title], shape.fetch("required").sort
-    assert_equal %w[attempt_id criteria details label_names mention_id priority project_id tags title work_reference], shape.fetch("properties").keys.sort
-    %w[actions state minimum_strength_rank budget_cap].each { |field| refute shape["properties"].key?(field), field }
+    assert_equal %w[actions attempt_id criteria details label_names mention_id priority project_id tags title work_reference],
+      shape.fetch("properties").keys.sort
+    %w[state minimum_strength_rank budget_cap].each { |field| refute shape["properties"].key?(field), field }
     assert_equal 1, shape.dig("properties", "criteria", "minItems")
     assert_equal 24_002, shape.dig("properties", "details", "maxLength")
     good = { "title" => "made-up", "criteria" => [ { "text" => "made-up", "kind" => "review" } ] }
     assert validator("CreateTaskRequest").valid?(good)
-    refute validator("CreateTaskRequest").valid?(good.merge("actions" => [])), "actions are the owner's"
     refute validator("CreateTaskRequest").valid?(good.merge("criteria" => [])), "a contract has criteria"
     attempt = { "mention_id" => "00000000-0000-4000-8000-000000000001", "attempt_id" => "00000000-0000-4000-8000-000000000002" }
     assert validator("CreateTaskRequest").valid?(good.merge(attempt)), "a mention's proposal names its attempt (FR-128)"

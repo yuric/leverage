@@ -183,6 +183,7 @@ class PurchaseGateTest < ActionDispatch::IntegrationTest
     json_post "/subscription/portal", { flow: "payment_method_update" }
     assert_response :created
 
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
     stub_stripe(:post, "/subscriptions/sub_test_1", subscription_object(cancel_at_period_end: true))
     json_post "/subscription/cancel"
     assert_response :success

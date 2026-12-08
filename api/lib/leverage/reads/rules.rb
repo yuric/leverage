@@ -43,14 +43,21 @@ module Leverage
       @collaborators = {}
 
       class << self
-        # { rules: [RuleWithVersion] }. Raises ActiveRecord::RecordNotFound
-        # for an unknown workspace.
+        # { rules: [RuleWithVersion] }, with agent_actions_enabled and
+        # wait_tags_offered while their respective switches are on. Raises
+        # ActiveRecord::RecordNotFound for an unknown workspace.
         def call(workspace_id)
           Snapshot.call(workspace_id) do |_as_of_seq|
             rules = ordered(Rule.where(workspace_id: workspace_id, removed_at: nil).to_a)
             versions = RuleVersion.where(rule_id: rules.map(&:id)).index_by { |version| [ version.rule_id, version.version ] }
             stats = stats(workspace_id, rules.map(&:id))
-            { rules: rules.map { |rule| entry(rule, versions.fetch([ rule.id, rule.current_version ]), stats[rule.id]) } }
+            result = { rules: rules.map { |rule| entry(rule, versions.fetch([ rule.id, rule.current_version ]), stats[rule.id]) } }
+            # FR-210: Add task, which reads this list, offers an action's
+            # condition only while this says so.
+            result[:agent_actions_enabled] = true if AgentActions.enabled?
+            # FR-222: Add task offers Wait only while the switch is on.
+            result[:wait_tags_offered] = true if Leverage::TaskTags.wait_tags_enabled?
+            result
           end
         end
 

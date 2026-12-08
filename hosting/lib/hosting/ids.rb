@@ -95,15 +95,18 @@ module Hosting
     BRANDS = %w[paypal apple google microsoft amazon stripe].freeze
     BLOCKED_WORDS = (LEVERAGE_NAMES + SIGN_IN_WORDS + BRANDS).freeze
     # How a person may read a name. i and l read as one letter, in the name
-    # and in the blocked words alike, and the hyphens are dropped. Each 0,
-    # 1, 3, 4, 5, 7 and 8 reads as the letter it resembles, o, l, e, a, s, t
-    # and b, or is dropped, each one either way whatever the others are read
-    # as. The other digits are dropped. The same tables are
+    # and in the blocked words alike ("iogin", "slgnin"), and the hyphens
+    # are dropped. Each 0, 1, 3, 4, 5, 7 and 8 reads as the letter it
+    # resembles, o, l, e, a, s, t and b, or is dropped, each one either way
+    # whatever the others are read as ("1og1n", "p4ypal", "log4in" reads
+    # "login"). The other digits are dropped. The same tables are
     # the API's (HostedApps.prefix_problem): keep them equal.
     ONE_LIKE = %w[i l].freeze
     EITHER_DIGITS = %w[0134578 oleastb].freeze
-    # rn reads as m and vv as w: each blocked word is searched for in every
-    # spelling these allow, in the name as it is written.
+    # rn reads as m and vv as w. Each blocked word is searched for in every
+    # spelling these allow ("rnicrosoft"), in the name as it is written, so
+    # a letter of the word is never paired with a neighbour of it
+    # ("ageoflevern" is refused).
     LETTER_PAIRS = { "m" => %w[m rn], "w" => %w[w vv] }.freeze
 
     def spellings(word)

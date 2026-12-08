@@ -87,7 +87,7 @@ struct EditContractFields: View {
                     TextField(NeedsYouCopy.reviewCriterionLabel.text, text: $model.draft.reviewCriterionText, axis: .vertical)
                         .accessibilityLabel(NeedsYouCopy.reviewCriterionLabel.text)
                 }
-                ContractActionFields(actions: $model.draft.actions)
+                ContractActionFields(actions: $model.draft.actions, editsConditions: model.agentActionsEnabled)
                 FormField(label: NeedsYouCopy.minimumStrengthLabel.text) {
                     TextField(NeedsYouCopy.minimumStrengthLabel.text, text: $model.draft.minimumStrength)
                         .accessibilityLabel(NeedsYouCopy.minimumStrengthLabel.text)
@@ -97,7 +97,7 @@ struct EditContractFields: View {
                         .accessibilityLabel(NeedsYouCopy.taskSpendingLimit.text)
                 }
             }
-            ContractTagFields(tags: $model.draft.tags, api: model.api, taskID: model.taskID, allowsBlocked: model.allowsBlockedTag)
+            ContractTagFields(tags: $model.draft.tags, api: model.api, taskID: model.taskID, allowsBlocked: model.allowsBlockedTag, allowsWait: model.allowsWaitTag)
             WorkReferenceField(reference: $model.draft.workReference, projectID: model.projectID)
         }
     }

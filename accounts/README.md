@@ -375,10 +375,10 @@ require a native session bearer of a verified, enabled account.
 | `DELETE /subscription/checkout/:attempt` | The public `id` the Checkout answer gave | 200 with `checkout` as the read answers it, `status` `expired` or, when a payment won the race, `complete`; Stripe may report completion before the subscription snapshot is verified; that attempt's session is expired only while it is open and the session Stripe holds carries the same id, and nothing else is ended. 404 when the account has no such attempt, or its session does not carry the id |
 | `POST /subscription/portal` | Optional `flow`: `payment_method_update`, `subscription_update` or `subscription_cancel` | 201 with `portal` (`url`), 409 `portal_unavailable_during_grant` when the active classic grant requires safer portal settings, or 422 `portal_flow_unavailable` when Stripe refuses a `subscription_update` or `subscription_cancel` flow with a 400 whose code is not `resource_missing` and that names no parameter or one under `flow_data`, as when the portal configuration has the flow off. Every other Stripe error answers 502, including a missing Customer or configuration, a 400 at another parameter, any error of the configuration read, a refusal with no flow or at `payment_method_update`, and Stripe not being reached |
 | `GET /subscription/receipts` | Native session bearer | 200 with `receipts` |
-| `POST /subscription/review` | Native bearer, operation and optional offered plan | 200 with the quoted price, effective date, proration and review token |
-| `POST /subscription/confirm` | Native bearer and review token | 200 with the refreshed subscription, or 409 if the reviewed terms changed |
-| `POST /subscription/plan` | `plan`: an offered catalog key | 200 with `subscription`, on the new plan |
-| `POST /subscription/cancel` | Native session bearer | 200 with `subscription`, set to end with its paid period |
+| `POST /subscription/review` | Native bearer, operation and optional offered plan | 200 with the quoted price, effective date, proration, `charged_now` and review token |
+| `POST /subscription/confirm` | Native bearer and review token | 200 with the refreshed subscription, 402 when an upgrade's charge did not go through, or 409 if the reviewed terms changed |
+| `POST /subscription/plan` | `plan`: an offered catalog key | 200 with `subscription`, on the new plan, or 402 when an upgrade's charge did not go through |
+| `POST /subscription/cancel` | Native session bearer | 200 with `subscription`, set to end with its paid period, or 409 `upgrade_pending` while an unpaid upgrade is pending |
 | `POST /stripe/webhook` | Stripe's signed event | 200 |
 | `GET /subscription/return` | None | The page Stripe sends the browser back to |
 
@@ -469,13 +469,29 @@ its price is not a plan's), `url` (Stripe's hosted invoice page) and
 `pdf_url`. It is empty before a Customer is bound, and nothing of it is
 stored.
 
-`POST /subscription/plan` changes the subscription's price with
-`proration_behavior=create_prorations`, so the difference is on the next
-invoice. Choosing the plan already in Stripe writes nothing. It answers 409
+`POST /subscription/plan` and a confirmed customer's change or switch
+charge an upgrade, to a Price with a higher unit amount, when it is made
+([ADR 0053](../docs/adr/0053-upgrades-are-paid-when-made.md)):
+`proration_behavior=always_invoice` with
+`payment_behavior=pending_if_incomplete`, so Stripe invoices the prorated
+difference at once and moves the subscription to the new Price only when
+that invoice is paid. A review's `charged_now` says so, and its
+`adjustment_cents` is then the amount charged now. A downgrade, and an
+admin's change, use `proration_behavior=create_prorations`, so the
+difference is on the next invoice. When the upgrade's charge is declined
+or needs the bank's confirmation, the plan is unchanged and the call
+answers 402 with `code` `upgrade_payment_failed` or
+`upgrade_needs_authentication` and `invoice_url`, the invoice's Stripe
+page, or null. Stripe keeps the upgrade as a pending update for about 23
+hours; while it waits, `invoice.payment_failed` for that invoice records
+no payment due, and Change plan, Cancel, reviews and account deletion are
+refused. Choosing the plan
+already in Stripe writes nothing. It answers 409
 without a subscription that has not ended, or once one is set to end.
 `POST /subscription/cancel` sets `cancel_at_period_end`, with no Stripe page
 to confirm; a subscription already set to end is left as it is, and 409
-means there is no subscription that has not ended. Both answer the state
+means there is no subscription that has not ended or an upgrade is waiting
+for payment (`upgrade_pending`). Both answer the state
 after Stripe's reply.
 
 Checkout is refused with 409 while a subscription has not ended. Choosing the

@@ -14,6 +14,7 @@ module Leverage
           codes = @seat ? Eligibility.task_refusals(@task, @seat) : []
           codes << state_refusal(@task.state)
           codes << "invalid_state" if @tag.removed_at || @tag.revision != @params["revision"]
+          codes << "forbidden" if @seat && @tag.kind == "wait" # FR-223: only the owner acts on a Wait tag
           codes.compact
         end
       end

@@ -25,7 +25,7 @@ class AccountDeletionLogTest < ActiveSupport::TestCase
   end
 
   def delete(user, by_admin: false)
-    User.delete_now(user, by_admin: by_admin, listed: true) { true }
+    User.delete_now(user, by_admin: by_admin, listed_snapshot: []) { true }
   end
 
   def line(id, at) = AccountDeletionLog.line(id, at.utc.iso8601(6))
@@ -50,7 +50,7 @@ class AccountDeletionLogTest < ActiveSupport::TestCase
 
   test "a refused or rolled-back deletion logs nothing" do
     log = capture_log do
-      assert_equal :no, User.delete_now(@user, listed: true) { :no }
+      assert_equal :no, User.delete_now(@user, listed_snapshot: []) { :no }
       User.transaction(requires_new: true) do
         assert_equal :deleted, delete(@user)
         raise ActiveRecord::Rollback
