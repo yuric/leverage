@@ -2578,8 +2578,38 @@ export function boot() {}
                             stale_probe_file.write_bytes(orig_probe_bytes + b"\n<!-- stale-check -->\n")
                             with self.assertRaises(PermissionError):
                                 CG.ensure_fresh(self.root, ro_healthy_db, refresh=True)
+                            # CLI `status --json` must catch PermissionError cleanly without traceback.
+                            cli_ro_buf = io.StringIO()
+                            with contextlib.redirect_stdout(cli_ro_buf):
+                                rc_ro_stale = CG.main(
+                                    ["status", "--root", str(self.root), "--db", str(ro_healthy_db), "--json"]
+                                )
+                            self.assertEqual(rc_ro_stale, 1)
+                            cli_ro_data = json.loads(cli_ro_buf.getvalue())
+                            self.assertFalse(cli_ro_data["found"])
+                            self.assertTrue(cli_ro_data.get("error"))
                         finally:
                             stale_probe_file.write_bytes(orig_probe_bytes)
+                        # Fresh read-only WAL cache with an existing owner-writable `0o600` `.lock`
+                        # (so `LOCK_EX` succeeds!) MUST still return `up_to_date` and serve queries
+                        # without failing on checkpointing.
+                        os.chmod(ro_healthy_dir, 0o755)
+                        ro_wlock_path = ro_healthy_dir / CG._lock_file_name(ro_healthy_db.name)
+                        ro_wlock_path.write_bytes(b"")
+                        os.chmod(ro_wlock_path, 0o600)
+                        os.chmod(ro_healthy_dir, 0o555)
+                        res_ro_wlock = CG.ensure_fresh(self.root, ro_healthy_db, refresh=True)
+                        self.assertEqual(res_ro_wlock["action"], "up_to_date")
+                        with CG.CodeGraphQuery(self.root, db_path=ro_healthy_db, refresh=True) as g_ro_wlock:
+                            self.assertEqual(
+                                g_ro_wlock.conn.execute(
+                                    "SELECT value FROM meta WHERE key = 'wal_sentinel'"
+                                ).fetchone()[0],
+                                "in_wal_only",
+                            )
+                        os.chmod(ro_healthy_dir, 0o755)
+                        ro_wlock_path.unlink(missing_ok=True)
+                        os.chmod(ro_healthy_dir, 0o555)
                         # Writable `-shm` (`0o644`) in a `0o555` dir must still fail closed.
                         os.chmod(ro_healthy_dir, 0o755)
                         os.chmod(str(ro_healthy_db) + "-shm", 0o644)
@@ -2755,15 +2785,27 @@ export function boot() {}
                             Path(str(vanish_wal) + suf).unlink(missing_ok=True)
 
                     # Direct `open_db()` MUST report a durable `.publishing` marker (with manual
-                    # remediation instructions) even when the DB leaf itself is absent.
+                    # remediation instructions, including the staged file path when recorded in
+                    # `state.json` and still present on disk) even when the DB leaf itself is absent.
                     pending_only_db = self.root / ".code-graph" / "pending-only-absent.sqlite"
                     pending_only_dir = pending_only_db.parent / CG._pending_publication_name(pending_only_db.name)
+                    pending_stage_dir = pending_only_db.parent / ".cg-stage-diagtest"
                     pending_only_dir.mkdir(parents=True, exist_ok=True)
+                    pending_stage_dir.mkdir(parents=True, exist_ok=True)
+                    (pending_stage_dir / "stage.sqlite").write_bytes(b"")
+                    (pending_only_dir / "state.json").write_text(
+                        json.dumps({"db": str(pending_only_db), "stage_rel": ".cg-stage-diagtest/stage.sqlite"}),
+                        encoding="utf-8",
+                    )
                     try:
                         with self.assertRaises(ValueError) as pend_ctx:
                             CG.open_db(pending_only_db)
                         self.assertIn("publication marker", str(pend_ctx.exception).lower())
+                        self.assertIn(".cg-stage-diagtest/stage.sqlite", str(pend_ctx.exception))
                     finally:
+                        (pending_only_dir / "state.json").unlink(missing_ok=True)
+                        (pending_stage_dir / "stage.sqlite").unlink(missing_ok=True)
+                        pending_stage_dir.rmdir()
                         pending_only_dir.rmdir()
 
                     # If `.lock` is absent on the reader's unlocked check and a cooperative

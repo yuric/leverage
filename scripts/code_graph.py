@@ -3277,6 +3277,49 @@ def _check_no_pending_publication_pinned(dst_fd, db_name, db_path_display):
         ) from exc
 
     present = [f"marker={pending_full}"]
+    pdir_fd = None
+    try:
+        pdir_fd = os.open(
+            pending_name,
+            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+            dir_fd=dst_fd,
+        )
+        sfd = os.open(
+            "state.json",
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
+            dir_fd=pdir_fd,
+        )
+        try:
+            sst = os.fstat(sfd)
+            if stat.S_ISREG(sst.st_mode) and 0 < sst.st_size <= 8192:
+                state_obj = json.loads(os.read(sfd, 8192).decode("utf-8", errors="replace"))
+                stage_rel = state_obj.get("stage_rel") if isinstance(state_obj, dict) else None
+                if isinstance(stage_rel, str) and "/" in stage_rel and "\x00" not in stage_rel:
+                    s_dir, s_leaf = stage_rel.split("/", 1)
+                    if (
+                        s_dir.startswith(".cg-stage-")
+                        and "/" not in s_leaf
+                        and "\\" not in s_dir
+                        and "\\" not in s_leaf
+                        and s_dir not in (".", "..")
+                        and s_leaf not in (".", "..")
+                    ):
+                        try:
+                            os.stat(s_dir, dir_fd=dst_fd, follow_symlinks=False)
+                        except OSError:
+                            pass
+                        else:
+                            present.append(f"stage={parent_dir / s_dir / s_leaf}")
+        finally:
+            os.close(sfd)
+    except (OSError, ValueError):
+        pass
+    finally:
+        if pdir_fd is not None:
+            try:
+                os.close(pdir_fd)
+            except OSError:
+                pass
     for suf in ("", "-wal", "-shm", "-journal"):
         cand = db_name + suf
         cand_full = str(parent_dir / cand)
@@ -4660,7 +4703,12 @@ def _publish_serialized_sqlite_pinned(dst_fd, db_name, db_path_display, raw_byte
         # directory BEFORE linking `db_name` (cleared via `unlink` inside `pdir_fd` +
         # `rmdir`, never calling `os.unlink` on any file in shared `dst_fd`).
         marker_payload = json.dumps(
-            {"db": str(db_path_display), "tmp_dev": tmp_inode[0], "tmp_ino": tmp_inode[1]}
+            {
+                "db": str(db_path_display),
+                "tmp_dev": tmp_inode[0],
+                "tmp_ino": tmp_inode[1],
+                "stage_rel": f"{chosen_stage}/{stage_leaf}",
+            }
         ).encode("utf-8", errors="backslashreplace")
         os.mkdir(pending_name, 0o700, dir_fd=dst_fd)
         try:
@@ -5433,7 +5481,12 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
                 except FileNotFoundError:
                     pass
                 if journal_mode != "wal" or has_uncheckpointed_wal:
-                    _promote_existing_db_to_wal(db_path, dst_fd=dst_fd, expected_inode=existing_inode)
+                    if not (
+                        journal_mode == "wal"
+                        and has_uncheckpointed_wal
+                        and _has_readonly_nonempty_shm(dst_fd, db_name)
+                    ):
+                        _promote_existing_db_to_wal(db_path, dst_fd=dst_fd, expected_inode=existing_inode)
                 return {"action": "up_to_date", "db": str(db_path), "meta": existing_meta}
             new_meta = _update_existing_db_head(
                 db_path, head_sha, full_fp, dst_fd=dst_fd, expected_inode=existing_inode
@@ -6934,7 +6987,7 @@ def main(argv=None):
         else:
             print(f"Error: {msg}", file=sys.stderr)
         return 1
-    except FileNotFoundError as exc:
+    except OSError as exc:
         msg = str(exc)
         if args.as_json:
             print(json.dumps({"found": False, "error": msg}, indent=2))
