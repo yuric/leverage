@@ -3531,9 +3531,14 @@ def _is_sqlite_readonly_recovery_error(exc):
     )
 
 
+_CANONICAL_PATH_PCT_PREFIX = "pct:"
+
+
 def _encode_canonical_db_path(canonical_path):
-    """Encode a canonical filesystem path into lossless ASCII for SQLite TEXT storage."""
-    return urllib.parse.quote_from_bytes(os.fsencode(canonical_path), safe="/")
+    """Encode a canonical filesystem path into tagged ASCII for SQLite TEXT storage."""
+    return _CANONICAL_PATH_PCT_PREFIX + urllib.parse.quote_from_bytes(
+        os.fsencode(canonical_path), safe="/"
+    )
 
 
 def _validate_sidecars_pinned(dst_fd, db_name, db_path_display):
@@ -3583,8 +3588,13 @@ def _check_hardlink_canonical_binding(leaf_st, meta, pinned_path, db_path):
     if leaf_st is None or leaf_st.st_nlink <= 1:
         return
     bound = meta.get("canonical_db_path") if isinstance(meta, dict) else None
-    encoded_pinned = _encode_canonical_db_path(pinned_path)
-    if not bound or (bound != encoded_pinned and bound != pinned_path):
+    if not bound:
+        matched = False
+    elif bound.startswith(_CANONICAL_PATH_PCT_PREFIX):
+        matched = bound == _encode_canonical_db_path(pinned_path)
+    else:
+        matched = bound == pinned_path
+    if not matched:
         raise ForeignDatabaseError(
             f"Refusing hard-linked SQLite database alias ({db_path}, st_nlink={leaf_st.st_nlink}); "
             f"open via canonical path {bound!r} or remove extra hard links."
@@ -3764,10 +3774,23 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
                 return DbInspection("foreign", None, False, "", f"Refusing to overwrite unrecognized database at {db_path}: {exc}", inode_out)
             return DbInspection("foreign", None, False, "", str(exc), inode_out)
 
+        try:
+            j_pre_st = os.stat(db_name + "-journal", dir_fd=dst_fd, follow_symlinks=False)
+            has_journal_pre = stat.S_ISREG(j_pre_st.st_mode)
+        except FileNotFoundError:
+            has_journal_pre = False
+        except OSError as j_exc:
+            return DbInspection("foreign", None, False, "", str(j_exc), None)
+
         # If the DB file has multiple hard links (`st_nlink > 1`), verify canonical path
         # binding via an immutable read-only probe BEFORE opening normal SQLite handles so
-        # hard-linked aliases never split `.lock` or WAL/journal recovery.
-        if leaf_st.st_nlink > 1:
+        # hard-linked aliases never split `.lock` or WAL/journal recovery. When a hot
+        # `-journal` and header `LVCG` app_id are present (e.g. spilled `DELETE FROM meta`),
+        # defer binding verification to exclusive private-copy recovery instead of rejecting
+        # on the unrecovered `meta` table.
+        if leaf_st.st_nlink > 1 and not (
+            has_journal_pre and _has_graph_app_id_pinned(dst_fd, db_name, leaf_inode)
+        ):
             hl_conn = None
             try:
                 hl_conn = _connect_sqlite(pinned_path, "ro", immutable=True)
@@ -4707,6 +4730,7 @@ def write_sqlite_live(root, db_path, meta, file_rows, nodes, edges):
 
 def open_db(db_path):
     db_path = Path(db_path)
+    _check_raw_path_no_symlinks(db_path)
     _validate_db_leaf_name(db_path.name, db_path)
     with _acquire_db_shared_lock_if_present(db_path, require_db_exists=True) as (
         dst_fd,
@@ -5691,7 +5715,7 @@ class CodeGraphQuery:
                 if (
                     rel in git_deleted and (rel not in tracked_now or disk_states.get(rel) != "regular")
                 ) or (
-                    rel in git_typechanged and not has_node and disk_states.get(rel) == "excluded"
+                    rel in git_typechanged and disk_states.get(rel) == "excluded"
                 ):
                     deleted_files.append(rel)
                 elif not has_node and disk_states.get(rel) == "regular":

@@ -593,7 +593,7 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
 
         if _MALFORMED_LSP_HEADER_RE.match(line_no_eol):
             raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
-        if line_no_eol[:1] in (b" ", b"\t") and (
+        if line_no_eol and (line_no_eol[0] <= 0x20 or line_no_eol[0] == 0x7F) and (
             _LSP_HEADER_RE.match(stripped) or _MALFORMED_LSP_HEADER_RE.match(stripped)
         ):
             raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)

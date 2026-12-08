@@ -1162,6 +1162,7 @@ export function boot() {}
 
         for indented_stream in (
             b"  Content-Length: " + str(len(ping_body)).encode("ascii") + b"\r\n\r\n" + ping_body + b'{"jsonrpc":"2.0","id":888,"method":"ping"}\n',
+            b"\x0bContent-Length: " + str(len(ping_body)).encode("ascii") + b"\r\n\r\n" + ping_body + b'{"jsonrpc":"2.0","id":888,"method":"ping"}\n',
             b"Content-Type: application/json\r\n  Content-Length: " + str(len(ping_body)).encode("ascii") + b"\r\n\r\n" + ping_body + b'{"jsonrpc":"2.0","id":888,"method":"ping"}\n',
             b"Content-Length: \x0b" + str(len(ping_body)).encode("ascii") + b"\x0b\r\n\r\n" + ping_body + b'{"jsonrpc":"2.0","id":888,"method":"ping"}\n',
         ):
@@ -1498,6 +1499,45 @@ export function boot() {}
             CG.ensure_fresh(self.root, hardlink_db)
         with self.assertRaises(CG.ForeignDatabaseError):
             CG.open_db(hardlink_db)
+
+        # Percent-encoded lookalike hard link (`my%20graph.sqlite` linked to `my graph.sqlite`)
+        # MUST be rejected by both open_db() and ensure_fresh(), while `my graph.sqlite` succeeds.
+        spaced_db = self.root / ".code-graph" / "my graph.sqlite"
+        pct_alias = self.root / ".code-graph" / "my%20graph.sqlite"
+        try:
+            CG.ensure_fresh(self.root, spaced_db, force=True)
+            os.link(str(spaced_db), str(pct_alias))
+            c_sp = CG.open_db(spaced_db)
+            c_sp.close()
+            self.assertEqual(CG.ensure_fresh(self.root, spaced_db)["action"], "up_to_date")
+            with self.assertRaises(CG.ForeignDatabaseError):
+                CG.open_db(pct_alias)
+            with self.assertRaises(CG.ForeignDatabaseError):
+                CG.ensure_fresh(self.root, pct_alias)
+        finally:
+            pct_alias.unlink(missing_ok=True)
+            for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                Path(str(spaced_db) + suf).unlink(missing_ok=True)
+
+        # Direct open_db() MUST also reject a symlinked grandparent component.
+        gp_real = self.root / ".code-graph" / "gp_real_dir"
+        gp_sub = gp_real / "child"
+        gp_sub.mkdir(parents=True, exist_ok=True)
+        gp_db = gp_sub / "graph.sqlite"
+        gp_sym = self.root / ".code-graph" / "gp_sym_link"
+        try:
+            CG.ensure_fresh(self.root, gp_db, force=True)
+            os.symlink(str(gp_real), str(gp_sym))
+            with self.assertRaises(ValueError):
+                CG.open_db(gp_sym / "child" / "graph.sqlite")
+        finally:
+            gp_sym.unlink(missing_ok=True)
+            for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                Path(str(gp_db) + suf).unlink(missing_ok=True)
+            if gp_sub.exists():
+                gp_sub.rmdir()
+            if gp_real.exists():
+                gp_real.rmdir()
         # Direct open_db() MUST also reject hard-linked (-wal/-shm/-journal) sidecars BEFORE _connect_sqlite.
         sc_test_db = self.root / ".code-graph" / "direct_open_sidecar.sqlite"
         CG.ensure_fresh(self.root, sc_test_db, force=True)
@@ -2238,8 +2278,10 @@ export function boot() {}
                 ch.close()
 
             # (a) Verify captured main file actually holds 'uncommitted_crash' before recovery,
-            # confirm LOCK_SH callers (open_db / refresh=False) fail closed without mutating,
-            # and confirm LOCK_EX ensure_fresh recovers and restores 'before_crash'.
+            # create `.lock` so LOCK_SH is genuinely acquired, confirm LOCK_SH callers
+            # (open_db / refresh=False) fail closed with hot-journal error without mutating,
+            # and confirm public ensure_fresh(..., refresh=True) recovers under LOCK_EX and
+            # restores 'before_crash'.
             valid_hot.write_bytes(hot_db_bytes)
             c_imm_chk = sqlite3.connect(CG._sqlite_uri(valid_hot, "ro", immutable=True), uri=True)
             try:
@@ -2250,31 +2292,71 @@ export function boot() {}
             finally:
                 c_imm_chk.close()
             Path(str(valid_hot) + "-journal").write_bytes(hot_j_bytes)
-            with self.assertRaises(ValueError):
+            Path(str(valid_hot) + ".lock").write_bytes(b"")
+            with self.assertRaises(ValueError) as open_hot_ctx:
                 CG.open_db(valid_hot)
-            with self.assertRaises(ValueError):
+            self.assertIn("hot rollback journal", str(open_hot_ctx.exception).lower())
+            with self.assertRaises(ValueError) as noref_hot_ctx:
                 CG.ensure_fresh(self.root, valid_hot, refresh=False)
+            self.assertIn("hot rollback journal", str(noref_hot_ctx.exception).lower())
             self.assertEqual(valid_hot.read_bytes(), hot_db_bytes)
             self.assertEqual(Path(str(valid_hot) + "-journal").read_bytes(), hot_j_bytes)
-            # Recover under LOCK_EX via _inspect_existing_db_readonly(allow_rw_fallback=True)
-            # and verify SQLite restored the pre-transaction sentinel 'before_crash'.
-            with CG._acquire_db_lock(self.root, valid_hot) as rec_dst_fd:
-                rec_insp = CG._inspect_existing_db_readonly(valid_hot, allow_rw_fallback=True, dst_fd=rec_dst_fd)
-                self.assertEqual(rec_insp.status, "ok")
-                self.assertEqual(rec_insp.meta.get("hot_sentinel"), "before_crash")
+            # Recover via public ensure_fresh(refresh=True) (upgrades to LOCK_EX) and verify
+            # SQLite restored 'before_crash' from the hot journal!
+            res_rec_pub = CG.ensure_fresh(self.root, valid_hot, refresh=True)
+            self.assertIn(res_rec_pub["action"], ("up_to_date", "rebuilt"))
+            c_after_pub = CG.open_db(valid_hot)
+            try:
+                self.assertEqual(
+                    c_after_pub.execute("SELECT value FROM meta WHERE key = 'hot_sentinel'").fetchone()[0],
+                    "before_crash",
+                )
+            finally:
+                c_after_pub.close()
 
-            # (b) Spilled uncommitted DELETE FROM meta still recovers cleanly via header `LVCG` app_id.
+            # (b) Spilled uncommitted DELETE FROM meta — even with st_nlink == 2 (canonical
+            # path hard-linked) — still recovers cleanly via header `LVCG` app_id + private copy!
             spilled_hot.write_bytes(spilled_db_bytes)
             c_imm_sp = sqlite3.connect(CG._sqlite_uri(spilled_hot, "ro", immutable=True), uri=True)
             try:
                 self.assertEqual(c_imm_sp.execute("SELECT COUNT(*) FROM meta").fetchone()[0], 0)
             finally:
                 c_imm_sp.close()
+            # Rebind canonical_db_path in the fixture by using src_hot's own path for st_nlink == 2 check
             Path(str(spilled_hot) + "-journal").write_bytes(spilled_j_bytes)
+            spilled_alias = self.root / ".code-graph" / "spilled_hot_extra_link.sqlite"
+            os.link(str(spilled_hot), str(spilled_alias))
+            try:
+                # Non-canonical alias MUST be refused even though LVCG header matches!
+                Path(str(spilled_alias) + "-journal").write_bytes(spilled_j_bytes)
+                with self.assertRaises(CG.ForeignDatabaseError):
+                    CG.ensure_fresh(self.root, spilled_alias, force=True)
+            finally:
+                spilled_alias.unlink(missing_ok=True)
+                Path(str(spilled_alias) + "-journal").unlink(missing_ok=True)
+                Path(str(spilled_alias) + ".lock").unlink(missing_ok=True)
             with CG._acquire_db_lock(self.root, spilled_hot) as sp_dst_fd:
                 sp_insp = CG._inspect_existing_db_readonly(spilled_hot, allow_rw_fallback=True, dst_fd=sp_dst_fd)
                 self.assertEqual(sp_insp.status, "ok")
                 self.assertEqual(sp_insp.meta.get("hot_sentinel"), "before_crash")
+            # Also verify canonical st_nlink == 2 spilled cache recovers at its OWN canonical path (`src_hot`).
+            src_hot_extra = self.root / ".code-graph" / "src_hot_extra_link.sqlite"
+            src_hot.write_bytes(spilled_db_bytes)
+            Path(str(src_hot) + "-journal").write_bytes(spilled_j_bytes)
+            os.link(str(src_hot), str(src_hot_extra))
+            try:
+                res_hl_sp = CG.ensure_fresh(self.root, src_hot, refresh=True)
+                self.assertIn(res_hl_sp["action"], ("up_to_date", "rebuilt"))
+                c_hl_sp = CG.open_db(src_hot)
+                try:
+                    self.assertEqual(
+                        c_hl_sp.execute("SELECT value FROM meta WHERE key = 'hot_sentinel'").fetchone()[0],
+                        "before_crash",
+                    )
+                finally:
+                    c_hl_sp.close()
+            finally:
+                src_hot_extra.unlink(missing_ok=True)
 
             # (c) Partially corrupt cache (valid meta, corrupted edges page) + hot journal
             # MUST NOT mutate DB or journal on disk.
@@ -2341,19 +2423,64 @@ export function boot() {}
         uri_non_utf8 = CG._sqlite_uri(non_utf8_full, "ro")
         self.assertIn("%FF", uri_non_utf8)
         enc_canon = CG._encode_canonical_db_path(non_utf8_full)
+        self.assertTrue(enc_canon.startswith("pct:"))
         self.assertIn("%FF", enc_canon)
-        mem_nonutf8 = sqlite3.connect(":memory:", isolation_level=None)
+        # On POSIX filesystems allowing non-UTF-8 filenames (e.g. Linux ext4/tmpfs), exercise
+        # full first build, reopen, and forced live rebuild end-to-end.
+        probe_nonutf8 = self.root / ".code-graph" / os.fsdecode(b"probe_\xff.tmp")
+        probe_nonutf8.parent.mkdir(parents=True, exist_ok=True)
+        fs_allows_nonutf8 = False
         try:
-            mem_nonutf8.execute("BEGIN IMMEDIATE")
-            CG._write_graph_in_transaction(
-                mem_nonutf8, {"schema_version": CG.SCHEMA_VERSION, "canonical_db_path": enc_canon}, [], [], []
-            )
-            stored_canon = mem_nonutf8.execute(
-                "SELECT value FROM meta WHERE key = 'canonical_db_path'"
-            ).fetchone()[0]
-            self.assertEqual(stored_canon, enc_canon)
+            probe_nonutf8.write_bytes(b"ok")
+            fs_allows_nonutf8 = True
+        except OSError:
+            fs_allows_nonutf8 = False
         finally:
-            mem_nonutf8.close()
+            try:
+                probe_nonutf8.unlink()
+            except OSError:
+                pass
+        if fs_allows_nonutf8:
+            try:
+                res_n1 = CG.ensure_fresh(self.root, non_utf8_full)
+                self.assertEqual(res_n1["action"], "rebuilt")
+                c_n1 = CG.open_db(non_utf8_full)
+                try:
+                    self.assertEqual(
+                        c_n1.execute("SELECT value FROM meta WHERE key = 'canonical_db_path'").fetchone()[0],
+                        CG._encode_canonical_db_path(CG._canonical_db_path(non_utf8_full)),
+                    )
+                finally:
+                    c_n1.close()
+                res_n2 = CG.ensure_fresh(self.root, non_utf8_full, force=True)
+                self.assertEqual(res_n2["action"], "rebuilt")
+                c_n2 = CG.open_db(non_utf8_full)
+                try:
+                    self.assertEqual(
+                        c_n2.execute("SELECT value FROM meta WHERE key = 'canonical_db_path'").fetchone()[0],
+                        CG._encode_canonical_db_path(CG._canonical_db_path(non_utf8_full)),
+                    )
+                finally:
+                    c_n2.close()
+            finally:
+                for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                    try:
+                        os.unlink(os.fsencode(non_utf8_full + suf))
+                    except OSError:
+                        pass
+        else:
+            mem_nonutf8 = sqlite3.connect(":memory:", isolation_level=None)
+            try:
+                mem_nonutf8.execute("BEGIN IMMEDIATE")
+                CG._write_graph_in_transaction(
+                    mem_nonutf8, {"schema_version": CG.SCHEMA_VERSION, "canonical_db_path": enc_canon}, [], [], []
+                )
+                stored_canon = mem_nonutf8.execute(
+                    "SELECT value FROM meta WHERE key = 'canonical_db_path'"
+                ).fetchone()[0]
+                self.assertEqual(stored_canon, enc_canon)
+            finally:
+                mem_nonutf8.close()
 
         # Verify relative or empty PATH entries cannot execute a `git` binary inside an
         # inspected --root, even when the caller's cwd equals --root.
@@ -3566,6 +3693,23 @@ struct SwiftTestingSampleTests {
                 self.assertIn("api/test/widget_test.rb", ci_dir_repl["impact"]["tests_to_run"])
         finally:
             (self.root / "api/lib/leverage/widget.rb").rmdir()
+        # Replacing a tracked regular file with a symlink must report it in `deleted_files`
+        # under BOTH --no-refresh (while keeping cached node as impact seed) and refresh=True.
+        subprocess.run(["git", "-C", str(self.root), "checkout", "--", "api/lib/leverage/widget.rb"], check=True)
+        CG.ensure_fresh(self.root, self.db, force=True)
+        (self.root / "api/lib/leverage/widget.rb").unlink()
+        os.symlink("widget_test.rb", self.root / "api/lib/leverage/widget.rb")
+        try:
+            with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g_nr:
+                ci_sym_nr = g_nr.changed_impact(base="HEAD")
+                self.assertIn("api/lib/leverage/widget.rb", ci_sym_nr.get("deleted_files", []))
+                self.assertIn("file:api/lib/leverage/widget.rb", ci_sym_nr["impact"]["seeds"])
+            with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=True) as g_rf:
+                ci_sym_rf = g_rf.changed_impact(base="HEAD")
+                self.assertIn("api/lib/leverage/widget.rb", ci_sym_rf.get("deleted_files", []))
+                self.assertIn("api/test/widget_test.rb", ci_sym_rf["impact"]["tests_to_run"])
+        finally:
+            (self.root / "api/lib/leverage/widget.rb").unlink(missing_ok=True)
 
     def test_search_checks_17th_term_and_rejects_over_limit_queries(self):
         # Node containing 16 distinct tokens in its summary/name, NOT containing "absent!".
