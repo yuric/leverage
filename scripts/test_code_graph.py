@@ -2526,23 +2526,32 @@ struct SwiftTestingSampleTests {
         self.assertNotIn(a_inode, CG._active_sqlite_inodes())
 
         # Verify embedded MCP and direct code_graph share ONE process-wide SQLite lock registry,
-        # and MCP loader never overwrites an unrelated host `sys.modules['code_graph']` entry.
+        # MCP loader never overwrites an unrelated or partially-initialized `sys.modules['code_graph']`,
+        # and distinct worktree paths get distinct private module keys.
         self.assertIs(CG._SQLITE_REGISTRY, MCP.CG._SQLITE_REGISTRY)
-        sentinel_mod = object()
+        target_real = os.path.realpath(os.path.join(MCP._HERE, "code_graph.py"))
+        priv_name = MCP._private_cg_module_name(target_real)
+        partial_mod = type(sys)("code_graph")
+        partial_mod.__file__ = target_real  # Simulates concurrent in-progress import missing CodeGraphQuery
         orig_cg_mod = sys.modules.get("code_graph")
-        orig_priv_mod = sys.modules.pop(MCP._PRIVATE_CG_MODULE_NAME, None)
+        orig_priv_mod = sys.modules.pop(priv_name, None)
         try:
-            sys.modules["code_graph"] = sentinel_mod
+            sys.modules["code_graph"] = partial_mod
             reloaded_cg = MCP._load_code_graph()
-            self.assertIs(sys.modules.get("code_graph"), sentinel_mod)
+            self.assertIs(sys.modules.get("code_graph"), partial_mod)
+            self.assertTrue(hasattr(reloaded_cg, "CodeGraphQuery"))
             self.assertIs(reloaded_cg._SQLITE_REGISTRY, CG._SQLITE_REGISTRY)
+            self.assertNotEqual(
+                MCP._private_cg_module_name("/worktree_a/scripts/code_graph.py"),
+                MCP._private_cg_module_name("/worktree_b/scripts/code_graph.py"),
+            )
         finally:
             if orig_cg_mod is None:
                 sys.modules.pop("code_graph", None)
             else:
                 sys.modules["code_graph"] = orig_cg_mod
             if orig_priv_mod is not None:
-                sys.modules[MCP._PRIVATE_CG_MODULE_NAME] = orig_priv_mod
+                sys.modules[priv_name] = orig_priv_mod
 
         # Failed os.fstat(leaf_fd) while a SQLite connection is active must NOT call os.close(leaf_fd).
         conn_fstat = CG.open_db(cache_a)
@@ -3010,6 +3019,33 @@ struct SwiftTestingSampleTests {
         self.assertTrue(self.db.exists())
         wal_path2.unlink(missing_ok=True)
         replacement_wal.unlink(missing_ok=True)
+        self.db.unlink(missing_ok=True)
+
+        # Transient EIO when checking main quarantine name after WAL moved MUST restore WAL intact!
+        self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
+        corrupt_st3 = os.lstat(self.db)
+        corrupt_inode3 = (corrupt_st3.st_dev, corrupt_st3.st_ino)
+        wal_path3 = Path(str(self.db) + "-wal")
+        wal_path3.write_bytes(b"wal before transient eio")
+        orig_stat_rec = os.stat
+
+        def eio_on_q_main_check(path, *args, **kwargs):
+            if str(path).startswith(f".{self.db.name}.recover-"):
+                raise OSError(errno.EIO, "Transient I/O error")
+            return orig_stat_rec(path, *args, **kwargs)
+
+        dst_fd3 = CG._open_parent_dir_fd(self.db.parent)
+        try:
+            with unittest.mock.patch.object(os, "stat", side_effect=eio_on_q_main_check):
+                with self.assertRaises(OSError) as eio_ctx:
+                    CG._unlink_corrupt_cache_and_sidecars_pinned(dst_fd3, self.db.name, corrupt_inode3, self.db)
+            self.assertEqual(eio_ctx.exception.errno, errno.EIO)
+        finally:
+            os.close(dst_fd3)
+        self.assertTrue(self.db.exists())
+        self.assertTrue(wal_path3.exists())
+        self.assertEqual(wal_path3.read_bytes(), b"wal before transient eio")
+        wal_path3.unlink(missing_ok=True)
         self.db.unlink(missing_ok=True)
 
         # (b) Explicit non-corruption sqlite_errorcode (e.g. SQLITE_ERROR=1) with "malformed"
