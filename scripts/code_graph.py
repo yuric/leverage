@@ -3109,6 +3109,41 @@ def _verify_pinned_parent_realpath(dst_fd, parent):
     return parent_real
 
 
+def _safe_close_pinned_fd(fd, inode=None):
+    """Close `fd` via the SQLite-lock-safe registry path (deferring if inode is active or unknown)."""
+    if inode is not None:
+        _safe_close_repo_fd(fd, inode)
+        return
+    with _SQLITE_REGISTRY_LOCK:
+        _drain_pending_gc_releases_locked()
+        if _ACTIVE_DB_PATH_COUNTS or _ACTIVE_DB_INODE_COUNTS:
+            _DEFERRED_CLOSE_FDS[None].append(fd)
+        else:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def _is_recoverable_corrupt_sqlite_fd(fd, expected_inode):
+    """True if already-open `fd` still matches `expected_inode` and is a non-empty
+    regular file beginning with the SQLite 3 magic header (read via `os.pread`)."""
+    if fd is None or expected_inode is None:
+        return False
+    try:
+        fst = os.fstat(fd)
+        if (
+            not stat.S_ISREG(fst.st_mode)
+            or (fst.st_dev, fst.st_ino) != expected_inode
+            or fst.st_size == 0
+        ):
+            return False
+        header = os.pread(fd, 16, 0)
+        return header == b"SQLite format 3\x00"
+    except OSError:
+        return False
+
+
 def _is_recoverable_corrupt_sqlite_pinned(dst_fd, db_name, expected_inode):
     """True if the pinned `(dst_fd, db_name)` entry still matches `expected_inode`
     and is a non-empty regular non-symlink file beginning with the SQLite magic header.
@@ -3120,42 +3155,28 @@ def _is_recoverable_corrupt_sqlite_pinned(dst_fd, db_name, expected_inode):
         fd = os.open(db_name, flags, dir_fd=dst_fd)
     except OSError:
         return False
-    fst = None
+    inode = None
     try:
         fst = os.fstat(fd)
-        if (
-            not stat.S_ISREG(fst.st_mode)
-            or (fst.st_dev, fst.st_ino) != expected_inode
-            or fst.st_size == 0
-        ):
-            return False
-        header = os.read(fd, 16)
-        return header == b"SQLite format 3\x00"
+        inode = (fst.st_dev, fst.st_ino)
+        return _is_recoverable_corrupt_sqlite_fd(fd, expected_inode)
     except OSError:
         return False
     finally:
-        if fst is not None:
-            _safe_close_repo_fd(fd, (fst.st_dev, fst.st_ino))
-        else:
-            with _SQLITE_REGISTRY_LOCK:
-                if _ACTIVE_DB_PATH_COUNTS or _ACTIVE_DB_INODE_COUNTS:
-                    _DEFERRED_CLOSE_FDS[None].append(fd)
-                else:
-                    try:
-                        os.close(fd)
-                    except OSError:
-                        pass
+        _safe_close_pinned_fd(fd, inode)
 
 
 def _restore_quarantined_entries(dst_fd, quarantined, abort_on_first_failure=False):
-    """Best-effort lossless restoration of quarantined `(orig_name, q_name, q_inode)` entries.
+    """Best-effort atomic no-overwrite restoration of quarantined `(orig_name, q_name, q_inode)` entries.
 
-    For regular files, uses atomic `os.link` (which fails with `EEXIST` rather than
-    ever overwriting a concurrently created entry) followed by verified `os.unlink`.
-    For non-regular entries (symlinks or directories), restores via `os.rename` only
-    when `orig_name` is vacant. When `abort_on_first_failure=True`, stops restoring
-    remaining entries (e.g. sidecars) if the first entry (main DB) could not be restored.
+    Uses atomic `os.link(..., follow_symlinks=False)` (which fails with `EEXIST` rather
+    than ever overwriting a concurrently created entry) for regular files, symlinks, and
+    other non-directory entries, followed by verified `os.unlink`. Directories (and any
+    entry for which atomic `os.link` is unsupported or fails) are NEVER restored via
+    ordinary `os.rename`; they are retained safely in quarantine and this helper returns
+    `False` so the caller reports their quarantine paths.
     """
+    all_restored = True
     for orig_name, q_name, q_inode in reversed(quarantined):
         restored = False
         try:
@@ -3163,12 +3184,14 @@ def _restore_quarantined_entries(dst_fd, quarantined, abort_on_first_failure=Fal
         except OSError:
             if abort_on_first_failure:
                 return False
+            all_restored = False
             continue
         if q_inode is not None and (q_st.st_dev, q_st.st_ino) != q_inode:
             if abort_on_first_failure:
                 return False
+            all_restored = False
             continue
-        if stat.S_ISREG(q_st.st_mode):
+        if not stat.S_ISDIR(q_st.st_mode):
             try:
                 os.link(q_name, orig_name, src_dir_fd=dst_fd, dst_dir_fd=dst_fd, follow_symlinks=False)
                 restored = True
@@ -3177,406 +3200,191 @@ def _restore_quarantined_entries(dst_fd, quarantined, abort_on_first_failure=Fal
             if restored:
                 try:
                     cur_q = os.stat(q_name, dir_fd=dst_fd, follow_symlinks=False)
-                    if stat.S_ISREG(cur_q.st_mode) and (cur_q.st_dev, cur_q.st_ino) == (q_st.st_dev, q_st.st_ino):
+                    if (
+                        stat.S_IFMT(cur_q.st_mode) == stat.S_IFMT(q_st.st_mode)
+                        and (cur_q.st_dev, cur_q.st_ino) == (q_st.st_dev, q_st.st_ino)
+                    ):
                         os.unlink(q_name, dir_fd=dst_fd)
                 except OSError:
                     pass
-        else:
-            try:
-                os.stat(orig_name, dir_fd=dst_fd, follow_symlinks=False)
-            except FileNotFoundError:
-                try:
-                    os.rename(q_name, orig_name, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
-                    restored = True
-                except OSError:
-                    restored = False
-            except OSError:
-                restored = False
-        if not restored and abort_on_first_failure:
-            return False
-    return True
+        if not restored:
+            all_restored = False
+            if abort_on_first_failure:
+                return False
+    return all_restored
 
 
-def _unlink_corrupt_cache_and_sidecars_pinned(dst_fd, db_name, expected_inode, db_path_display):
-    """Quarantine-rename, verify inodes, and remove a corrupt DB and its sidecars via `dst_fd`.
+def _unlink_corrupt_cache_and_sidecars_pinned(
+    dst_fd, db_name, expected_inode, db_path_display, pin_fd=None
+):
+    """Quarantine-rename, verify inode under open-fd pin, and remove a corrupt single-file DB via `dst_fd`.
 
     Safety invariants:
-    - Phase 0 (non-destructive pre-flight): verifies `db_name` holds `expected_inode`,
-      pins each existing regular sidecar via a private `follow_symlinks=False` hard
-      link (`q_pin`) so its inode cannot be reused while live sidecars stay untouched
-      at their public paths, and re-verifies `db_name` still holds `expected_inode`.
-      Any error or mismatch unlinks only private `q_pin` links with every live file
-      intact.
-    - Phase 1 (main-first quarantine): moves `db_name` -> `q_main` BEFORE moving any
-      live sidecar. If `q_main` cannot be verified or does not match `expected_inode`,
-      restores only `q_main` -> `db_name` and drops private `q_pin` links so a
-      concurrent replacement DB and its live sidecars are never detached or paired
-      with predecessor sidecars.
-    - Phase 2 & 3 (verified-predecessor cleanup, no predecessor republication): once
-      `q_main` is confirmed to hold `expected_inode`, quarantines only pinned
-      predecessor sidecars while `db_name` remains absent and their inodes still
-      match `q_pin`, then unlinks `q_main`, verified `q_sidecar`s, and `q_pin`s.
-      Because advisory locks cannot exclude independent writers during check-then-link
-      rollback, predecessor files (and any mismatched Phase-2 regular sidecar) are
-      NEVER republished to public names on failure; they are retained in quarantine
-      and their paths are reported in the raised error.
+    - Holds an open read-only descriptor (`pin_fd`, either passed from before
+      corruption inspection or opened locally here) on `expected_inode` through
+      quarantine verification and unlink so the kernel cannot reuse `expected_inode`
+      for a concurrently created replacement database.
+    - Refuses in-place recovery BEFORE moving `db_name` whenever any SQLite sidecar
+      (`-wal`, `-shm`, `-journal`) exists (or cannot be inspected), so recovery can
+      never leave a predecessor sidecar beside a concurrent replacement database or
+      detach a replacement database's own WAL/journal.
+    - Quarantines `db_name` -> `q_main` and verifies `q_main`'s inode against
+      `expected_inode`. On verification error or mismatch, restores only via atomic
+      no-overwrite `os.link(..., follow_symlinks=False)` (never ordinary `os.rename`);
+      if atomic restoration cannot complete (e.g. directory replacement or `EEXIST`),
+      retains `q_main` in quarantine and reports its path.
+    - Once `q_main` is confirmed to hold `expected_inode`, unlinks `q_main`; if unlink
+      fails, retains `q_main` in quarantine (never republishing the corrupt file) and
+      reports its path in the raised `OSError`.
     """
     if expected_inode is None:
         raise ValueError(f"Refusing recovery without verified database inode: {db_path_display}")
+
+    local_pin_fd = None
+    local_pin_inode = None
     try:
-        st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
-    except FileNotFoundError as exc:
-        raise CorruptDatabaseError(
-            f"Inspected corrupt database disappeared before recovery: {db_path_display}"
-        ) from exc
-    except OSError as exc:
-        raise OSError(
-            exc.errno,
-            f"Failed to verify corrupt database {db_path_display} before recovery: {exc.strerror}",
-            str(db_path_display),
-        ) from exc
-    if not stat.S_ISREG(st.st_mode) or (st.st_dev, st.st_ino) != expected_inode:
-        raise ValueError(
-            f"Refusing recovery: database at {db_path_display} changed identity after inspection"
-        )
-
-    token = secrets.token_hex(8)
-    q_main = f".{db_name}.recover-{token}"
-    try:
-        os.stat(q_main, dir_fd=dst_fd, follow_symlinks=False)
-    except FileNotFoundError:
-        pass
-    except OSError as exc:
-        raise OSError(
-            exc.errno,
-            f"Failed to check quarantine name for corrupt database {db_path_display}: {exc.strerror}",
-            str(db_path_display),
-        ) from exc
-    else:
-        raise RuntimeError(f"Recovery quarantine name collision for {db_path_display}")
-
-    # Phase 0: Non-destructively pin existing regular sidecar inodes via private hard
-    # links so live sidecars remain untouched until `q_main` is confirmed `expected_inode`.
-    pinned_sidecars = []
-
-    def _drop_pins():
-        for _sname, _sdisp, q_pin, _q_sc, pin_inode in pinned_sidecars:
+        if pin_fd is None:
+            pin_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
             try:
-                pst = os.stat(q_pin, dir_fd=dst_fd, follow_symlinks=False)
-                if (pst.st_dev, pst.st_ino) == pin_inode:
-                    os.unlink(q_pin, dir_fd=dst_fd)
-            except OSError:
-                pass
-
-    for suffix in ("-wal", "-shm", "-journal"):
-        sidecar_name = db_name + suffix
-        sidecar_display = str(db_path_display) + suffix
-        try:
-            sst = os.stat(sidecar_name, dir_fd=dst_fd, follow_symlinks=False)
-        except FileNotFoundError:
-            continue
-        except OSError as exc:
-            _drop_pins()
-            raise OSError(
-                exc.errno,
-                f"Failed to inspect sidecar {sidecar_display} during recovery: {exc.strerror}",
-                sidecar_display,
-            ) from exc
-        if not stat.S_ISREG(sst.st_mode):
-            _drop_pins()
-            raise ValueError(f"Refusing to unlink non-regular sidecar during recovery: {sidecar_display}")
-        expected_s_inode = (sst.st_dev, sst.st_ino)
-        q_pin = f".{sidecar_name}.pin-{token}"
-        q_sidecar = f".{sidecar_name}.recover-{token}"
-        for check_name, label in ((q_pin, "pin"), (q_sidecar, "quarantine")):
-            try:
-                os.stat(check_name, dir_fd=dst_fd, follow_symlinks=False)
-            except FileNotFoundError:
-                pass
+                local_pin_fd = os.open(db_name, pin_flags, dir_fd=dst_fd)
+            except FileNotFoundError as exc:
+                raise CorruptDatabaseError(
+                    f"Inspected corrupt database disappeared before recovery: {db_path_display}"
+                ) from exc
             except OSError as exc:
-                _drop_pins()
+                if exc.errno == errno.ELOOP:
+                    raise ValueError(
+                        f"Refusing recovery: database at {db_path_display} changed identity after inspection"
+                    ) from exc
                 raise OSError(
                     exc.errno,
-                    f"Failed to check {label} name for sidecar {sidecar_display}: {exc.strerror}",
+                    f"Failed to pin corrupt database {db_path_display} before recovery: {exc.strerror}",
+                    str(db_path_display),
+                ) from exc
+            active_pin_fd = local_pin_fd
+        else:
+            active_pin_fd = pin_fd
+
+        try:
+            pin_st = os.fstat(active_pin_fd)
+        except OSError as exc:
+            raise OSError(
+                exc.errno,
+                f"Failed to verify pinned corrupt database {db_path_display} before recovery: {exc.strerror}",
+                str(db_path_display),
+            ) from exc
+        if local_pin_fd is not None:
+            local_pin_inode = (pin_st.st_dev, pin_st.st_ino)
+        if not stat.S_ISREG(pin_st.st_mode) or (pin_st.st_dev, pin_st.st_ino) != expected_inode:
+            raise ValueError(
+                f"Refusing recovery: database at {db_path_display} changed identity after inspection"
+            )
+
+        try:
+            st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
+        except FileNotFoundError as exc:
+            raise CorruptDatabaseError(
+                f"Inspected corrupt database disappeared before recovery: {db_path_display}"
+            ) from exc
+        except OSError as exc:
+            raise OSError(
+                exc.errno,
+                f"Failed to verify corrupt database {db_path_display} before recovery: {exc.strerror}",
+                str(db_path_display),
+            ) from exc
+        if not stat.S_ISREG(st.st_mode) or (st.st_dev, st.st_ino) != expected_inode:
+            raise ValueError(
+                f"Refusing recovery: database at {db_path_display} changed identity after inspection"
+            )
+
+        # Refuse in-place recovery before moving `db_name` whenever any SQLite sidecar
+        # exists, because advisory locks cannot exclude independent publishers from
+        # installing a replacement DB or WAL across multi-file in-place cleanup.
+        for suffix in ("-wal", "-shm", "-journal"):
+            sidecar_name = db_name + suffix
+            sidecar_display = str(db_path_display) + suffix
+            try:
+                os.stat(sidecar_name, dir_fd=dst_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                raise OSError(
+                    exc.errno,
+                    f"Failed to inspect sidecar {sidecar_display} before recovery: {exc.strerror}",
                     sidecar_display,
                 ) from exc
-            else:
-                _drop_pins()
-                raise RuntimeError(f"Recovery {label} name collision for {sidecar_display}")
-        try:
-            os.link(sidecar_name, q_pin, src_dir_fd=dst_fd, dst_dir_fd=dst_fd, follow_symlinks=False)
-        except FileNotFoundError:
-            continue
-        except OSError as exc:
-            _drop_pins()
-            raise OSError(
-                exc.errno,
-                f"Failed to pin sidecar {sidecar_display} during recovery: {exc.strerror}",
-                sidecar_display,
-            ) from exc
-        try:
-            pin_st = os.stat(q_pin, dir_fd=dst_fd, follow_symlinks=False)
-        except OSError as exc:
-            try:
-                os.unlink(q_pin, dir_fd=dst_fd)
-            except OSError:
-                pass
-            _drop_pins()
-            raise OSError(
-                exc.errno,
-                f"Failed to verify pinned sidecar {sidecar_display}: {exc.strerror}",
-                sidecar_display,
-            ) from exc
-        pin_inode = (pin_st.st_dev, pin_st.st_ino)
-        if not stat.S_ISREG(pin_st.st_mode):
-            try:
-                os.unlink(q_pin, dir_fd=dst_fd)
-            except OSError:
-                pass
-            _drop_pins()
-            raise ValueError(f"Refusing to unlink non-regular sidecar during recovery: {sidecar_display}")
-        if pin_inode != expected_s_inode:
-            try:
-                os.unlink(q_pin, dir_fd=dst_fd)
-            except OSError:
-                pass
-            _drop_pins()
-            raise ValueError(
-                f"Refusing recovery: sidecar at {sidecar_display} changed identity before main quarantine"
+            raise CorruptDatabaseError(
+                f"Refusing in-place recovery of corrupt database {db_path_display} while sidecar "
+                f"{sidecar_display} exists; remove the corrupt cache and its sidecars manually "
+                f"before rebuilding."
             )
-        pinned_sidecars.append((sidecar_name, sidecar_display, q_pin, q_sidecar, pin_inode))
 
-    # Re-verify `db_name` still holds `expected_inode` after pinning sidecars so every
-    # recorded `pin_inode` is proven to have existed while `db_name == expected_inode`.
-    try:
-        st2 = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
-    except FileNotFoundError as exc:
-        _drop_pins()
-        raise CorruptDatabaseError(
-            f"Inspected corrupt database disappeared before recovery: {db_path_display}"
-        ) from exc
-    except OSError as exc:
-        _drop_pins()
-        raise OSError(
-            exc.errno,
-            f"Failed to re-verify corrupt database {db_path_display} before recovery: {exc.strerror}",
-            str(db_path_display),
-        ) from exc
-    if not stat.S_ISREG(st2.st_mode) or (st2.st_dev, st2.st_ino) != expected_inode:
-        _drop_pins()
-        raise ValueError(
-            f"Refusing recovery: database at {db_path_display} changed identity after inspection"
-        )
-
-    # Phase 1: Quarantine main DB FIRST (before moving any live sidecar) and verify
-    # its moved inode still matches `expected_inode`.
-    try:
-        os.rename(db_name, q_main, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
-    except OSError as exc:
-        _drop_pins()
-        raise OSError(
-            exc.errno,
-            f"Failed to quarantine corrupt database {db_path_display}: {exc.strerror}",
-            str(db_path_display),
-        ) from exc
-
-    try:
-        q_st = os.stat(q_main, dir_fd=dst_fd, follow_symlinks=False)
-    except OSError as exc:
-        restored = _restore_quarantined_entries(dst_fd, [(db_name, q_main, None)], abort_on_first_failure=True)
-        _drop_pins()
-        detail = "" if restored else f" (retained in quarantine at {q_main})"
-        raise OSError(
-            exc.errno,
-            f"Failed to verify quarantined database {db_path_display}{detail}: {exc.strerror}",
-            str(db_path_display),
-        ) from exc
-    q_main_inode = (q_st.st_dev, q_st.st_ino)
-    if not stat.S_ISREG(q_st.st_mode) or q_main_inode != expected_inode:
-        # A concurrent replacement raced between pre-stat and rename: restore ONLY
-        # the replacement main DB. No live sidecar was ever moved or detached.
-        restored = _restore_quarantined_entries(dst_fd, [(db_name, q_main, q_main_inode)], abort_on_first_failure=True)
-        _drop_pins()
-        detail = "" if restored else f" (retained in quarantine at {q_main})"
-        raise ValueError(
-            f"Refusing recovery: database at {db_path_display} changed identity after inspection{detail}"
-        )
-
-    # Phase 2: `q_main` is confirmed to be `expected_inode`. Quarantine pinned
-    # predecessor sidecars ONLY while `db_name` remains absent and their inodes still
-    # match `pin_inode`. On any error or mismatch, NEVER republish predecessor files
-    # to public names: retain quarantined files, report their paths, and stop.
-    retained_quarantine = [q_main]
-    sidecar_quarantined = []
-
-    def _retained_note():
-        return ", ".join(retained_quarantine)
-
-    for sidecar_name, sidecar_display, _q_pin, q_sidecar, pin_inode in pinned_sidecars:
+        token = secrets.token_hex(8)
+        q_main = f".{db_name}.recover-{token}"
         try:
-            os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
+            os.stat(q_main, dir_fd=dst_fd, follow_symlinks=False)
         except FileNotFoundError:
             pass
         except OSError as exc:
-            _drop_pins()
             raise OSError(
                 exc.errno,
-                (
-                    f"Failed to verify {db_path_display} remained absent before cleaning "
-                    f"{sidecar_display} (retained in quarantine: {_retained_note()}): {exc.strerror}"
-                ),
+                f"Failed to check quarantine name for corrupt database {db_path_display}: {exc.strerror}",
                 str(db_path_display),
             ) from exc
         else:
-            _drop_pins()
+            raise RuntimeError(f"Recovery quarantine name collision for {db_path_display}")
+
+        try:
+            os.rename(db_name, q_main, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+        except OSError as exc:
+            raise OSError(
+                exc.errno,
+                f"Failed to quarantine corrupt database {db_path_display}: {exc.strerror}",
+                str(db_path_display),
+            ) from exc
+
+        try:
+            q_st = os.stat(q_main, dir_fd=dst_fd, follow_symlinks=False)
+        except OSError as exc:
+            restored = _restore_quarantined_entries(
+                dst_fd, [(db_name, q_main, None)], abort_on_first_failure=True
+            )
+            detail = "" if restored else f" (retained in quarantine at {q_main})"
+            raise OSError(
+                exc.errno,
+                f"Failed to verify quarantined database {db_path_display}{detail}: {exc.strerror}",
+                str(db_path_display),
+            ) from exc
+        q_main_inode = (q_st.st_dev, q_st.st_ino)
+        if not stat.S_ISREG(q_st.st_mode) or q_main_inode != expected_inode:
+            restored = _restore_quarantined_entries(
+                dst_fd, [(db_name, q_main, q_main_inode)], abort_on_first_failure=True
+            )
+            detail = "" if restored else f" (retained in quarantine at {q_main})"
             raise ValueError(
-                f"Refusing recovery: concurrent database appeared at {db_path_display} "
-                f"while cleaning sidecars (retained in quarantine: {_retained_note()})"
+                f"Refusing recovery: database at {db_path_display} changed identity after inspection{detail}"
             )
 
         try:
-            cur_s = os.stat(sidecar_name, dir_fd=dst_fd, follow_symlinks=False)
-        except FileNotFoundError:
-            continue
+            os.unlink(q_main, dir_fd=dst_fd)
         except OSError as exc:
-            _drop_pins()
             raise OSError(
                 exc.errno,
                 (
-                    f"Failed to inspect sidecar {sidecar_display} during recovery "
-                    f"(retained in quarantine: {_retained_note()}): {exc.strerror}"
+                    f"Failed to unlink corrupt database {db_path_display} "
+                    f"(retained in quarantine: {q_main}): {exc.strerror}"
                 ),
-                sidecar_display,
-            ) from exc
-        if not stat.S_ISREG(cur_s.st_mode) or (cur_s.st_dev, cur_s.st_ino) != pin_inode:
-            _drop_pins()
-            raise ValueError(
-                f"Refusing recovery: sidecar at {sidecar_display} changed identity during recovery "
-                f"(retained in quarantine: {_retained_note()})"
-            )
-
-        try:
-            os.rename(sidecar_name, q_sidecar, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
-        except FileNotFoundError:
-            continue
-        except OSError as exc:
-            _drop_pins()
-            raise OSError(
-                exc.errno,
-                (
-                    f"Failed to quarantine sidecar {sidecar_display} during recovery "
-                    f"(retained in quarantine: {_retained_note()}): {exc.strerror}"
-                ),
-                sidecar_display,
+                str(db_path_display),
             ) from exc
 
         try:
-            qs_st = os.stat(q_sidecar, dir_fd=dst_fd, follow_symlinks=False)
+            os.fsync(dst_fd)
         except OSError as exc:
-            retained_quarantine.append(q_sidecar)
-            _drop_pins()
-            raise OSError(
-                exc.errno,
-                (
-                    f"Failed to verify quarantined sidecar {sidecar_display} "
-                    f"(retained in quarantine: {_retained_note()}): {exc.strerror}"
-                ),
-                sidecar_display,
-            ) from exc
-        qs_inode = (qs_st.st_dev, qs_st.st_ino)
-        if not stat.S_ISREG(qs_st.st_mode) or qs_inode != pin_inode:
-            # `q_pin` prevented inode reuse, so `q_sidecar` is not the predecessor
-            # sidecar. Never unlink it and never blindly republish a sidecar to a
-            # public name without exclusive control; retain it in quarantine and report.
-            retained_quarantine.append(q_sidecar)
-            _drop_pins()
-            raise ValueError(
-                f"Refusing recovery: sidecar at {sidecar_display} changed identity during quarantine "
-                f"(retained in quarantine: {_retained_note()})"
-            )
-        sidecar_quarantined.append((sidecar_display, q_sidecar, pin_inode))
-        retained_quarantine.append(q_sidecar)
-
-    # Phase 3: Unlink verified `q_main`, verified `q_sidecar`s, and private `q_pin`s.
-    # Never republish quarantined predecessor files to public names if unlink fails.
-    try:
-        cur_qm = os.stat(q_main, dir_fd=dst_fd, follow_symlinks=False)
-    except OSError as exc:
-        _drop_pins()
-        raise OSError(
-            exc.errno,
-            (
-                f"Failed to verify quarantined database {db_path_display} before unlink "
-                f"(retained in quarantine: {_retained_note()}): {exc.strerror}"
-            ),
-            str(db_path_display),
-        ) from exc
-    if not stat.S_ISREG(cur_qm.st_mode) or (cur_qm.st_dev, cur_qm.st_ino) != expected_inode:
-        _drop_pins()
-        raise ValueError(
-            f"Refusing to unlink quarantined database {db_path_display}: unexpected inode "
-            f"(retained in quarantine: {_retained_note()})"
-        )
-    try:
-        os.unlink(q_main, dir_fd=dst_fd)
-    except OSError as exc:
-        _drop_pins()
-        raise OSError(
-            exc.errno,
-            (
-                f"Failed to unlink corrupt database {db_path_display} "
-                f"(retained in quarantine: {_retained_note()}): {exc.strerror}"
-            ),
-            str(db_path_display),
-        ) from exc
-    retained_quarantine.remove(q_main)
-
-    for sidecar_display, q_sidecar, pin_inode in sidecar_quarantined:
-        try:
-            cur_qs = os.stat(q_sidecar, dir_fd=dst_fd, follow_symlinks=False)
-        except FileNotFoundError:
-            retained_quarantine.remove(q_sidecar)
-            continue
-        except OSError as exc:
-            _drop_pins()
-            raise OSError(
-                exc.errno,
-                (
-                    f"Failed to verify quarantined sidecar {sidecar_display} before unlink "
-                    f"(retained in quarantine: {_retained_note()}): {exc.strerror}"
-                ),
-                sidecar_display,
-            ) from exc
-        if not stat.S_ISREG(cur_qs.st_mode) or (cur_qs.st_dev, cur_qs.st_ino) != pin_inode:
-            _drop_pins()
-            raise ValueError(
-                f"Refusing to unlink quarantined sidecar {sidecar_display}: unexpected inode "
-                f"(retained in quarantine: {_retained_note()})"
-            )
-        try:
-            os.unlink(q_sidecar, dir_fd=dst_fd)
-        except FileNotFoundError:
-            retained_quarantine.remove(q_sidecar)
-            continue
-        except OSError as exc:
-            _drop_pins()
-            raise OSError(
-                exc.errno,
-                (
-                    f"Failed to unlink sidecar {sidecar_display} during recovery "
-                    f"(retained in quarantine: {_retained_note()}): {exc.strerror}"
-                ),
-                sidecar_display,
-            ) from exc
-        retained_quarantine.remove(q_sidecar)
-
-    _drop_pins()
-
-    try:
-        os.fsync(dst_fd)
-    except OSError as exc:
-        if exc.errno not in (errno.EINVAL, errno.EBADF, errno.EROFS):
-            raise
+            if exc.errno not in (errno.EINVAL, errno.EBADF, errno.EROFS):
+                raise
+    finally:
+        if local_pin_fd is not None:
+            _safe_close_pinned_fd(local_pin_fd, local_pin_inode)
 
 
 def _check_raw_path_no_symlinks(path):
@@ -4354,12 +4162,16 @@ def _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_f
             except FileNotFoundError:
                 continue
             rb_name = f".{db_name}.rollback-{secrets.token_hex(8)}"
+            rb_note = ""
             try:
                 os.rename(db_name, rb_name, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
                 try:
                     rb_st = os.stat(rb_name, dir_fd=dst_fd, follow_symlinks=False)
                 except OSError:
-                    _restore_quarantined_entries(dst_fd, [(db_name, rb_name, None)])
+                    if not _restore_quarantined_entries(
+                        dst_fd, [(db_name, rb_name, None)], abort_on_first_failure=True
+                    ):
+                        rb_note = f" (retained in quarantine at {rb_name})"
                     raise
                 rb_inode = (rb_st.st_dev, rb_st.st_ino)
                 if stat.S_ISREG(rb_st.st_mode) and rb_inode == tmp_inode:
@@ -4370,16 +4182,20 @@ def _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_f
                         if fs_exc.errno not in (errno.EINVAL, errno.EBADF, errno.EROFS):
                             raise
                 else:
-                    _restore_quarantined_entries(dst_fd, [(db_name, rb_name, rb_inode)])
+                    if not _restore_quarantined_entries(
+                        dst_fd, [(db_name, rb_name, rb_inode)], abort_on_first_failure=True
+                    ):
+                        rb_note = f" (retained in quarantine at {rb_name})"
             except FileNotFoundError:
                 pass
             except OSError as rb_exc:
                 raise RuntimeError(
                     f"Failed to roll back published database {db_path} after unexpected sidecar "
-                    f"{str(db_path) + suffix}: {rb_exc}"
+                    f"{str(db_path) + suffix}{rb_note}: {rb_exc}"
                 ) from rb_exc
             raise ValueError(
-                f"Refusing to publish database: unexpected SQLite sidecar appeared at {str(db_path) + suffix}"
+                f"Refusing to publish database: unexpected SQLite sidecar appeared at "
+                f"{str(db_path) + suffix}{rb_note}"
             )
 
         try:
@@ -4671,21 +4487,54 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
         _validate_db_path(root, db_path, check_orphan_sidecars=True)
         db_name = db_path.name
 
-        # Under `build --force` on the default cache only, if SQLite itself explicitly
-        # reports corruption on a pinned non-empty SQLite-magic file (NEVER foreign,
-        # NEVER locked, NEVER 0-byte, NEVER a different inode), unlink that exact
-        # verified inode and its sidecars before recreating atomically.
+        # Under `build --force` on the default cache only, hold an open read-only pin fd
+        # on `db_name` from BEFORE inspection through quarantine verification and unlink
+        # so the kernel cannot reuse the inode. If SQLite explicitly reports corruption on
+        # that exact non-empty SQLite-magic file (NEVER foreign, NEVER locked, NEVER
+        # 0-byte, NEVER a different inode, and NEVER when sidecars exist), remove it
+        # before recreating atomically.
         if force and _is_default_cache_path(root, db_path):
-            insp = _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=dst_fd)
-            if insp.status == "corrupt":
-                if _is_recoverable_corrupt_sqlite_pinned(dst_fd, db_name, insp.inode):
-                    _unlink_corrupt_cache_and_sidecars_pinned(dst_fd, db_name, insp.inode, db_path)
-                else:
-                    raise CorruptDatabaseError(insp.error)
-            elif insp.status == "locked":
-                raise LockedDatabaseError(insp.error)
-            elif insp.status == "foreign":
-                raise ForeignDatabaseError(insp.error)
+            pin_fd = None
+            pin_inode = None
+            try:
+                pin_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                try:
+                    pin_fd = os.open(db_name, pin_flags, dir_fd=dst_fd)
+                except OSError:
+                    pin_fd = None
+                if pin_fd is not None:
+                    try:
+                        pin_st = os.fstat(pin_fd)
+                    except OSError:
+                        _safe_close_pinned_fd(pin_fd, None)
+                        pin_fd = None
+                    else:
+                        if stat.S_ISREG(pin_st.st_mode):
+                            pin_inode = (pin_st.st_dev, pin_st.st_ino)
+                        else:
+                            _safe_close_pinned_fd(pin_fd, (pin_st.st_dev, pin_st.st_ino))
+                            pin_fd = None
+
+                insp = _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=dst_fd)
+                if insp.status == "corrupt":
+                    if (
+                        pin_fd is not None
+                        and pin_inode is not None
+                        and insp.inode == pin_inode
+                        and _is_recoverable_corrupt_sqlite_fd(pin_fd, pin_inode)
+                    ):
+                        _unlink_corrupt_cache_and_sidecars_pinned(
+                            dst_fd, db_name, pin_inode, db_path, pin_fd=pin_fd
+                        )
+                    else:
+                        raise CorruptDatabaseError(insp.error)
+                elif insp.status == "locked":
+                    raise LockedDatabaseError(insp.error)
+                elif insp.status == "foreign":
+                    raise ForeignDatabaseError(insp.error)
+            finally:
+                if pin_fd is not None:
+                    _safe_close_pinned_fd(pin_fd, pin_inode)
 
         insp = _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=dst_fd)
         db_exists = insp.status != "missing"

@@ -2925,43 +2925,183 @@ struct SwiftTestingSampleTests {
             finally:
                 sublink.unlink(missing_ok=True)
 
-        # Concurrent replacement of DB + WAL racing before main quarantine rename MUST restore
-        # the healthy replacement DB and NEVER move, detach, or hide its live replacement WAL!
+        # 1. Main-only concurrent replacement racing before quarantine rename MUST restore
+        # the healthy replacement DB intact via atomic os.link (no leftover quarantine file).
         self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
         corrupt_st = os.lstat(self.db)
         corrupt_inode = (corrupt_st.st_dev, corrupt_st.st_ino)
-        old_wal = Path(str(self.db) + "-wal")
-        old_wal.write_bytes(b"predecessor stale wal bytes")
         replacement_db = self.root / ".code-graph" / "replacement_healthy.sqlite"
         CG.ensure_fresh(self.root, replacement_db, force=True)
         replacement_bytes = replacement_db.read_bytes()
-        replacement_wal_src = self.root / ".code-graph" / "replacement_healthy.wal"
-        replacement_wal_src.write_bytes(b"replacement live committed wal bytes")
         orig_rename = os.rename
 
-        def race_replace_before_rename(src, dst, *args, **kwargs):
+        def race_replace_main_only(src, dst, *args, **kwargs):
             if src == self.db.name and dst.startswith(f".{self.db.name}.recover-"):
                 os.replace(replacement_db, self.db)
-                os.replace(replacement_wal_src, old_wal)
             return orig_rename(src, dst, *args, **kwargs)
 
         dst_fd = CG._open_parent_dir_fd(self.db.parent)
         try:
-            with unittest.mock.patch.object(os, "rename", side_effect=race_replace_before_rename):
+            with unittest.mock.patch.object(os, "rename", side_effect=race_replace_main_only):
                 with self.assertRaises(ValueError):
                     CG._unlink_corrupt_cache_and_sidecars_pinned(dst_fd, self.db.name, corrupt_inode, self.db)
         finally:
             os.close(dst_fd)
-        # Healthy replacement DB AND its live WAL MUST BOTH remain intact; no .pin-/.recover- left!
         self.assertTrue(self.db.exists())
         self.assertEqual(self.db.read_bytes(), replacement_bytes)
-        self.assertTrue(old_wal.exists())
-        self.assertEqual(old_wal.read_bytes(), b"replacement live committed wal bytes")
-        self.assertEqual(list(self.db.parent.glob(f".{self.db.name}*.pin-*")), [])
         self.assertEqual(list(self.db.parent.glob(f".{self.db.name}*.recover-*")), [])
         self.db.unlink()
-        old_wal.unlink(missing_ok=True)
+
+        # 2. Main + WAL concurrent replacement racing before quarantine rename MUST restore
+        # the healthy replacement DB and NEVER touch, move, or detach its live WAL!
+        self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
+        corrupt_st_mw = os.lstat(self.db)
+        corrupt_inode_mw = (corrupt_st_mw.st_dev, corrupt_st_mw.st_ino)
+        live_wal = Path(str(self.db) + "-wal")
+        replacement_db2 = self.root / ".code-graph" / "replacement_healthy_mw.sqlite"
+        CG.ensure_fresh(self.root, replacement_db2, force=True)
+        replacement_bytes2 = replacement_db2.read_bytes()
+        replacement_wal_src = self.root / ".code-graph" / "replacement_healthy_mw.wal"
+        replacement_wal_src.write_bytes(b"replacement live committed wal bytes")
+
+        def race_replace_main_and_wal(src, dst, *args, **kwargs):
+            if src == self.db.name and dst.startswith(f".{self.db.name}.recover-"):
+                os.replace(replacement_db2, self.db)
+                os.replace(replacement_wal_src, live_wal)
+            return orig_rename(src, dst, *args, **kwargs)
+
+        dst_fd_mw = CG._open_parent_dir_fd(self.db.parent)
+        try:
+            with unittest.mock.patch.object(os, "rename", side_effect=race_replace_main_and_wal):
+                with self.assertRaises(ValueError):
+                    CG._unlink_corrupt_cache_and_sidecars_pinned(dst_fd_mw, self.db.name, corrupt_inode_mw, self.db)
+        finally:
+            os.close(dst_fd_mw)
+        self.assertTrue(self.db.exists())
+        self.assertEqual(self.db.read_bytes(), replacement_bytes2)
+        self.assertTrue(live_wal.exists())
+        self.assertEqual(live_wal.read_bytes(), b"replacement live committed wal bytes")
+        self.assertEqual(list(self.db.parent.glob(f".{self.db.name}*.recover-*")), [])
+        self.db.unlink()
+        live_wal.unlink(missing_ok=True)
         replacement_wal_src.unlink(missing_ok=True)
+
+        # 3. Corrupt cache WITH any sidecar (-wal/-shm/-journal) MUST refuse in-place recovery
+        # BEFORE moving `db_name` (leaving both main DB and sidecar untouched, zero quarantine files).
+        dst_fd_sc = CG._open_parent_dir_fd(self.db.parent)
+        try:
+            for sidecar_suf in ("-wal", "-shm", "-journal"):
+                self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
+                sc_st = os.lstat(self.db)
+                sc_inode = (sc_st.st_dev, sc_st.st_ino)
+                sc_path = Path(str(self.db) + sidecar_suf)
+                sc_path.write_bytes(b"existing sidecar bytes")
+                with self.assertRaises(CG.CorruptDatabaseError) as sc_ctx:
+                    CG._unlink_corrupt_cache_and_sidecars_pinned(dst_fd_sc, self.db.name, sc_inode, self.db)
+                self.assertIn(self.db.name + sidecar_suf, str(sc_ctx.exception))
+                self.assertTrue(self.db.exists())
+                self.assertEqual(sc_path.read_bytes(), b"existing sidecar bytes")
+                self.assertEqual(list(self.db.parent.glob(f".{self.db.name}*.recover-*")), [])
+                with self.assertRaises((CG.CorruptDatabaseError, CG.ForeignDatabaseError)):
+                    CG.ensure_fresh(self.root, self.db, force=True)
+                self.assertTrue(self.db.exists())
+                self.assertEqual(sc_path.read_bytes(), b"existing sidecar bytes")
+                self.assertEqual(list(self.db.parent.glob(f".{self.db.name}*.recover-*")), [])
+                sc_path.unlink(missing_ok=True)
+                self.db.unlink(missing_ok=True)
+        finally:
+            os.close(dst_fd_sc)
+
+        # 4. Open-fd pinning: `ensure_fresh(..., force=True)` MUST hold an open descriptor to
+        # the inspected corrupt inode from before inspection through quarantine unlink (preventing
+        # inode reuse) and close it cleanly afterward!
+        self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
+        pinned_st = os.lstat(self.db)
+        pinned_inode = (pinned_st.st_dev, pinned_st.st_ino)
+        observed_pins = []
+        orig_unlink_helper = CG._unlink_corrupt_cache_and_sidecars_pinned
+
+        def spy_unlink_helper(dst_fd_arg, db_name_arg, expected_inode_arg, db_disp_arg, pin_fd=None):
+            self.assertIsNotNone(pin_fd)
+            fst_pin = os.fstat(pin_fd)
+            observed_pins.append((pin_fd, (fst_pin.st_dev, fst_pin.st_ino)))
+            return orig_unlink_helper(dst_fd_arg, db_name_arg, expected_inode_arg, db_disp_arg, pin_fd=pin_fd)
+
+        with unittest.mock.patch.object(CG, "_unlink_corrupt_cache_and_sidecars_pinned", side_effect=spy_unlink_helper):
+            rec_res = CG.ensure_fresh(self.root, self.db, force=True)
+        self.assertEqual(rec_res["action"], "rebuilt")
+        self.assertEqual(len(observed_pins), 1)
+        self.assertEqual(observed_pins[0][1], pinned_inode)
+        for suf in ("", "-wal", "-shm", "-journal"):
+            Path(str(self.db) + suf).unlink(missing_ok=True)
+
+        # 5. Atomic no-overwrite restoration for non-regular quarantined entries:
+        # (i) A quarantined symlink restored into a vacant destination stays a symlink.
+        # (ii) A quarantined symlink NEVER overwrites a regular DB published concurrently;
+        #      instead it is retained in quarantine and `_restore_quarantined_entries` returns False.
+        # (iii) A quarantined directory is NEVER restored via non-atomic `os.rename`; it is
+        #       retained in quarantine and its path is reported.
+        dst_fd_nr = CG._open_parent_dir_fd(self.db.parent)
+        try:
+            sym_target = self.root / ".code-graph" / "sym_target_check.txt"
+            sym_target.write_bytes(b"symlink target")
+            q_sym = f".{self.db.name}.recover-symtest"
+            os.symlink(str(sym_target), str(self.db.parent / q_sym))
+            q_sym_st = os.lstat(self.db.parent / q_sym)
+            self.assertTrue(
+                CG._restore_quarantined_entries(
+                    dst_fd_nr,
+                    [(self.db.name, q_sym, (q_sym_st.st_dev, q_sym_st.st_ino))],
+                    abort_on_first_failure=True,
+                )
+            )
+            self.assertTrue(os.path.islink(self.db))
+            self.assertEqual(os.readlink(self.db), str(sym_target))
+            self.db.unlink()
+
+            # Now publish a regular DB at `self.db` while symlink is quarantined: MUST NOT overwrite!
+            self.db.write_bytes(b"concurrently published healthy db")
+            os.symlink(str(sym_target), str(self.db.parent / q_sym))
+            q_sym_st2 = os.lstat(self.db.parent / q_sym)
+            self.assertFalse(
+                CG._restore_quarantined_entries(
+                    dst_fd_nr,
+                    [(self.db.name, q_sym, (q_sym_st2.st_dev, q_sym_st2.st_ino))],
+                    abort_on_first_failure=True,
+                )
+            )
+            self.assertFalse(os.path.islink(self.db))
+            self.assertEqual(self.db.read_bytes(), b"concurrently published healthy db")
+            self.assertTrue(os.path.islink(self.db.parent / q_sym))
+            (self.db.parent / q_sym).unlink()
+            self.db.unlink()
+
+            # Directory replacement raced into `db_name` right before quarantine rename:
+            # NEVER uses ordinary `os.rename` to restore; retains in quarantine and reports path!
+            self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
+            corrupt_st_dir = os.lstat(self.db)
+            corrupt_inode_dir = (corrupt_st_dir.st_dev, corrupt_st_dir.st_ino)
+
+            def race_replace_with_dir(src, dst, *args, **kwargs):
+                if src == self.db.name and dst.startswith(f".{self.db.name}.recover-"):
+                    self.db.unlink()
+                    self.db.mkdir()
+                return orig_rename(src, dst, *args, **kwargs)
+
+            with unittest.mock.patch.object(os, "rename", side_effect=race_replace_with_dir):
+                with self.assertRaises(ValueError) as dir_ctx:
+                    CG._unlink_corrupt_cache_and_sidecars_pinned(
+                        dst_fd_nr, self.db.name, corrupt_inode_dir, self.db
+                    )
+            self.assertIn("retained in quarantine", str(dir_ctx.exception))
+            self.assertFalse(self.db.exists())
+            q_dirs = list(self.db.parent.glob(f".{self.db.name}.recover-*"))
+            self.assertEqual(len(q_dirs), 1)
+            self.assertTrue(q_dirs[0].is_dir())
+            q_dirs[0].rmdir()
+            sym_target.unlink(missing_ok=True)
+        finally:
+            os.close(dst_fd_nr)
 
         # FIFO at main DB path must return False immediately in header probe (O_NONBLOCK), never hang.
         fifo_db = self.root / ".code-graph" / "fifo_probe.sqlite"
@@ -2998,50 +3138,10 @@ struct SwiftTestingSampleTests {
             Path(str(self.db) + suf).unlink(missing_ok=True)
             Path(str(other_valid) + suf).unlink(missing_ok=True)
 
-        # Phase-2 sidecar race: after `q_main` is confirmed `expected_inode`, if a different
-        # regular file races into `-wal` right before sidecar rename, `q_pin` prevents inode
-        # reuse, the raced file is NOT unlinked and NOT republished onto a missing main DB,
-        # and its quarantine path is reported in the raised error!
-        self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
-        corrupt_st2 = os.lstat(self.db)
-        corrupt_inode2 = (corrupt_st2.st_dev, corrupt_st2.st_ino)
-        wal_path2 = Path(str(self.db) + "-wal")
-        wal_path2.write_bytes(b"old stale wal")
-        replacement_wal = self.root / ".code-graph" / "replacement_wal.tmp"
-        replacement_wal.write_bytes(b"committed replacement wal data")
-
-        def race_replace_wal_before_rename(src, dst, *args, **kwargs):
-            if src == self.db.name + "-wal" and str(dst).startswith(f".{self.db.name}-wal.recover-"):
-                os.replace(replacement_wal, wal_path2)
-            return orig_rename(src, dst, *args, **kwargs)
-
-        dst_fd2 = CG._open_parent_dir_fd(self.db.parent)
-        try:
-            with unittest.mock.patch.object(os, "rename", side_effect=race_replace_wal_before_rename):
-                with self.assertRaises(ValueError) as wal_race_ctx:
-                    CG._unlink_corrupt_cache_and_sidecars_pinned(dst_fd2, self.db.name, corrupt_inode2, self.db)
-        finally:
-            os.close(dst_fd2)
-        self.assertIn("retained in quarantine", str(wal_race_ctx.exception))
-        # Not republished as an orphan WAL beside absent main DB, AND data preserved in quarantine!
-        self.assertFalse(wal_path2.exists())
-        self.assertFalse(self.db.exists())
-        q_wals2 = list(self.db.parent.glob(f".{self.db.name}-wal.recover-*"))
-        self.assertEqual(len(q_wals2), 1)
-        self.assertEqual(q_wals2[0].read_bytes(), b"committed replacement wal data")
-        self.assertEqual(list(self.db.parent.glob(f".{self.db.name}*.pin-*")), [])
-        wal_path2.unlink(missing_ok=True)
-        replacement_wal.unlink(missing_ok=True)
-        self.db.unlink(missing_ok=True)
-        for leftover in self.db.parent.glob(f".{self.db.name}*.recover-*"):
-            leftover.unlink(missing_ok=True)
-
-        # Transient EIO when checking main quarantine name in Phase 0 leaves ALL live files untouched!
+        # Transient EIO when checking main quarantine name leaves corrupt `self.db` untouched!
         self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
         corrupt_st3 = os.lstat(self.db)
         corrupt_inode3 = (corrupt_st3.st_dev, corrupt_st3.st_ino)
-        wal_path3 = Path(str(self.db) + "-wal")
-        wal_path3.write_bytes(b"wal before transient eio")
         orig_stat_rec = os.stat
 
         def eio_on_q_main_check(path, *args, **kwargs):
@@ -3058,88 +3158,7 @@ struct SwiftTestingSampleTests {
         finally:
             os.close(dst_fd3)
         self.assertTrue(self.db.exists())
-        self.assertTrue(wal_path3.exists())
-        self.assertEqual(wal_path3.read_bytes(), b"wal before transient eio")
-        wal_path3.unlink(missing_ok=True)
         self.db.unlink(missing_ok=True)
-
-        # Replacement DB + replacement WAL arriving after initial main stat and before WAL
-        # inspection, followed by -shm EIO: Phase 0 MUST NOT move or detach the replacement WAL!
-        self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
-        corrupt_st4 = os.lstat(self.db)
-        corrupt_inode4 = (corrupt_st4.st_dev, corrupt_st4.st_ino)
-        wal_path4 = Path(str(self.db) + "-wal")
-        shm_path4 = Path(str(self.db) + "-shm")
-        wal_path4.write_bytes(b"old predecessor wal")
-        shm_path4.write_bytes(b"old predecessor shm")
-        rep_db4 = self.root / ".code-graph" / "replacement_db4.sqlite"
-        rep_wal4 = self.root / ".code-graph" / "replacement_wal4.tmp"
-        rep_db4.write_bytes(b"new replacement db bytes")
-        rep_wal4.write_bytes(b"new replacement committed wal bytes")
-        swapped4 = {"done": False}
-
-        def replace_before_wal_then_eio_shm(path, *args, **kwargs):
-            if not swapped4["done"] and str(path) == self.db.name + "-wal":
-                swapped4["done"] = True
-                os.replace(rep_db4, self.db)
-                os.replace(rep_wal4, wal_path4)
-            if str(path).startswith(f".{self.db.name}-shm.recover-"):
-                raise OSError(errno.EIO, "Transient I/O error on shm quarantine check")
-            return orig_stat_rec(path, *args, **kwargs)
-
-        dst_fd4 = CG._open_parent_dir_fd(self.db.parent)
-        try:
-            with unittest.mock.patch.object(os, "stat", side_effect=replace_before_wal_then_eio_shm):
-                with self.assertRaises(OSError) as eio_ctx4:
-                    CG._unlink_corrupt_cache_and_sidecars_pinned(dst_fd4, self.db.name, corrupt_inode4, self.db)
-            self.assertEqual(eio_ctx4.exception.errno, errno.EIO)
-        finally:
-            os.close(dst_fd4)
-        # Replacement DB AND its live WAL MUST BOTH remain intact at their live paths!
-        self.assertEqual(self.db.read_bytes(), b"new replacement db bytes")
-        self.assertTrue(wal_path4.exists())
-        self.assertEqual(wal_path4.read_bytes(), b"new replacement committed wal bytes")
-        self.assertEqual(list(self.db.parent.glob(f".{self.db.name}*.pin-*")), [])
-        for suf in ("", "-wal", "-shm", "-journal"):
-            Path(str(self.db) + suf).unlink(missing_ok=True)
-        for leftover in self.db.parent.glob(f".{self.db.name}*.recover-*"):
-            leftover.unlink(missing_ok=True)
-
-        # Phase-2 concurrent replacement: after `q_main` is confirmed `expected_inode` and
-        # predecessor `-wal` is quarantined, if a replacement DB appears before `-shm` is
-        # cleaned, recovery MUST abort without touching `-shm` and NEVER republish predecessor
-        # `q_main` or `q_wal` beside the replacement DB!
-        self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
-        corrupt_st5 = os.lstat(self.db)
-        corrupt_inode5 = (corrupt_st5.st_dev, corrupt_st5.st_ino)
-        wal_path5 = Path(str(self.db) + "-wal")
-        shm_path5 = Path(str(self.db) + "-shm")
-        wal_path5.write_bytes(b"old predecessor wal 5")
-        shm_path5.write_bytes(b"old predecessor shm 5")
-        rep_db5 = self.root / ".code-graph" / "replacement_db5.sqlite"
-        rep_db5.write_bytes(b"new replacement db 5")
-
-        def replace_main_after_wal_quarantine(src, dst, *args, **kwargs):
-            res = orig_rename(src, dst, *args, **kwargs)
-            if src == self.db.name + "-wal" and str(dst).startswith(f".{self.db.name}-wal.recover-"):
-                os.replace(rep_db5, self.db)
-            return res
-
-        dst_fd5 = CG._open_parent_dir_fd(self.db.parent)
-        try:
-            with unittest.mock.patch.object(os, "rename", side_effect=replace_main_after_wal_quarantine):
-                with self.assertRaises(ValueError) as p2_ctx:
-                    CG._unlink_corrupt_cache_and_sidecars_pinned(dst_fd5, self.db.name, corrupt_inode5, self.db)
-        finally:
-            os.close(dst_fd5)
-        self.assertIn("retained in quarantine", str(p2_ctx.exception))
-        self.assertEqual(self.db.read_bytes(), b"new replacement db 5")
-        self.assertFalse(wal_path5.exists())
-        self.assertEqual(list(self.db.parent.glob(f".{self.db.name}*.pin-*")), [])
-        for suf in ("", "-wal", "-shm", "-journal"):
-            Path(str(self.db) + suf).unlink(missing_ok=True)
-        for leftover in self.db.parent.glob(f".{self.db.name}*.recover-*"):
-            leftover.unlink(missing_ok=True)
 
         # (b) Explicit non-corruption sqlite_errorcode (e.g. SQLITE_ERROR=1) with "malformed"
         # in message text MUST NOT be classified as corrupt or deleted by --force.
@@ -3156,15 +3175,13 @@ struct SwiftTestingSampleTests {
                 CG.ensure_fresh(self.root, self.db, force=True)
         self.assertEqual(self.db.read_bytes(), raw_valid)
 
-        # (c) Unlink/quarantine failure reporting and non-stranding retry:
-        # 1. Failing to unlink quarantined main DB retains BOTH main DB and sidecar in
-        # quarantine (NEVER republishes predecessor sidecar to public name), reports their
-        # quarantine paths, leaves no orphan at graph.sqlite-wal, and allows `--force` retry!
+        # (c) Unlink failure reporting and non-stranding retry:
+        # Failing to unlink quarantined `q_main` raises EACCES naming both `self.db.name` and
+        # the retained quarantine path, NEVER republishes the corrupt file to `self.db`, and
+        # allows a subsequent `--force` retry to rebuild cleanly!
         for suf in ("", "-wal", "-shm", "-journal"):
             Path(str(self.db) + suf).unlink(missing_ok=True)
         self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
-        wal_sidecar = Path(str(self.db) + "-wal")
-        wal_sidecar.write_bytes(b"stale wal bytes")
         orig_unlink = os.unlink
 
         def fail_main_unlink(name, *args, **kwargs):
@@ -3178,36 +3195,10 @@ struct SwiftTestingSampleTests {
         self.assertEqual(ctx_main.exception.errno, errno.EACCES)
         self.assertIn(self.db.name, str(ctx_main.exception))
         self.assertIn("retained in quarantine", str(ctx_main.exception))
-        # Predecessor files stay quarantined (never republished to public names).
         self.assertFalse(self.db.exists())
-        self.assertFalse(wal_sidecar.exists())
         q_main_retained = list(self.db.parent.glob(f".{self.db.name}.recover-*"))
-        q_wal_retained = list(self.db.parent.glob(f".{self.db.name}-wal.recover-*"))
         self.assertEqual(len(q_main_retained), 1)
-        self.assertEqual(len(q_wal_retained), 1)
-        self.assertEqual(q_wal_retained[0].read_bytes(), b"stale wal bytes")
-        self.assertEqual(list(self.db.parent.glob(f".{self.db.name}*.pin-*")), [])
-        for leftover in self.db.parent.glob(f".{self.db.name}*.recover-*"):
-            leftover.unlink(missing_ok=True)
-
-        # 2. Failing to unlink quarantined -wal raises naming -wal and retained quarantine path,
-        # leaves NO orphan at graph.sqlite-wal, and allows a subsequent --force attempt to recover!
-        self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
-        wal_sidecar.write_bytes(b"stale wal bytes 2")
-
-        def fail_wal_unlink(name, *args, **kwargs):
-            if str(name).startswith(f".{self.db.name}-wal.recover-"):
-                raise OSError(errno.EACCES, "Permission denied")
-            return orig_unlink(name, *args, **kwargs)
-
-        with unittest.mock.patch.object(os, "unlink", side_effect=fail_wal_unlink):
-            with self.assertRaises(OSError) as ctx_wal:
-                CG.ensure_fresh(self.root, self.db, force=True)
-        self.assertEqual(ctx_wal.exception.errno, errno.EACCES)
-        self.assertIn(self.db.name + "-wal", str(ctx_wal.exception))
-        self.assertIn("retained in quarantine", str(ctx_wal.exception))
-        self.assertFalse(wal_sidecar.exists())
-        # Retry --force WITHOUT manual sidecar cleanup MUST succeed!
+        # Retry --force WITHOUT manual cleanup MUST succeed cleanly!
         retry_res = CG.ensure_fresh(self.root, self.db, force=True)
         self.assertEqual(retry_res["action"], "rebuilt")
         for leftover in self.db.parent.glob(f".{self.db.name}*.recover-*"):
