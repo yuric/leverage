@@ -25,7 +25,10 @@ module PasswordLimits
 
       right = false
       account_refused = !RequestLimit.allowed?(ACCOUNT_SCOPE, account, FAILURES) { right = yield }
-      right
+      # When the account's limit already refused the attempt, no password
+      # check ran; return the address reservation so account-limit refusals
+      # cannot use up the client address's allowance.
+      right || account_refused
     end
     return true if allowed && !account_refused
 

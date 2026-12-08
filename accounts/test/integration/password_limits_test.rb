@@ -234,6 +234,34 @@ class PasswordLimitsTest < ActionDispatch::IntegrationTest
     native_login(headers: OWNER)
     assert_response :created
     assert_nil response.get_header("Set-Cookie")
-    assert response.parsed_body.fetch("device_token").present?
+    token = response.parsed_body.fetch("device_token")
+    assert token.present?
+    refute_includes Base64.urlsafe_decode64(token.split("--").first), @user.password_salt
+  end
+
+  test "account-limit refusals do not use up the client address's allowance" do
+    device_token = device_token_from_sign_in
+    fail_from_many_addresses
+    12.times do
+      native_login("not the password", headers: OWNER)
+      assert_response :too_many_requests
+    end
+    native_login(device_token: device_token, headers: OWNER)
+    assert_response :created
+
+    other_ip = client(80)
+    12.times do
+      native_login("not the password", headers: other_ip)
+      assert_response :too_many_requests
+    end
+    post "/password_reset", params: { password_reset: { email_address: EMAIL } }, as: :json, headers: OWNER
+    token = Rack::Utils.parse_query(next_mail_link.query).fetch("token")
+    changed = "a different long passphrase"
+    post "/password_reset/complete", params: { password_reset: { token: token, password: changed } }, as: :json,
+      headers: OWNER
+    assert_response :ok
+
+    native_login(changed, headers: other_ip)
+    assert_response :created
   end
 end

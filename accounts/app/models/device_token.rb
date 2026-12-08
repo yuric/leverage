@@ -5,8 +5,8 @@
 # limited per client address only; any other is also limited per account
 # (PasswordLimits).
 #
-# The token is signed, not stored. It names its account and the account's
-# password salt, so a password reset ends every earlier token, as does
+# The token is signed, not stored. It names its account and a digest of the
+# account's password salt, so a password reset ends every earlier token, as does
 # deleting the account, and it expires LIFETIME after it was issued. Each
 # sign-in issues a fresh one, and a native session lasts at most 90 days,
 # so a device in use keeps a valid token. It grants nothing on its own:

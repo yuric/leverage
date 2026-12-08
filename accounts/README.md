@@ -321,6 +321,7 @@ header only. Errors have a string `error` field.
 | `POST /workspace_grants/redeem` | One-time workspace grant as bearer | 200 with `user` |
 | `POST /hosting_tokens` | Native session bearer | 201 with `token`, `audience` and `expires_at` |
 | `POST /account_deletion` | Native session bearer; `account_deletion` with `password`, `confirmation` set to `delete` and, when the Mac holds one, `device_token` | 204 |
+| `POST /password_reset/complete` | `password_reset` with `token` and `password` | 200 with `message` and `device_token` |
 
 Account deletion answers 401 when the session has ended, 403 with
 `Check your password.` for a wrong password, and 422 without the

@@ -71,4 +71,31 @@ final class HostedDeviceTokenSignInTests {
         #expect(body["session"]?["device_token"] == nil)
         #expect(accountStore.token.value == "synthetic-account")
     }
+
+    @Test("a sign-in refused as the wrong workspace owner preserves the stored device token")
+    func wrongOwnerPreservesStoredToken() async throws {
+        deviceStore.token.value = "made-up-owner-token"
+        scope = UUID()
+        let session = StubURLProtocol.session(host: host, scope: scope, answers: [
+            .init(status: 201, json: #"{"token":"other-account","user":\#(user),"device_token":"made-up-other-token"}"#),
+            .init(status: 201, json: #"{"grant":"\#(Self.grant)"}"#),
+            .init(status: 204, json: ""),
+        ])
+        _ = StubURLProtocol.session(host: "127.0.0.1", scope: scope) { _, _ in
+            .init(status: 403, json: #"{"error":{"code":"forbidden","message":"wrong owner"}}"#)
+        }
+        let client = HostedSessionClient(session: session, accountEndpoint: URL(string: "https://\(host)/session")!)
+        let account = HostedAccountAccess(client: client, sessions: accountStore, leases: localStore, deviceTokens: deviceStore)
+        owner.script { $0.systemHealth = { ShellFixtures.health() } }
+        let app = AppModel(runtime: FakeAppRuntime(hostedAccount: account), makeOwnerAPI: { [owner] _, _ in owner },
+                           networkChanges: { AsyncStream { $0.finish() } })
+        await app.launch()
+        let form = try #require(app.signIn)
+        form.email = ShellFixtures.madeUpEmail
+        form.password = ShellFixtures.madeUpPassword
+        await form.submit()
+        #expect(form.failure == .wrongOwner)
+        #expect(app.phase == .signIn)
+        #expect(deviceStore.token.value == "made-up-owner-token")
+    }
 }

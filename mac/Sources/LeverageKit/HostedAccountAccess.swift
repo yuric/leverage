@@ -932,8 +932,6 @@ public final class HostedAccountAccess {
         let expected = generation
         let clock = currentClock()
         let login = try await client.signIn(request, deviceToken: heldDeviceToken())
-        // A failed save leaves the earlier token and never fails the sign-in.
-        if let issued = login.deviceToken { try? deviceTokens?.save(issued) }
         do {
             let local: OwnerSession
             do {
@@ -941,6 +939,8 @@ public final class HostedAccountAccess {
             } catch HostedSessionError.localPasswordRequired {
                 try check(expected)
                 try sessions.save(login.token)
+                // A failed save leaves the earlier token and never fails the sign-in.
+                if let issued = login.deviceToken { try? deviceTokens?.save(issued) }
                 // The owner signed in again: an earlier sign-out of a hosted
                 // session here no longer stands in the way of this one.
                 record.remove { $0.hasPrefix(RevocationRecord.sessionPrefix) }
@@ -952,6 +952,8 @@ public final class HostedAccountAccess {
             do {
                 try check(expected)
                 try sessions.save(login.token)
+                // A failed save leaves the earlier token and never fails the sign-in.
+                if let issued = login.deviceToken { try? deviceTokens?.save(issued) }
                 return try accept(accountID: login.user.id, local: local, started: clock, hostedSession: login.token)
             } catch {
                 await discardIssued(local, accountID: login.user.id, generation: expected, revoking: revoking)

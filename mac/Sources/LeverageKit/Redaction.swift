@@ -53,7 +53,7 @@ public enum Redaction {
     /// The names of keys whose value is a secret, in any case and with or
     /// without `_` or `-` between their words.
     private static let secretKeys =
-        #"(?:refresh[_-]?token|access[_-]?token|id[_-]?token|client[_-]?secret|private[_-]?key|api[_-]?key|password)"#
+        #"(?:refresh[_-]?token|access[_-]?token|id[_-]?token|device[_-]?token|client[_-]?secret|private[_-]?key|api[_-]?key|password)"#
 
     /// The header of a private key block: PEM, OpenSSH or PGP.
     private static let keyHeader = #"-----BEGIN (?:[A-Z0-9]{1,20} ){0,4}PRIVATE KEY(?: BLOCK)?-----"#

@@ -935,7 +935,7 @@ folder under your home folder, are not refused.
 | A task's folder when the task names none | `<support folder>/work/<task id>/` |
 | A run on an API token's own folder (FR-069) | `<support folder>/runs/<run id>/`, mode 0700, holding no secret; the runner removes it when the run ends and the helper empties `runs/` when it starts |
 | Logs | `<support folder>/logs/app.log` (the app: why the server or its services did not start), `logs/helper.log` (the helper) and `logs/seat-<id>.log` (each run); the public build's server writes `logs/native-workspace.log`, a source build's is read with `docker compose -p leverage-app logs api sweep` |
-| The owner's session | The login Keychain, service `leverage`, account `owner-session` |
+| The owner's session and device token | The login Keychain, service `leverage`, accounts `owner-session` and `owner-device-token` (the device token outlasts sign-out and is cleared after a confirmed account deletion) |
 | What the API answered | Nowhere on the Mac: the app, the helper, the runner and the MCP server call the API with no URL cache and no cookies |
 | The appearance choice | The macOS preferences of the app bundle (`local.leverage.app`), key `appAppearance`; not under the support folder, so `LEVERAGE_SUPPORT_DIR` does not separate it |
 
@@ -1761,10 +1761,10 @@ sets:
 | Variable | Read by | What it does |
 | --- | --- | --- |
 | `LEVERAGE_API_URL` | helper, runner, tests | The API's address, default `http://127.0.0.1:3000`. A value that is not an `http` or `https` URL with a host is ignored. |
-| `LEVERAGE_SUPPORT_DIR` | app, helper | Replaces `~/Library/Application Support/leverage`. Any other folder gets a compose project `leverage-app-<suffix>` and a Keychain account `owner-session-<suffix>` of its own, eight hex digits drawn from the folder's path, so that it never takes over the owner's server or session. |
+| `LEVERAGE_SUPPORT_DIR` | app, helper | Replaces `~/Library/Application Support/leverage`. Any other folder gets a compose project `leverage-app-<suffix>` and Keychain accounts `owner-session-<suffix>` and `owner-device-token-<suffix>` of its own, eight hex digits drawn from the folder's path, so that it never takes over the owner's server, session or device token. |
 | `LEVERAGE_COMPOSE_PROJECT` | app | The compose project, in place of `leverage-app` or `leverage-app-<suffix>`. |
 | `LEVERAGE_UPDATE_CHECK` | source app | `off` disables optional Mac update checks, as in the isolated app smoke test. Public builds always check their release status. |
-| `LEVERAGE_SESSION_STORE` | app | `memory` keeps the owner's session out of the Keychain. |
+| `LEVERAGE_SESSION_STORE` | app | `memory` keeps the owner's session and device token out of the Keychain. |
 | `LEVERAGE_TOOL_DIR` | helper | When set, the only folder searched for providers' tools (the stand-ins in tests). |
 | `LEVERAGE_ONLY` | `mac/Package.swift` | Builds one lane of the package: `kit`, `runner`, `helper`, `services`, `app`, `mcp` or `e2e`. |
 | `LEVERAGE_TEST_PATIENCE` | Mac tests | A multiplier, at least 1 (default 1), for the tests' waits and the ceilings handed to the code under test; CI sets 4 on its slow macOS runner. |

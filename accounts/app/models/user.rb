@@ -60,8 +60,9 @@ class User < ApplicationRecord
   end
 
   # ADR 0050 (DeviceToken): a password reset ends every earlier token.
+  # Hash the password salt so the raw bcrypt cost/salt is not carried in the token.
   generates_token_for :device, expires_in: DeviceToken::LIFETIME do
-    password_salt
+    Digest::SHA256.hexdigest(password_salt.to_s)
   end
 
   def link_state
