@@ -50,6 +50,9 @@ _EOF = object()
 _DIGITS_RE = re.compile(rb"^[0-9]+$")
 # RFC 9110 Section 5.6.2 field-name token grammar (1*tchar immediately followed by ':'; no whitespace before ':').
 _LSP_HEADER_RE = re.compile(rb"^([!#$%&'*+\-.^_`|~0-9A-Za-z]+):")
+# Detect malformed LSP header lines that place whitespace before ':' so they are
+# rejected fatally instead of falling through to recoverable JSONL parsing.
+_MALFORMED_LSP_HEADER_RE = re.compile(rb"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+\s+:")
 
 
 class FrameError(Exception):
@@ -547,7 +550,8 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
         if not line:
             return _EOF, "jsonl"
         if len(line) > max_frame_bytes:
-            is_lsp_hdr = bool(_LSP_HEADER_RE.match(line.lstrip()))
+            lead = line.lstrip()
+            is_lsp_hdr = bool(_LSP_HEADER_RE.match(lead) or _MALFORMED_LSP_HEADER_RE.match(lead))
             raise FrameError(
                 f"Frame exceeds maximum size ({max_frame_bytes} bytes)",
                 code=-32700,
@@ -557,6 +561,9 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
         stripped = line.strip()
         if not stripped:
             continue
+
+        if _MALFORMED_LSP_HEADER_RE.match(stripped):
+            raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
 
         first_hdr = _LSP_HEADER_RE.match(stripped)
         if first_hdr:
@@ -582,7 +589,7 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
             length = None
             for field_name, field_value in headers:
                 if field_name == b"content-length":
-                    if not _DIGITS_RE.fullmatch(field_value):
+                    if not _DIGITS_RE.fullmatch(field_value) or len(field_value) > 20:
                         raise FrameError("Invalid Content-Length header", code=-32700, framing="lsp", fatal=True)
                     try:
                         parsed_len = int(field_value.decode("ascii"))
@@ -654,8 +661,14 @@ def main(argv=None):
     parser.add_argument("--root", default=default_root, help="Repository root directory")
     parser.add_argument("--db", default=None, help="Path to SQLite graph file")
     args = parser.parse_args(argv)
-    root = Path(os.path.abspath(args.root))
+    root = Path(args.root)
     db_path = Path(args.db) if args.db else (root / CG.DEFAULT_DB_REL)
+    try:
+        CG._check_raw_path_no_symlinks(root)
+        CG._check_raw_path_no_symlinks(db_path)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
     serve(root, db_path)
     return 0
 
