@@ -66,10 +66,10 @@ and the [additional release gates](#additional-release-gates) before the first i
   full journeys is recorded. Automated evidence covers parts only:
   `FirstReleaseGatesTest` in `api/test/integration/first_release_gates_test.rb`
   (the first useful action once after retry, relaunch, sign-out and
-  sign-in, and a same-email account with a new UUID refused) and the CAIO
-  stage receipt, which reaches the hosted sign-in screen
-  ([rehearsal](mac-release-rehearsal.md)). The signup-to-board steps on a
-  clean Mac have no automated test.
+  sign-in, and a same-email account with a new UUID refused). The CAIO
+  stage receipt is a manual receipt, not automated evidence: it reaches the
+  hosted sign-in screen only ([rehearsal](mac-release-rehearsal.md)). The
+  signup-to-board steps on a clean Mac have no automated test.
 
 ## Outcome
 
@@ -243,7 +243,9 @@ simulated boot change.
 The release owner accepted these four gates on 2026-12-07 as tested. No
 separate manual receipt is recorded for any of them. The checks below are
 the automated evidence that exists, and the manual parts the table names
-are not covered by it.
+are not covered by it. This ruling does not cover the
+[acceptance on the public site](#acceptance-on-the-public-site) or the live
+journey of the Launch decision, so those still hold the first invitation.
 
 - [x] Offline ownership. Accepted by the release owner on 2026-12-07 as
   tested. CI evidence: `HostedOfflineTests` in
@@ -254,15 +256,27 @@ are not covered by it.
   `mac/Tests/LeverageKitTests/HostedSessionInvariantsTests.swift` (sign-out,
   revocation and account deletion across restart) and
   `HostedSessionGateAppTests` in
-  `mac/Tests/LeverageAppTests/HostedSessionGateAppTests.swift`. No test
-  covers agents retrying commands after recovery, and no manual receipt is
-  recorded.
+  `mac/Tests/LeverageAppTests/HostedSessionGateAppTests.swift` (the app
+  stops sending requests of a signed-out or revoked hosted session and
+  reports sign-out the Keychain or device API did not confirm). Sign-out
+  stopping the helper is covered by `AppModelTests.swift` ("Sign out ends
+  the session on the server, forgets it here, stops the helper and shows
+  Sign in"), and a disabled owner failing to authenticate on the account
+  service by `accounts/test/integration/accounts_test.rb`. No cited
+  automated evidence covers online or offline password reset on the Mac,
+  reconnecting a disabled user with an active session, revocation stopping
+  managed runs, or agents retrying commands after recovery. No manual
+  receipt is recorded.
 - [x] On-device recovery. Accepted by the release owner on 2026-12-07 as
   tested. CI evidence: `FirstReleaseGatesTest` in
   `api/test/integration/first_release_gates_test.rb` (the earlier local
   password cannot move a bound workspace to a same-email account with a
-  new UUID), `api/test/integration/backup_restore_test.rb` and
-  `scripts/restore_drill.sh`. Reinstalling over a task and exporting
+  new UUID), `api/test/interfaces/hosted_owner_session_test.rb` (adoption
+  checks the earlier password and records only the two ids),
+  `api/test/integration/backup_restore_test.rb` (a restore keeps a hosted
+  owner's binding and drops its sessions) and `scripts/restore_drill.sh`.
+  No test restores a backup from before hosted accounts and then links it
+  with the earlier local password. Reinstalling over a task and exporting
   readable content have no automated evidence here, and no manual receipt
   is recorded.
 - [x] Withdrawal rehearsal. Accepted by the release owner on 2026-12-07 as
@@ -270,29 +284,38 @@ are not covered by it.
   `scripts/test_beta_download.mjs`, `ReleaseWithdrawalDrillTests` in
   `mac/Tests/LeverageKitTests/ReleaseGateTests.swift` and
   `ReleaseStartupTests` in `mac/Tests/LeverageAppTests/AppModelTests.swift`,
-  as described below, and `api/test/integration/backup_restore_test.rb`
-  (a packaged upgrade restores its private backup before migration and
-  refuses a newer workspace). The CAIO receipts that the release process
-  records cover installation to the hosted sign-in screen, not withdrawal.
-  The installed app's Update required screen and both operator alerts have
+  as described below, `api/test/integration/backup_restore_test.rb` (a
+  packaged upgrade restores its private backup before migration and
+  refuses a newer workspace, at API level) and
+  `mac/Tests/LeverageAppTests/FirstReleaseRecoveryTests.swift` ("a newer
+  workspace schema stops before sign-in and the helper"). The CAIO receipts
+  that the release process records are manual and cover installation to the
+  hosted sign-in screen, not withdrawal. The installed app's Update
+  required screen, the installed-app rehearsal of the newer-schema refusal
+  and pre-migration restore, and both operator alerts have no receipt and
   no automated evidence, and no manual receipt is recorded.
 - [x] Private user help. Accepted by the release owner on 2026-12-07 as
   tested. CI evidence: `scripts/check_release_bundle_access.sh` with
-  `scripts/test_check_release_bundle_access.sh` (hosted sign-in settings
-  and the loopback-only API binding in the bundle),
+  `scripts/test_check_release_bundle_access.sh` (the bundle carries the
+  hosted sign-in markers, no `compose.yaml` or API image, no
+  `LSEnvironment`, and matching build IDs),
+  `scripts/runtime-prototype/native/test_serve.rb` (CI runs it; the API
+  adopts the loopback listener that `runtime.rb` reserves),
   `accounts/test/integration/account_deletion_test.rb` (account deletion)
   and `scripts/e2e_credentials.sh` with `scripts/secret_scan.py` (secret
-  scans of stand-in runs). Opening the pages from the real signup entry,
+  scans of stand-in runs, with no scan of exports). Opening the pages from the real signup entry,
   help without GitHub and a verified deletion of a disposable identity end
   to end have no automated evidence, and no manual receipt is recorded.
 
 The table above says these gates need evidence before the invitation. The
-owner's acceptance replaces the manual receipts that it names, and the gaps
+owner's acceptance replaces the manual receipts for these four gates, and the gaps
 listed with each gate stay untested.
 
 Mac release packaging runs [the bundle access check](../scripts/check_release_bundle_access.sh)
-before creating the disk image to verify hosted sign-in settings and the
-loopback-only API binding.
+before creating the disk image. It checks the hosted sign-in markers, that the
+bundle has no `compose.yaml` or API image and no `LSEnvironment`, and that the
+build IDs match. The loopback-only API binding is enforced by `runtime.rb` and
+tested by `scripts/runtime-prototype/native/test_serve.rb`.
 
 The channel and app part of the withdrawal rehearsal runs in CI with stand-ins
 and no network. `scripts/test_mac_release_channel.py` drives the release
@@ -311,9 +334,14 @@ both offline allowances. A LeverageApp test withdraws the build of a signed-in
 workspace and checks that the board closes, the helper stops and the API
 and sweep pause.
 
-The rest of the gate stays manual on a disposable workspace: the installed
-app's Update required screen, the newer-schema refusal, the pre-migration
-backup restore, and both operator alerts. A withdrawal cannot be reversed. A
+The pre-migration backup restore and the refusal of a newer workspace are
+tested at API level by `api/test/integration/backup_restore_test.rb`, and the
+app's stop on a newer workspace schema by
+`mac/Tests/LeverageAppTests/FirstReleaseRecoveryTests.swift`. The rest of the
+gate stays manual on a disposable workspace, with no receipt recorded: the
+installed app's Update required screen, the installed-app rehearsal of the
+newer-schema refusal and the pre-migration restore, and both operator
+alerts. A withdrawal cannot be reversed. A
 replacement build restores the download and the workspace.
 
 ## If launch fails
