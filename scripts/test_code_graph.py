@@ -20,6 +20,7 @@ sys.path[:] = [
 ]
 
 import contextlib  # noqa: E402
+import errno  # noqa: E402
 import importlib.util  # noqa: E402
 import io  # noqa: E402
 import json  # noqa: E402
@@ -1507,8 +1508,20 @@ export function boot() {}
         proc = subprocess.run([sys.executable, "-I", "-c", crash_script], check=False)
         self.assertEqual(proc.returncode, 1)
         self.assertFalse(crashed_db.exists())
-        recovered = CG.ensure_fresh(self.root, crashed_db)
+        stale_before = list(crashed_db.parent.glob(f".{crashed_db.name}.init-*"))
+        self.assertGreater(len(stale_before), 0)
+        fsynced_fds = []
+        orig_fsync = os.fsync
+
+        def spy_fsync(fd):
+            fsynced_fds.append(fd)
+            return orig_fsync(fd)
+
+        with unittest.mock.patch.object(os, "fsync", side_effect=spy_fsync):
+            recovered = CG.ensure_fresh(self.root, crashed_db)
         self.assertEqual(recovered["action"], "rebuilt")
+        self.assertGreater(len(fsynced_fds), 0)
+        self.assertEqual(list(crashed_db.parent.glob(f".{crashed_db.name}.init-*")), [])
         with CG.CodeGraphQuery(self.root, db_path=crashed_db, refresh=False) as g:
             self.assertGreater(len(g.search("claim_next_task")), 0)
             self.assertEqual(g.conn.execute("PRAGMA journal_mode").fetchone()[0].lower(), "wal")
@@ -2000,6 +2013,507 @@ struct SwiftTestingSampleTests {
         lsp_out = io.BytesIO()
         MCP.serve(self.root, self.db, stdin=io.BytesIO(frame), stdout=lsp_out)
         self.assertIn(b'"id":7', lsp_out.getvalue())
+
+    def test_force_recovery_preserves_foreign_and_locked_databases_at_default_cache(self):
+        # Healthy foreign SQLite DB at the default cache path with matching table names
+        # (meta, files, nodes, edges) but incompatible columns must be classified as
+        # foreign and preserved untouched even under --force.
+        self.db.parent.mkdir(parents=True, exist_ok=True)
+        for suf in ("", "-wal", "-shm", "-journal"):
+            Path(str(self.db) + suf).unlink(missing_ok=True)
+        c = sqlite3.connect(str(self.db))
+        c.executescript(
+            """
+            CREATE TABLE meta (id INTEGER PRIMARY KEY, label TEXT);
+            CREATE TABLE files (id INTEGER PRIMARY KEY);
+            CREATE TABLE nodes (id INTEGER PRIMARY KEY);
+            CREATE TABLE edges (id INTEGER PRIMARY KEY);
+            INSERT INTO meta VALUES (1, 'foreign-app');
+            """
+        )
+        c.commit()
+        c.close()
+        raw_before = self.db.read_bytes()
+        mtime_before = self.db.stat().st_mtime_ns
+        insp = CG._inspect_existing_db_readonly(self.db)
+        self.assertEqual(insp.status, "foreign")
+        with self.assertRaises(CG.ForeignDatabaseError):
+            CG.ensure_fresh(self.root, self.db, force=True)
+        self.assertTrue(self.db.exists())
+        self.assertEqual(self.db.read_bytes(), raw_before)
+        self.assertEqual(self.db.stat().st_mtime_ns, mtime_before)
+        self.db.unlink()
+
+        # Locked healthy SQLite DB at the default cache path must be classified as locked
+        # and preserved untouched even under --force.
+        CG.ensure_fresh(self.root, self.db, force=True)
+        locker = sqlite3.connect(str(self.db), isolation_level=None)
+        try:
+            self.assertEqual(locker.execute("PRAGMA journal_mode = DELETE").fetchone()[0].lower(), "delete")
+            raw_locked_before = self.db.read_bytes()
+            locker.execute("BEGIN EXCLUSIVE")
+            with (
+                unittest.mock.patch.object(CG, "SQLITE_TIMEOUT_SEC", 0.05),
+                unittest.mock.patch.object(CG, "SQLITE_BUSY_TIMEOUT_MS", 50),
+            ):
+                insp_locked = CG._inspect_existing_db_readonly(self.db)
+                self.assertEqual(insp_locked.status, "locked")
+                with self.assertRaises(CG.LockedDatabaseError):
+                    CG.ensure_fresh(self.root, self.db, force=True)
+        finally:
+            if locker.in_transaction:
+                locker.execute("ROLLBACK")
+            locker.close()
+        self.assertTrue(self.db.exists())
+        self.assertEqual(self.db.read_bytes(), raw_locked_before)
+
+    def test_publication_rolls_back_on_concurrent_sidecar_and_staging_cleanup_pins_dir(self):
+        # Post-link sidecar race: if an unrelated sidecar appears after the pre-link check
+        # and before os.link finishes, publication must roll back our newly linked DB inode
+        # and leave the unrelated sidecar untouched.
+        for suffix in ("-wal", "-shm", "-journal"):
+            pub_db = self.root / ".code-graph" / f"postlink_{suffix.lstrip('-')}.sqlite"
+            pub_db.parent.mkdir(parents=True, exist_ok=True)
+            sidecar = Path(str(pub_db) + suffix)
+            orig_link = os.link
+
+            def link_with_concurrent_sidecar(src, dst, *args, **kwargs):
+                sidecar.write_text("unrelated sidecar\n", encoding="utf-8")
+                return orig_link(src, dst, *args, **kwargs)
+
+            with unittest.mock.patch.object(os, "link", side_effect=link_with_concurrent_sidecar):
+                with self.assertRaises(ValueError) as ctx:
+                    CG.ensure_fresh(self.root, pub_db)
+            self.assertIn("sidecar", str(ctx.exception).lower())
+            self.assertFalse(pub_db.exists())
+            self.assertEqual(sidecar.read_text(encoding="utf-8"), "unrelated sidecar\n")
+            sidecar.unlink()
+            Path(str(pub_db) + ".lock").unlink(missing_ok=True)
+
+        # Staging directory replacement: if `.init-*` is renamed and replaced by another
+        # directory containing a file before cleanup, cleanup must NEVER unlink files in
+        # the replacement directory or remove the replacement directory itself.
+        stage_db = self.root / ".code-graph" / "stage_replace.sqlite"
+        stage_db.parent.mkdir(parents=True, exist_ok=True)
+        orig_connect = CG._connect_sqlite
+        replaced_holder = {}
+
+        def swap_stage_dir_on_connect(path, mode, *args, **kwargs):
+            stage_dir = Path(path).parent
+            if stage_dir.name.startswith(f".{stage_db.name}.init-") and "dir" not in replaced_holder:
+                moved = stage_db.parent / (stage_dir.name + ".moved")
+                os.rename(stage_dir, moved)
+                stage_dir.mkdir(mode=0o700)
+                precious = stage_dir / "graph.sqlite"
+                precious.write_text("precious replacement file\n", encoding="utf-8")
+                replaced_holder["dir"] = stage_dir
+                replaced_holder["moved"] = moved
+                replaced_holder["precious"] = precious
+            return orig_connect(path, mode, *args, **kwargs)
+
+        try:
+            with unittest.mock.patch.object(CG, "_connect_sqlite", side_effect=swap_stage_dir_on_connect):
+                with self.assertRaises(ValueError):
+                    CG.ensure_fresh(self.root, stage_db)
+            self.assertFalse(stage_db.exists())
+            self.assertTrue(replaced_holder["dir"].is_dir())
+            self.assertTrue(replaced_holder["precious"].exists())
+            self.assertEqual(replaced_holder["precious"].read_text(encoding="utf-8"), "precious replacement file\n")
+        finally:
+            if "precious" in replaced_holder:
+                replaced_holder["precious"].unlink(missing_ok=True)
+            if "dir" in replaced_holder and replaced_holder["dir"].exists():
+                replaced_holder["dir"].rmdir()
+            if "moved" in replaced_holder and replaced_holder["moved"].exists():
+                for child in replaced_holder["moved"].iterdir():
+                    child.unlink(missing_ok=True)
+                replaced_holder["moved"].rmdir()
+            Path(str(stage_db) + ".lock").unlink(missing_ok=True)
+
+    def test_pinned_root_anchors_git_and_direct_builder_rejects_symlink_root(self):
+        # Direct GraphBuilder must reject a symlinked root instead of resolving it first.
+        with tempfile.TemporaryDirectory() as link_parent:
+            sym_root = Path(link_parent) / "sym_repo"
+            os.symlink(str(self.root), str(sym_root))
+            with self.assertRaises(ValueError):
+                CG.GraphBuilder(sym_root).build_full()
+
+        # Pinning root_fd anchors both git and the scanner to the exact open directory inode
+        # even if the root pathname is swapped to a different repo and restored.
+        with tempfile.TemporaryDirectory() as swap_parent:
+            sp = Path(swap_parent)
+            repo_a = sp / "repo_a"
+            repo_b = sp / "repo_b"
+            for r, fname in ((repo_a, "only_in_a.md"), (repo_b, "only_in_b.md")):
+                r.mkdir()
+                subprocess.run(["git", "-C", str(r), "init", "-q"], check=True)
+                subprocess.run(["git", "-C", str(r), "config", "user.email", "test@example.com"], check=True)
+                subprocess.run(["git", "-C", str(r), "config", "user.name", "Test"], check=True)
+                (r / fname).write_text(f"# {fname}\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(r), "add", fname], check=True)
+                subprocess.run(["git", "-C", str(r), "commit", "-q", "-m", "init"], check=True)
+
+            root_fd = CG._open_root_dir_fd(repo_a)
+            moved_a = sp / "repo_a_moved"
+            try:
+                os.rename(repo_a, moved_a)
+                os.rename(repo_b, repo_a)
+                tracked = CG.git_tracked_files(repo_a, root_fd=root_fd)
+                self.assertEqual(tracked, ["only_in_a.md"])
+                stats, _, _, file_bytes = CG.scan_repo_files(repo_a, tracked, collect_bytes=True, root_fd=root_fd)
+                self.assertIn("only_in_a.md", stats)
+                self.assertEqual(file_bytes["only_in_a.md"], b"# only_in_a.md\n")
+            finally:
+                os.close(root_fd)
+
+    def test_active_sqlite_inodes_protected_across_caches_and_toctou_never_closes_fd(self):
+        # Race-free second cache: while tracked cache A is open in this process,
+        # building cache B must never call os.open on cache A's inode.
+        cache_a = self.root / "tracked_cache_a.sqlite"
+        cache_b = self.root / ".code-graph" / "cache_b.sqlite"
+        CG.ensure_fresh(self.root, cache_a, force=True)
+        subprocess.run(["git", "-C", str(self.root), "add", "tracked_cache_a.sqlite"], check=True)
+        a_st = os.lstat(cache_a)
+        a_inode = (a_st.st_dev, a_st.st_ino)
+        orig_open = os.open
+
+        def forbid_cache_a_open(path, flags, *args, **kwargs):
+            fd = orig_open(path, flags, *args, **kwargs)
+            fst = os.fstat(fd)
+            if (fst.st_dev, fst.st_ino) == a_inode:
+                os.close(fd)
+                raise AssertionError("os.open called on active second cache A inode")
+            return fd
+
+        conn_a = CG.open_db(cache_a)
+        try:
+            conn_a.execute("BEGIN")
+            with unittest.mock.patch.object(os, "open", side_effect=forbid_cache_a_open):
+                res_b = CG.ensure_fresh(self.root, cache_b, force=True)
+                self.assertEqual(res_b["action"], "rebuilt")
+            self.assertEqual(conn_a.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        finally:
+            conn_a.close()
+
+        # TOCTOU race between lstat and open: if a tracked leaf resolves to an active SQLite
+        # inode at open time, os.close MUST NOT be called while the SQLite connection holds
+        # locks; deferred fd is closed only after the SQLite connection closes.
+        raced_target = self.root / "docs/raced_leaf.md"
+        raced_target.write_text("# initial\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.root), "add", "docs/raced_leaf.md"], check=True)
+        conn_a = CG.open_db(cache_a)
+        opened_raced_fds = []
+        closed_fds = []
+        orig_stat = os.stat
+        orig_close = os.close
+
+        def spy_open_raced(path, flags, *args, **kwargs):
+            if path == b"raced_leaf.md" and kwargs.get("dir_fd") is not None:
+                fd = orig_open(str(cache_a), os.O_RDONLY)
+                opened_raced_fds.append(fd)
+                return fd
+            return orig_open(path, flags, *args, **kwargs)
+
+        def spy_close(fd):
+            if opened_raced_fds:
+                closed_fds.append(fd)
+            return orig_close(fd)
+
+        try:
+            conn_a.execute("BEGIN")
+            with (
+                unittest.mock.patch.object(os, "open", side_effect=spy_open_raced),
+                unittest.mock.patch.object(os, "close", side_effect=spy_close),
+            ):
+                with self.assertRaises(ValueError) as ctx:
+                    CG.ensure_fresh(self.root, cache_b, force=True)
+            self.assertIn("active SQLite database inode", str(ctx.exception))
+            self.assertEqual(len(opened_raced_fds), 1)
+            raced_fd = opened_raced_fds[0]
+            self.assertNotIn(raced_fd, closed_fds)
+            # Confirm the deferred descriptor is genuinely still open while conn_a is live.
+            self.assertEqual((os.fstat(raced_fd).st_dev, os.fstat(raced_fd).st_ino), a_inode)
+            self.assertEqual(conn_a.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        finally:
+            with unittest.mock.patch.object(os, "close", side_effect=spy_close):
+                conn_a.close()
+        self.assertIn(raced_fd, closed_fds)
+        with self.assertRaises(OSError) as ebadf_ctx:
+            os.fstat(raced_fd)
+        self.assertEqual(ebadf_ctx.exception.errno, errno.EBADF)
+
+    def test_fd_exhaustion_aborts_build_and_dir_cache_is_bounded(self):
+        # Initial valid graph
+        CG.ensure_fresh(self.root, self.db, force=True)
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+            orig_files = int(g.status()["meta"]["file_count"])
+
+        # EMFILE during scan must propagate and preserve the existing graph (never publish partial).
+        orig_open = os.open
+        calls = {"n": 0}
+
+        def fail_with_emfile(path, flags, *args, **kwargs):
+            if kwargs.get("dir_fd") is not None:
+                calls["n"] += 1
+                if calls["n"] >= 3:
+                    raise OSError(errno.EMFILE, "Too many open files")
+            return orig_open(path, flags, *args, **kwargs)
+
+        with unittest.mock.patch.object(os, "open", side_effect=fail_with_emfile):
+            with self.assertRaises(OSError) as ctx:
+                CG.ensure_fresh(self.root, self.db, force=True)
+        self.assertEqual(ctx.exception.errno, errno.EMFILE)
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+            self.assertEqual(int(g.status()["meta"]["file_count"]), orig_files)
+
+        # Bounded LRU dir_fd_cache never exceeds max_open while scanning many directories.
+        extra_paths = []
+        for idx in range(75):
+            rel = f"docs/many_dirs/d_{idx:03d}/note.md"
+            _write(self.root, rel, f"# Note {idx}\n")
+            extra_paths.append(rel)
+        subprocess.run(["git", "-C", str(self.root), "add", "docs/many_dirs"], check=True)
+
+        peak_open = {"max": 0}
+        orig_put = CG._BoundedDirFdCache.put
+
+        def track_put(cache_self, key, fd, keep_fd=None):
+            orig_put(cache_self, key, fd, keep_fd=keep_fd)
+            peak_open["max"] = max(peak_open["max"], len(cache_self))
+
+        with unittest.mock.patch.object(CG._BoundedDirFdCache, "put", track_put):
+            stats, _, _ = CG.scan_repo_files(self.root, extra_paths, max_open_dir_fds=16)
+        self.assertEqual(len(stats), 75)
+        self.assertLessEqual(peak_open["max"], 16)
+
+    def test_mcp_oversized_rfc9110_extension_headers_are_fatal_under_default_frame_cap(self):
+        # Valid extension header with underscore works normally.
+        ping_body = b'{"jsonrpc":"2.0","id":41,"method":"ping"}'
+        ok_frame = f"X_Trace_Id: abc\r\nContent-Length: {len(ping_body)}\r\n\r\n".encode("ascii") + ping_body
+        out_ok = io.BytesIO()
+        MCP.serve(self.root, self.db, stdin=io.BytesIO(ok_frame), stdout=out_ok)
+        ok_reply, ok_framing = MCP.read_message(io.BytesIO(out_ok.getvalue()))
+        self.assertEqual(ok_framing, "lsp")
+        self.assertEqual(ok_reply, {"jsonrpc": "2.0", "id": 41, "result": {}})
+
+        # Under default MAX_FRAME_BYTES (1 MiB), an oversized RFC 9110 extension header
+        # between 8 KiB and 1 MiB (e.g. containing '_' or '.') must be fatal (-32700)
+        # and NEVER fall back to recoverable JSONL or execute trailing payload bytes.
+        trailing = (
+            f"Content-Length: {len(ping_body)}\r\n\r\n".encode("ascii")
+            + ping_body
+            + b'\n{"jsonrpc":"2.0","id":42,"method":"ping"}\n'
+        )
+        for bad_hdr_name in (b"X_Custom_Ext", b"_ext.hdr", b"X!Token~1"):
+            bad_stream = bad_hdr_name + b": " + (b"v" * 10000) + b"\r\n" + trailing
+            out_bad = io.BytesIO()
+            MCP.serve(self.root, self.db, stdin=io.BytesIO(bad_stream), stdout=out_bad)
+            reader = io.BytesIO(out_bad.getvalue())
+            first, framing = MCP.read_message(reader)
+            second, _ = MCP.read_message(reader)
+            self.assertEqual(framing, "lsp")
+            self.assertEqual(first["error"]["code"], -32700)
+            self.assertIs(second, MCP._EOF)
+
+    def test_non_utf8_markdown_links_deleted_python_test_and_posix_backslash_filenames(self):
+        # 1. Valid POSIX filename containing a raw backslash is scanned and indexed.
+        if os.sep != "\\":
+            bs_rel = "docs/back\\slash.md"
+            _write(self.root, bs_rel, "# Backslash doc\nMentions FR-001.\n")
+            subprocess.run(["git", "-C", str(self.root), "add", bs_rel], check=True)
+            subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "add backslash file"], check=True)
+            CG.ensure_fresh(self.root, self.db, force=True)
+            with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+                ins = g.inspect(f"file:{bs_rel}")
+                self.assertTrue(ins["found"])
+                self.assertEqual(ins["node"]["file"], bs_rel)
+
+        # 2. Relative Markdown link from a non-UTF-8 file resolves to ordinary UTF-8 README.md.
+        _write(self.root, "README.md", "# Root README\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "README.md"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "add readme"], check=True)
+
+        nonutf8_md = "non-utf8://docs/note_%FE.md"
+        self.assertEqual(CG._resolve_rel_graph_path(nonutf8_md, "../README.md"), "README.md")
+        builder = CG.GraphBuilder(self.root)
+        file_bytes = {
+            "README.md": b"# Root README\n",
+            nonutf8_md: b"# Byte doc\nSee [root](../README.md).\n",
+        }
+        file_stats = {k: (1, len(v)) for k, v in file_bytes.items()}
+        _, _, _, edges = builder.build_full(
+            tracked=sorted(file_bytes.keys()),
+            file_stats=file_stats,
+            files_fp="fp",
+            full_fp="fullfp",
+            head_sha="0" * 40,
+            file_bytes=file_bytes,
+        )
+        link_pairs = {(e["src"], e["dst"], e["kind"]) for e in edges}
+        self.assertIn((f"file:{nonutf8_md}", "file:README.md", "links_to"), link_pairs)
+
+        # 3. Deleted non-UTF-8 Python file selects non-utf8:// test, NEVER literal %FE UTF-8 test.
+        _write(self.root, "scripts/test_mod_%FE.py", "def test_literal_utf8():\n    pass\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "scripts/test_mod_%FE.py"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "add literal %FE test"], check=True)
+        CG.ensure_fresh(self.root, self.db, force=True)
+
+        nonutf8_py = "non-utf8://scripts/mod_%FE.py"
+        nonutf8_test = "non-utf8://scripts/test_mod_%FE.py"
+        self.assertEqual(CG._sibling_graph_path(nonutf8_py, lambda nb: b"test_" + nb), nonutf8_test)
+
+        # Inject the non-UTF-8 test node directly in SQLite and simulate git reporting deletion of nonutf8_py.
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+            g.conn.execute(
+                "INSERT INTO files (path, language, unit, role, mtime_ns, size, line_count) VALUES (?, 'python', 'scripts', 'test', 1, 10, 1)",
+                (nonutf8_test,),
+            )
+            g.conn.execute(
+                "INSERT INTO nodes (id, kind, name, qualified_name, file, line, end_line, unit, summary, metadata_json) "
+                "VALUES (?, 'file', 'test_mod_%FE.py', ?, ?, NULL, NULL, 'scripts', 'test (python)', '{\"language\":\"python\",\"role\":\"test\"}')",
+                (f"file:{nonutf8_test}", nonutf8_test, nonutf8_test),
+            )
+            fake_diff_out = b"D\x00scripts/mod_\xfe.py\x00"
+            orig_run_git = CG._run_git
+
+            def mock_diff(root, git_args, root_fd=None, check=False):
+                if git_args[:2] == ["diff", "--name-status"]:
+                    if git_args[-2:] == ["--cached", "--"]:
+                        return subprocess.CompletedProcess(git_args, 0, b"", b"")
+                    if git_args[-1:] == ["--"] and len(git_args) == 4:
+                        return subprocess.CompletedProcess(git_args, 0, fake_diff_out, b"")
+                    return subprocess.CompletedProcess(git_args, 0, b"", b"")
+                return orig_run_git(root, git_args, root_fd=root_fd, check=check)
+
+            with unittest.mock.patch.object(CG, "_run_git", side_effect=mock_diff):
+                ci = g.changed_impact(base="HEAD")
+            self.assertIn(nonutf8_py, ci.get("deleted_files", []))
+            self.assertEqual(ci["impact"]["seeds"], [f"file:{nonutf8_test}"])
+            self.assertIn(nonutf8_test, ci["impact"]["tests_to_run"])
+            self.assertNotIn("scripts/test_mod_%FE.py", ci["impact"]["tests_to_run"])
+
+    def test_changed_impact_classification_whitespace_transaction_and_ruby_like_escape(self):
+        # 1. File with leading/trailing whitespace in filename resolves directly by exact file ID.
+        spaced_rel = "docs/ spaced_name .md"
+        _write(self.root, spaced_rel, "# Spaced doc\nMentions FR-001.\n")
+        subprocess.run(["git", "-C", str(self.root), "add", spaced_rel], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "add spaced file"], check=True)
+        CG.ensure_fresh(self.root, self.db, force=True)
+
+        _write(self.root, spaced_rel, "# Spaced doc edited\nMentions FR-001.\n")
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=True) as g:
+            ci = g.changed_impact(base="HEAD")
+            self.assertTrue(ci["found"])
+            self.assertIn(f"file:{spaced_rel}", ci["impact"]["seeds"])
+            self.assertIn(spaced_rel, ci["impact"]["affected_files"])
+            self.assertNotIn(spaced_rel, ci.get("deleted_files", []))
+        subprocess.run(["git", "-C", str(self.root), "checkout", "--", spaced_rel], check=True)
+
+        # 2. Newly added file under --no-refresh AND tracked symlink are NOT classified as deleted.
+        _write(self.root, "docs/new_unindexed.md", "# Brand new file\n")
+        sym_path = self.root / "docs/linked_doc.md"
+        os.symlink("PRD.md", sym_path)
+        subprocess.run(["git", "-C", str(self.root), "add", "docs/new_unindexed.md", "docs/linked_doc.md"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "add unindexed and symlink"], check=True)
+
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+            ci_stale = g.changed_impact(base="HEAD~1")
+            self.assertTrue(ci_stale["found"])
+            self.assertIn("docs/new_unindexed.md", ci_stale["changed_files"])
+            self.assertIn("docs/linked_doc.md", ci_stale["changed_files"])
+            self.assertNotIn("docs/new_unindexed.md", ci_stale.get("deleted_files", []))
+            self.assertNotIn("docs/linked_doc.md", ci_stale.get("deleted_files", []))
+
+        # 3. Single consistent read snapshot across classification and traversal in changed_impact.
+        _write(self.root, "scripts/tx_target.py", "def tx_target_fn():\n    return 1\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "scripts/tx_target.py"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "add tx target"], check=True)
+        CG.ensure_fresh(self.root, self.db, force=True)
+
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+            orig_impact_seeds = g._impact_from_seed_ids
+            tx_states = []
+
+            def rebuild_mid_changed_impact(seed_ids, **kwargs):
+                tx_states.append(g.conn.in_transaction)
+                subprocess.run(["git", "-C", str(self.root), "rm", "-qf", "scripts/tx_target.py"], check=True)
+                CG.ensure_fresh(self.root, self.db, force=True)
+                return orig_impact_seeds(seed_ids, **kwargs)
+
+            g._impact_from_seed_ids = rebuild_mid_changed_impact
+            ci_tx = g.changed_impact(base="HEAD~1")
+            self.assertEqual(tx_states, [True])
+            self.assertFalse(g.conn.in_transaction)
+            self.assertIn("scripts/tx_target.py", ci_tx["impact"]["affected_files"])
+
+        # 4. Deleted Ruby file test inference must escape '_' in '_test.rb' so 'Xtest.rb' is never matched.
+        _write(self.root, "api/lib/leverage/widget.rb", "module Leverage\n  class Widget\n  end\nend\n")
+        _write(self.root, "api/test/widget_test.rb", "class WidgetTest\nend\n")
+        _write(self.root, "api/test/widgetXtest.rb", "class WidgetXTest\nend\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "api/lib/leverage/widget.rb", "api/test/widget_test.rb", "api/test/widgetXtest.rb"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "add widget ruby files"], check=True)
+        CG.ensure_fresh(self.root, self.db, force=True)
+        (self.root / "api/lib/leverage/widget.rb").unlink()
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=True) as g:
+            ci_rb = g.changed_impact(base="HEAD")
+            self.assertIn("api/lib/leverage/widget.rb", ci_rb.get("deleted_files", []))
+            self.assertIn("api/test/widget_test.rb", ci_rb["impact"]["tests_to_run"])
+            self.assertNotIn("api/test/widgetXtest.rb", ci_rb["impact"]["tests_to_run"])
+
+    def test_search_checks_17th_term_and_rejects_over_limit_queries(self):
+        # Node containing 16 distinct tokens in its summary/name, NOT containing "absent!".
+        sixteen = [f"tok{i:02d}" for i in range(1, 17)]
+        _write(self.root, "scripts/many_terms.py", f"def {'_'.join(sixteen)}():\n    return 1\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "scripts/many_terms.py"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "add many_terms"], check=True)
+        CG.ensure_fresh(self.root, self.db, force=True)
+
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+            self.assertGreater(len(g.search(" ".join(sixteen))), 0)
+            # 17th distinct term 'absent!' MUST NOT be silently discarded.
+            self.assertEqual(g.search(" ".join(sixteen + ["absent!"])), [])
+            # Queries exceeding MAX_SEARCH_TERMS distinct terms raise ValueError instead of truncating.
+            over_limit_q = " ".join(f"w{i}" for i in range(CG.MAX_SEARCH_TERMS + 1))
+            with self.assertRaises(ValueError):
+                g.search(over_limit_q)
+
+        # MCP rejects over-limit search queries with -32602 before opening SQLite.
+        unused_db = self.root / ".code-graph" / "unused-search-cap.sqlite"
+        over_limit_q = " ".join(f"w{i}" for i in range(CG.MAX_SEARCH_TERMS + 1))
+        reply = MCP.handle_request(
+            self.root,
+            unused_db,
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "graph_search", "arguments": {"query": over_limit_q}}},
+        )
+        self.assertEqual(reply["error"]["code"], -32602)
+        self.assertFalse(unused_db.exists())
+
+    def test_wal_promotion_verifies_sqlite_returned_mode(self):
+        CG.ensure_fresh(self.root, self.db, force=True)
+        c = sqlite3.connect(str(self.db), isolation_level=None)
+        try:
+            self.assertEqual(c.execute("PRAGMA journal_mode = DELETE").fetchone()[0].lower(), "delete")
+        finally:
+            c.close()
+
+        class FakeCursor:
+            def __init__(self, row):
+                self._row = row
+
+            def fetchone(self):
+                return self._row
+
+        class FakeConn:
+            def execute(self, sql, *args):
+                if sql.strip().upper() == "PRAGMA JOURNAL_MODE":
+                    return FakeCursor(("delete",))
+                if sql.strip().upper() == "PRAGMA JOURNAL_MODE = WAL":
+                    return FakeCursor(("delete",))
+                return FakeCursor(("ok",))
+
+        with self.assertRaises(RuntimeError) as ctx:
+            CG._ensure_wal_mode(FakeConn())
+        self.assertIn("Failed to enable WAL journal mode", str(ctx.exception))
 
 
 class LiveRepositoryCodeGraphTests(unittest.TestCase):

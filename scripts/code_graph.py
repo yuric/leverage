@@ -40,17 +40,21 @@ sys.path[:] = [
 
 import argparse  # noqa: E402
 import ast  # noqa: E402
+import atexit  # noqa: E402
 import collections  # noqa: E402
 import contextlib  # noqa: E402
 import datetime  # noqa: E402
+import errno  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import posixpath  # noqa: E402
 import re  # noqa: E402
+import secrets  # noqa: E402
 import sqlite3  # noqa: E402
 import stat  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
+import threading  # noqa: E402
 import urllib.parse  # noqa: E402
 from pathlib import Path, PurePosixPath  # noqa: E402
 
@@ -78,7 +82,51 @@ REQUIRED_FTS_COLUMNS = frozenset({
 })
 NON_UTF8_PATH_PREFIX = "non-utf8://"
 MAX_TEXT_FILE_BYTES = 2_500_000
+MAX_OPEN_DIR_FDS = 64
+MAX_SEARCH_TERMS = 32
+SQLITE_TIMEOUT_SEC = 30.0
+SQLITE_BUSY_TIMEOUT_MS = 30000
 DEFAULT_DB_REL = ".code-graph/graph.sqlite"
+
+_FD_EXHAUSTION_ERRNOS = frozenset({errno.EMFILE, errno.ENFILE})
+_SQLITE_LOCK_CODES = frozenset({5, 6})  # SQLITE_BUSY, SQLITE_LOCKED
+_SQLITE_CORRUPT_CODES = frozenset({11, 26})  # SQLITE_CORRUPT, SQLITE_NOTADB
+
+DbInspection = collections.namedtuple(
+    "DbInspection", ("status", "meta", "schema_ok", "journal_mode", "error")
+)
+
+
+class ForeignDatabaseError(ValueError):
+    """Existing SQLite file is empty, non-code-graph, or schema-incompatible."""
+
+
+class LockedDatabaseError(ValueError):
+    """Existing SQLite file is busy or locked by another connection."""
+
+
+class CorruptDatabaseError(ValueError):
+    """Existing SQLite file triggered an explicit SQLite corruption error."""
+
+
+_SQLITE_REGISTRY_LOCK = threading.Lock()
+_ACTIVE_DB_PATH_COUNTS = collections.Counter()
+_ACTIVE_DB_INODE_COUNTS = collections.Counter()
+_DEFERRED_CLOSE_FDS = collections.defaultdict(list)
+
+
+def _flush_deferred_close_fds_all():
+    with _SQLITE_REGISTRY_LOCK:
+        fds = [fd for fd_list in _DEFERRED_CLOSE_FDS.values() for fd in fd_list]
+        _DEFERRED_CLOSE_FDS.clear()
+    for fd in fds:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+atexit.register(_flush_deferred_close_fds_all)
 
 A = re.ASCII
 CODE_SPAN = re.compile(r"`([^`]+)`")
@@ -372,6 +420,43 @@ def _decode_repo_rel_path(rel_path):
         return None
 
 
+def _resolve_rel_graph_path(base_rel_key, target_rel):
+    """Resolve a POSIX relative target against a canonical graph path key using raw bytes."""
+    raw_base = _decode_repo_rel_path(base_rel_key)
+    if not raw_base:
+        return None
+    if isinstance(target_rel, bytes):
+        target_bytes = target_rel
+    elif isinstance(target_rel, str):
+        try:
+            target_bytes = target_rel.encode("utf-8")
+        except UnicodeEncodeError:
+            return None
+    else:
+        return None
+    if not target_bytes or b"\x00" in target_bytes:
+        return None
+    parent_bytes = posixpath.dirname(raw_base)
+    joined = posixpath.join(parent_bytes, target_bytes) if parent_bytes else target_bytes
+    normed = posixpath.normpath(joined)
+    if not normed or normed in (b".", b"..") or normed.startswith((b"/", b"../")):
+        return None
+    return _encode_git_path(normed)
+
+
+def _sibling_graph_path(rel_key, transform_name_bytes):
+    """Transform the basename bytes of a canonical graph path key and encode once."""
+    raw = _decode_repo_rel_path(rel_key)
+    if not raw:
+        return None
+    parent_bytes, name_bytes = posixpath.split(raw)
+    new_name = transform_name_bytes(name_bytes)
+    if not new_name or b"/" in new_name or b"\x00" in new_name:
+        return None
+    new_raw = posixpath.join(parent_bytes, new_name) if parent_bytes else new_name
+    return _encode_git_path(new_raw)
+
+
 def _parse_git_z_paths(stdout_bytes):
     """Split NUL-delimited Git path bytes into lossless injective UTF-8 path keys."""
     paths = []
@@ -382,21 +467,90 @@ def _parse_git_z_paths(stdout_bytes):
     return paths
 
 
-def git_tracked_files(root):
-    proc = subprocess.run(
-        ["git", "-C", str(root), "ls-files", "-z"],
-        capture_output=True,
-        check=True,
-    )
+def _parse_git_z_name_status(stdout_bytes):
+    """Parse `git diff --name-status -z` output into `(changed_paths, deleted_paths)`."""
+    tokens = stdout_bytes.split(b"\x00")
+    changed = set()
+    deleted = set()
+    idx = 0
+    n = len(tokens)
+    while idx < n:
+        status_raw = tokens[idx]
+        idx += 1
+        if not status_raw:
+            continue
+        code = status_raw[:1]
+        if code in (b"R", b"C"):
+            if idx + 1 >= n:
+                break
+            old_raw = tokens[idx]
+            new_raw = tokens[idx + 1]
+            idx += 2
+            if new_raw:
+                changed.add(_encode_git_path(new_raw))
+            if code == b"R" and old_raw:
+                old_key = _encode_git_path(old_raw)
+                changed.add(old_key)
+                deleted.add(old_key)
+        else:
+            if idx >= n:
+                break
+            path_raw = tokens[idx]
+            idx += 1
+            if not path_raw:
+                continue
+            path_key = _encode_git_path(path_raw)
+            changed.add(path_key)
+            if code == b"D":
+                deleted.add(path_key)
+    return changed, deleted
+
+
+_FCHDIR_GIT_STUB = (
+    "import os, sys\n"
+    "fd = int(sys.argv[1])\n"
+    "os.fchdir(fd)\n"
+    "os.close(fd)\n"
+    "os.execvp('git', ['git', *sys.argv[2:]])\n"
+)
+
+
+def _run_git(root, git_args, root_fd=None, check=False):
+    """Run git anchored directly to a pinned root directory descriptor."""
+    if not hasattr(os, "fchdir"):
+        return subprocess.run(
+            ["git", "-C", str(root), *git_args],
+            capture_output=True,
+            check=check,
+        )
+    owns_fd = root_fd is None
+    if owns_fd:
+        try:
+            root_fd = _open_root_dir_fd(root)
+        except OSError as exc:
+            raise ValueError(f"Unable to open repository root directory {root}: {exc}") from exc
+    try:
+        return subprocess.run(
+            [sys.executable, "-I", "-c", _FCHDIR_GIT_STUB, str(root_fd), *git_args],
+            pass_fds=(root_fd,),
+            capture_output=True,
+            check=check,
+        )
+    finally:
+        if owns_fd:
+            try:
+                os.close(root_fd)
+            except OSError:
+                pass
+
+
+def git_tracked_files(root, root_fd=None):
+    proc = _run_git(root, ["ls-files", "-z"], root_fd=root_fd, check=True)
     return sorted(_parse_git_z_paths(proc.stdout))
 
 
-def git_head_sha(root):
-    proc = subprocess.run(
-        ["git", "-C", str(root), "rev-parse", "HEAD"],
-        capture_output=True,
-        check=False,
-    )
+def git_head_sha(root, root_fd=None):
+    proc = _run_git(root, ["rev-parse", "HEAD"], root_fd=root_fd, check=False)
     if proc.returncode != 0:
         return "unknown"
     return proc.stdout.decode("utf-8").strip()
@@ -421,17 +575,6 @@ def _open_root_dir_fd(repo_root):
         raise
 
 
-def _verify_root_unchanged(repo_root, root_st):
-    """Fail if the repository root pathname was replaced or unlinked during Git listing."""
-    root_str = os.path.abspath(os.fspath(repo_root))
-    try:
-        cur_st = os.lstat(root_str)
-    except OSError as exc:
-        raise ValueError(f"Repository root became inaccessible during scan: {root_str}") from exc
-    if not stat.S_ISDIR(cur_st.st_mode) or (cur_st.st_dev, cur_st.st_ino) != (root_st.st_dev, root_st.st_ino):
-        raise ValueError(f"Repository root changed or was replaced during scan: {root_str}")
-
-
 def _db_and_sidecar_inodes(db_path):
     """Return {(st_dev, st_ino)} for an existing SQLite DB and its sidecars via lstat only."""
     inodes = set()
@@ -447,25 +590,253 @@ def _db_and_sidecar_inodes(db_path):
     return inodes
 
 
+def _active_sqlite_inodes(extra_db_path=None):
+    """Return all {(st_dev, st_ino)} for active in-process SQLite DBs plus optional `extra_db_path`."""
+    with _SQLITE_REGISTRY_LOCK:
+        active_paths = list(_ACTIVE_DB_PATH_COUNTS.keys())
+        inodes = set(_ACTIVE_DB_INODE_COUNTS.keys())
+    if extra_db_path is not None:
+        inodes |= _db_and_sidecar_inodes(extra_db_path)
+    for p in active_paths:
+        inodes |= _db_and_sidecar_inodes(p)
+    return inodes
+
+
+def _defer_close_sqlite_inode_fd(inode, fd):
+    """Park a file descriptor referring to an active SQLite inode instead of calling os.close.
+
+    On POSIX, closing any fd for an inode cancels fcntl advisory locks held by
+    other SQLite connections in the same process. Parked fds are closed once all
+    tracked SQLite connections referencing that inode close (or at process exit).
+    """
+    with _SQLITE_REGISTRY_LOCK:
+        _DEFERRED_CLOSE_FDS[inode].append(fd)
+
+
+class _TrackedSQLiteConnection(sqlite3.Connection):
+    """SQLite connection subclass that tracks active DB/sidecar inodes in this process."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._tracked_abs_path = None
+        self._tracked_inodes = set()
+        self._tracking_released = False
+
+    def _register_tracking(self, abs_path, initial_inodes):
+        post_inodes = _db_and_sidecar_inodes(abs_path)
+        all_inodes = set(initial_inodes) | post_inodes
+        with _SQLITE_REGISTRY_LOCK:
+            self._tracked_abs_path = abs_path
+            self._tracked_inodes = all_inodes
+            for ino in post_inodes - set(initial_inodes):
+                _ACTIVE_DB_INODE_COUNTS[ino] += 1
+
+    def _release_tracking(self):
+        if self._tracking_released or self._tracked_abs_path is None:
+            return
+        self._tracking_released = True
+        abs_path = self._tracked_abs_path
+        extra_now = _db_and_sidecar_inodes(abs_path)
+        to_close = []
+        with _SQLITE_REGISTRY_LOCK:
+            if _ACTIVE_DB_PATH_COUNTS.get(abs_path, 0) > 1:
+                _ACTIVE_DB_PATH_COUNTS[abs_path] -= 1
+            else:
+                _ACTIVE_DB_PATH_COUNTS.pop(abs_path, None)
+            for ino in self._tracked_inodes:
+                if _ACTIVE_DB_INODE_COUNTS.get(ino, 0) > 1:
+                    _ACTIVE_DB_INODE_COUNTS[ino] -= 1
+                else:
+                    _ACTIVE_DB_INODE_COUNTS.pop(ino, None)
+            remaining_paths = list(_ACTIVE_DB_PATH_COUNTS.keys())
+            still_referenced = set(_ACTIVE_DB_INODE_COUNTS.keys())
+            for p in remaining_paths:
+                still_referenced |= _db_and_sidecar_inodes(p)
+            for ino in (self._tracked_inodes | extra_now):
+                if ino not in still_referenced and ino in _DEFERRED_CLOSE_FDS:
+                    to_close.extend(_DEFERRED_CLOSE_FDS.pop(ino, ()))
+        for fd in to_close:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    def close(self):
+        try:
+            super().close()
+        finally:
+            self._release_tracking()
+
+    def __del__(self):
+        try:
+            self._release_tracking()
+        except Exception:
+            pass
+
+
+def _connect_sqlite(db_path, mode, timeout=None):
+    """Open a tracked SQLite connection via URI and register its inodes in-process."""
+    abs_path = os.path.abspath(str(db_path))
+    initial_inodes = _db_and_sidecar_inodes(abs_path)
+    with _SQLITE_REGISTRY_LOCK:
+        _ACTIVE_DB_PATH_COUNTS[abs_path] += 1
+        for ino in initial_inodes:
+            _ACTIVE_DB_INODE_COUNTS[ino] += 1
+    try:
+        conn = sqlite3.connect(
+            _sqlite_uri(abs_path, mode),
+            uri=True,
+            timeout=SQLITE_TIMEOUT_SEC if timeout is None else timeout,
+            isolation_level=None,
+            factory=_TrackedSQLiteConnection,
+        )
+    except Exception:
+        with _SQLITE_REGISTRY_LOCK:
+            if _ACTIVE_DB_PATH_COUNTS.get(abs_path, 0) > 1:
+                _ACTIVE_DB_PATH_COUNTS[abs_path] -= 1
+            else:
+                _ACTIVE_DB_PATH_COUNTS.pop(abs_path, None)
+            for ino in initial_inodes:
+                if _ACTIVE_DB_INODE_COUNTS.get(ino, 0) > 1:
+                    _ACTIVE_DB_INODE_COUNTS[ino] -= 1
+                else:
+                    _ACTIVE_DB_INODE_COUNTS.pop(ino, None)
+        raise
+    conn._register_tracking(abs_path, initial_inodes)
+    return conn
+
+
+class _BoundedDirFdCache:
+    """Bounded LRU cache of open directory file descriptors for repository scanning."""
+
+    def __init__(self, max_open=MAX_OPEN_DIR_FDS):
+        self.max_open = max(1, int(max_open))
+        self._fds = collections.OrderedDict()
+        self._failed = set()
+
+    def __len__(self):
+        return len(self._fds)
+
+    def get(self, key):
+        if key in self._failed:
+            return False
+        fd = self._fds.get(key)
+        if fd is not None:
+            self._fds.move_to_end(key)
+        return fd
+
+    def mark_failed(self, key):
+        self._failed.add(key)
+
+    def put(self, key, fd, keep_fd=None):
+        if key in self._fds:
+            old = self._fds.pop(key)
+            if old != fd:
+                try:
+                    os.close(old)
+                except OSError:
+                    pass
+        while len(self._fds) >= self.max_open:
+            evict_key = None
+            for cand_key, cand_fd in self._fds.items():
+                if cand_fd != keep_fd:
+                    evict_key = cand_key
+                    break
+            if evict_key is None:
+                break
+            evicted_fd = self._fds.pop(evict_key)
+            try:
+                os.close(evicted_fd)
+            except OSError:
+                pass
+        self._fds[key] = fd
+
+    def close_all(self):
+        for fd in self._fds.values():
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self._fds.clear()
+        self._failed.clear()
+
+
+def _validate_rel_path_parts(rel_path):
+    """Decode and validate a canonical graph relative path into safe POSIX segments."""
+    raw_rel = _decode_repo_rel_path(rel_path)
+    if not raw_rel:
+        return None
+    if raw_rel.startswith(b"/") or b"\x00" in raw_rel:
+        return None
+    if os.sep == "\\" and b"\\" in raw_rel:
+        return None
+    parts = raw_rel.split(b"/")
+    if not parts or any(p in (b"", b".", b"..") for p in parts):
+        return None
+    return parts
+
+
+def _lstat_repo_path(root_fd, rel_path):
+    """Inspect a repository-relative path via pinned `root_fd` without following symlinks.
+
+    Returns `("regular", st)`, `("excluded", st_or_none)` (symlink or non-regular),
+    or `("missing", None)`. Propagates `EMFILE`/`ENFILE`.
+    """
+    parts = _validate_rel_path_parts(rel_path)
+    if not parts:
+        return "excluded", None
+    step_dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    cur_fd = root_fd
+    owns_cur = False
+    try:
+        for seg in parts[:-1]:
+            try:
+                next_fd = os.open(seg, step_dir_flags, dir_fd=cur_fd)
+            except OSError as exc:
+                if exc.errno in _FD_EXHAUSTION_ERRNOS:
+                    raise
+                if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+                    return "missing", None
+                return "excluded", None
+            if owns_cur:
+                try:
+                    os.close(cur_fd)
+                except OSError:
+                    pass
+            cur_fd = next_fd
+            owns_cur = True
+        try:
+            st = os.stat(parts[-1], dir_fd=cur_fd, follow_symlinks=False)
+        except OSError as exc:
+            if exc.errno in _FD_EXHAUSTION_ERRNOS:
+                raise
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+                return "missing", None
+            return "excluded", None
+        if stat.S_ISREG(st.st_mode):
+            return "regular", st
+        return "excluded", st
+    finally:
+        if owns_cur:
+            try:
+                os.close(cur_fd)
+            except OSError:
+                pass
+
+
 def _open_repo_file_fd(repo_root, rel_path, root_fd=None, dir_fd_cache=None, skip_inodes=None):
     """Open a repository-relative POSIX regular file via descriptor-relative traversal.
 
     Walks every directory segment using `os.open(..., dir_fd=fd)` with
     `O_RDONLY | O_DIRECTORY | O_NOFOLLOW` and opens the final leaf with
     `O_RDONLY | O_NOFOLLOW`, verifying `S_ISREG` via `os.fstat`. Supports exact
-    raw byte segments (for non-UTF-8 tracked paths), caches validated directory
-    descriptors when `dir_fd_cache` is provided, and skips any inode in
-    `skip_inodes` via `os.stat(..., dir_fd=..., follow_symlinks=False)` BEFORE
-    calling `os.open` so the scanner never opens or closes a live SQLite DB inode.
+    raw byte segments (including non-UTF-8 and raw backslash POSIX filenames),
+    uses a bounded LRU directory fd cache when provided, propagates
+    `EMFILE`/`ENFILE`, and never opens or closes any active SQLite DB inode.
     Returns `(fd, stat_result)` on success, or `(None, None)` otherwise.
     """
-    raw_rel = _decode_repo_rel_path(rel_path)
-    if not raw_rel:
-        return None, None
-    if raw_rel.startswith(b"/") or b"\\" in raw_rel or b"\x00" in raw_rel:
-        return None, None
-    parts = raw_rel.split(b"/")
-    if not parts or any(p in (b"", b".", b"..") for p in parts):
+    parts = _validate_rel_path_parts(rel_path)
+    if not parts:
         return None, None
 
     dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
@@ -475,7 +846,9 @@ def _open_repo_file_fd(repo_root, rel_path, root_fd=None, dir_fd_cache=None, ski
     if root_fd is None:
         try:
             cur_fd = _open_root_dir_fd(repo_root)
-        except OSError:
+        except OSError as exc:
+            if exc.errno in _FD_EXHAUSTION_ERRNOS:
+                raise
             return None, None
         owns_cur = True
     else:
@@ -506,29 +879,35 @@ def _open_repo_file_fd(repo_root, rel_path, root_fd=None, dir_fd_cache=None, ski
                         continue
                     try:
                         next_fd = os.open(seg, step_dir_flags, dir_fd=cur_fd)
-                    except OSError:
-                        dir_fd_cache[pkey] = False
+                    except OSError as exc:
+                        if exc.errno in _FD_EXHAUSTION_ERRNOS:
+                            raise
+                        dir_fd_cache.mark_failed(pkey)
                         return None, None
                     try:
                         if not stat.S_ISDIR(os.fstat(next_fd).st_mode):
                             os.close(next_fd)
-                            dir_fd_cache[pkey] = False
+                            dir_fd_cache.mark_failed(pkey)
                             return None, None
-                    except OSError:
+                    except OSError as exc:
                         try:
                             os.close(next_fd)
                         except OSError:
                             pass
-                        dir_fd_cache[pkey] = False
+                        if exc.errno in _FD_EXHAUSTION_ERRNOS:
+                            raise
+                        dir_fd_cache.mark_failed(pkey)
                         return None, None
-                    dir_fd_cache[pkey] = next_fd
+                    dir_fd_cache.put(pkey, next_fd, keep_fd=cur_fd)
                     cur_fd = next_fd
                     owns_cur = False
         else:
             for seg in dir_parts:
                 try:
                     next_fd = os.open(seg, step_dir_flags, dir_fd=cur_fd)
-                except OSError:
+                except OSError as exc:
+                    if exc.errno in _FD_EXHAUSTION_ERRNOS:
+                        raise
                     return None, None
                 if owns_cur:
                     try:
@@ -540,21 +919,30 @@ def _open_repo_file_fd(repo_root, rel_path, root_fd=None, dir_fd_cache=None, ski
                 try:
                     if not stat.S_ISDIR(os.fstat(cur_fd).st_mode):
                         return None, None
-                except OSError:
+                except OSError as exc:
+                    if exc.errno in _FD_EXHAUSTION_ERRNOS:
+                        raise
                     return None, None
 
         leaf = parts[-1]
+        protected = _active_sqlite_inodes()
         if skip_inodes:
+            protected |= skip_inodes
+        if protected:
             try:
                 lst = os.stat(leaf, dir_fd=cur_fd, follow_symlinks=False)
-            except OSError:
+            except OSError as exc:
+                if exc.errno in _FD_EXHAUSTION_ERRNOS:
+                    raise
                 return None, None
-            if not stat.S_ISREG(lst.st_mode) or (lst.st_dev, lst.st_ino) in skip_inodes:
+            if not stat.S_ISREG(lst.st_mode) or (lst.st_dev, lst.st_ino) in protected:
                 return None, None
 
         try:
             leaf_fd = os.open(leaf, leaf_flags, dir_fd=cur_fd)
-        except OSError:
+        except OSError as exc:
+            if exc.errno in _FD_EXHAUSTION_ERRNOS:
+                raise
             return None, None
     finally:
         if owns_cur:
@@ -565,19 +953,31 @@ def _open_repo_file_fd(repo_root, rel_path, root_fd=None, dir_fd_cache=None, ski
 
     try:
         fst = os.fstat(leaf_fd)
-        if not stat.S_ISREG(fst.st_mode):
-            os.close(leaf_fd)
-            return None, None
-        if skip_inodes and (fst.st_dev, fst.st_ino) in skip_inodes:
-            os.close(leaf_fd)
-            return None, None
-        return leaf_fd, fst
     except OSError:
         try:
             os.close(leaf_fd)
         except OSError:
             pass
         return None, None
+
+    protected_now = _active_sqlite_inodes()
+    if skip_inodes:
+        protected_now |= skip_inodes
+    leaf_inode = (fst.st_dev, fst.st_ino)
+    if leaf_inode in protected_now:
+        # Never call os.close(leaf_fd) while an active SQLite connection may hold
+        # POSIX fcntl locks on this inode; defer closing and abort the raced scan.
+        _defer_close_sqlite_inode_fd(leaf_inode, leaf_fd)
+        raise ValueError(
+            f"Refusing scan: tracked path {rel_path!r} concurrently resolved to an active SQLite database inode"
+        )
+    if not stat.S_ISREG(fst.st_mode):
+        try:
+            os.close(leaf_fd)
+        except OSError:
+            pass
+        return None, None
+    return leaf_fd, fst
 
 
 def _read_fd_bounded(fd, max_bytes):
@@ -628,10 +1028,17 @@ def _read_repo_file_and_stat(
     except OSError:
         return None, None
     finally:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
+        inode = (fst.st_dev, fst.st_ino)
+        protected_now = _active_sqlite_inodes()
+        if skip_inodes:
+            protected_now |= skip_inodes
+        if inode in protected_now:
+            _defer_close_sqlite_inode_fd(inode, fd)
+        else:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def read_repo_bytes(repo_root, rel_path, max_bytes=MAX_TEXT_FILE_BYTES, tracked_set=None, root_fd=None):
@@ -658,23 +1065,36 @@ def read_repo_file(repo_root, rel_path, max_bytes=MAX_TEXT_FILE_BYTES, tracked_s
 def is_repo_file(repo_root, rel_path, tracked_set=None, root_fd=None):
     if tracked_set is not None and rel_path not in tracked_set:
         return False
-    fd, _ = _open_repo_file_fd(repo_root, rel_path, root_fd=root_fd)
+    fd, fst = _open_repo_file_fd(repo_root, rel_path, root_fd=root_fd)
     if fd is None:
         return False
-    try:
-        os.close(fd)
-    except OSError:
-        pass
+    inode = (fst.st_dev, fst.st_ino)
+    if inode in _active_sqlite_inodes():
+        _defer_close_sqlite_inode_fd(inode, fd)
+    else:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
     return True
 
 
-def scan_repo_files(root, tracked, git_head=None, collect_bytes=False, root_fd=None, skip_inodes=None):
+def scan_repo_files(
+    root,
+    tracked,
+    git_head=None,
+    collect_bytes=False,
+    root_fd=None,
+    skip_inodes=None,
+    max_open_dir_fds=MAX_OPEN_DIR_FDS,
+):
     """Read and hash valid tracked repo files once via a single pinned root descriptor.
 
-    Fails cleanly if the repository root cannot be opened (never falls back to
-    reopening the root per file). When `collect_bytes=True`, returns
-    `(stats, files_fp, full_fp, file_bytes)` so extraction uses the exact same
-    bytes that produced `files_fingerprint`.
+    Fails cleanly if the repository root cannot be opened or if descriptor
+    exhaustion (`EMFILE`/`ENFILE`) occurs (never silently publishing a partial
+    graph). Uses a bounded LRU directory descriptor cache (`max_open_dir_fds`).
+    When `collect_bytes=True`, returns `(stats, files_fp, full_fp, file_bytes)`
+    so extraction uses the exact same bytes that produced `files_fingerprint`.
     """
     stats = {}
     file_bytes = {} if collect_bytes else None
@@ -684,8 +1104,10 @@ def scan_repo_files(root, tracked, git_head=None, collect_bytes=False, root_fd=N
         try:
             root_fd = _open_root_dir_fd(root)
         except OSError as exc:
+            if exc.errno in _FD_EXHAUSTION_ERRNOS:
+                raise
             raise ValueError(f"Unable to open repository root directory {root}: {exc}") from exc
-    dir_fd_cache = {}
+    dir_fd_cache = _BoundedDirFdCache(max_open=max_open_dir_fds)
     try:
         for rel in tracked:
             fst, raw = _read_repo_file_and_stat(
@@ -708,20 +1130,15 @@ def scan_repo_files(root, tracked, git_head=None, collect_bytes=False, root_fd=N
             else:
                 stats[rel] = (fst.st_mtime_ns, fst.st_size)
                 h.update(f"{rel}\t{fst.st_size}\t{fst.st_mtime_ns}\n".encode("utf-8"))
+        head = git_head if git_head is not None else git_head_sha(root, root_fd=root_fd)
     finally:
-        for fd in dir_fd_cache.values():
-            if isinstance(fd, int) and not isinstance(fd, bool):
-                try:
-                    os.close(fd)
-                except OSError:
-                    pass
+        dir_fd_cache.close_all()
         if owns_root_fd:
             try:
                 os.close(root_fd)
             except OSError:
                 pass
     files_fp = h.hexdigest()
-    head = git_head if git_head is not None else git_head_sha(root)
     full_fp = hashlib.sha256(f"{head}\n{files_fp}".encode("utf-8")).hexdigest()
     if collect_bytes:
         return stats, files_fp, full_fp, file_bytes
@@ -820,7 +1237,7 @@ def markdown_section(text, heading, level=2):
 
 class GraphBuilder:
     def __init__(self, root):
-        self.root = Path(root).resolve()
+        self.root = Path(os.path.abspath(os.fspath(root)))
         self.tracked_set = set()
         self.file_bytes = None  # build-scoped snapshot: rel_path -> raw bytes
         self.nodes = {}
@@ -1726,13 +2143,11 @@ class GraphBuilder:
                 method = m.group(1).split()[0].split("(")[0]
                 target = m.group(3)
                 if method == "require_relative":
-                    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(rel), target))
-                    if not resolved.endswith(".rb"):
-                        resolved_rb = resolved + ".rb"
-                    else:
-                        resolved_rb = resolved
-                    if self._is_repo_file(resolved_rb):
-                        self.add_edge(file_node, f"file:{resolved_rb}", "imports", file=rel, line=lineno)
+                    resolved = _resolve_rel_graph_path(rel, target)
+                    if resolved:
+                        resolved_rb = resolved if resolved.endswith(".rb") else (resolved + ".rb")
+                        if self._is_repo_file(resolved_rb):
+                            self.add_edge(file_node, f"file:{resolved_rb}", "imports", file=rel, line=lineno)
 
             # module
             m_mod = RUBY_MODULE_RE.match(line)
@@ -2059,8 +2474,8 @@ class GraphBuilder:
                 if isinstance(node.func, ast.Name) and node.func.id == "_load_sibling" and node.args:
                     arg0 = node.args[0]
                     if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
-                        sib = posixpath.normpath(posixpath.join(posixpath.dirname(rel), arg0.value + ".py"))
-                        if self._is_repo_file(sib):
+                        sib = _resolve_rel_graph_path(rel, arg0.value + ".py")
+                        if sib and self._is_repo_file(sib):
                             self.add_edge(file_node, f"file:{sib}", "imports", file=rel, line=node.lineno)
             elif isinstance(node, (ast.Import, ast.ImportFrom)):
                 mod_names = []
@@ -2069,8 +2484,8 @@ class GraphBuilder:
                 elif node.module:
                     mod_names = [node.module]
                 for mod in mod_names:
-                    cand = posixpath.normpath(posixpath.join(posixpath.dirname(rel), mod.replace(".", "/") + ".py"))
-                    if self._is_repo_file(cand):
+                    cand = _resolve_rel_graph_path(rel, mod.replace(".", "/") + ".py")
+                    if cand and self._is_repo_file(cand):
                         self.add_edge(file_node, f"file:{cand}", "imports", file=rel, line=node.lineno)
 
         # Repo file path references in scripts (e.g. api/contract/registry.json, docs/PRD.md)
@@ -2104,21 +2519,20 @@ class GraphBuilder:
             for m in JS_IMPORT_RE.finditer(line):
                 target = m.group(1)
                 if target.startswith("."):
-                    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(rel), target))
                     for ext in ("", ".js", ".mjs", ".cjs"):
-                        if self._is_repo_file(resolved + ext):
-                            self.add_edge(file_node, f"file:{resolved + ext}", "imports", file=rel, line=lineno)
+                        cand = _resolve_rel_graph_path(rel, target + ext)
+                        if cand and self._is_repo_file(cand):
+                            self.add_edge(file_node, f"file:{cand}", "imports", file=rel, line=lineno)
                             break
 
     def _extract_markdown(self, file_node, rel, text, unit, role):
         if rel == "CHANGELOG.md":
             return
-        parent = posixpath.dirname(rel)
         for target in set(MD_LINK_RE.findall(text)):
             if "://" in target or target.startswith(("mailto:", "#")):
                 continue
-            resolved = posixpath.normpath(posixpath.join(parent, target)) if parent else posixpath.normpath(target)
-            if resolved != rel and self._is_repo_file(resolved):
+            resolved = _resolve_rel_graph_path(rel, target)
+            if resolved and resolved != rel and self._is_repo_file(resolved):
                 self.add_edge(file_node, f"file:{resolved}", "links_to", file=rel)
 
     # --- Pass 2: cross-file symbol, inheritance, and test resolution -------
@@ -2183,17 +2597,25 @@ class GraphBuilder:
             fnode = self.nodes.get(f"file:{rel}")
             if not fnode or fnode["metadata"].get("role") != "test":
                 continue
-            name = PurePosixPath(rel).name
+            raw_rel = _decode_repo_rel_path(rel)
+            if not raw_rel:
+                continue
+            name_bytes = posixpath.basename(raw_rel)
+            name = PurePosixPath(_strip_non_utf8_prefix(rel)).name
             candidates = []
-            # Python: scripts/test_foo.py -> scripts/foo.py
-            if name.startswith("test_") and rel.endswith(".py"):
-                base = posixpath.join(posixpath.dirname(rel), name[len("test_"):])
-                candidates.append(base)
+            # Python: scripts/test_foo.py -> scripts/foo.py (byte-safe for non-UTF-8 keys)
+            if name_bytes.startswith(b"test_") and name_bytes.endswith(b".py"):
+                base = _sibling_graph_path(rel, lambda nb: nb[len(b"test_"):])
+                if base:
+                    candidates.append(base)
             # Shell: scripts/test_foo.sh -> scripts/foo.sh or scripts/foo.py
-            if name.startswith("test_") and rel.endswith(".sh"):
-                stem = name[len("test_"):-3]
-                candidates.append(posixpath.join(posixpath.dirname(rel), stem + ".sh"))
-                candidates.append(posixpath.join(posixpath.dirname(rel), stem + ".py"))
+            if name_bytes.startswith(b"test_") and name_bytes.endswith(b".sh"):
+                cand_sh = _sibling_graph_path(rel, lambda nb: nb[len(b"test_"):-3] + b".sh")
+                cand_py = _sibling_graph_path(rel, lambda nb: nb[len(b"test_"):-3] + b".py")
+                if cand_sh:
+                    candidates.append(cand_sh)
+                if cand_py:
+                    candidates.append(cand_py)
             # Ruby: <unit>/test/<subpath>/<name>_test.rb -> lib/ or app/
             if rel.endswith("_test.rb") and "/test/" in rel:
                 prefix, rest = rel.split("/test/", 1)
@@ -2251,14 +2673,14 @@ class GraphBuilder:
             try:
                 root_fd = _open_root_dir_fd(self.root)
             except OSError as exc:
+                if exc.errno in _FD_EXHAUSTION_ERRNOS:
+                    raise
                 raise ValueError(f"Unable to open repository root directory {self.root}: {exc}") from exc
             try:
-                root_st = os.fstat(root_fd)
                 if tracked is None:
-                    tracked = git_tracked_files(self.root)
+                    tracked = git_tracked_files(self.root, root_fd=root_fd)
                 if head_sha is None:
-                    head_sha = git_head_sha(self.root)
-                _verify_root_unchanged(self.root, root_st)
+                    head_sha = git_head_sha(self.root, root_fd=root_fd)
                 if file_stats is None or files_fp is None or full_fp is None or file_bytes is None:
                     file_stats, files_fp, full_fp, file_bytes = scan_repo_files(
                         self.root, tracked, git_head=head_sha, collect_bytes=True, root_fd=root_fd
@@ -2375,18 +2797,114 @@ def _is_recoverable_corrupt_sqlite(db_path):
             pass
 
 
+def _open_parent_dir_fd(parent):
+    abs_parent = Path(os.path.abspath(str(parent)))
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    flags = dir_flags if abs_parent in _DARWIN_OS_ROOT_SYMLINKS else (dir_flags | getattr(os, "O_NOFOLLOW", 0))
+    return os.open(str(parent), flags)
+
+
 def _unlink_corrupt_cache_and_sidecars(db_path):
-    for suffix in ("", "-wal", "-shm", "-journal"):
-        p = Path(str(db_path) + suffix)
-        try:
-            st = os.lstat(p)
-        except FileNotFoundError:
-            continue
-        if stat.S_ISREG(st.st_mode):
+    db_path = Path(db_path)
+    try:
+        parent_fd = _open_parent_dir_fd(db_path.parent)
+    except OSError:
+        return
+    try:
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            name = db_path.name + suffix
             try:
-                os.unlink(p)
+                st = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
             except OSError:
-                pass
+                continue
+            if stat.S_ISREG(st.st_mode):
+                try:
+                    os.unlink(name, dir_fd=parent_fd)
+                except OSError:
+                    pass
+    finally:
+        try:
+            os.close(parent_fd)
+        except OSError:
+            pass
+
+
+def _cleanup_stale_init_dirs(db_path):
+    """Remove abandoned `.init-*` staging directories while holding `_acquire_db_lock`.
+
+    Every operation is descriptor-pinned with `O_NOFOLLOW`, owner/mode checks,
+    and `(st_dev, st_ino)` identity verification before unlinking or rmdir.
+    """
+    db_path = Path(db_path)
+    prefix = f".{db_path.name}.init-"
+    try:
+        dst_fd = _open_parent_dir_fd(db_path.parent)
+    except OSError:
+        return
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    uid = os.geteuid() if hasattr(os, "geteuid") else None
+    try:
+        try:
+            entries = os.listdir(dst_fd)
+        except OSError:
+            return
+        for name in entries:
+            if not name.startswith(prefix):
+                continue
+            try:
+                lst = os.stat(name, dir_fd=dst_fd, follow_symlinks=False)
+            except OSError:
+                continue
+            if not stat.S_ISDIR(lst.st_mode):
+                continue
+            if (lst.st_mode & 0o077) != 0:
+                continue
+            if uid is not None and lst.st_uid != uid:
+                continue
+            try:
+                sfd = os.open(name, dir_flags, dir_fd=dst_fd)
+            except OSError:
+                continue
+            try:
+                fst = os.fstat(sfd)
+                if (
+                    not stat.S_ISDIR(fst.st_mode)
+                    or (fst.st_dev, fst.st_ino) != (lst.st_dev, lst.st_ino)
+                    or (fst.st_mode & 0o077) != 0
+                    or (uid is not None and fst.st_uid != uid)
+                ):
+                    continue
+                for fname in ("graph.sqlite", "graph.sqlite-wal", "graph.sqlite-shm", "graph.sqlite-journal"):
+                    try:
+                        cst = os.stat(fname, dir_fd=sfd, follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if stat.S_ISREG(cst.st_mode):
+                        try:
+                            os.unlink(fname, dir_fd=sfd)
+                        except OSError:
+                            pass
+                try:
+                    cur_st = os.stat(name, dir_fd=dst_fd, follow_symlinks=False)
+                except OSError:
+                    continue
+                if (cur_st.st_dev, cur_st.st_ino) == (fst.st_dev, fst.st_ino):
+                    try:
+                        os.rmdir(name, dir_fd=dst_fd)
+                    except OSError:
+                        pass
+            finally:
+                try:
+                    os.close(sfd)
+                except OSError:
+                    pass
+    finally:
+        try:
+            os.close(dst_fd)
+        except OSError:
+            pass
 
 
 def _validate_db_path(root, db_path, check_orphan_sidecars=True):
@@ -2488,22 +3006,60 @@ def _ensure_db_parent_dir(root, db_path):
     _validate_db_path(root, db_path, check_orphan_sidecars=False)
 
 
+def _is_sqlite_lock_error(exc):
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code is not None and (code & 0xFF) in _SQLITE_LOCK_CODES:
+        return True
+    msg = str(exc).lower()
+    return "locked" in msg or "busy" in msg
+
+
+def _is_sqlite_corruption_error(exc):
+    if _is_sqlite_lock_error(exc):
+        return False
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code is not None and (code & 0xFF) in _SQLITE_CORRUPT_CODES:
+        return True
+    msg = str(exc).lower()
+    return any(
+        needle in msg
+        for needle in (
+            "file is not a database",
+            "database disk image is malformed",
+            "malformed",
+            "not a database",
+        )
+    )
+
+
+def _raise_typed_sqlite_error(db_path, exc):
+    if _is_sqlite_lock_error(exc):
+        raise LockedDatabaseError(f"Database is locked or busy at {db_path}: {exc}") from exc
+    if _is_sqlite_corruption_error(exc):
+        raise CorruptDatabaseError(f"Corrupted SQLite database at {db_path}: {exc}") from exc
+    raise ForeignDatabaseError(
+        f"Refusing to overwrite unrecognized database at {db_path}: {exc}"
+    ) from exc
+
+
 def _verify_open_db_is_code_graph(conn, db_path):
     """Verify an already-open SQLite connection points to a Leverage code-graph database.
 
-    Inspects `sqlite_master` and `meta` strictly via SQLite (never raw os.open/os.close)
-    on the same connection used for reading or mutating. Unconditionally refuses any
-    0-byte / empty / unrecognized database. Returns `meta_dict`.
+    Inspects `sqlite_master`, `PRAGMA table_info(meta)`, and `meta` strictly via
+    SQLite on the same connection used for reading or mutating. Raises typed
+    subclasses of `ValueError` (`ForeignDatabaseError`, `LockedDatabaseError`,
+    or `CorruptDatabaseError`) so schema mismatches and lock errors are NEVER
+    misclassified as corruption. Returns `meta_dict`.
     """
     try:
         objects = conn.execute("SELECT type, name FROM sqlite_master").fetchall()
         if not objects:
-            raise ValueError(
+            raise ForeignDatabaseError(
                 f"Refusing to overwrite existing SQLite database without code-graph schema: {db_path}"
             )
         tables = {row[1] for row in objects if row[0] == "table"}
         if not {"meta", "files", "nodes", "edges"}.issubset(tables):
-            raise ValueError(
+            raise ForeignDatabaseError(
                 f"Refusing to overwrite existing SQLite database without code-graph schema: {db_path}"
             )
         unexpected = {
@@ -2511,8 +3067,13 @@ def _verify_open_db_is_code_graph(conn, db_path):
             if t not in KNOWN_GRAPH_TABLES and not t.startswith(("sqlite_", "nodes_fts_"))
         }
         if unexpected:
-            raise ValueError(
+            raise ForeignDatabaseError(
                 f"Refusing to overwrite SQLite database with unexpected tables ({', '.join(sorted(unexpected))}): {db_path}"
+            )
+        meta_cols = {row[1] for row in conn.execute("PRAGMA table_info(meta)").fetchall()}
+        if not {"key", "value"}.issubset(meta_cols):
+            raise ForeignDatabaseError(
+                f"Refusing to overwrite existing SQLite database with incompatible meta schema: {db_path}"
             )
         meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
         if meta.get("graph_magic") == GRAPH_MAGIC:
@@ -2527,55 +3088,78 @@ def _verify_open_db_is_code_graph(conn, db_path):
             and "edge_count" in meta
         ):
             return meta
-        raise ValueError(
+        raise ForeignDatabaseError(
             f"Refusing to overwrite existing SQLite database that is not a Leverage code-graph cache: {db_path}"
         )
+    except (ForeignDatabaseError, LockedDatabaseError, CorruptDatabaseError):
+        raise
     except sqlite3.DatabaseError as exc:
-        raise ValueError(
-            f"Refusing to overwrite unrecognized or corrupted database at {db_path}: {exc}"
-        ) from exc
+        _raise_typed_sqlite_error(db_path, exc)
 
 
-def _inspect_existing_db_readonly(db_path):
+def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True):
     """Inspect an existing DB via SQLite without raw fd open/close or modifying the file.
 
-    Returns `(meta_dict, has_current_schema, journal_mode)`.
+    Returns a typed `DbInspection(status, meta, schema_ok, journal_mode, error)`
+    where `status` is one of:
+      - `"ok"`: verified Leverage code-graph cache
+      - `"foreign"`: empty, non-code-graph, schema-incompatible, or inaccessible DB
+      - `"locked"`: database is busy/locked by another connection
+      - `"corrupt"`: SQLite explicitly reported corruption (`SQLITE_CORRUPT`/`SQLITE_NOTADB`)
+      - `"retry_under_lock"`: cleanly-closed WAL DB without `-shm` when `allow_rw_fallback=False`
     """
     db_path = Path(db_path)
+
+    def _run_inspection(conn):
+        conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
+        conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+        meta = _verify_open_db_is_code_graph(conn, db_path)
+        schema_ok = _db_has_current_schema(conn)
+        jm_row = conn.execute("PRAGMA journal_mode").fetchone()
+        journal_mode = str(jm_row[0]).lower() if jm_row else ""
+        return DbInspection("ok", meta, schema_ok, journal_mode, None)
+
+    def _classify_exc(exc):
+        if isinstance(exc, ForeignDatabaseError):
+            return DbInspection("foreign", None, False, "", str(exc))
+        if isinstance(exc, LockedDatabaseError):
+            return DbInspection("locked", None, False, "", str(exc))
+        if isinstance(exc, CorruptDatabaseError):
+            return DbInspection("corrupt", None, False, "", str(exc))
+        if isinstance(exc, sqlite3.DatabaseError):
+            if _is_sqlite_lock_error(exc):
+                return DbInspection("locked", None, False, "", f"Database is locked or busy at {db_path}: {exc}")
+            if _is_sqlite_corruption_error(exc):
+                return DbInspection("corrupt", None, False, "", f"Corrupted SQLite database at {db_path}: {exc}")
+            return DbInspection("foreign", None, False, "", f"Refusing to overwrite unrecognized database at {db_path}: {exc}")
+        return DbInspection("foreign", None, False, "", str(exc))
+
     conn = None
     try:
         try:
-            conn = sqlite3.connect(_sqlite_uri(db_path, "ro"), uri=True, timeout=30.0, isolation_level=None)
-            conn.execute("PRAGMA busy_timeout = 30000")
-            # Probe readability before _verify_open_db_is_code_graph so cleanly-closed
-            # WAL databases without -shm trigger the OperationalError fallback to ?mode=rw.
-            conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
-            meta = _verify_open_db_is_code_graph(conn, db_path)
-            schema_ok = _db_has_current_schema(conn)
-            jm_row = conn.execute("PRAGMA journal_mode").fetchone()
-            journal_mode = str(jm_row[0]).lower() if jm_row else ""
-            return meta, schema_ok, journal_mode
+            conn = _connect_sqlite(db_path, "ro")
+            return _run_inspection(conn)
         except sqlite3.OperationalError as exc:
-            if "unable to open" not in str(exc).lower():
-                raise ValueError(
-                    f"Refusing to overwrite unrecognized or corrupted database at {db_path}: {exc}"
-                ) from exc
-            if conn is not None:
-                conn.close()
-                conn = None
-            # Cleanly-closed WAL databases without -shm cannot open under ?mode=ro;
-            # retry read-only queries over ?mode=rw without mutating schema or journal mode.
-            conn = sqlite3.connect(_sqlite_uri(db_path, "rw"), uri=True, timeout=30.0, isolation_level=None)
-            conn.execute("PRAGMA busy_timeout = 30000")
-            meta = _verify_open_db_is_code_graph(conn, db_path)
-            schema_ok = _db_has_current_schema(conn)
-            jm_row = conn.execute("PRAGMA journal_mode").fetchone()
-            journal_mode = str(jm_row[0]).lower() if jm_row else ""
-            return meta, schema_ok, journal_mode
-        except sqlite3.DatabaseError as exc:
-            raise ValueError(
-                f"Refusing to overwrite unrecognized or corrupted database at {db_path}: {exc}"
-            ) from exc
+            if (
+                not _is_sqlite_lock_error(exc)
+                and not _is_sqlite_corruption_error(exc)
+                and "unable to open" in str(exc).lower()
+            ):
+                if not allow_rw_fallback:
+                    return DbInspection("retry_under_lock", None, False, "", str(exc))
+                if conn is not None:
+                    conn.close()
+                    conn = None
+                # Cleanly-closed WAL databases without -shm cannot open under ?mode=ro;
+                # retry read-only queries over ?mode=rw under lock without mutating schema/mode.
+                try:
+                    conn = _connect_sqlite(db_path, "rw")
+                    return _run_inspection(conn)
+                except (ForeignDatabaseError, LockedDatabaseError, CorruptDatabaseError, sqlite3.DatabaseError) as rw_exc:
+                    return _classify_exc(rw_exc)
+            return _classify_exc(exc)
+        except (ForeignDatabaseError, LockedDatabaseError, CorruptDatabaseError, sqlite3.DatabaseError) as exc:
+            return _classify_exc(exc)
     finally:
         if conn is not None:
             conn.close()
@@ -2737,7 +3321,10 @@ def _ensure_wal_mode(conn):
     """Enable WAL mode on an already-committed, ownership-verified connection and checkpoint."""
     row = conn.execute("PRAGMA journal_mode").fetchone()
     if not row or str(row[0]).lower() != "wal":
-        conn.execute("PRAGMA journal_mode = WAL")
+        res = conn.execute("PRAGMA journal_mode = WAL").fetchone()
+        actual = str(res[0]).lower() if res else ""
+        if actual != "wal":
+            raise RuntimeError(f"Failed to enable WAL journal mode (SQLite returned {actual!r})")
     conn.execute("PRAGMA synchronous = NORMAL")
     # Non-blocking truncate checkpoint: set busy_timeout=0 so concurrent readers are
     # never delayed, while idle rebuilds truncate -wal back to 0 bytes immediately.
@@ -2748,31 +3335,84 @@ def _ensure_wal_mode(conn):
         pass
     finally:
         try:
-            conn.execute("PRAGMA busy_timeout = 30000")
+            conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
         except sqlite3.OperationalError:
             pass
+
+
+def _verify_stage_dir_identity(dst_fd, stage_name, expected_st):
+    try:
+        cur = os.stat(stage_name, dir_fd=dst_fd, follow_symlinks=False)
+    except OSError as exc:
+        raise ValueError(f"Staging directory {stage_name!r} disappeared during database initialization") from exc
+    if not stat.S_ISDIR(cur.st_mode) or (cur.st_dev, cur.st_ino) != (expected_st.st_dev, expected_st.st_ino):
+        raise ValueError(f"Staging directory {stage_name!r} was replaced during database initialization")
 
 
 def _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges):
     """Create a brand-new WAL-mode SQLite database in a private 0o700 directory
     and publish it atomically via descriptor-pinned `os.link`.
 
-    SQLite never touches `db_path` or any sidecar (`-journal`/`-wal`/`-shm`) in
-    `db_path.parent` during first creation, eliminating rollback-journal sidecar
-    races, interrupted 0-byte stubs, and post-commit non-WAL windows.
+    Holds open directory descriptors for both destination and staging directories
+    from creation through cleanup, verifies staging directory and file inodes
+    throughout, checks sidecar absence both before and immediately after `os.link`
+    (rolling back only our linked inode if an unexpected sidecar appears), and
+    `fsync`s the destination directory before returning.
     """
     db_path = Path(db_path)
     _validate_db_path(root, db_path, check_orphan_sidecars=True)
     if os.path.lexists(db_path):
         raise ValueError(f"Refusing to overwrite unexpected file at {db_path}")
 
-    priv_dir = Path(tempfile.mkdtemp(prefix=f".{db_path.name}.init-", dir=str(db_path.parent)))
-    tmp_db = priv_dir / "graph.sqlite"
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    dst_fd = _open_parent_dir_fd(db_path.parent)
+    stage_fd = None
+    stage_name = None
+    stage_st = None
     try:
-        conn = sqlite3.connect(_sqlite_uri(tmp_db, "rwc"), uri=True, timeout=30.0, isolation_level=None)
+        for _ in range(16):
+            cand = f".{db_path.name}.init-{secrets.token_hex(8)}"
+            try:
+                os.mkdir(cand, 0o700, dir_fd=dst_fd)
+                stage_name = cand
+                break
+            except FileExistsError:
+                continue
+        if stage_name is None:
+            raise RuntimeError(f"Unable to create unique staging directory for {db_path}")
+
+        stage_fd = os.open(stage_name, dir_flags, dir_fd=dst_fd)
+        stage_st = os.fstat(stage_fd)
+        if not stat.S_ISDIR(stage_st.st_mode) or (stage_st.st_mode & 0o077) != 0:
+            raise ValueError(f"Staging directory {stage_name!r} has unexpected permissions or type")
+        if hasattr(os, "geteuid") and stage_st.st_uid != os.geteuid():
+            raise ValueError(f"Staging directory {stage_name!r} has unexpected owner")
+        _verify_stage_dir_identity(dst_fd, stage_name, stage_st)
+
+        # Pre-create graph.sqlite exclusively via stage_fd so its inode is pinned before SQLite opens it.
+        create_flags = os.O_CREAT | os.O_EXCL | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        tmp_fd = os.open("graph.sqlite", create_flags, 0o600, dir_fd=stage_fd)
         try:
-            conn.execute("PRAGMA busy_timeout = 30000")
-            conn.execute("PRAGMA journal_mode = WAL")
+            staged_db_st = os.fstat(tmp_fd)
+        finally:
+            os.close(tmp_fd)
+        staged_db_inode = (staged_db_st.st_dev, staged_db_st.st_ino)
+
+        tmp_db = db_path.parent / stage_name / "graph.sqlite"
+        _verify_stage_dir_identity(dst_fd, stage_name, stage_st)
+        conn = _connect_sqlite(tmp_db, "rw")
+        try:
+            _verify_stage_dir_identity(dst_fd, stage_name, stage_st)
+            conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
+            page_cnt_row = conn.execute("PRAGMA page_count").fetchone()
+            if not page_cnt_row or page_cnt_row[0] != 0:
+                raise ValueError("Refusing to initialize unexpected non-empty staging database")
+            jm_res = conn.execute("PRAGMA journal_mode = WAL").fetchone()
+            actual_jm = str(jm_res[0]).lower() if jm_res else ""
+            if actual_jm != "wal":
+                raise RuntimeError(
+                    f"Failed to enable WAL journal mode during initial build (SQLite returned {actual_jm!r})"
+                )
             conn.execute("PRAGMA synchronous = NORMAL")
             conn.execute("BEGIN IMMEDIATE")
             try:
@@ -2790,44 +3430,85 @@ def _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges):
         finally:
             conn.close()
 
-        tmp_wal = Path(str(tmp_db) + "-wal")
-        if tmp_wal.exists() and tmp_wal.stat().st_size != 0:
+        _verify_stage_dir_identity(dst_fd, stage_name, stage_st)
+        post_db_st = os.stat("graph.sqlite", dir_fd=stage_fd, follow_symlinks=False)
+        if (
+            not stat.S_ISREG(post_db_st.st_mode)
+            or (post_db_st.st_dev, post_db_st.st_ino) != staged_db_inode
+            or post_db_st.st_size == 0
+        ):
+            raise ValueError("Staged graph database inode or content verification failed before publication")
+
+        try:
+            wal_st = os.stat("graph.sqlite-wal", dir_fd=stage_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            wal_st = None
+        if wal_st is not None and wal_st.st_size != 0:
             raise RuntimeError("WAL file remained non-empty after TRUNCATE checkpoint")
 
         _validate_db_path(root, db_path, check_orphan_sidecars=True)
-        abs_parent = Path(os.path.abspath(str(db_path.parent)))
-        dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-        src_fd = os.open(str(priv_dir), dir_flags | getattr(os, "O_NOFOLLOW", 0))
+        for suffix in ("-wal", "-shm", "-journal"):
+            try:
+                os.stat(db_path.name + suffix, dir_fd=dst_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            raise ValueError(
+                f"Refusing to create database: orphan SQLite sidecar exists at {str(db_path) + suffix}"
+            )
         try:
-            parent_flags = dir_flags if abs_parent in _DARWIN_OS_ROOT_SYMLINKS else (dir_flags | getattr(os, "O_NOFOLLOW", 0))
-            dst_fd = os.open(str(db_path.parent), parent_flags)
+            os.link("graph.sqlite", db_path.name, src_dir_fd=stage_fd, dst_dir_fd=dst_fd)
+        except FileExistsError as exc:
+            raise ValueError(
+                f"Refusing to overwrite unexpected file created concurrently at {db_path}"
+            ) from exc
+
+        # Post-link sidecar verification under lock: if an unrelated sidecar appeared
+        # between the pre-link check and os.link, roll back ONLY our newly linked inode.
+        for suffix in ("-wal", "-shm", "-journal"):
             try:
-                for suffix in ("-wal", "-shm", "-journal"):
-                    try:
-                        os.stat(db_path.name + suffix, dir_fd=dst_fd, follow_symlinks=False)
-                    except FileNotFoundError:
-                        continue
-                    raise ValueError(
-                        f"Refusing to create database: orphan SQLite sidecar exists at {str(db_path) + suffix}"
-                    )
-                try:
-                    os.link("graph.sqlite", db_path.name, src_dir_fd=src_fd, dst_dir_fd=dst_fd)
-                except FileExistsError as exc:
-                    raise ValueError(
-                        f"Refusing to overwrite unexpected file created concurrently at {db_path}"
-                    ) from exc
-            finally:
-                os.close(dst_fd)
-        finally:
-            os.close(src_fd)
+                os.stat(db_path.name + suffix, dir_fd=dst_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            try:
+                pub_st = os.stat(db_path.name, dir_fd=dst_fd, follow_symlinks=False)
+                if (pub_st.st_dev, pub_st.st_ino) == staged_db_inode:
+                    os.unlink(db_path.name, dir_fd=dst_fd)
+            except OSError:
+                pass
+            raise ValueError(
+                f"Refusing to publish database: unexpected SQLite sidecar appeared at {str(db_path) + suffix}"
+            )
+
+        try:
+            os.fsync(dst_fd)
+        except OSError as exc:
+            if exc.errno not in (errno.EINVAL, errno.EBADF, errno.EROFS):
+                raise
     finally:
-        for fname in ("graph.sqlite", "graph.sqlite-wal", "graph.sqlite-shm", "graph.sqlite-journal"):
+        if stage_fd is not None:
+            for fname in ("graph.sqlite", "graph.sqlite-wal", "graph.sqlite-shm", "graph.sqlite-journal"):
+                try:
+                    fst = os.stat(fname, dir_fd=stage_fd, follow_symlinks=False)
+                except OSError:
+                    continue
+                if stat.S_ISREG(fst.st_mode):
+                    try:
+                        os.unlink(fname, dir_fd=stage_fd)
+                    except OSError:
+                        pass
+            if stage_name is not None and stage_st is not None:
+                try:
+                    cur_stage = os.stat(stage_name, dir_fd=dst_fd, follow_symlinks=False)
+                    if stat.S_ISDIR(cur_stage.st_mode) and (cur_stage.st_dev, cur_stage.st_ino) == (stage_st.st_dev, stage_st.st_ino):
+                        os.rmdir(stage_name, dir_fd=dst_fd)
+                except OSError:
+                    pass
             try:
-                (priv_dir / fname).unlink()
+                os.close(stage_fd)
             except OSError:
                 pass
         try:
-            os.rmdir(str(priv_dir))
+            os.close(dst_fd)
         except OSError:
             pass
 
@@ -2836,15 +3517,13 @@ def _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges):
     """Atomically verify ownership and rebuild an existing DB on a single pinned connection."""
     db_path = Path(db_path)
     _validate_db_path(root, db_path, check_orphan_sidecars=True)
-    conn = sqlite3.connect(_sqlite_uri(db_path, "rw"), uri=True, timeout=30.0, isolation_level=None)
+    conn = _connect_sqlite(db_path, "rw")
     try:
         try:
-            conn.execute("PRAGMA busy_timeout = 30000")
+            conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
             conn.execute("BEGIN IMMEDIATE")
         except sqlite3.DatabaseError as exc:
-            raise ValueError(
-                f"Refusing to overwrite unrecognized or corrupted database at {db_path}: {exc}"
-            ) from exc
+            _raise_typed_sqlite_error(db_path, exc)
 
         try:
             _verify_open_db_is_code_graph(conn, db_path)
@@ -2875,19 +3554,19 @@ def write_sqlite_live(root, db_path, meta, file_rows, nodes, edges):
 def open_db(db_path):
     db_path = Path(db_path)
     try:
-        conn = sqlite3.connect(_sqlite_uri(db_path, "rw"), uri=True, timeout=30.0, isolation_level=None)
+        conn = _connect_sqlite(db_path, "rw")
     except sqlite3.OperationalError:
-        conn = sqlite3.connect(_sqlite_uri(db_path, "ro"), uri=True, timeout=30.0, isolation_level=None)
+        conn = _connect_sqlite(db_path, "ro")
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout = 30000")
+    conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
     return conn
 
 
 def _promote_existing_db_to_wal(db_path):
     """Verify ownership on a pinned connection and promote an existing non-WAL DB to WAL."""
-    conn = sqlite3.connect(_sqlite_uri(db_path, "rw"), uri=True, timeout=30.0, isolation_level=None)
+    conn = _connect_sqlite(db_path, "rw")
     try:
-        conn.execute("PRAGMA busy_timeout = 30000")
+        conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
         conn.execute("BEGIN IMMEDIATE")
         try:
             _verify_open_db_is_code_graph(conn, db_path)
@@ -2901,9 +3580,9 @@ def _promote_existing_db_to_wal(db_path):
 
 def _update_existing_db_head(db_path, head_sha, full_fp):
     """Update only git_head and fingerprint on an ownership-verified existing DB."""
-    conn = sqlite3.connect(_sqlite_uri(db_path, "rw"), uri=True, timeout=30.0, isolation_level=None)
+    conn = _connect_sqlite(db_path, "rw")
     try:
-        conn.execute("PRAGMA busy_timeout = 30000")
+        conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
         conn.execute("BEGIN IMMEDIATE")
         try:
             _verify_open_db_is_code_graph(conn, db_path)
@@ -2931,20 +3610,13 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
     _validate_db_path(root, db_path, check_orphan_sidecars=False)
 
     # Fast read-only check without taking the write lock when the DB already exists.
+    # Uses allow_rw_fallback=False so pre-lock readers never create -wal/-shm sidecars
+    # on a concurrently publishing DB; cleanly-closed WAL caches without -shm fall
+    # through to the serialized lock path below.
     if os.path.lexists(db_path):
-        try:
-            meta, schema_ok, journal_mode = _inspect_existing_db_readonly(db_path)
-        except ValueError as exc:
-            # Under `build --force` on the repo's default cache ONLY, allow entering the
-            # write lock to recover a non-empty truncated/corrupted SQLite file (never 0-byte).
-            msg = str(exc).lower()
-            if force and _is_default_cache_path(root, db_path) and ("corrupted" in msg or "unrecognized" in msg):
-                meta = None
-                schema_ok = False
-                journal_mode = ""
-            else:
-                raise
-        if meta is not None:
+        insp = _inspect_existing_db_readonly(db_path, allow_rw_fallback=False)
+        if insp.status == "ok":
+            meta, schema_ok, journal_mode = insp.meta, insp.schema_ok, insp.journal_mode
             if not force and not refresh:
                 _check_schema_compatible_for_query(db_path, meta, schema_ok)
                 return {"action": "skipped", "db": str(db_path)}
@@ -2956,16 +3628,16 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
                 and schema_ok
                 and journal_mode == "wal"
             ):
-                skip_inodes = _db_and_sidecar_inodes(db_path)
+                skip_inodes = _active_sqlite_inodes(db_path)
                 try:
                     root_fd = _open_root_dir_fd(root)
                 except OSError as exc:
+                    if exc.errno in _FD_EXHAUSTION_ERRNOS:
+                        raise
                     raise ValueError(f"Unable to open repository root directory {root}: {exc}") from exc
                 try:
-                    root_st = os.fstat(root_fd)
-                    tracked = git_tracked_files(root)
-                    head_sha = git_head_sha(root)
-                    _verify_root_unchanged(root, root_st)
+                    tracked = git_tracked_files(root, root_fd=root_fd)
+                    head_sha = git_head_sha(root, root_fd=root_fd)
                     _, files_fp, full_fp = compute_file_stats(
                         root, tracked, git_head=head_sha, root_fd=root_fd, skip_inodes=skip_inodes
                     )
@@ -2977,19 +3649,32 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
                     and meta.get("fingerprint") == full_fp
                 ):
                     return {"action": "up_to_date", "db": str(db_path), "meta": meta}
+        elif insp.status == "corrupt":
+            if not (force and _is_default_cache_path(root, db_path)):
+                raise CorruptDatabaseError(insp.error)
+        elif insp.status == "locked":
+            raise LockedDatabaseError(insp.error)
+        elif insp.status == "foreign":
+            raise ForeignDatabaseError(insp.error)
+        # insp.status == "retry_under_lock" falls through to _acquire_db_lock
 
     with _acquire_db_lock(root, db_path):
+        _cleanup_stale_init_dirs(db_path)
         _validate_db_path(root, db_path, check_orphan_sidecars=True)
-        # Under `build --force` on the default cache only, if SQLite itself reports a
-        # non-empty truncated/corrupted SQLite-magic file, unlink and recreate atomically
-        # (never overwriting 0-byte files, arbitrary user files, or valid foreign DBs).
+        # Under `build --force` on the default cache only, if SQLite itself explicitly
+        # reports corruption on a non-empty SQLite-magic file (NEVER foreign, NEVER
+        # locked, NEVER 0-byte), unlink and recreate atomically.
         if force and os.path.lexists(db_path) and _is_default_cache_path(root, db_path):
-            try:
-                _inspect_existing_db_readonly(db_path)
-            except ValueError as exc:
-                msg = str(exc).lower()
-                if ("corrupted" in msg or "unrecognized" in msg) and _is_recoverable_corrupt_sqlite(db_path):
+            insp = _inspect_existing_db_readonly(db_path, allow_rw_fallback=True)
+            if insp.status == "corrupt":
+                if _is_recoverable_corrupt_sqlite(db_path):
                     _unlink_corrupt_cache_and_sidecars(db_path)
+                else:
+                    raise CorruptDatabaseError(insp.error)
+            elif insp.status == "locked":
+                raise LockedDatabaseError(insp.error)
+            elif insp.status == "foreign":
+                raise ForeignDatabaseError(insp.error)
 
         db_exists = os.path.lexists(db_path)
         existing_meta = {}
@@ -2997,23 +3682,30 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
         journal_mode = ""
 
         if db_exists:
-            existing_meta, schema_ok, journal_mode = _inspect_existing_db_readonly(db_path)
+            insp = _inspect_existing_db_readonly(db_path, allow_rw_fallback=True)
+            if insp.status != "ok":
+                if insp.status == "locked":
+                    raise LockedDatabaseError(insp.error)
+                if insp.status == "corrupt":
+                    raise CorruptDatabaseError(insp.error)
+                raise ForeignDatabaseError(insp.error)
+            existing_meta, schema_ok, journal_mode = insp.meta, insp.schema_ok, insp.journal_mode
             if not force and not refresh:
                 _check_schema_compatible_for_query(db_path, existing_meta, schema_ok)
                 return {"action": "skipped", "db": str(db_path)}
 
         # Scan the repository with NO SQLite write connection open, pinning root_fd once
-        # and skipping any inode matching the live DB or its sidecars.
-        skip_inodes = _db_and_sidecar_inodes(db_path)
+        # and skipping any inode matching active in-process SQLite DBs or the target DB.
+        skip_inodes = _active_sqlite_inodes(db_path)
         try:
             root_fd = _open_root_dir_fd(root)
         except OSError as exc:
+            if exc.errno in _FD_EXHAUSTION_ERRNOS:
+                raise
             raise ValueError(f"Unable to open repository root directory {root}: {exc}") from exc
         try:
-            root_st = os.fstat(root_fd)
-            tracked = git_tracked_files(root)
-            head_sha = git_head_sha(root)
-            _verify_root_unchanged(root, root_st)
+            tracked = git_tracked_files(root, root_fd=root_fd)
+            head_sha = git_head_sha(root, root_fd=root_fd)
             file_stats, files_fp, full_fp, file_bytes = scan_repo_files(
                 root,
                 tracked,
@@ -3069,15 +3761,16 @@ def _escape_like(value):
 _GIT_SHA_RE = re.compile(r"^[0-9a-f]{40,64}$")
 
 
-def _resolve_git_commit(root, rev):
+def _resolve_git_commit(root, rev, root_fd=None):
     """Safely resolve a git revision to a verified hex commit SHA."""
     if not isinstance(rev, str) or not rev or rev != rev.strip():
         return None, f"Invalid git revision: {rev!r}"
     if rev.startswith("-") or any(ch in rev for ch in ("\x00", "\n", "\r")):
         return None, f"Refusing unsafe git revision: {rev!r}"
-    proc = subprocess.run(
-        ["git", "-C", str(root), "rev-parse", "--verify", "--end-of-options", f"{rev}^{{commit}}"],
-        capture_output=True,
+    proc = _run_git(
+        root,
+        ["rev-parse", "--verify", "--end-of-options", f"{rev}^{{commit}}"],
+        root_fd=root_fd,
         check=False,
     )
     if proc.returncode != 0:
@@ -3203,6 +3896,12 @@ class CodeGraphQuery:
         q = query.strip()
         if not q or "\x00" in q or limit <= 0:
             return []
+        distinct_terms = list(dict.fromkeys(tok for tok in q.split() if tok))
+        if len(distinct_terms) > MAX_SEARCH_TERMS:
+            raise ValueError(
+                f"Search query exceeds maximum of {MAX_SEARCH_TERMS} distinct terms "
+                f"(got {len(distinct_terms)})"
+            )
         results = []
         seen = set()
 
@@ -3235,16 +3934,14 @@ class CodeGraphQuery:
             if add_rows(exact):
                 return results
 
-            # 2. FTS5 search for pure ASCII alphanumeric/whitespace queries (bounded to
-            # 16 deduplicated tokens and ranked with bm25). Any query containing
-            # non-alphanumeric punctuation/symbols (such as `!`, `?`, `_`, `-`, `.`,
-            # `/`, `:`, `%`, `\`, `"`, `*`, `^`, `(`, `)`) skips FTS5 so unicode61
-            # never strips literal characters or pre-limits lookalike candidates.
+            # 2. FTS5 search for pure ASCII alphanumeric/whitespace queries (all
+            # deduplicated tokens up to MAX_SEARCH_TERMS, ranked with bm25). Any
+            # query containing non-alphanumeric punctuation/symbols skips FTS5 so
+            # unicode61 never strips literal characters or pre-limits lookalikes.
             has_non_alnum = bool(re.search(r"[^A-Za-z0-9\s]", q))
             has_fts = self.conn.execute("SELECT value FROM meta WHERE key = 'has_fts'").fetchone()
             if not has_non_alnum and has_fts and has_fts[0] == "1":
-                raw_tokens = [tok for tok in q.split() if tok]
-                fts_tokens = [f'"{tok}"*' for tok in list(dict.fromkeys(raw_tokens))[:16]]
+                fts_tokens = [f'"{tok}"*' for tok in distinct_terms]
                 if fts_tokens:
                     fts_q = " AND ".join(fts_tokens)
                     try:
@@ -3260,14 +3957,14 @@ class CodeGraphQuery:
                         pass
 
             # 3. Literal substring LIKE search with explicit escaping for %, _, and \.
-            # Multi-word queries require every whitespace-separated token (bounded to 16
-            # unique tokens) to match in SQL WHERE before LIMIT.
-            terms = list(dict.fromkeys(tok for tok in q.split() if tok))[:16]
+            # Every distinct whitespace-separated term (up to MAX_SEARCH_TERMS; over-limit
+            # queries are rejected above rather than silently dropping terms) must match
+            # in SQL WHERE before LIMIT.
             escaped_q = _escape_like(q)
             prefix = f"{escaped_q}%"
             term_clauses = []
             term_params = []
-            for tok in terms:
+            for tok in distinct_terms:
                 like_tok = f"%{_escape_like(tok)}%"
                 term_clauses.append(
                     "(n.name LIKE ? ESCAPE '\\' OR n.qualified_name LIKE ? ESCAPE '\\' "
@@ -3287,10 +3984,20 @@ class CodeGraphQuery:
 
     def resolve_target(self, target, preferred_kinds=None):
         """Resolve a user/agent string (ID, path, op, req, symbol) to matching node IDs."""
-        t = target.strip()
-        if not t:
+        if not isinstance(target, str) or not target:
             return []
         with self._read_snapshot():
+            # Preserve exact IDs (including filenames with significant whitespace) before stripping.
+            raw_row = self.conn.execute("SELECT id FROM nodes WHERE id = ?", (target,)).fetchone()
+            if raw_row:
+                return [raw_row["id"]]
+            raw_file = self.conn.execute("SELECT id FROM nodes WHERE id = ?", (f"file:{target}",)).fetchone()
+            if raw_file:
+                return [raw_file["id"]]
+
+            t = target.strip()
+            if not t:
+                return []
             row = self.conn.execute("SELECT id FROM nodes WHERE id = ?", (t,)).fetchone()
             if row:
                 return [row["id"]]
@@ -3344,8 +4051,11 @@ class CodeGraphQuery:
                 if op_rows:
                     return [r["id"] for r in op_rows]
 
-            # Fallback: top search hit
-            hits = self.search(t, limit=5)
+            # Fallback: top search hit (skip when query exceeds distinct-term cap)
+            try:
+                hits = self.search(t, limit=5)
+            except ValueError:
+                return []
             if preferred_kinds:
                 hits.sort(key=lambda n: 0 if n["kind"] in preferred_kinds else 1)
             return [h["id"] for h in hits[:1]]
@@ -3478,114 +4188,104 @@ class CodeGraphQuery:
             "edges": admitted_edges,
         }
 
-    def impact(self, targets, depth=2):
-        """Compute blast radius (affected files, units, seams, and tests)."""
-        if isinstance(targets, str):
-            targets = [targets]
-        with self._read_snapshot():
-            seed_ids = []
-            unresolved = []
-            for t in targets:
-                ids = self.resolve_target(t)
-                if ids:
-                    seed_ids.extend(ids[:2])
-                else:
-                    unresolved.append(t)
-            seed_ids = list(dict.fromkeys(seed_ids))
-            if not seed_ids:
-                return {"found": False, "targets": targets, "unresolved": unresolved}
+    def _impact_from_seed_ids(self, seed_ids, targets=None, unresolved=None, depth=2):
+        """Compute blast radius directly from exact verified node IDs inside an active read snapshot."""
+        seed_ids = list(dict.fromkeys(seed_ids))
+        unresolved = list(unresolved or [])
+        if not seed_ids:
+            return {"found": False, "targets": list(targets or []), "unresolved": unresolved}
 
-            # Expand seed files to include symbols defined in those files
-            expanded_seeds = set(seed_ids)
-            for sid in list(seed_ids):
-                if sid.startswith("file:"):
-                    for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'defined_in'", (sid,)):
-                        expanded_seeds.add(r["src"])
+        # Expand seed files to include symbols defined in those files
+        expanded_seeds = set(seed_ids)
+        for sid in list(seed_ids):
+            if sid.startswith("file:"):
+                for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'defined_in'", (sid,)):
+                    expanded_seeds.add(r["src"])
 
-            visited = {s: 0 for s in expanded_seeds}
-            queue = collections.deque((s, 0) for s in expanded_seeds)
+        visited = {s: 0 for s in expanded_seeds}
+        queue = collections.deque((s, 0) for s in expanded_seeds)
 
-            # Follow dependency & cross-boundary edges (avoid exploding through shared hubs)
-            SKIP_INBOUND = {"belongs_to", "links_to", "cites_rule", "cites_adr", "emits_event", "opens_hold", "closes_hold"}
-            SEAM_BRIDGE_KINDS = {"handled_by", "routed_to", "executes_command"}
-            while queue:
-                cur, d = queue.popleft()
-                if d >= depth:
+        # Follow dependency & cross-boundary edges (avoid exploding through shared hubs)
+        SKIP_INBOUND = {"belongs_to", "links_to", "cites_rule", "cites_adr", "emits_event", "opens_hold", "closes_hold"}
+        SEAM_BRIDGE_KINDS = {"handled_by", "routed_to", "executes_command"}
+        while queue:
+            cur, d = queue.popleft()
+            if d >= depth:
+                continue
+            # Inbound: who depends on cur?
+            for r in self.conn.execute("SELECT src, kind FROM edges WHERE dst = ?", (cur,)):
+                if r["kind"] in SKIP_INBOUND or r["src"].startswith("unit:"):
                     continue
-                # Inbound: who depends on cur?
-                for r in self.conn.execute("SELECT src, kind FROM edges WHERE dst = ?", (cur,)):
-                    if r["kind"] in SKIP_INBOUND or r["src"].startswith("unit:"):
-                        continue
-                    # Don't fan out from a shared controller file reached indirectly into unrelated ops
-                    if d > 0 and cur.startswith("file:") and r["kind"] == "handled_by":
-                        continue
-                    step = 0 if (r["kind"] in SEAM_BRIDGE_KINDS and r["src"].startswith(("command:", "op:", "route:"))) else 1
-                    next_d = d + step
-                    if next_d <= depth and (r["src"] not in visited or next_d < visited[r["src"]]):
-                        visited[r["src"]] = next_d
-                        if step == 0:
-                            queue.appendleft((r["src"], next_d))
-                        else:
-                            queue.append((r["src"], next_d))
-                # Outbound structural seams (op -> route/command -> entry -> event, generator -> generated)
-                for r in self.conn.execute(
-                    "SELECT dst, kind FROM edges WHERE src = ? AND kind IN "
-                    "('routed_to', 'executes_command', 'handled_by', 'emits_event', 'triggers_hook', 'generates', 'dispatches_command', 'maps_table')",
-                    (cur,),
-                ):
-                    if d > 0 and r["kind"] == "dispatches_command":
-                        continue
-                    step = 0 if (r["kind"] in SEAM_BRIDGE_KINDS and r["dst"].startswith(("command:", "op:", "route:"))) else 1
-                    next_d = d + step
-                    if next_d <= depth and (r["dst"] not in visited or next_d < visited[r["dst"]]):
-                        visited[r["dst"]] = next_d
-                        if step == 0:
-                            queue.appendleft((r["dst"], next_d))
-                        else:
-                            queue.append((r["dst"], next_d))
+                # Don't fan out from a shared controller file reached indirectly into unrelated ops
+                if d > 0 and cur.startswith("file:") and r["kind"] == "handled_by":
+                    continue
+                step = 0 if (r["kind"] in SEAM_BRIDGE_KINDS and r["src"].startswith(("command:", "op:", "route:"))) else 1
+                next_d = d + step
+                if next_d <= depth and (r["src"] not in visited or next_d < visited[r["src"]]):
+                    visited[r["src"]] = next_d
+                    if step == 0:
+                        queue.appendleft((r["src"], next_d))
+                    else:
+                        queue.append((r["src"], next_d))
+            # Outbound structural seams (op -> route/command -> entry -> event, generator -> generated)
+            for r in self.conn.execute(
+                "SELECT dst, kind FROM edges WHERE src = ? AND kind IN "
+                "('routed_to', 'executes_command', 'handled_by', 'emits_event', 'triggers_hook', 'generates', 'dispatches_command', 'maps_table')",
+                (cur,),
+            ):
+                if d > 0 and r["kind"] == "dispatches_command":
+                    continue
+                step = 0 if (r["kind"] in SEAM_BRIDGE_KINDS and r["dst"].startswith(("command:", "op:", "route:"))) else 1
+                next_d = d + step
+                if next_d <= depth and (r["dst"] not in visited or next_d < visited[r["dst"]]):
+                    visited[r["dst"]] = next_d
+                    if step == 0:
+                        queue.appendleft((r["dst"], next_d))
+                    else:
+                        queue.append((r["dst"], next_d))
 
-            affected_files = set()
-            affected_tests = set()
-            affected_units = set()
-            affected_ops = set()
-            affected_cmds = set()
-            affected_events = set()
-            affected_reqs = set()
-            affected_tables = set()
+        affected_files = set()
+        affected_tests = set()
+        affected_units = set()
+        affected_ops = set()
+        affected_cmds = set()
+        affected_events = set()
+        affected_reqs = set()
+        affected_tables = set()
 
-            file_roles = dict(self.conn.execute("SELECT path, role FROM files").fetchall())
-            visited_ids = list(visited.keys())
-            for offset in range(0, len(visited_ids), 500):
-                chunk = visited_ids[offset:offset + 500]
-                placeholders = ",".join("?" * len(chunk))
-                for r in self.conn.execute(
-                    f"SELECT id, kind, name, qualified_name, file, unit, metadata_json FROM nodes WHERE id IN ({placeholders})",
-                    chunk,
-                ):
-                    k = r["kind"]
-                    if r["unit"]:
-                        affected_units.add(r["unit"])
-                    if k == "file":
-                        meta = json.loads(r["metadata_json"] or "{}")
-                        if meta.get("role") == "test":
-                            affected_tests.add(r["file"])
-                        else:
-                            affected_files.add(r["file"])
-                    elif k == "symbol" and r["file"]:
-                        if file_roles.get(r["file"]) == "test":
-                            affected_tests.add(r["file"])
-                        else:
-                            affected_files.add(r["file"])
-                    elif k == "operation":
-                        affected_ops.add(r["name"])
-                    elif k == "command":
-                        affected_cmds.add(r["name"])
-                    elif k == "event":
-                        affected_events.add(r["name"])
-                    elif k == "requirement":
-                        affected_reqs.add(r["name"])
-                    elif k == "table":
-                        affected_tables.add(r["qualified_name"])
+        file_roles = dict(self.conn.execute("SELECT path, role FROM files").fetchall())
+        visited_ids = list(visited.keys())
+        for offset in range(0, len(visited_ids), 500):
+            chunk = visited_ids[offset:offset + 500]
+            placeholders = ",".join("?" * len(chunk))
+            for r in self.conn.execute(
+                f"SELECT id, kind, name, qualified_name, file, unit, metadata_json FROM nodes WHERE id IN ({placeholders})",
+                chunk,
+            ):
+                k = r["kind"]
+                if r["unit"]:
+                    affected_units.add(r["unit"])
+                if k == "file":
+                    meta = json.loads(r["metadata_json"] or "{}")
+                    if meta.get("role") == "test":
+                        affected_tests.add(r["file"])
+                    else:
+                        affected_files.add(r["file"])
+                elif k == "symbol" and r["file"]:
+                    if file_roles.get(r["file"]) == "test":
+                        affected_tests.add(r["file"])
+                    else:
+                        affected_files.add(r["file"])
+                elif k == "operation":
+                    affected_ops.add(r["name"])
+                elif k == "command":
+                    affected_cmds.add(r["name"])
+                elif k == "event":
+                    affected_events.add(r["name"])
+                elif k == "requirement":
+                    affected_reqs.add(r["name"])
+                elif k == "table":
+                    affected_tables.add(r["qualified_name"])
 
         return {
             "found": True,
@@ -3602,78 +4302,163 @@ class CodeGraphQuery:
             "tests_to_run": sorted(affected_tests),
         }
 
+    def impact(self, targets, depth=2):
+        """Compute blast radius (affected files, units, seams, and tests)."""
+        if isinstance(targets, str):
+            targets = [targets]
+        with self._read_snapshot():
+            seed_ids = []
+            unresolved = []
+            for t in targets:
+                ids = self.resolve_target(t)
+                if ids:
+                    seed_ids.extend(ids[:2])
+                else:
+                    unresolved.append(t)
+            return self._impact_from_seed_ids(seed_ids, targets=targets, unresolved=unresolved, depth=depth)
+
     def changed_impact(self, base="origin/main", depth=2):
-        base_sha, err = _resolve_git_commit(self.root, base)
-        if err is not None:
-            return {"found": False, "base": base, "error": err, "changed_files": [], "impact": None}
-        head_sha, head_err = _resolve_git_commit(self.root, "HEAD")
-        if head_err is not None:
-            return {"found": False, "base": base, "error": head_err, "changed_files": [], "impact": None}
+        try:
+            root_fd = _open_root_dir_fd(self.root)
+        except OSError as exc:
+            if exc.errno in _FD_EXHAUSTION_ERRNOS:
+                raise
+            return {"found": False, "base": base, "error": f"Unable to open repository root: {exc}", "changed_files": [], "impact": None}
+        try:
+            base_sha, err = _resolve_git_commit(self.root, base, root_fd=root_fd)
+            if err is not None:
+                return {"found": False, "base": base, "error": err, "changed_files": [], "impact": None}
+            head_sha, head_err = _resolve_git_commit(self.root, "HEAD", root_fd=root_fd)
+            if head_err is not None:
+                return {"found": False, "base": base, "error": head_err, "changed_files": [], "impact": None}
 
-        changed = set()
-        for cmd in (
-            ["git", "-C", str(self.root), "diff", "--name-only", "-z", f"{base_sha}...{head_sha}", "--"],
-            ["git", "-C", str(self.root), "diff", "--name-only", "-z", "--"],
-            ["git", "-C", str(self.root), "diff", "--name-only", "-z", "--cached", "--"],
-        ):
-            proc = subprocess.run(cmd, capture_output=True, check=False)
-            if proc.returncode != 0:
-                git_err = proc.stderr.decode("utf-8", errors="replace").strip() or f"git diff exited with {proc.returncode}"
-                return {"found": False, "base": base, "error": git_err, "changed_files": [], "impact": None}
-            changed.update(_parse_git_z_paths(proc.stdout))
+            changed = set()
+            git_deleted = set()
+            for git_args in (
+                ["diff", "--name-status", "-z", f"{base_sha}...{head_sha}", "--"],
+                ["diff", "--name-status", "-z", "--cached", "--"],
+                ["diff", "--name-status", "-z", "--"],
+            ):
+                proc = _run_git(self.root, git_args, root_fd=root_fd, check=False)
+                if proc.returncode != 0:
+                    git_err = proc.stderr.decode("utf-8", errors="replace").strip() or f"git diff exited with {proc.returncode}"
+                    return {"found": False, "base": base, "error": git_err, "changed_files": [], "impact": None}
+                ch, dl = _parse_git_z_name_status(proc.stdout)
+                changed.update(ch)
+                git_deleted.update(dl)
 
-        if not changed:
-            return {"found": True, "base": base, "base_sha": base_sha, "changed_files": [], "impact": None}
+            if not changed:
+                return {"found": True, "base": base, "base_sha": base_sha, "changed_files": [], "impact": None}
 
-        sorted_changed = sorted(changed)
+            sorted_changed = sorted(changed)
+            disk_states = {}
+            for rel in sorted_changed:
+                state, _ = _lstat_repo_path(root_fd, rel)
+                disk_states[rel] = state
+        finally:
+            os.close(root_fd)
+
         deleted_files = []
-        existing_changed = []
+        existing_seed_ids = []
         deleted_seeds = []
         with self._read_snapshot():
             for rel in sorted_changed:
-                if self.conn.execute("SELECT 1 FROM nodes WHERE id = ?", (f"file:{rel}",)).fetchone():
-                    existing_changed.append(rel)
-                else:
+                fid = f"file:{rel}"
+                has_node = self.conn.execute("SELECT 1 FROM nodes WHERE id = ?", (fid,)).fetchone() is not None
+                if has_node:
+                    existing_seed_ids.append(fid)
+                if rel in git_deleted and disk_states.get(rel) == "missing":
                     deleted_files.append(rel)
 
             # For deleted files no longer in the live graph, infer still-present graph seeds
-            # (commands, events, routes, or convention-named test files) so deletions still
-            # report their downstream blast radius instead of returning found=False.
+            # (commands, events, routes, or convention-named test files) inside the SAME
+            # read snapshot so concurrent rebuilds cannot shift graph generations mid-call.
+            existing_seed_set = set(existing_seed_ids)
             for rel in deleted_files:
-                norm_rel = _strip_non_utf8_prefix(rel)
-                stem = PurePosixPath(norm_rel).stem
+                if f"file:{rel}" in existing_seed_set:
+                    continue
+                raw = _decode_repo_rel_path(rel)
+                if not raw:
+                    continue
+                name_bytes = posixpath.basename(raw)
+                is_non_utf8 = rel.startswith(NON_UTF8_PATH_PREFIX)
                 cands = []
-                if norm_rel.startswith("api/lib/leverage/transitions/entries/") and norm_rel.endswith(".rb"):
+                if (
+                    not is_non_utf8
+                    and rel.startswith("api/lib/leverage/transitions/entries/")
+                    and rel.endswith(".rb")
+                ):
+                    stem = PurePosixPath(rel).stem
                     cands.append(f"command:{stem}")
                     cands.append(f"file:api/test/engine/entries/{stem}_test.rb")
-                elif norm_rel.startswith("api/app/controllers/") and norm_rel.endswith("_controller.rb"):
-                    ctrl = norm_rel[len("api/app/controllers/"):-len("_controller.rb")]
+                elif (
+                    not is_non_utf8
+                    and rel.startswith("api/app/controllers/")
+                    and rel.endswith("_controller.rb")
+                ):
+                    ctrl = rel[len("api/app/controllers/"):-len("_controller.rb")]
                     for r in self.conn.execute(
                         "SELECT id FROM nodes WHERE kind = 'route' AND name LIKE ? ESCAPE '\\'",
                         (f"{_escape_like(ctrl)}#%",),
                     ):
                         cands.append(r["id"])
-                elif norm_rel.endswith(".rb") and not norm_rel.endswith("_test.rb"):
-                    for r in self.conn.execute(
-                        "SELECT id FROM nodes WHERE kind = 'file' AND file LIKE ? ESCAPE '\\'",
-                        (f"%/{_escape_like(stem)}_test.rb",),
-                    ):
+                elif name_bytes.endswith(b".rb") and not name_bytes.endswith(b"_test.rb"):
+                    stem_bytes = name_bytes[:-3]
+                    if is_non_utf8:
+                        suffix = urllib.parse.quote_from_bytes(stem_bytes, safe="/._-") + "_test.rb"
+                        esc_suffix = _escape_like(suffix)
+                        rows = self.conn.execute(
+                            "SELECT id FROM nodes WHERE kind = 'file' "
+                            "AND (file LIKE ? ESCAPE '\\' OR file = ?)",
+                            (f"{NON_UTF8_PATH_PREFIX}%/{esc_suffix}", f"{NON_UTF8_PATH_PREFIX}{suffix}"),
+                        )
+                    else:
+                        suffix = stem_bytes.decode("utf-8") + "_test.rb"
+                        esc_suffix = _escape_like(suffix)
+                        rows = self.conn.execute(
+                            "SELECT id FROM nodes WHERE kind = 'file' "
+                            "AND file NOT LIKE ? ESCAPE '\\' "
+                            "AND (file LIKE ? ESCAPE '\\' OR file = ?)",
+                            (f"{NON_UTF8_PATH_PREFIX}%", f"%/{esc_suffix}", suffix),
+                        )
+                    for r in rows:
                         cands.append(r["id"])
-                elif norm_rel.endswith(".swift") and not norm_rel.endswith("Tests.swift"):
-                    for r in self.conn.execute(
-                        "SELECT id FROM nodes WHERE kind = 'file' AND file LIKE ? ESCAPE '\\'",
-                        (f"%/{_escape_like(stem)}Tests.swift",),
-                    ):
+                elif name_bytes.endswith(b".swift") and not name_bytes.endswith(b"Tests.swift"):
+                    stem_bytes = name_bytes[:-6]
+                    if is_non_utf8:
+                        suffix = urllib.parse.quote_from_bytes(stem_bytes, safe="/._-") + "Tests.swift"
+                        esc_suffix = _escape_like(suffix)
+                        rows = self.conn.execute(
+                            "SELECT id FROM nodes WHERE kind = 'file' "
+                            "AND (file LIKE ? ESCAPE '\\' OR file = ?)",
+                            (f"{NON_UTF8_PATH_PREFIX}%/{esc_suffix}", f"{NON_UTF8_PATH_PREFIX}{suffix}"),
+                        )
+                    else:
+                        suffix = stem_bytes.decode("utf-8") + "Tests.swift"
+                        esc_suffix = _escape_like(suffix)
+                        rows = self.conn.execute(
+                            "SELECT id FROM nodes WHERE kind = 'file' "
+                            "AND file NOT LIKE ? ESCAPE '\\' "
+                            "AND (file LIKE ? ESCAPE '\\' OR file = ?)",
+                            (f"{NON_UTF8_PATH_PREFIX}%", f"%/{esc_suffix}", suffix),
+                        )
+                    for r in rows:
                         cands.append(r["id"])
-                elif norm_rel.endswith(".py") and not PurePosixPath(norm_rel).name.startswith("test_"):
-                    test_py = posixpath.join(posixpath.dirname(norm_rel), f"test_{PurePosixPath(norm_rel).name}")
-                    cands.append(f"file:{test_py}")
+                elif name_bytes.endswith(b".py") and not name_bytes.startswith(b"test_"):
+                    test_py = _sibling_graph_path(rel, lambda nb: b"test_" + nb)
+                    if test_py:
+                        cands.append(f"file:{test_py}")
                 for cid in cands:
                     if self.conn.execute("SELECT 1 FROM nodes WHERE id = ?", (cid,)).fetchone():
                         deleted_seeds.append(cid)
 
-        impact_targets = existing_changed + list(dict.fromkeys(deleted_seeds))
-        res = self.impact(impact_targets, depth=depth) if impact_targets else None
+            all_seed_ids = list(dict.fromkeys(existing_seed_ids + deleted_seeds))
+            res = (
+                self._impact_from_seed_ids(all_seed_ids, targets=all_seed_ids, depth=depth)
+                if all_seed_ids
+                else None
+            )
+
         out = {
             "found": True,
             "base": base,

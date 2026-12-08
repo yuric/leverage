@@ -48,6 +48,8 @@ MAX_ARG_STR_LEN = 2048
 MAX_IMPACT_TARGETS = 50
 _EOF = object()
 _DIGITS_RE = re.compile(rb"^[0-9]+$")
+# RFC 9110 Section 5.6.2 field-name token grammar (1*tchar followed by ':').
+_LSP_HEADER_RE = re.compile(rb"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+\s*:")
 
 
 class FrameError(Exception):
@@ -314,6 +316,14 @@ def validate_tool_arguments(name, arguments):
         if not base or base != base.strip() or base.startswith("-") or any(c in base for c in ("\x00", "\n", "\r")):
             raise InvalidToolParams(f"Invalid git base revision: {base!r}")
 
+    if name == "graph_search":
+        distinct_terms = list(dict.fromkeys(tok for tok in clean["query"].split() if tok))
+        if len(distinct_terms) > CG.MAX_SEARCH_TERMS:
+            raise InvalidToolParams(
+                f"Argument 'query' exceeds maximum of {CG.MAX_SEARCH_TERMS} distinct terms "
+                f"(got {len(distinct_terms)})"
+            )
+
     return clean
 
 
@@ -537,7 +547,7 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
         if not line:
             return _EOF, "jsonl"
         if len(line) > max_frame_bytes:
-            is_lsp_hdr = bool(re.match(rb"^[A-Za-z][A-Za-z0-9-]*\s*:", line.lstrip()))
+            is_lsp_hdr = bool(_LSP_HEADER_RE.match(line.lstrip()))
             raise FrameError(
                 f"Frame exceeds maximum size ({max_frame_bytes} bytes)",
                 code=-32700,
@@ -548,7 +558,7 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
         if not stripped:
             continue
 
-        if re.match(rb"^[A-Za-z][A-Za-z0-9-]*\s*:", stripped):
+        if _LSP_HEADER_RE.match(stripped):
             if len(line) > MAX_HEADER_LINE_BYTES:
                 raise FrameError("Header line exceeds maximum size", code=-32700, framing="lsp", fatal=True)
             headers = [stripped]
@@ -560,7 +570,10 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
                     raise FrameError("Header line exceeds maximum size", code=-32700, framing="lsp", fatal=True)
                 if hdr in (b"\r\n", b"\n"):
                     break
-                headers.append(hdr.strip())
+                hdr_stripped = hdr.strip()
+                if not _LSP_HEADER_RE.match(hdr_stripped):
+                    raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
+                headers.append(hdr_stripped)
             else:
                 raise FrameError("Too many headers in frame", code=-32600, framing="lsp", fatal=True)
 
