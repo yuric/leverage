@@ -74,9 +74,10 @@ Install the public beta, `v0.1.0-beta.11`, the newest supported beta
 2. Choose Download for Mac at <https://ageoflever.com/download/mac>. The
    marketing page shows the button once the
    [release manifest](https://ageoflever.com/.well-known/leverage-releases.json)
-   names an approved build; if the installer is unavailable, request beta
-   access from the page. Open the disk image in Finder, drag Leverage into
-   Applications and open it from Applications. Keep Gatekeeper on.
+   names an approved build; if no approved installer is available, the link
+   shows an availability notice with installation help. Open the disk image in
+   Finder, drag Leverage into Applications and open it from Applications. Keep
+   Gatekeeper on.
 3. The first time you open your board, sign in online with a verified
    Leverage account. If you have none,
    [sign up](https://accounts.ageoflever.com/signup) and verify your email.

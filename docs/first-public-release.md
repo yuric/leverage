@@ -22,7 +22,7 @@ notarized, tested on a separate Apple Silicon Mac, published as a GitHub prerele
 an anonymous download. Its installation rehearsal ends at the hosted
 sign-in screen on CAIO. The marketing homepage offers **Sign up** at both
 `ageoflever.com` and `www.ageoflever.com`, independently of the release-gated
-Mac download and beta access request. Signup opens
+Mac download. Signup opens
 `https://accounts.ageoflever.com/signup`. The first-user invitation still has
 its own release gate.
 
