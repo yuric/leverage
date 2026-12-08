@@ -22,6 +22,11 @@ class RequestLimit < ApplicationRecord
     where(id: key(scope, value)).where("expires_at > ? AND attempts >= ?", Time.current, maximum).exists?
   end
 
+  # Ends the value's current window, as if it had used none of its attempts.
+  def self.clear!(scope, value)
+    where(id: key(scope, value)).delete_all
+  end
+
   def self.count!(scope, value)
     reserve(scope, value, 2**31 - 1)
   end

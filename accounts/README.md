@@ -222,13 +222,26 @@ Verification links require the original signup password. A mailbox owner who
 did not choose that password can recover the account with a fresh email link.
 A password change revokes every session and preserves the identity UUID.
 
+Wrong passwords are limited to 10 in 15 minutes per client address, and to
+10 in 15 minutes per account, counted across every address
+([ADR 0050](../docs/adr/0050-limiting-sign-in-guesses-per-account.md)).
+Only failures count. A successful sign-in or a completed password reset
+gives the client a device token: an encrypted cookie in the browser, and
+`device_token` in the reply for the Mac, which keeps it in the Keychain.
+An attempt with a valid device token for the account it names is limited
+per address only. A token lasts 180 days, each sign-in issues a fresh one,
+and a password reset ends every earlier one. While the account's limit is
+in force, a client without a token waits for the window to end or resets
+the password; a completed reset also ends the account's window.
+
 `/account` also links to `/account_deletion/new`, which explains what is
 deleted and what stays on the Mac. Deletion needs a signed-in session, the
 current password and an explicit confirmation. It removes the account row,
 and the database removes every browser and native session and every unused
 workspace grant in the same transaction. A confirmation email goes to the
 address, which is kept in `account_deletion_notices` only until that email
-is delivered. Wrong passwords use the client's sign-in failure allowance.
+is delivered. Wrong passwords use the sign-in failure allowances, the
+client address's and, without the account's device token, the account's.
 The address can sign up again as a new account with a new UUID, which
 cannot open a workspace bound to the deleted one.
 
@@ -301,13 +314,14 @@ header only. Errors have a string `error` field.
 | Method and path | Request | Success |
 | --- | --- | --- |
 | `POST /registration` | `registration` with `email_address` and `password` | 202 with a neutral message |
-| `POST /session` | `session` with `email_address` and `password` | 201 with `token` and `user` |
+| `POST /session` | `session` with `email_address`, `password` and, when the Mac holds one, `device_token` | 201 with `token`, `user` and `device_token` |
 | `GET /session` | Native session bearer | 200 with `user` |
 | `DELETE /session` | Native session bearer | 204 |
 | `POST /workspace_grants` | Native session bearer | 201 with `grant` |
 | `POST /workspace_grants/redeem` | One-time workspace grant as bearer | 200 with `user` |
 | `POST /hosting_tokens` | Native session bearer | 201 with `token`, `audience` and `expires_at` |
-| `POST /account_deletion` | Native session bearer; `account_deletion` with `password` and `confirmation` set to `delete` | 204 |
+| `POST /account_deletion` | Native session bearer; `account_deletion` with `password`, `confirmation` set to `delete` and, when the Mac holds one, `device_token` | 204 |
+| `POST /password_reset/complete` | `password_reset` with `token` and `password` | 200 with `message` and `device_token` |
 
 Account deletion answers 401 when the session has ended, 403 with
 `Check your password.` for a wrong password, and 422 without the
@@ -317,7 +331,7 @@ while Stripe would still bill the subscription, or 503 with code
 `billing_unavailable` and a Retry-After header when an open Checkout Session
 could not be expired in Stripe, or when a live service keeps a sandbox
 Checkout that may still be paid. These refusals preserve the account. Only
-a wrong password uses the failure allowance. The browser form shows the
+a wrong password uses the failure allowances. The browser form shows the
 same refusals.
 
 The `subscription_running` message also says where to cancel a

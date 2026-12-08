@@ -1,4 +1,6 @@
 class SessionsController < ApplicationController
+  include PasswordLimits
+
   # A visit to a private app (HostingGatesController) arrives as a signed
   # gate parameter, which the form carries back.
   def new
@@ -11,15 +13,16 @@ class SessionsController < ApplicationController
     input = account_fields(:session, :email_address, :password)
     kind = native_request? ? "native" : "browser"
     user = token = nil
-    allowed = throttle("sign-in/failures", 10) do
+    allowed = limit_password_attempt(input[:email_address], presented_device_token(:session)) do
       user, token = UserSession.sign_in(input[:email_address], input[:password], kind)
       user.present?
     end
     return unless allowed
     return problem("Check your email and password, and verify your email before signing in.", :unauthorized) unless user
 
+    device_token = issue_device_token(user)
     if native_request?
-      render json: { token: token, user: user.public_identity }, status: :created
+      render json: { token: token, user: user.public_identity, device_token: device_token }, status: :created
     else
       current_session&.destroy!
       reset_session

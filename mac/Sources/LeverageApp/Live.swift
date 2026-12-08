@@ -218,7 +218,8 @@ enum Live {
             leases: KeychainSessionStore(service: "com.ageoflever.workspaces", account: accountKey),
             // A sign-out is also recorded here, outside the Keychain, so a
             // failed Keychain write cannot reopen the lease offline.
-            revocationMarkers: support.appendingPathComponent("revoked-leases"), log: log)
+            revocationMarkers: support.appendingPathComponent("revoked-leases"),
+            deviceTokens: SessionStores.makeDeviceToken(environment: environment, home: home), log: log)
         let hostedAccount: HostedAccountAccess? = hostedAccess
         // Whatever sends with the hosted session takes it from here: the
         // stored one, only while it is the open workspace's.
