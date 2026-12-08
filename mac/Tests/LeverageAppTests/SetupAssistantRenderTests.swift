@@ -112,4 +112,41 @@ struct SetupAssistantRenderTests {
             health: HealthLineModel(owner: rig.owner, helper: rig.runtime.helper), runtime: rig.runtime)
         #expect(Fixtures.draws(SetupAssistantView().environment(context), width: 1000, height: 720))
     }
+
+    @Test("a failed test_prompt screen with Details draws in light and dark")
+    func drawsFailedTestPromptWithDetails() async throws {
+        let rig = await AssistantRig.make()
+        rig.owner.script {
+            $0.addCredential = { body, key in
+                .completed(AddCredentialResult(credentialID: body.credentialID, helperRequestID: UUID()), key: key.value,
+                           command: .addCredential)
+            }
+            $0.helperRequest = { id, _, _ in
+                Fixtures.request(
+                    id, state: .failed,
+                    progress: [
+                        Fixtures.progress(.toolInstalled, .passed),
+                        Fixtures.progress(.signedIn, .passed),
+                        HelperCheckProgress(
+                            check: .testPrompt, state: .failed, failure: .noAnswer, detail: "Rate limit in setup"),
+                    ],
+                    result: Fixtures.finished(.failed, failing: [
+                        HelperCheckResult(
+                            check: .testPrompt, passed: false, failure: .noAnswer, detail: "Rate limit in setup"),
+                    ]),
+                    updated: 3)
+            }
+        }
+        rig.model.next()
+        rig.model.pick(.codex)
+        rig.model.attempt?.name = "Personal"
+        await rig.model.signIn()
+
+        for dark in [false, true] {
+            let probe = HostedViewProbe(
+                SetupAssistantScenes.view(rig.model, dark: dark),
+                width: 1000, height: 720, scheme: dark ? .dark : .light)
+            #expect(try probe.text().contains("details"))
+        }
+    }
 }

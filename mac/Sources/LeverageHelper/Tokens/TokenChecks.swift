@@ -50,7 +50,8 @@ struct TokenChecks: Sendable {
             try Task.checkCancellation()
             let reply = try await http.get(token.provider, token: token.value, timeout: timeout)
             if let failure = Self.failure(of: reply, provider: token.provider) {
-                return await check.fail(.tokenWorks, failure)
+                let detail = Self.failureDetail(of: reply, provider: token.provider, removing: [token.value])
+                return await check.fail(.tokenWorks, failure, detail: detail)
             }
             try Task.checkCancellation()
             if adding {
@@ -77,6 +78,54 @@ struct TokenChecks: Sendable {
         case .rejected: .rejected
         case .noAnswer: .noAnswer
         }
+    }
+
+    private static func failureDetail(
+        of reply: ProviderHTTP.Response, provider: Provider, removing secrets: [String]
+    ) -> String? {
+        let message = extractedMessage(of: reply.body, provider: provider)
+        let raw: String
+        if reply.status != 200 {
+            raw = message.map { "HTTP \(reply.status): \($0)" } ?? "HTTP \(reply.status)"
+        } else if let message {
+            raw = message
+        } else {
+            return nil
+        }
+        return Redaction.sanitizeErrorDetail(raw, removing: secrets)
+    }
+
+    private static func extractedMessage(of body: Data, provider: Provider) -> String? {
+        if let json = try? JSONDecoder().decode(JSONValue.self, from: body) {
+            guard let object = json.objectValue else { return nil }
+            let errorObject = object["error"]?.objectValue
+            let candidates = [
+                errorObject?["message"]?.stringValue,
+                object["error"]?.stringValue,
+                object["message"]?.stringValue,
+                object["detail"]?.stringValue,
+            ]
+            if let found = candidates.compactMap({ trimmedNonEmpty($0) }).first {
+                return found
+            }
+            if provider.descriptor.api?.reader == .xaiKey {
+                let blocked = ["api_key_blocked", "api_key_disabled", "team_blocked"].filter {
+                    object[$0] == .bool(true)
+                }
+                if !blocked.isEmpty {
+                    return blocked.joined(separator: ", ")
+                }
+            }
+            return nil
+        }
+        return trimmedNonEmpty(String(decoding: body, as: UTF8.self))
+    }
+
+    private static func trimmedNonEmpty(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 }
 

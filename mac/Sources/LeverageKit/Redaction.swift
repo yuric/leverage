@@ -181,6 +181,45 @@ public enum Redaction {
         return result
     }
 
+    private static let detailHeaderRules: [Rule] = [
+        Rule(#"(?i)((["'])(?:set-cookie|cookie|x-api-key|x-goog-api-key|anthropic-api-key)\2[ \t]{0,16}:[ \t]{0,16}(["']))(?:\\.|(?!\3)[^\\\r\n]){1,65536}+"#,
+             "$1[removed]"),
+        Rule(#"(?i)(\\"(?:set-cookie|cookie|x-api-key|x-goog-api-key|anthropic-api-key)\\"[ \t]{0,16}:[ \t]{0,16}\\")(?:\\\\(?:\\["\\]|[^\\])|\\[^"\\]|[^\\"\r\n]){1,65536}+"#,
+             "$1[removed]"),
+        Rule(#"(?i)(?<![A-Za-z0-9_-])((?:set-cookie|cookie)[ \t]{0,16}[:=][ \t]{0,16})(?![ \t]*(?:\[removed\]|[\r\n"'`\\]|$))(?:[^\r\n"'`\\]|\\.){1,65536}+"#,
+             "$1[removed]"),
+        Rule(#"(?i)(?<![A-Za-z0-9_-])((?:x-api-key|x-goog-api-key|anthropic-api-key)[ \t]{0,16}[:=][ \t]{0,16})(?![ \t]*(?:\[removed\]|[\r\n"'`\\,;\])}]|$))[^\s"'`,;\\\]})]{1,65536}+"#,
+             "$1[removed]"),
+    ]
+    private static let homePathRule = Rule(#"(?<![\w.-])/(Users|home)/([A-Za-z0-9._-]+)"#, "/$1/[removed]")
+
+    /// `text` sanitized for optional display on a failed post-sign-in
+    /// credential check: bounded to a prefix window first so huge outputs do
+    /// not split redaction or stall matching, stripped of NUL bytes, passed
+    /// through `redact`, stripped of cookie and API-key headers plus local
+    /// home folder names, trimmed, and capped at `maximumScalars`.
+    public static func sanitizeErrorDetail(
+        _ text: String, removing secrets: [String] = [], maximumScalars: Int = 1000
+    ) -> String? {
+        guard maximumScalars > 0 else { return nil }
+        let bounded = text.unicodeScalars.count > 24_000
+            ? String(text.unicodeScalars.prefix(24_000))
+            : text
+        var result = bounded.replacingOccurrences(of: "\0", with: "")
+        result = redact(result, removing: secrets)
+        for rule in detailHeaderRules {
+            result = apply(rule, to: result, template: rule.template)
+        }
+        result = apply(homePathRule, to: result, template: homePathRule.template)
+        let trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let scalars = trimmed.unicodeScalars
+        guard scalars.count > maximumScalars else { return trimmed }
+        return maximumScalars > 1
+            ? String(scalars.prefix(maximumScalars - 1)) + "…"
+            : "…"
+    }
+
     /// `text` with every token, bearer value, email address and named value
     /// removed.
     public static func redact(_ text: String, removing secrets: [String] = []) -> String {

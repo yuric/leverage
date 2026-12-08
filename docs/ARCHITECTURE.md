@@ -597,8 +597,11 @@ units that do not run on the owner's Mac.
   per harness, in `Harnesses/<Harness>/<Harness>Translation.swift`, gives
   the tool's arguments, reads its answer and holds its limit and sign-out
   rules; `HarnessTranslations.translation(for:)` switches over every
-  harness with no `default` (see [Providers' tools](#providers-tools)). `LeverageRunner probe` runs one
-  test prompt, for the helper's `test_prompt` check. On a stop signal it
+  harness with no `default` (see [Providers' tools](#providers-tools)).
+  `LeverageRunner probe` runs one test prompt, for the helper's `test_prompt`
+  check, and on exit `1` writes one JSON `{"error":...}` line with a bounded,
+  sanitized failure message to standard output while logging nothing from tool
+  output. On a stop signal it
   ends the tool's process group, gives back what it holds and exits 0.
   A failed tool run or a work reference that names no folder on this Mac
   gives the work back. The builder handles `LEVERAGE-CANNOT` as described
@@ -689,7 +692,9 @@ units that do not run on the owner's Mac.
 - **Responsibility:** a command-line program the app starts with the
   helper's token. It long-polls `GET /v1/helper/next` and does one request
   at a time: the three login checks of Add credential and Verify (tool
-  installed, signed in, test prompt), with progress per check; installing
+  installed, signed in, test prompt), with progress per check and bounded,
+  redacted `detail` on failed post-sign-in checks (`test_prompt` and
+  `token_works`), never on `signed_in` or `tool_installed`; installing
   a provider's tool from its catalog source after the owner confirmed;
   starting a seat's run (seat-token pickup, then `LeverageRunner` with the
   token on its standard input and the account and the work to continue in
@@ -1664,7 +1669,10 @@ the server. Security review starts here; see [SECURITY.md](../SECURITY.md).
   failed run's exit status and outputs in memory only (`ToolRunRecord`,
   whose description shows sizes, never text) and gives back a kind; only
   the kind, the window and a stated reset time reach the helper, in the
-  `RunEndReport` line, and the logs say only the kind. A status command
+  `RunEndReport` line, and the logs say only the kind. On a failed
+  `test_prompt` probe only, `LeverageRunner probe` emits one bounded,
+  sanitized diagnostic JSON line on standard output so the helper can surface
+  post-sign-in provider errors without logging raw tool output. A status command
   prints the account's email, organisation and plan, so `SignInStatus`
   reads its one signed-in field and keeps, logs and returns nothing else;
   it answers signed out only on the tool's own signed-out reply. Grok's

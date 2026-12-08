@@ -213,4 +213,30 @@ struct CodexTranslation: IsolatedHarnessTranslation {
             errorText: messages.joined(separator: "\n"), signedOutPhrases: Self.signedOutPhrases,
             structuredWindow: window, structuredReset: reset)
     }
+
+    func failureDetail(_ run: ToolRunRecord) -> String? {
+        let events = ReplyReading.jsonObjects(in: run.outputText)
+        var turnFailedMessage: String?
+        var errorEventMessage: String?
+        for event in events {
+            switch event["type"] as? String {
+            case "turn.failed":
+                if let message = HarnessTranslations.trimmedNonEmpty((event["error"] as? [String: Any])?["message"]) {
+                    turnFailedMessage = message
+                }
+            case "error":
+                if let message = HarnessTranslations.trimmedNonEmpty(event["message"]) {
+                    errorEventMessage = message
+                }
+            case "item.completed":
+                if let item = event["item"] as? [String: Any], item["type"] as? String == "error",
+                   let message = HarnessTranslations.trimmedNonEmpty(item["message"]) {
+                    errorEventMessage = message
+                }
+            default:
+                break
+            }
+        }
+        return turnFailedMessage ?? errorEventMessage ?? HarnessTranslations.defaultFailureDetail(run)
+    }
 }

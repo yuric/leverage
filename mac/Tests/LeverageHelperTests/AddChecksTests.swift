@@ -381,4 +381,41 @@ extension AddChecksTests {
         #expect(sawPassedChecks.value)
         #expect(result.plan == "stand-in-plan")
     }
+
+    private struct DetailedPrompt: TestPrompting {
+        let outcome: ProbeOutcome
+        func answers(_ entry: ProviderEntry, tool: LocatedTool, accountFolder: URL?, settings: HelperSettings) async -> Bool {
+            outcome.answered
+        }
+        func probe(_ entry: ProviderEntry, tool: LocatedTool, accountFolder: URL?, settings: HelperSettings) async
+            -> ProbeOutcome {
+            outcome
+        }
+    }
+
+    @Test("a failed test_prompt forwards probe detail to progress and result, while signed_in never keeps detail")
+    func testPromptDetailAndSignedInSuppression() async throws {
+        let rig = try HelperRig()
+        let codex = addRequest(.codex)
+        let detail = "The model returned HTTP 429: rate limit reached"
+        let failedPrompt = await rig.checks(prober: DetailedPrompt(outcome: ProbeOutcome(answered: false, detail: detail)))
+            .add(codex)
+
+        #expect(failedPrompt.outcome == .failed)
+        #expect(failedPrompt.checks.last == HelperCheckResult(
+            check: .testPrompt, passed: false, failure: .noAnswer, detail: detail))
+        #expect(rig.progress(of: codex.id).last == HelperCheckProgress(
+            check: .testPrompt, state: .failed, failure: .noAnswer, detail: detail))
+
+        // Gemini runs test prompt during .signedIn check; failed .signedIn must always omit detail.
+        let gemini = verifyRequest(.gemini, credential: UUID())
+        let failedSignIn = await rig.checks(prober: DetailedPrompt(outcome: ProbeOutcome(answered: false, detail: detail)))
+            .verify(gemini)
+
+        #expect(failedSignIn.outcome == .failed)
+        #expect(failedSignIn.checks.last == HelperCheckResult(
+            check: .signedIn, passed: false, failure: .notSignedIn, detail: nil))
+        #expect(rig.progress(of: gemini.id).last == HelperCheckProgress(
+            check: .signedIn, state: .failed, failure: .notSignedIn, detail: nil))
+    }
 }

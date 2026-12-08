@@ -221,6 +221,62 @@ class CredentialsTest < ActionDispatch::IntegrationTest
     assert_equal replacement, complete("add_credential", body: body.merge("credential_id" => SecureRandom.uuid)).fetch("credential_id")
   end
 
+  test "post-sign-in failure details round-trip through progress and result while passed or overlong details are invalid" do
+    @helper = complete("issue_helper_token", body: { "name" => "Made-up helper" }).fetch("helper_token")
+    credential_id = SecureRandom.uuid
+    body = { "credential_id" => credential_id, "kind" => "login", "provider" => "codex", "name" => "Detail check",
+             "masked_label" => nil, "model" => nil, "effort" => nil, "strength_rank" => nil }
+    complete("add_credential", body: body)
+    request_id = pickup("run_add_checks", credential_id).fetch("id")
+
+    call("report_request_progress", token: @helper, ids: id_path(request_id), key: new_key("non-failed-detail"),
+      body: { "check" => "test_prompt", "state" => "running", "failure" => nil, "install" => nil, "detail" => "too early" })
+    assert_response :unprocessable_content
+    assert_response_matches_contract
+    assert_equal "invalid", response.parsed_body.dig("error", "code")
+
+    call("report_request_progress", token: @helper, ids: id_path(request_id), key: new_key("overlong-detail"),
+      body: { "check" => "test_prompt", "state" => "failed", "failure" => "no_answer", "install" => nil,
+              "detail" => "x" * 1001 }, check_request: false)
+    assert_response :unprocessable_content
+    assert_response_matches_contract
+    assert_equal "invalid", response.parsed_body.dig("error", "code")
+
+    detail = "Usage limit reached for gpt-5"
+    progress_entry = { "check" => "test_prompt", "state" => "failed", "failure" => "no_answer", "install" => nil,
+                       "detail" => detail }
+    complete("report_request_progress", token: @helper, ids: id_path(request_id), key: new_key("detail-progress"),
+      body: progress_entry)
+
+    passed_with_detail = {
+      "outcome" => "failed", "tool_version" => nil, "plan" => nil, "account_email" => nil,
+      "checks" => [ { "check" => "test_prompt", "passed" => true, "failure" => nil, "detail" => "unexpected" } ]
+    }
+    call("report_request_result", token: @helper, ids: id_path(request_id), key: new_key("passed-detail"),
+      body: { "result" => passed_with_detail })
+    assert_response :unprocessable_content
+    assert_response_matches_contract
+    assert_equal "invalid", response.parsed_body.dig("error", "code")
+
+    result = {
+      "outcome" => "failed", "tool_version" => "0.169.0", "plan" => nil, "account_email" => nil,
+      "checks" => [
+        { "check" => "tool_installed", "passed" => true, "failure" => nil },
+        { "check" => "signed_in", "passed" => true, "failure" => nil },
+        { "check" => "test_prompt", "passed" => false, "failure" => "no_answer", "detail" => detail }
+      ]
+    }
+    complete("report_request_result", token: @helper, ids: id_path(request_id), key: new_key("detail-result"),
+      body: { "result" => result })
+
+    call("get_helper_request", token: @owner, ids: id_path(request_id))
+    assert_response :ok
+    assert_response_matches_contract
+    fetched = response.parsed_body.fetch("request")
+    assert_equal [ progress_entry ], fetched.fetch("progress")
+    assert_equal result, fetched.fetch("result")
+  end
+
   private
 
   def id_path(id) = { "id" => id }

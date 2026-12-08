@@ -474,4 +474,28 @@ class ReportRequestResultTest < ActiveSupport::TestCase
     assert_equal before, credential.reload.attributes.except("updated_at")
     assert_equal "failed", request.reload.state
   end
+
+  test "a failure detail on a failed check is kept in the stored result" do
+    credential = @scenario.token_credential
+    request = queue_request("verify", credential: credential, state: "picked_up",
+      params: { "provider" => credential.provider, "credential_kind" => credential.kind })
+    checks = [ { "check" => "token_works", "passed" => false, "failure" => "rejected", "detail" => "HTTP 401: revoked" } ]
+    result = result_body(outcome: "failed", checks: checks, tool_version: nil)
+
+    assert_completed(report(request, result))
+
+    assert_equal "failed", request.reload.state
+    assert_equal result, request.result
+  end
+
+  test "a failure detail on a passed check is invalid" do
+    _credential, request = adding
+    checks = [
+      check("tool_installed"),
+      check("signed_in"),
+      { "check" => "test_prompt", "passed" => true, "failure" => nil, "detail" => "should not be here" }
+    ]
+
+    assert_raises(T::Invalid) { report(request, result_body(outcome: "failed", checks: checks)) }
+  end
 end

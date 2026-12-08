@@ -127,8 +127,11 @@ struct AddChecks: Sendable {
         await run.report(HelperCheckProgress(check: .testPrompt, state: .running))
         if case .testPrompt = entry.status.value.reading {
             // Answered by the sign-in check above.
-        } else if await !prober.answers(entry, tool: tool, accountFolder: folder, settings: settings) {
-            return await run.fail(.testPrompt, .noAnswer)
+        } else {
+            let outcome = await prober.probe(entry, tool: tool, accountFolder: folder, settings: settings)
+            if !outcome.answered {
+                return await run.fail(.testPrompt, .noAnswer, detail: outcome.detail)
+            }
         }
         await run.pass(.testPrompt)
         if mode != .signInAgain, !Task.isCancelled {
@@ -237,10 +240,14 @@ struct CheckRun {
     }
 
     mutating func fail(
-        _ check: HelperCheck, _ failure: HelperCheckFailure, install: InstallOffer? = nil
+        _ check: HelperCheck, _ failure: HelperCheckFailure, install: InstallOffer? = nil, detail: String? = nil
     ) async -> HelperRequestResult {
-        await report(HelperCheckProgress(check: check, state: .failed, failure: failure, install: install))
-        checks.append(HelperCheckResult(check: check, passed: false, failure: failure))
+        // Provider diagnostics are allowed on post-sign-in checks only (`test_prompt`, `token_works`),
+        // never on `.signedIn` (IN-25 / E2E safety) or `.toolInstalled`.
+        let safeDetail = (check == .testPrompt || check == .tokenWorks) ? detail : nil
+        await report(HelperCheckProgress(
+            check: check, state: .failed, failure: failure, install: install, detail: safeDetail))
+        checks.append(HelperCheckResult(check: check, passed: false, failure: failure, detail: safeDetail))
         return result(.failed)
     }
 

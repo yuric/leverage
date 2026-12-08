@@ -133,19 +133,31 @@ public struct InstallOffer: Codable, Equatable, Sendable {
 }
 
 /// `HelperCheckProgress`: one check's state while a request runs; what the
-/// helper reports through `report_request_progress` (IN-23).
+/// helper reports through `report_request_progress` (IN-23). `detail` is sent
+/// only on failed post-sign-in checks (`test_prompt`, `token_works`).
 public struct HelperCheckProgress: Codable, Equatable, Sendable {
     public let check: HelperCheck
     public let state: HelperCheckState
     public let failure: HelperCheckFailure?
     public let install: InstallOffer?
+    public let detail: String?
 
     public init(check: HelperCheck, state: HelperCheckState, failure: HelperCheckFailure? = nil,
-                install: InstallOffer? = nil) {
+                install: InstallOffer? = nil, detail: String? = nil) {
         self.check = check
         self.state = state
         self.failure = failure
         self.install = install
+        self.detail = detail
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        check = try container.decode(HelperCheck.self, forKey: .check)
+        state = try container.decode(HelperCheckState.self, forKey: .state)
+        failure = try container.decodeIfPresent(HelperCheckFailure.self, forKey: .failure)
+        install = try container.decodeIfPresent(InstallOffer.self, forKey: .install)
+        detail = try container.decodeIfPresent(String.self, forKey: .detail)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -154,10 +166,11 @@ public struct HelperCheckProgress: Codable, Equatable, Sendable {
         try container.encode(state, forKey: .state)
         try container.encode(failure, forKey: .failure)
         try container.encode(install, forKey: .install)
+        try container.encodeIfPresent(detail, forKey: .detail)
     }
 
     enum CodingKeys: String, CodingKey {
-        case check, state, failure, install
+        case check, state, failure, install, detail
     }
 }
 
@@ -166,11 +179,21 @@ public struct HelperCheckResult: Codable, Equatable, Sendable {
     public let check: HelperCheck
     public let passed: Bool
     public let failure: HelperCheckFailure?
+    public let detail: String?
 
-    public init(check: HelperCheck, passed: Bool, failure: HelperCheckFailure? = nil) {
+    public init(check: HelperCheck, passed: Bool, failure: HelperCheckFailure? = nil, detail: String? = nil) {
         self.check = check
         self.passed = passed
         self.failure = failure
+        self.detail = detail
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        check = try container.decode(HelperCheck.self, forKey: .check)
+        passed = try container.decode(Bool.self, forKey: .passed)
+        failure = try container.decodeIfPresent(HelperCheckFailure.self, forKey: .failure)
+        detail = try container.decodeIfPresent(String.self, forKey: .detail)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -178,10 +201,11 @@ public struct HelperCheckResult: Codable, Equatable, Sendable {
         try container.encode(check, forKey: .check)
         try container.encode(passed, forKey: .passed)
         try container.encode(failure, forKey: .failure)
+        try container.encodeIfPresent(detail, forKey: .detail)
     }
 
     enum CodingKeys: String, CodingKey {
-        case check, passed, failure
+        case check, passed, failure, detail
     }
 }
 

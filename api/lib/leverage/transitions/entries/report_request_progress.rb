@@ -10,12 +10,14 @@ module Leverage
       # outcome is report_request_result's.
       #
       # What the schema cannot say is 422 invalid: a failure code is set
-      # exactly when the check failed, and an install offer only on
+      # exactly when the check failed, an optional diagnostic detail goes
+      # only with a failed check, and an install offer only on
       # tool_installed while it waits for the owner or after it failed. A
       # request of another kind, or one that has finished or failed, is
       # invalid_state; an unknown one 404.
       #
-      # Params: "id" (the request), "check", "state", "failure", "install".
+      # Params: "id" (the request), "check", "state", "failure",
+      # "install", optional "detail".
       #
       # Hosted apps (the re-review, N3): a snapshot_work, build_image,
       # deploy_app, set_share or remove_app request takes the step the
@@ -52,7 +54,7 @@ module Leverage
           else
             raise Invalid, "Only a hosted apps request reports a step" if params.key?("step")
 
-            @entry = params.slice("check", "state", "failure", "install")
+            @entry = params.slice("check", "state", "failure", "install", "detail")
             check_entry
           end
         end
@@ -86,6 +88,7 @@ module Leverage
         def check_entry
           failed = @entry["state"] == "failed"
           raise Invalid, "A failure code goes with a failed check only" if failed != !@entry["failure"].nil?
+          raise Invalid, "A failure detail goes with a failed check only" if !@entry["detail"].nil? && !failed
           return if @entry["install"].nil?
           return if @entry["check"] == "tool_installed" && INSTALL_STATES.include?(@entry["state"])
 

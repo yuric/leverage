@@ -16,10 +16,11 @@
   },
   "status": 401,
   "headers": {},
+  "marker": "LVRG-REPLY-60002c000003",
   "body": {
     "error": {
       "code": 401,
-      "message": "LVRG-REPLY-60002c000003"
+      "message": "Unauthorized token"
     }
   }
 }

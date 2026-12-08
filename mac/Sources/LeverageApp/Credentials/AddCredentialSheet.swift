@@ -107,6 +107,9 @@ struct AddCredentialForm: View {
             }
             if let line = model.failure {
                 problem(line)
+                if let detail = model.failureDetail {
+                    FailureDetailsDisclosure(detail: detail)
+                }
             }
         }
     }
@@ -216,6 +219,9 @@ struct AddCredentialForm: View {
             }
             if let line = model.failure {
                 problem(line)
+                if let detail = model.failureDetail {
+                    FailureDetailsDisclosure(detail: detail)
+                }
             }
         }
     }
@@ -292,6 +298,43 @@ struct AddCredentialForm: View {
         case .running, .waitingForSignIn, .waitingForInstall: CredentialsCopy.stateWorking.text
         case .passed: CredentialsCopy.statePassed.text
         case .failed: CredentialsCopy.stateFailed.text
+        }
+    }
+}
+
+/// Collapsed-by-default disclosure showing bounded, redacted error details
+/// when a post-sign-in credential check (`test_prompt` or `token_works`) fails.
+struct FailureDetailsDisclosure: View {
+    let detail: String
+    @State private var isExpanded: Bool
+
+    init(detail: String, expanded: Bool = false) {
+        self.detail = detail
+        _isExpanded = State(initialValue: expanded)
+    }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $isExpanded) {
+            ScrollView {
+                Text(verbatim: detail)
+                    .font(.system(size: Tokens.FontSize.small, design: .monospaced))
+                    .foregroundStyle(Tokens.Palette.text)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: 130)
+            .background(
+                Tokens.Palette.inset,
+                in: RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous))
+            .padding(.top, 4)
+        } label: {
+            Text(CredentialsCopy.errorDetails.text)
+                .font(.system(size: Tokens.FontSize.small, weight: .medium))
+                .foregroundStyle(Tokens.Palette.text2)
+                .contentShape(Rectangle())
+                .onTapGesture { isExpanded.toggle() }
         }
     }
 }

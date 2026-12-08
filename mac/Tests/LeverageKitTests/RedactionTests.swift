@@ -236,4 +236,80 @@ struct LogTests {
         both("\n\(token)\n", "\nlvs_[removed]\n", "\n[x]\n")
         untouched(["lvs_ alone", "lvs_short", "lvx_" + String(repeating: "a", count: 43)])
     }
+
+    @Test("error details redact secrets, headers and home folders within a bounded window")
+    func sanitizeErrorDetail() throws {
+        // Empty / whitespace / NUL-only returns nil.
+        #expect(Redaction.sanitizeErrorDetail(" \n\t\0 ") == nil)
+        #expect(Redaction.sanitizeErrorDetail("", maximumScalars: 0) == nil)
+
+        // NUL bytes stripped, headers stripped (plain & JSON, case-insensitive), home paths stripped,
+        // email & tokens stripped, explicit secrets stripped, and example.com/home/... untouched.
+        let sample = """
+          Error\0 at /Users/someone-made-up/.codex/auth.json and /home/made-up/work \
+        for https://example.com/Users/someone-made-up/docs
+        Cookie: session=made-up-cookie; theme=dark
+        Set-Cookie: sid=made-up-sid; Path=/; HttpOnly
+        x-api-key: made-up-x-api-key
+        X-Goog-Api-Key=made-up-goog-key
+        AnThRoPiC-aPi-KeY: made-up-anthropic-key
+        {"cookie": "json-cookie", "x-api-key": "json-key"}
+        Bearer madeUpBearerToken0001 user@example.invalid secret-folder-value
+        """
+        let sanitized = try #require(Redaction.sanitizeErrorDetail(sample, removing: ["secret-folder-value"]))
+        #expect(!sanitized.contains("\0"))
+        #expect(sanitized.contains("/Users/[removed]/.codex/auth.json"))
+        #expect(sanitized.contains("/home/[removed]/work"))
+        #expect(sanitized.contains("https://example.com/Users/someone-made-up/docs"))
+        #expect(!sanitized.contains("made-up-cookie"))
+        #expect(!sanitized.contains("made-up-sid"))
+        #expect(!sanitized.contains("made-up-x-api-key"))
+        #expect(!sanitized.contains("made-up-goog-key"))
+        #expect(!sanitized.contains("made-up-anthropic-key"))
+        #expect(!sanitized.contains("json-cookie"))
+        #expect(!sanitized.contains("json-key"))
+        #expect(!sanitized.contains("madeUpBearerToken0001"))
+        #expect(!sanitized.contains("user@example.invalid"))
+        #expect(!sanitized.contains("secret-folder-value"))
+
+        // Truncates at maximumScalars with an ellipsis, fitting within the limit.
+        let long = String(repeating: "a", count: 1200)
+        let truncated = try #require(Redaction.sanitizeErrorDetail(long, maximumScalars: 1000))
+        #expect(truncated.unicodeScalars.count == 1000)
+        #expect(truncated.hasSuffix("…"))
+
+        // Huge output past 24,000 scalars still catches tokens in the first window and drops late noise.
+        let huge = "Authorization: Bearer tokenBeforeCut001\n" + String(repeating: "b", count: 30_000)
+        let hugeSanitized = try #require(Redaction.sanitizeErrorDetail(huge))
+        #expect(!hugeSanitized.contains("tokenBeforeCut001"))
+        #expect(hugeSanitized.unicodeScalars.count <= 1000)
+    }
+
+    @Test("HelperCheckProgress and HelperCheckResult omit nil detail and round-trip present detail")
+    func helperCheckDetailJSON() throws {
+        let encoder = LeverageJSON.encoder()
+        let decoder = LeverageJSON.decoder()
+
+        let nilProgress = HelperCheckProgress(check: .testPrompt, state: .failed, failure: .noAnswer)
+        let nilProgressJSON = String(decoding: try encoder.encode(nilProgress), as: UTF8.self)
+        #expect(!nilProgressJSON.contains("\"detail\""))
+        #expect(try decoder.decode(HelperCheckProgress.self, from: Data(nilProgressJSON.utf8)) == nilProgress)
+
+        let withDetailProgress = HelperCheckProgress(
+            check: .testPrompt, state: .failed, failure: .noAnswer, detail: "Rate limit")
+        let progressData = try encoder.encode(withDetailProgress)
+        #expect(String(decoding: progressData, as: UTF8.self).contains("\"detail\":\"Rate limit\""))
+        #expect(try decoder.decode(HelperCheckProgress.self, from: progressData) == withDetailProgress)
+
+        let nilResult = HelperCheckResult(check: .tokenWorks, passed: false, failure: .rejected)
+        let nilResultJSON = String(decoding: try encoder.encode(nilResult), as: UTF8.self)
+        #expect(!nilResultJSON.contains("\"detail\""))
+        #expect(try decoder.decode(HelperCheckResult.self, from: Data(nilResultJSON.utf8)) == nilResult)
+
+        let withDetailResult = HelperCheckResult(
+            check: .tokenWorks, passed: false, failure: .rejected, detail: "HTTP 401: Unauthorized")
+        let resultData = try encoder.encode(withDetailResult)
+        #expect(String(decoding: resultData, as: UTF8.self).contains("\"detail\":\"HTTP 401: Unauthorized\""))
+        #expect(try decoder.decode(HelperCheckResult.self, from: resultData) == withDetailResult)
+    }
 }

@@ -603,6 +603,29 @@ class OpenapiTest < Minitest::Test
     refute outcome.valid?(example.merge("outcome" => "completed"))
   end
 
+  def test_helper_check_progress_and_result_allow_optional_bounded_detail
+    openapi = JSONSchemer.openapi(doc)
+    %w[HelperCheckProgress HelperCheckResult].each do |name|
+      schema = schemas.fetch(name)
+      assert_includes schema.fetch("description"), "detail"
+      refute_includes schema.fetch("required"), "detail"
+      detail = schema.fetch("properties").fetch("detail")
+      assert_equal({ "type" => %w[string null], "maxLength" => 1000 }, detail, name)
+
+      validator = openapi.ref("#/components/schemas/#{name}")
+      base =
+        if name == "HelperCheckProgress"
+          { "check" => "test_prompt", "state" => "failed", "failure" => "no_answer", "install" => nil }
+        else
+          { "check" => "test_prompt", "passed" => false, "failure" => "no_answer" }
+        end
+      assert validator.valid?(base), "#{name} without detail"
+      assert validator.valid?(base.merge("detail" => nil)), "#{name} with null detail"
+      assert validator.valid?(base.merge("detail" => "x" * 1000)), "#{name} with 1000-char detail"
+      refute validator.valid?(base.merge("detail" => "x" * 1001)), "#{name} rejects 1001-char detail"
+    end
+  end
+
   private
 
   def uuid(number) = format("00000000-0000-4000-8000-%012d", number)

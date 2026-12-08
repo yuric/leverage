@@ -61,6 +61,8 @@ module Leverage
 
           @report = ctx.request.params["result"]
           raise Invalid, "The report needs a result" unless @report.is_a?(Hash) && @report["checks"].is_a?(Array)
+
+          validate_checks
         end
 
         def refusals(_ctx)
@@ -100,6 +102,13 @@ module Leverage
         private
 
         def stored_result = @report.merge("plan" => nil, "account_email" => nil)
+
+        def validate_checks
+          @report["checks"].each do |check|
+            raise Invalid, "Each check needs an object" unless check.is_a?(Hash)
+            raise Invalid, "A failure detail goes with a failed check only" if check["passed"] == true && !check["detail"].nil?
+          end
+        end
 
         # A change the hosting service made after the timer gave up on it.
         def late_change_done?
