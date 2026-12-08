@@ -144,6 +144,7 @@ def _get_or_create_sqlite_registry():
     candidate.lock = threading.Lock()
     candidate.active_db_path_counts = collections.Counter()
     candidate.active_db_inode_counts = collections.Counter()
+    candidate.verified_db_inode_counts = collections.Counter()
     candidate.active_states = {}
     candidate.deferred_close_fds = collections.defaultdict(list)
     candidate.pending_gc_releases = collections.deque()
@@ -176,6 +177,9 @@ _SQLITE_REGISTRY = _get_or_create_sqlite_registry()
 _SQLITE_REGISTRY_LOCK = _SQLITE_REGISTRY.lock
 _ACTIVE_DB_PATH_COUNTS = _SQLITE_REGISTRY.active_db_path_counts
 _ACTIVE_DB_INODE_COUNTS = _SQLITE_REGISTRY.active_db_inode_counts
+if not hasattr(_SQLITE_REGISTRY, "verified_db_inode_counts"):
+    _SQLITE_REGISTRY.verified_db_inode_counts = collections.Counter()
+_VERIFIED_DB_INODE_COUNTS = _SQLITE_REGISTRY.verified_db_inode_counts
 _ACTIVE_TRACKING_STATES = _SQLITE_REGISTRY.active_states
 _DEFERRED_CLOSE_FDS = _SQLITE_REGISTRY.deferred_close_fds
 _PENDING_GC_RELEASES = _SQLITE_REGISTRY.pending_gc_releases
@@ -752,6 +756,11 @@ def _apply_release_state_locked(state):
             _ACTIVE_DB_INODE_COUNTS[ino] -= 1
         else:
             _ACTIVE_DB_INODE_COUNTS.pop(ino, None)
+    for vino in state.get("verified_inodes", ()):
+        if _VERIFIED_DB_INODE_COUNTS.get(vino, 0) > 1:
+            _VERIFIED_DB_INODE_COUNTS[vino] -= 1
+        else:
+            _VERIFIED_DB_INODE_COUNTS.pop(vino, None)
     return True
 
 
@@ -909,7 +918,12 @@ class _TrackedSQLiteConnection(sqlite3.Connection):
         super().__init__(*args, **kwargs)
         self._owner_thread_id = threading.get_ident()
         self._live_cursors = weakref.WeakSet()
-        self._tracking_state = {"abs_path": None, "inodes": set(), "released": False}
+        self._tracking_state = {
+            "abs_path": None,
+            "inodes": set(),
+            "verified_inodes": set(),
+            "released": False,
+        }
         self._tracking_finalizer = None
 
     def cursor(self, factory=_TrackedSQLiteCursor):
@@ -947,6 +961,16 @@ class _TrackedSQLiteConnection(sqlite3.Connection):
         self._tracking_finalizer = weakref.finalize(
             self, _gc_release_tracking_state, self._tracking_state
         )
+
+    def _mark_verified_graph_inode(self, inode):
+        if inode is None:
+            return
+        with _SQLITE_REGISTRY_LOCK:
+            if self._tracking_state["released"]:
+                return
+            if inode not in self._tracking_state["verified_inodes"]:
+                self._tracking_state["verified_inodes"].add(inode)
+                _VERIFIED_DB_INODE_COUNTS[inode] += 1
 
     def _release_tracking(self):
         fin = self._tracking_finalizer
@@ -3427,6 +3451,12 @@ def _has_sqlite_magic_header_pinned(dst_fd, db_name, expected_inode):
     """Return True if `(dst_fd, db_name)` matches `expected_inode` and starts with SQLite 3 magic."""
     if expected_inode is None:
         return False
+    # Fast-path: if this main DB inode is already open as a verified code-graph DB in
+    # this process, avoid opening a fresh fd that `_safe_close_repo_fd` would have to park.
+    with _SQLITE_REGISTRY_LOCK:
+        _drain_pending_gc_releases_locked()
+        if _VERIFIED_DB_INODE_COUNTS.get(expected_inode, 0) > 0:
+            return True
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(db_name, flags, dir_fd=dst_fd)
@@ -3620,14 +3650,16 @@ def _stream_pinned_file_to_path(dst_fd, name, dest_path, expected_inode=None):
         _safe_close_repo_fd(fd, inode)
 
 
-def _verify_hot_journal_recovery_on_copy(dst_fd, db_name, expected_inode, db_path_display):
-    """Stream pinned DB and `-journal` into a private `0o700` dir and verify recovery + `integrity_check(1)`."""
+def _verify_sidecar_recovery_on_copy(dst_fd, db_name, expected_inode, db_path_display, sidecar_suffix):
+    """Stream pinned DB and sidecar (`-journal` or `-wal`) into a private `0o700` dir and verify
+    code-graph ownership + `PRAGMA integrity_check(1)` before ever touching live files on disk."""
+    label = "hot-journal" if sidecar_suffix == "-journal" else "WAL"
     with tempfile.TemporaryDirectory(prefix="leverage-cg-rec-") as tmp_dir:
         os.chmod(tmp_dir, 0o700)
         copy_db = os.path.join(tmp_dir, "copy.sqlite")
-        copy_j = copy_db + "-journal"
+        copy_sidecar = copy_db + sidecar_suffix
         _stream_pinned_file_to_path(dst_fd, db_name, copy_db, expected_inode=expected_inode)
-        _stream_pinned_file_to_path(dst_fd, db_name + "-journal", copy_j)
+        _stream_pinned_file_to_path(dst_fd, db_name + sidecar_suffix, copy_sidecar)
         copy_conn = sqlite3.connect(_sqlite_uri(copy_db, "rw"), uri=True, isolation_level=None)
         try:
             copy_conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
@@ -3639,11 +3671,16 @@ def _verify_hot_journal_recovery_on_copy(dst_fd, db_name, expected_inode, db_pat
                     _format_corrupt_db_message(
                         db_path_display,
                         f"Corrupted SQLite database at {db_path_display}: "
-                        f"hot-journal recovery integrity_check failed ({detail})",
+                        f"{label} recovery integrity_check failed ({detail})",
                     )
                 )
         finally:
             copy_conn.close()
+
+
+def _verify_hot_journal_recovery_on_copy(dst_fd, db_name, expected_inode, db_path_display):
+    """Stream pinned DB and `-journal` into a private `0o700` dir and verify recovery + `integrity_check(1)`."""
+    _verify_sidecar_recovery_on_copy(dst_fd, db_name, expected_inode, db_path_display, "-journal")
 
 
 def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
@@ -3827,26 +3864,30 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
 
         conn = None
         try:
-            # Under LOCK_SH, never open SQLite (which can rebuild a stale non-empty `-shm`
-            # during `mode=ro`) and never run `quick_check(1)` on the main file alone (which
-            # can falsely flag an interrupted checkpoint) when a non-empty `-wal` exists.
-            # Verify SQLite header magic only and defer WAL recovery + validation to LOCK_EX.
-            if not allow_rw_fallback:
-                try:
-                    has_wal_data = _has_nonempty_wal()
-                except OSError as wal_exc:
-                    return DbInspection("foreign", None, False, "", str(wal_exc), None)
-                if has_wal_data:
-                    if not _has_sqlite_magic_header_pinned(dst_fd, db_name, leaf_inode):
-                        return DbInspection(
-                            "foreign",
-                            None,
-                            False,
-                            "",
-                            f"Refusing non-SQLite file at {db_path}. "
-                            f"Verify the `--db` path and preserve the file unless you confirm it is a disposable cache.",
-                            leaf_inode,
-                        )
+            # Handle any non-empty `-wal` before touching live SQLite files:
+            # - Under LOCK_SH, verify SQLite header magic only and defer to LOCK_EX so
+            #   stale `-shm` files never trigger recovery under LOCK_SH and interrupted
+            #   checkpoints are never falsely rejected by main-file-only `quick_check(1)`.
+            # - Under LOCK_EX, validate DB + `-wal` together on a streamed private copy
+            #   (unless this inode is already open and verified in-process) BEFORE opening
+            #   the real DB so a foreign WAL-only DB or corrupt WAL is never modified or
+            #   checkpointed on close.
+            try:
+                has_wal_data = _has_nonempty_wal()
+            except OSError as wal_exc:
+                return DbInspection("foreign", None, False, "", str(wal_exc), None)
+            if has_wal_data:
+                if not _has_sqlite_magic_header_pinned(dst_fd, db_name, leaf_inode):
+                    return DbInspection(
+                        "foreign",
+                        None,
+                        False,
+                        "",
+                        f"Refusing non-SQLite file at {db_path}. "
+                        f"Verify the `--db` path and preserve the file unless you confirm it is a disposable cache.",
+                        leaf_inode,
+                    )
+                if not allow_rw_fallback:
                     return DbInspection(
                         "retry_under_lock",
                         None,
@@ -3855,6 +3896,21 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
                         f"Unrecovered WAL sidecar {db_name}-wal requires exclusive recovery",
                         leaf_inode,
                     )
+                with _SQLITE_REGISTRY_LOCK:
+                    _drain_pending_gc_releases_locked()
+                    already_open_here = _VERIFIED_DB_INODE_COUNTS.get(leaf_inode, 0) > 0
+                if not already_open_here:
+                    try:
+                        _verify_sidecar_recovery_on_copy(dst_fd, db_name, leaf_inode, db_path, "-wal")
+                    except (
+                        ForeignDatabaseError,
+                        LockedDatabaseError,
+                        CorruptDatabaseError,
+                        sqlite3.DatabaseError,
+                        ValueError,
+                        OSError,
+                    ) as copy_exc:
+                        return _classify_exc(copy_exc)
             try:
                 conn = _connect_sqlite(pinned_path, "ro")
                 return _run_inspection(conn)
@@ -4094,11 +4150,10 @@ def _acquire_db_shared_lock_if_present(db_path, require_db_exists=True):
 
 
 @contextlib.contextmanager
-def _acquire_db_lock(root, db_path):
-    """Serialize graph builds, publication, and recovery via `LOCK_EX` on a pinned `.lock` fd."""
-    _ensure_db_parent_dir(root, db_path)
+def _acquire_db_exclusive_lock_pinned(db_path):
+    """Acquire `LOCK_EX` on a pinned `.lock` fd in `db_path.parent`, yielding `(dst_fd, parent_real)`."""
     db_path = Path(db_path)
-    dst_fd, _, db_name = _open_pinned_db_parent(db_path)
+    dst_fd, parent_real, db_name = _open_pinned_db_parent(db_path)
     lock_name = _lock_file_name(db_name)
     lock_display = str(db_path.parent / lock_name)
     lock_fd = None
@@ -4144,7 +4199,7 @@ def _acquire_db_lock(root, db_path):
         if fcntl is not None:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
         try:
-            yield dst_fd
+            yield dst_fd, parent_real
         finally:
             if fcntl is not None:
                 fcntl.flock(lock_fd, fcntl.LOCK_UN)
@@ -4155,6 +4210,14 @@ def _acquire_db_lock(root, db_path):
             os.close(dst_fd)
         except OSError:
             pass
+
+
+@contextlib.contextmanager
+def _acquire_db_lock(root, db_path):
+    """Serialize graph builds, publication, and recovery via `LOCK_EX` on a pinned `.lock` fd."""
+    _ensure_db_parent_dir(root, db_path)
+    with _acquire_db_exclusive_lock_pinned(db_path) as (dst_fd, _parent_real):
+        yield dst_fd
 
 
 def _db_has_current_schema(conn, allow_missing_fts_module=False):
@@ -4793,7 +4856,16 @@ def _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges, ds
 def write_sqlite_live(root, db_path, meta, file_rows, nodes, edges):
     """Create a new DB atomically or rebuild an existing DB in-place under `_acquire_db_lock`."""
     db_path = Path(db_path)
-    with _acquire_db_lock(root, db_path) as dst_fd:
+    with contextlib.ExitStack() as lock_stack:
+        try:
+            dst_fd = lock_stack.enter_context(_acquire_db_lock(root, db_path))
+        except OSError as exc:
+            if not refresh and not force and exc.errno in (errno.EACCES, errno.EROFS, errno.EPERM):
+                raise ValueError(
+                    f"Database at {db_path} requires exclusive WAL recovery, which cannot run in a "
+                    f"read-only directory ({exc.strerror or exc})."
+                ) from exc
+            raise
         _validate_db_path(root, db_path, check_orphan_sidecars=True)
         _check_no_pending_publication_pinned(dst_fd, db_path.name, db_path)
         insp = _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=dst_fd)
@@ -4827,10 +4899,100 @@ def _register_search_udfs(conn):
     )
 
 
+def _open_verified_conn_under_lock(db_path, dst_fd, parent_real, allow_rw_fallback):
+    """Validate and open `db_path` while holding `LOCK_SH` or `LOCK_EX` on `dst_fd`.
+
+    Returns `(conn, None)` on success or `(None, "wal_recovery")` when `allow_rw_fallback=False`
+    encounters a non-empty `-wal` / `SQLITE_READONLY_RECOVERY` that must upgrade to `LOCK_EX`.
+    """
+    db_name = db_path.name
+    _check_no_pending_publication_pinned(dst_fd, db_name, db_path)
+    _validate_sidecars_pinned(dst_fd, db_name, db_path)
+    try:
+        leaf_st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
+    except OSError as exc:
+        raise sqlite3.OperationalError(f"unable to open database file: {db_path}") from exc
+    if not stat.S_ISREG(leaf_st.st_mode):
+        raise ValueError(f"Refusing non-regular file at graph database path: {db_path}")
+    if leaf_st.st_nlink > 1:
+        raise ValueError(f"Refusing hard-linked SQLite database (st_nlink={leaf_st.st_nlink}): {db_path}")
+    leaf_inode = (leaf_st.st_dev, leaf_st.st_ino)
+    # Verify parent_real still identifies the exact locked dst_fd before opening SQLite.
+    dst_st = os.fstat(dst_fd)
+    real_st = os.stat(parent_real)
+    if (real_st.st_dev, real_st.st_ino) != (dst_st.st_dev, dst_st.st_ino):
+        raise ValueError(f"Graph database parent directory changed concurrently: {db_path.parent}")
+    pinned_path = os.path.join(parent_real, db_name)
+    # Direct open_db() never runs hot rollback-journal recovery automatically even on LOCK_EX upgrade.
+    if allow_rw_fallback:
+        try:
+            j_st = os.stat(db_name + "-journal", dir_fd=dst_fd, follow_symlinks=False)
+            if stat.S_ISREG(j_st.st_mode):
+                raise ValueError(
+                    f"Database at {db_path} has an unrecovered hot rollback journal; "
+                    f"run `build` or `ensure_fresh` to recover under exclusive lock before calling open_db()."
+                )
+        except FileNotFoundError:
+            pass
+    insp = _inspect_existing_db_readonly(db_path, allow_rw_fallback=allow_rw_fallback, dst_fd=dst_fd)
+    if insp.status == "missing":
+        raise sqlite3.OperationalError(f"unable to open database file: {db_path}")
+    if insp.status == "locked":
+        raise LockedDatabaseError(insp.error)
+    if insp.status == "corrupt":
+        raise CorruptDatabaseError(_format_corrupt_db_message(db_path, insp.error))
+    if insp.status == "foreign":
+        raise ForeignDatabaseError(insp.error)
+    if insp.status == "retry_under_lock" and insp.journal_mode != "wal_no_shm":
+        if insp.journal_mode == "hot_journal":
+            raise ValueError(
+                f"Database at {db_path} has an unrecovered hot rollback journal; "
+                f"run `build` or `ensure_fresh` to recover under exclusive lock before calling open_db()."
+            )
+        return None, "wal_recovery"
+    conn = None
+    try:
+        conn = _connect_sqlite(pinned_path, "rw")
+        conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
+        conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+    except sqlite3.OperationalError:
+        if conn is not None:
+            conn.close()
+            conn = None
+        conn = _connect_sqlite(pinned_path, "ro")
+        try:
+            conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
+            conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+        except Exception:
+            conn.close()
+            raise
+    except Exception:
+        if conn is not None:
+            conn.close()
+        raise
+    try:
+        post_dir_st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
+        post_path_st = os.lstat(pinned_path)
+        if (
+            (post_dir_st.st_dev, post_dir_st.st_ino) != leaf_inode
+            or (post_path_st.st_dev, post_path_st.st_ino) != leaf_inode
+        ):
+            raise ValueError(f"Graph database identity changed during open: {db_path}")
+    except Exception:
+        conn.close()
+        raise
+    conn.row_factory = sqlite3.Row
+    _register_search_udfs(conn)
+    if hasattr(conn, "_mark_verified_graph_inode"):
+        conn._mark_verified_graph_inode(leaf_inode)
+    return conn, None
+
+
 def open_db(db_path):
     db_path = Path(db_path)
     _check_raw_path_no_symlinks(db_path)
     _validate_db_leaf_name(db_path.name, db_path)
+    need_exclusive_wal = False
     with _acquire_db_shared_lock_if_present(db_path, require_db_exists=True) as (
         dst_fd,
         parent_real,
@@ -4839,80 +5001,28 @@ def open_db(db_path):
     ):
         if dst_fd is None or parent_real is None or not db_exists:
             raise sqlite3.OperationalError(f"unable to open database file: {db_path}")
-        db_name = db_path.name
-        _check_no_pending_publication_pinned(dst_fd, db_name, db_path)
-        _validate_sidecars_pinned(dst_fd, db_name, db_path)
+        conn, retry_reason = _open_verified_conn_under_lock(
+            db_path, dst_fd, parent_real, allow_rw_fallback=False
+        )
+        if conn is not None:
+            return conn
+        need_exclusive_wal = retry_reason == "wal_recovery"
+
+    if need_exclusive_wal:
         try:
-            leaf_st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
-        except OSError as exc:
-            raise sqlite3.OperationalError(f"unable to open database file: {db_path}") from exc
-        if not stat.S_ISREG(leaf_st.st_mode):
-            raise ValueError(f"Refusing non-regular file at graph database path: {db_path}")
-        if leaf_st.st_nlink > 1:
-            raise ValueError(f"Refusing hard-linked SQLite database (st_nlink={leaf_st.st_nlink}): {db_path}")
-        leaf_inode = (leaf_st.st_dev, leaf_st.st_ino)
-        # Verify parent_real still identifies the exact locked dst_fd before opening SQLite.
-        dst_st = os.fstat(dst_fd)
-        real_st = os.stat(parent_real)
-        if (real_st.st_dev, real_st.st_ino) != (dst_st.st_dev, dst_st.st_ino):
-            raise ValueError(f"Graph database parent directory changed concurrently: {db_path.parent}")
-        pinned_path = os.path.join(parent_real, db_name)
-        # Guard direct open_db() callers with the same ownership, sidecar, hard-link
-        # alias, and corruption checks used by ensure_fresh(). Never run hot-journal
-        # writable recovery under LOCK_SH — fail closed and require exclusive recovery.
-        insp = _inspect_existing_db_readonly(db_path, allow_rw_fallback=False, dst_fd=dst_fd)
-        if insp.status == "missing":
-            raise sqlite3.OperationalError(f"unable to open database file: {db_path}")
-        if insp.status == "locked":
-            raise LockedDatabaseError(insp.error)
-        if insp.status == "corrupt":
-            raise CorruptDatabaseError(_format_corrupt_db_message(db_path, insp.error))
-        if insp.status == "foreign":
-            raise ForeignDatabaseError(insp.error)
-        if insp.status == "retry_under_lock" and insp.journal_mode != "wal_no_shm":
-            if insp.journal_mode == "hot_journal":
-                raise ValueError(
-                    f"Database at {db_path} has an unrecovered hot rollback journal; "
-                    f"run `build` or `ensure_fresh` to recover under exclusive lock before calling open_db()."
+            with _acquire_db_exclusive_lock_pinned(db_path) as (ex_dst_fd, ex_parent_real):
+                conn, _ = _open_verified_conn_under_lock(
+                    db_path, ex_dst_fd, ex_parent_real, allow_rw_fallback=True
                 )
-            raise ValueError(
-                f"Database at {db_path} requires exclusive WAL recovery; "
-                f"run `build` or `ensure_fresh` to recover under exclusive lock before calling open_db()."
-            )
-        conn = None
-        try:
-            conn = _connect_sqlite(pinned_path, "rw")
-            conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
-            conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
-        except sqlite3.OperationalError:
-            if conn is not None:
-                conn.close()
-                conn = None
-            conn = _connect_sqlite(pinned_path, "ro")
-            try:
-                conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
-                conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
-            except Exception:
-                conn.close()
-                raise
-        except Exception:
-            if conn is not None:
-                conn.close()
+                return conn
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EROFS, errno.EPERM):
+                raise ValueError(
+                    f"Database at {db_path} requires exclusive WAL recovery, which cannot run in a "
+                    f"read-only directory ({exc.strerror or exc})."
+                ) from exc
             raise
-        try:
-            post_dir_st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
-            post_path_st = os.lstat(pinned_path)
-            if (
-                (post_dir_st.st_dev, post_dir_st.st_ino) != leaf_inode
-                or (post_path_st.st_dev, post_path_st.st_ino) != leaf_inode
-            ):
-                raise ValueError(f"Graph database identity changed during open: {db_path}")
-        except Exception:
-            conn.close()
-            raise
-        conn.row_factory = sqlite3.Row
-        _register_search_udfs(conn)
-        return conn
+    raise ValueError(f"Unable to open graph database at {db_path}")
 
 
 def _promote_existing_db_to_wal(db_path, dst_fd=None, expected_inode=None):
@@ -5014,14 +5124,9 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
                     raise LockedDatabaseError(insp.error)
                 elif insp.status == "foreign":
                     raise ForeignDatabaseError(insp.error)
-                elif insp.status == "retry_under_lock" and insp.journal_mode in ("hot_journal", "wal_recovery") and not refresh and not force:
-                    if insp.journal_mode == "hot_journal":
-                        raise ValueError(
-                            f"Database at {db_path} has an unrecovered hot rollback journal; "
-                            f"re-run without --no-refresh to recover under exclusive lock."
-                        )
+                elif insp.status == "retry_under_lock" and insp.journal_mode == "hot_journal" and not refresh and not force:
                     raise ValueError(
-                        f"Database at {db_path} requires exclusive WAL recovery; "
+                        f"Database at {db_path} has an unrecovered hot rollback journal; "
                         f"re-run without --no-refresh to recover under exclusive lock."
                     )
                 # insp.status in ("missing", "retry_under_lock") falls through to LOCK_EX
@@ -5056,7 +5161,16 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
             ):
                 return {"action": "up_to_date", "db": str(db_path), "meta": fast_meta}
 
-    with _acquire_db_lock(root, db_path) as dst_fd:
+    with contextlib.ExitStack() as lock_stack:
+        try:
+            dst_fd = lock_stack.enter_context(_acquire_db_lock(root, db_path))
+        except OSError as exc:
+            if not refresh and not force and exc.errno in (errno.EACCES, errno.EROFS, errno.EPERM):
+                raise ValueError(
+                    f"Database at {db_path} requires exclusive WAL recovery, which cannot run in a "
+                    f"read-only directory ({exc.strerror or exc})."
+                ) from exc
+            raise
         _validate_db_path(root, db_path, check_orphan_sidecars=True)
         db_name = db_path.name
         _check_no_pending_publication_pinned(dst_fd, db_name, db_path)
@@ -5155,6 +5269,22 @@ def _escape_like(value):
 
 
 _GIT_SHA_RE = re.compile(r"^[0-9a-f]{40,64}$")
+
+
+def _git_tree_regular_files(root, rev_sha, root_fd=None):
+    """Return canonical repo paths for regular tracked blobs (`100644`/`100755`) in `rev_sha`."""
+    proc = _run_git(root, ["ls-tree", "-r", "-z", rev_sha], root_fd=root_fd, check=False)
+    if proc.returncode != 0:
+        return None
+    regular = set()
+    for entry in proc.stdout.split(b"\x00"):
+        if not entry or b"\t" not in entry:
+            continue
+        header, raw_path = entry.split(b"\t", 1)
+        parts = header.split(b" ")
+        if parts and parts[0] in (b"100644", b"100755") and raw_path:
+            regular.add(_encode_git_path(raw_path))
+    return regular
 
 
 def _resolve_git_commit(root, rev, root_fd=None):
@@ -5780,6 +5910,14 @@ class CodeGraphQuery:
             if not changed:
                 return {"found": True, "base": base, "base_sha": base_sha, "changed_files": [], "impact": None}
 
+            mb_proc = _run_git(self.root, ["merge-base", base_sha, head_sha], root_fd=root_fd, check=False)
+            baseline_sha = base_sha
+            if mb_proc.returncode == 0:
+                mb_cand = mb_proc.stdout.decode("utf-8", errors="replace").strip()
+                if _GIT_SHA_RE.fullmatch(mb_cand):
+                    baseline_sha = mb_cand
+            baseline_regular = _git_tree_regular_files(self.root, baseline_sha, root_fd=root_fd)
+
             tracked_now = set(git_tracked_files(self.root, root_fd=root_fd))
             sorted_changed = sorted(changed)
             disk_states = {}
@@ -5838,17 +5976,23 @@ class CodeGraphQuery:
                 has_node = self.conn.execute("SELECT 1 FROM nodes WHERE id = ?", (fid,)).fetchone() is not None
                 if has_node:
                     existing_seed_ids.append(fid)
-                # Distinguish index membership from working-tree presence so staged
-                # deletions (`git rm --cached`, kept on disk) and tracked regular files
-                # replaced by symlinks (`T` typechange, excluded from refreshed graph)
-                # run deleted-file inference while newly added files/symlinks do not.
-                if (
-                    rel in git_deleted and (rel not in tracked_now or disk_states.get(rel) != "regular")
-                ) or (
-                    rel in git_typechanged
-                    and rel not in newly_added_since_base
-                    and disk_states.get(rel) == "excluded"
-                ):
+                # Classify a changed path in `deleted_files` only when the merge-base
+                # tree actually contained a regular tracked file (`100644`/`100755`)
+                # at that path and it is no longer a regular tracked file now.
+                if baseline_regular is not None:
+                    is_deleted = (
+                        rel in baseline_regular
+                        and (rel not in tracked_now or disk_states.get(rel) != "regular")
+                    )
+                else:
+                    is_deleted = (
+                        rel in git_deleted and (rel not in tracked_now or disk_states.get(rel) != "regular")
+                    ) or (
+                        rel in git_typechanged
+                        and rel not in newly_added_since_base
+                        and disk_states.get(rel) == "excluded"
+                    )
+                if is_deleted:
                     deleted_files.append(rel)
                 elif not has_node and disk_states.get(rel) == "regular":
                     unresolved_files.append(rel)

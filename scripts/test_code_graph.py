@@ -2462,7 +2462,10 @@ export function boot() {}
                 finally:
                     cw.close()
                 # Test BOTH missing `-shm` AND stale non-empty `-shm` alongside non-empty `-wal`:
-                # neither may open SQLite (`ro` or `rw`) under LOCK_SH!
+                # (1) Under LOCK_SH (`allow_rw_fallback=False`), `_inspect_existing_db_readonly`
+                #     MUST return `retry_under_lock` (`wal_recovery`) WITHOUT opening SQLite!
+                # (2) In a writable directory, `open_db()` and `ensure_fresh(..., refresh=False)`
+                #     upgrade to LOCK_EX, run private-copy `(db, -wal)` verification, and succeed cleanly.
                 for stale_shm_bytes in (None, b"\x00" * 32768):
                     for suf in ("", "-wal", "-shm", "-journal", ".lock"):
                         Path(str(crashed_wal) + suf).unlink(missing_ok=True)
@@ -2471,28 +2474,60 @@ export function boot() {}
                     if stale_shm_bytes is not None:
                         Path(str(crashed_wal) + "-shm").write_bytes(stale_shm_bytes)
                     Path(str(crashed_wal) + ".lock").write_bytes(b"")
-                    connect_calls_on_wal = []
+                    sh_connect_calls = []
 
-                    def spy_connect_wal(db_p, mode, *a, **kw):
+                    def spy_sh_connect(db_p, mode, *a, **kw):
                         if str(crashed_wal.name) in str(db_p):
-                            connect_calls_on_wal.append((db_p, mode, kw.get("immutable", False)))
+                            sh_connect_calls.append((db_p, mode, kw.get("immutable", False)))
                         return orig_connect(db_p, mode, *a, **kw)
 
-                    with unittest.mock.patch.object(CG, "_connect_sqlite", side_effect=spy_connect_wal):
-                        with self.assertRaises(ValueError) as wal_open_ctx:
-                            CG.open_db(crashed_wal)
-                        self.assertIn("wal recovery", str(wal_open_ctx.exception).lower())
-                        with self.assertRaises(ValueError) as wal_nr_ctx:
-                            CG.ensure_fresh(self.root, crashed_wal, refresh=False)
-                        self.assertIn("wal recovery", str(wal_nr_ctx.exception).lower())
-                    self.assertEqual(connect_calls_on_wal, [])
+                    with unittest.mock.patch.object(CG, "_connect_sqlite", side_effect=spy_sh_connect):
+                        insp_sh = CG._inspect_existing_db_readonly(crashed_wal, allow_rw_fallback=False)
+                    self.assertEqual(insp_sh.status, "retry_under_lock")
+                    self.assertEqual(insp_sh.journal_mode, "wal_recovery")
+                    self.assertEqual(sh_connect_calls, [])
                     if stale_shm_bytes is None:
                         self.assertFalse(Path(str(crashed_wal) + "-shm").exists())
+
+                    # Writable directory: open_db() and ensure_fresh(refresh=False) upgrade to LOCK_EX cleanly.
+                    res_nr_wal = CG.ensure_fresh(self.root, crashed_wal, refresh=False)
+                    self.assertEqual(res_nr_wal["action"], "skipped")
+                    c_open_wal = CG.open_db(crashed_wal)
+                    try:
+                        self.assertEqual(
+                            c_open_wal.execute("SELECT value FROM meta WHERE key = 'wal_sentinel'").fetchone()[0],
+                            "in_wal_only",
+                        )
+                    finally:
+                        c_open_wal.close()
+
+                # Read-only directory: `open_db()` and `ensure_fresh(..., refresh=False)` MUST fail
+                # closed cleanly when LOCK_EX cannot be acquired for WAL recovery.
+                ro_wal_dir = self.root / ".code-graph" / "ro-wal-dir"
+                ro_wal_dir.mkdir(parents=True, exist_ok=True)
+                ro_wal_db = ro_wal_dir / "ro-crashed.sqlite"
+                try:
+                    ro_wal_db.write_bytes(wal_db_bytes)
+                    Path(str(ro_wal_db) + "-wal").write_bytes(wal_side_bytes)
+                    os.chmod(ro_wal_dir, 0o555)
+                    if os.geteuid() != 0:
+                        with self.assertRaises(ValueError) as ro_open_ctx:
+                            CG.open_db(ro_wal_db)
+                        self.assertIn("wal recovery", str(ro_open_ctx.exception).lower())
+                        with self.assertRaises(ValueError) as ro_nr_ctx:
+                            CG.ensure_fresh(self.root, ro_wal_db, refresh=False)
+                        self.assertIn("wal recovery", str(ro_nr_ctx.exception).lower())
+                        self.assertFalse(Path(str(ro_wal_db) + "-shm").exists())
+                finally:
+                    os.chmod(ro_wal_dir, 0o755)
+                    for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                        Path(str(ro_wal_db) + suf).unlink(missing_ok=True)
+                    ro_wal_dir.rmdir()
 
                 # Interrupted checkpoint: main DB's `meta` root page fails `quick_check(1)` alone
                 # while DB + `-wal` (which carries the valid committed replacement page) is valid!
                 # LOCK_SH must NOT falsely raise CorruptDatabaseError; ensure_fresh(refresh=True)
-                # must defer to LOCK_EX and recover cleanly!
+                # must defer to LOCK_EX, verify via private copy, and recover cleanly!
                 for suf in ("", "-wal", "-shm", "-journal", ".lock"):
                     Path(str(crashed_wal) + suf).unlink(missing_ok=True)
                 damaged_main = bytearray(wal_db_bytes)
@@ -2521,28 +2556,83 @@ export function boot() {}
                 finally:
                     c_wal_after.close()
 
-                # Also verify SQLITE_READONLY_RECOVERY (264) on `mode=ro` fails closed in open_db()
-                # without falling through to `_connect_sqlite(..., "rw")`.
-                rw_calls_ro_rec = []
+                # Foreign WAL-only database (empty main file + foreign table committed only in `-wal`)
+                # MUST be rejected via private-copy verification WITHOUT opening the real DB writable
+                # or checkpointing/modifying its main file or `-wal`.
+                foreign_wal_src = self.root / ".code-graph" / "foreign-wal-src.sqlite"
+                foreign_wal = self.root / ".code-graph" / "foreign-wal-only.sqlite"
+                try:
+                    cfw = sqlite3.connect(str(foreign_wal_src), isolation_level=None)
+                    try:
+                        cfw.execute("PRAGMA journal_mode = WAL")
+                        cfw.execute("PRAGMA wal_autocheckpoint = 0")
+                        cfw.execute("CREATE TABLE foreign_only(id INTEGER PRIMARY KEY)")
+                        cfw.execute("INSERT INTO foreign_only VALUES (42)")
+                        fw_main_bytes = foreign_wal_src.read_bytes()
+                        fw_wal_bytes = Path(str(foreign_wal_src) + "-wal").read_bytes()
+                        self.assertGreater(len(fw_wal_bytes), 0)
+                    finally:
+                        cfw.close()
+                    foreign_wal.write_bytes(fw_main_bytes)
+                    Path(str(foreign_wal) + "-wal").write_bytes(fw_wal_bytes)
+                    fw_connect_calls = []
 
-                def spy_ro_recovery(db_p, mode, *a, **kw):
-                    if str(crashed_wal.name) in str(db_p):
-                        if mode == "ro" and not kw.get("immutable"):
-                            err = sqlite3.OperationalError("attempt to write a readonly database")
+                    def spy_fw_connect(db_p, mode, *a, **kw):
+                        if str(foreign_wal.name) in str(db_p):
+                            fw_connect_calls.append((db_p, mode))
+                        return orig_connect(db_p, mode, *a, **kw)
+
+                    with unittest.mock.patch.object(CG, "_connect_sqlite", side_effect=spy_fw_connect):
+                        with self.assertRaises(CG.ForeignDatabaseError):
+                            CG.open_db(foreign_wal)
+                        with self.assertRaises(CG.ForeignDatabaseError):
+                            CG.ensure_fresh(self.root, foreign_wal, force=True)
+                    self.assertEqual(fw_connect_calls, [])
+                    self.assertEqual(foreign_wal.read_bytes(), fw_main_bytes)
+                    self.assertEqual(Path(str(foreign_wal) + "-wal").read_bytes(), fw_wal_bytes)
+                finally:
+                    for p_fw in (foreign_wal_src, foreign_wal):
+                        for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                            Path(str(p_fw) + suf).unlink(missing_ok=True)
+
+                # Concurrent reader #1 holding an active read snapshot across a rebuild blocks
+                # `wal_checkpoint(TRUNCATE)` leaving `-wal` nonempty; reader #2 (`CodeGraphQuery`
+                # and `open_db`) MUST still succeed cleanly, AND repeated shared-lock WAL checks
+                # while reader #1 is open MUST NOT park extra file descriptors!
+                conc_wal_db = self.root / ".code-graph" / "conc-snapshot-wal.sqlite"
+                try:
+                    CG.ensure_fresh(self.root, conc_wal_db, force=True)
+                    with CG.CodeGraphQuery(self.root, db_path=conc_wal_db, refresh=False) as g_r1:
+                        g_r1.conn.execute("BEGIN DEFERRED")
+                        self.assertGreater(g_r1.conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0], 0)
+                        try:
+                            CG.ensure_fresh(self.root, conc_wal_db, force=True)
+                            wal_p = Path(str(conc_wal_db) + "-wal")
+                            self.assertTrue(wal_p.exists() and wal_p.stat().st_size > 0)
+                            # Repeated shared-lock probes must NOT leak/park fds while g_r1 is open!
+                            with CG._SQLITE_REGISTRY_LOCK:
+                                parked_before = sum(len(v) for v in CG._DEFERRED_CLOSE_FDS.values())
+                            for _ in range(5):
+                                insp_rep = CG._inspect_existing_db_readonly(conc_wal_db, allow_rw_fallback=False)
+                                self.assertEqual(insp_rep.status, "retry_under_lock")
+                                self.assertEqual(insp_rep.journal_mode, "wal_recovery")
+                            with CG._SQLITE_REGISTRY_LOCK:
+                                parked_after = sum(len(v) for v in CG._DEFERRED_CLOSE_FDS.values())
+                            self.assertEqual(parked_after, parked_before)
+                            # Reader #2 (both CodeGraphQuery with refresh=True and direct open_db) succeeds!
+                            with CG.CodeGraphQuery(self.root, db_path=conc_wal_db, refresh=True) as g_r2:
+                                self.assertGreater(g_r2.conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0], 0)
+                            c_r2 = CG.open_db(conc_wal_db)
                             try:
-                                err.sqlite_errorcode = 264  # SQLITE_READONLY_RECOVERY
-                            except Exception:
-                                pass
-                            raise err
-                        if mode == "rw":
-                            rw_calls_ro_rec.append((db_p, mode))
-                    return orig_connect(db_p, mode, *a, **kw)
-
-                with unittest.mock.patch.object(CG, "_connect_sqlite", side_effect=spy_ro_recovery):
-                    with self.assertRaises(ValueError) as ro_rec_ctx:
-                        CG.open_db(crashed_wal)
-                    self.assertIn("wal recovery", str(ro_rec_ctx.exception).lower())
-                self.assertEqual(rw_calls_ro_rec, [])
+                                self.assertGreater(c_r2.execute("SELECT COUNT(*) FROM nodes").fetchone()[0], 0)
+                            finally:
+                                c_r2.close()
+                        finally:
+                            if g_r1.conn.in_transaction:
+                                g_r1.conn.execute("ROLLBACK")
+                finally:
+                    for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                        Path(str(conc_wal_db) + suf).unlink(missing_ok=True)
             finally:
                 for p_w in (src_wal, crashed_wal):
                     for suf in ("", "-wal", "-shm", "-journal", ".lock"):
@@ -3769,6 +3859,10 @@ struct SwiftTestingSampleTests {
                     if git_args[-1:] == ["--"] and len(git_args) == 4:
                         return subprocess.CompletedProcess(git_args, 0, fake_diff_out, b"")
                     return subprocess.CompletedProcess(git_args, 0, b"", b"")
+                if git_args[:3] == ["ls-tree", "-r", "-z"]:
+                    res = orig_run_git(root, git_args, root_fd=root_fd, check=check)
+                    extra = b"100644 blob " + (b"0" * 40) + b"\tscripts/mod_\xfe.py\x00"
+                    return subprocess.CompletedProcess(git_args, res.returncode, res.stdout + extra, res.stderr)
                 return orig_run_git(root, git_args, root_fd=root_fd, check=check)
 
             with unittest.mock.patch.object(CG, "_run_git", side_effect=mock_diff):
@@ -3942,8 +4036,39 @@ struct SwiftTestingSampleTests {
                 self.assertTrue(ci_br_sym["found"])
                 self.assertIn("api/lib/leverage/branch_added_sym.rb", ci_br_sym["changed_files"])
                 self.assertNotIn("api/lib/leverage/branch_added_sym.rb", ci_br_sym.get("deleted_files", []))
+            # Branch-added committed file subsequently removed from worktree MUST NOT enter `deleted_files`.
+            (self.root / "api/lib/leverage/branch_added_sym.rb").unlink()
+            with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g_br_del:
+                ci_br_del = g_br_del.changed_impact(base=base_before_branch_add)
+                self.assertTrue(ci_br_del["found"])
+                self.assertIn("api/lib/leverage/branch_added_sym.rb", ci_br_del["changed_files"])
+                self.assertNotIn("api/lib/leverage/branch_added_sym.rb", ci_br_del.get("deleted_files", []))
         finally:
             (self.root / "api/lib/leverage/branch_added_sym.rb").unlink(missing_ok=True)
+            subprocess.run(["git", "-C", str(self.root), "reset", "-q", "--hard", base_before_branch_add], check=True)
+        # Base symlink (120000) staged as a regular file (100644) and restored to symlink in worktree
+        # MUST NOT enter `deleted_files` relative to `base`.
+        os.symlink("widget_test.rb", self.root / "api/lib/leverage/base_link.rb")
+        subprocess.run(["git", "-C", str(self.root), "add", "api/lib/leverage/base_link.rb"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "add base symlink"], check=True)
+        base_with_link = subprocess.run(
+            ["git", "-C", str(self.root), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        try:
+            (self.root / "api/lib/leverage/base_link.rb").unlink()
+            _write(self.root, "api/lib/leverage/base_link.rb", "module Leverage; end\n")
+            subprocess.run(["git", "-C", str(self.root), "add", "api/lib/leverage/base_link.rb"], check=True)
+            (self.root / "api/lib/leverage/base_link.rb").unlink()
+            os.symlink("widget_test.rb", self.root / "api/lib/leverage/base_link.rb")
+            with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g_base_link:
+                ci_bl = g_base_link.changed_impact(base=base_with_link)
+                self.assertTrue(ci_bl["found"])
+                self.assertIn("api/lib/leverage/base_link.rb", ci_bl["changed_files"])
+                self.assertNotIn("api/lib/leverage/base_link.rb", ci_bl.get("deleted_files", []))
+        finally:
             subprocess.run(["git", "-C", str(self.root), "reset", "-q", "--hard", base_before_branch_add], check=True)
 
     def test_search_checks_17th_term_and_rejects_over_limit_queries(self):
@@ -4375,6 +4500,14 @@ struct SwiftTestingSampleTests {
                 if git_args[-1:] == ["--"] and len(git_args) == 4:
                     return subprocess.CompletedProcess(git_args, 0, fake_diff_out, b"")
                 return subprocess.CompletedProcess(git_args, 0, b"", b"")
+            if git_args[:3] == ["ls-tree", "-r", "-z"]:
+                res = orig_run_git(root, git_args, root_fd=root_fd, check=check)
+                extra = (
+                    b"100644 blob " + (b"0" * 40) + b"\tapi/lib/dir_\xfe/byte_dir_widget.rb\x00"
+                    b"100644 blob " + (b"0" * 40) + b"\tapi/app/controllers/dir_\xfe/byte_ctrl_controller.rb\x00"
+                    b"100644 blob " + (b"0" * 40) + b"\tmac/Sources/LeverageKit/dir_\xfe/ByteDirWidget.swift\x00"
+                )
+                return subprocess.CompletedProcess(git_args, res.returncode, res.stdout + extra, res.stderr)
             return orig_run_git(root, git_args, root_fd=root_fd, check=check)
 
         with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
