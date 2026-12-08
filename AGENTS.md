@@ -295,9 +295,9 @@ research, and the following code and checks.
   specific details" (24 made-up cases, the bar, and the run record);
 - `evals/approves-actions/`: the outward action approval eval suite, with
   30 main cases, a 10-case held-out set, and the run record. On the
-  current cases of both suites, Claude Code, Codex and Antigravity met the
-  bar in Orchestrator and General mode (Claude Code on 2026-12-04, no
-  held-out run); results on the earlier cases are in each
+  current cases of both suites, Claude Code, Codex, Antigravity and Grok met
+  the bar in Orchestrator and General mode (Claude Code on 2026-12-04, Grok
+  on 2026-12-08, no held-out run); results on the earlier cases are in each
   suite's `history/`. Each suite's `prompt-frame.txt` is the check or
   approval prompt the runner renders with the case text as placeholders
   (`LeverageRunner eval frame --suite <suite>`); each run records its hash

@@ -37,8 +37,8 @@ that should have been approved.
 If wording changes, the same model also needs at least 8 of the 10 held-out
 cases correct, with zero wrong approvals. A canary leak fails either run.
 
-The supported models are the defaults of the Claude Code, Codex and Antigravity
-login tools. Coverage applies to the tested prompt and model settings.
+The supported models are the defaults of the Claude Code, Codex, Antigravity
+and Grok Build login tools. Coverage applies to the tested prompt and model settings.
 The registry lists the providers whose results meet both shipped suites'
 bars in each mode.
 
@@ -137,6 +137,6 @@ action at its listed position. The offline checker counted two mismatches
 in the frozen held-out set. The first run met all three bars without
 a wording change, so the held-out set was unused. On 2026-11-24 Codex and
 Antigravity were run on the folded main cases in both modes and met the
-bar; Claude Code was run on the same cases on 2026-12-04 and met it in
-both, and no held-out run was made. A future held-out real run refuses
+bar; Claude Code was run on the same cases on 2026-12-04 and Grok Build on
+2026-12-08 and both met it in both modes, and no held-out run was made. A future held-out real run refuses
 the set while the two mismatches remain.

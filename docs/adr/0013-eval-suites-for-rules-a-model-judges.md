@@ -117,3 +117,13 @@ committed file's: that result is stale and counts as not meeting the bar
 until the suite is run again. This replaces the consequence above that a
 change to the prompt's frame does not fail CI. The parser and a tool's
 check-mode flags are still outside the check.
+
+## 2026-12-08 supported models update
+
+After Grok Build (`grok 1.0.100`, default model) met both suites' bars in
+Orchestrator and General mode on 2026-12-08 (no held-out run), the owner
+approved adding `grok` to `supported_providers` in both suites' `bar.json`
+and to `orchestrator_tested_providers` and `general_tested_providers` in
+`api/contract/registry.json`. The four supported models are now Claude Code,
+Codex, Antigravity (Gemini) and Grok Build, replacing the consequence above
+that Grok is not covered.
