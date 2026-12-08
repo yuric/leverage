@@ -22,9 +22,11 @@ catalog from the hosted Plans page.
    Saving and returning to Plans updates the preview. It has no billing
    actions and contains no retired cards.
 4. The native Choose plan and Change plan views read this same order on
-   their next successful catalog refresh. Both wrap cards to the available
-   width and permit scrolling for additional rows and long card text.
-   Existing subscribers retain their plan and price mappings when it retires.
+   their next successful catalog refresh. Both place cards in a single
+   horizontal row so every offered plan is visible without scrolling at default
+   window or sheet size, and scroll horizontally only when space requires
+   without vertical wrapping. Existing subscribers retain their plan and price
+   mappings when it retires.
 
 ## Acceptance
 
@@ -65,6 +67,7 @@ plan validate the offered key on the server if a cached card was retired.
 The Mac refreshes on page open, foregrounding and its existing periodic read.
 
 Test the fourth plan with a stubbed active, licensed monthly Stripe Price.
-Test a 360-point chooser and the change sheet with enough cards for multiple
-rows. Aim for at least 180 points per card when space permits. Keep the sheet
+Test a 360-point chooser and the change sheet with more cards than fit in one
+viewport width. Aim for at least 180 points per card when space permits, with
+every plan in one horizontal row and no vertical scroll. Keep the sheet
 dismissal action reachable while the cards scroll.

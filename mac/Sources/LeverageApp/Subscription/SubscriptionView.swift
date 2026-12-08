@@ -1,6 +1,18 @@
 import LeverageKit
 import SwiftUI
 
+/// Shared sizing constants for the Subscription page and Change plan sheet.
+enum SubscriptionLayout {
+    static let pageDetailsMaxWidth: CGFloat = 640
+    static let pagePlansMaxWidth: CGFloat = 1020
+    static let changePlanSheetWidth: CGFloat = 1020
+    static let changePlanSheetHeight: CGFloat = 640
+    static let changePlanSheetMaxHeight: CGFloat = 680
+    static let compactSheetWidth: CGFloat = 440
+    static let minimumCardWidth: CGFloat = 180
+    static let cardSpacing: CGFloat = 12
+}
+
 /// The Subscription page, opened from the account menu and from the Needs
 /// you item of a failed payment (FR-007 to FR-018). Built with no
 /// arguments; the shell puts its `ScreenContext` in the environment.
@@ -23,22 +35,32 @@ struct SubscriptionContent: View {
             VStack(alignment: .leading, spacing: 14) {
                 if model.sheet == nil, let failure = model.failure {
                     SubscriptionFailureLine(model: model, failure: failure)
+                        .frame(maxWidth: SubscriptionLayout.pageDetailsMaxWidth, alignment: .leading)
                 }
                 if let status = model.restrictedStatus {
-                    Text(verbatim: status).font(.headline)
-                    Text(SubscriptionCopy.reviewSupport.text)
-                    Button(SubscriptionCopy.updatePaymentMethod.text) { Task { await model.updatePaymentMethod() } }
-                    SubscriptionReceiptsSection(model: model)
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text(verbatim: status).font(.headline)
+                        Text(SubscriptionCopy.reviewSupport.text)
+                        Button(SubscriptionCopy.updatePaymentMethod.text) { Task { await model.updatePaymentMethod() } }
+                        SubscriptionReceiptsSection(model: model)
+                    }
+                    .frame(maxWidth: SubscriptionLayout.pageDetailsMaxWidth, alignment: .leading)
                 } else {
                     switch model.content {
                     case .choose:
                         SubscriptionPlansSection(model: model)
-                        if model.receiptsKey != nil { SubscriptionReceiptsSection(model: model) }
-                    case .subscription(let details): SubscriptionDetailsSection(model: model, details: details)
+                            .frame(maxWidth: SubscriptionLayout.pagePlansMaxWidth, alignment: .leading)
+                        if model.receiptsKey != nil {
+                            SubscriptionReceiptsSection(model: model)
+                                .frame(maxWidth: SubscriptionLayout.pageDetailsMaxWidth, alignment: .leading)
+                        }
+                    case .subscription(let details):
+                        SubscriptionDetailsSection(model: model, details: details)
+                            .frame(maxWidth: SubscriptionLayout.pageDetailsMaxWidth, alignment: .leading)
                     }
                 }
             }
-            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
         }
         .spotlightSheet(isPresented: Binding(get: { model.sheet != nil }, set: { if !$0 { model.dismiss() } })) {
@@ -171,7 +193,17 @@ struct SubscriptionPlanCards: View {
     let choose: (SubscriptionPlan) -> Void
 
     var body: some View {
-        SubscriptionCardLayout {
+        ViewThatFits(in: .horizontal) {
+            row
+            ScrollView(.horizontal) {
+                row
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var row: some View {
+        SubscriptionCardRowLayout {
             ForEach(plans) { details in
                 card(details)
             }
@@ -187,9 +219,12 @@ struct SubscriptionPlanCards: View {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(verbatim: SubscriptionCopy.price(details, clock: clock))
                     .font(.system(size: 26, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                 Text(SubscriptionCopy.aMonth.text)
                     .font(.system(size: Tokens.FontSize.small))
                     .foregroundStyle(Tokens.Palette.text2)
+                    .fixedSize()
             }
             VStack(alignment: .leading, spacing: 4) {
                 // The feature lines, then the plan's own (FR-191).
@@ -215,7 +250,7 @@ struct SubscriptionPlanCards: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .subscriptionPanel()
+        .subscriptionPanel(highlighted: plan == current)
         .accessibilityElement(children: .contain)
     }
 
@@ -229,50 +264,43 @@ struct SubscriptionPlanCards: View {
     }
 }
 
-/// Fits as many cards as the available width permits. All cards in a row
-/// receive the tallest card's height so their actions stay aligned.
-private struct SubscriptionCardLayout: Layout {
-    private let minimumWidth: CGFloat = 180
-    private let spacing: CGFloat = 12
+/// Places every plan card in a single horizontal row. Cards expand equally
+/// when the available width fits all of them at `minimumWidth` or wider,
+/// and keep `minimumWidth` inside the horizontal scroll fallback when the
+/// container is narrower. Every card receives the tallest card's height so
+/// actions stay aligned.
+private struct SubscriptionCardRowLayout: Layout {
+    private let minimumWidth = SubscriptionLayout.minimumCardWidth
+    private let spacing = SubscriptionLayout.cardSpacing
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard !subviews.isEmpty else { return .zero }
-        let idealColumns = CGFloat(min(3, subviews.count))
-        let idealWidth = idealColumns * (minimumWidth + spacing) - spacing
+        let count = CGFloat(subviews.count)
+        let idealWidth = count * minimumWidth + max(0, count - 1) * spacing
         let proposedWidth = proposal.width ?? idealWidth
-        let width = proposedWidth.isFinite ? proposedWidth : idealWidth
-        let grid = rows(width: width, subviews: subviews)
-        let height = grid.rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(grid.rows.count - 1)
-        return CGSize(width: width, height: height)
+        let width = proposedWidth.isFinite ? max(idealWidth, proposedWidth) : idealWidth
+        let metrics = rowMetrics(width: width, subviews: subviews)
+        return CGSize(width: width, height: metrics.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard !subviews.isEmpty else { return }
-        let grid = rows(width: bounds.width, subviews: subviews)
-        var y = bounds.minY
-        for row in grid.rows {
-            var x = bounds.minX
-            for card in row.cards {
-                card.place(at: CGPoint(x: x, y: y), anchor: .topLeading,
-                           proposal: ProposedViewSize(width: grid.cardWidth, height: row.height))
-                x += grid.cardWidth + spacing
-            }
-            y += row.height + spacing
+        let metrics = rowMetrics(width: bounds.width, subviews: subviews)
+        var x = bounds.minX
+        for card in subviews {
+            card.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
+                       proposal: ProposedViewSize(width: metrics.cardWidth, height: metrics.height))
+            x += metrics.cardWidth + spacing
         }
     }
 
-    private func rows(width: CGFloat, subviews: Subviews) -> (
-        cardWidth: CGFloat, rows: [(cards: Subviews, height: CGFloat)]
-    ) {
-        let availableColumns = (width + spacing) / (minimumWidth + spacing)
-        let columns = max(1, Int(min(CGFloat(subviews.count), availableColumns)))
-        let cardWidth = (width - spacing * CGFloat(columns - 1)) / CGFloat(columns)
+    private func rowMetrics(width: CGFloat, subviews: Subviews) -> (cardWidth: CGFloat, height: CGFloat) {
+        let count = CGFloat(subviews.count)
+        let totalSpacing = max(0, count - 1) * spacing
+        let cardWidth = max(minimumWidth, (width - totalSpacing) / count)
         let proposal = ProposedViewSize(width: cardWidth, height: nil)
-        let rows = stride(from: 0, to: subviews.count, by: columns).map { start in
-            let cards = subviews[start..<min(start + columns, subviews.count)]
-            return (cards, cards.map { $0.sizeThatFits(proposal).height }.max() ?? 0)
-        }
-        return (cardWidth, rows)
+        let height = subviews.map { $0.sizeThatFits(proposal).height }.max() ?? 0
+        return (cardWidth, height)
     }
 }
 
@@ -567,7 +595,13 @@ struct SubscriptionSheet: View {
         }
         .font(.system(size: Tokens.FontSize.body))
         .padding(Tokens.Spacing.sheet)
-        .frame(minWidth: model.sheet == .changePlan ? nil : sheetWidth, idealWidth: sheetWidth, maxWidth: sheetWidth)
+        .frame(
+            minWidth: sheetWidth,
+            idealWidth: sheetWidth,
+            maxWidth: sheetWidth,
+            idealHeight: model.sheet == .changePlan ? SubscriptionLayout.changePlanSheetHeight : nil,
+            maxHeight: model.sheet == .changePlan ? SubscriptionLayout.changePlanSheetMaxHeight : nil
+        )
         .interactiveDismissDisabled(isWaiting || model.isWorking)
     }
 
@@ -579,7 +613,7 @@ struct SubscriptionSheet: View {
     private var plans: [SubscriptionPlanDetails] { model.subscription.plans }
 
     private var sheetWidth: CGFloat {
-        model.sheet == .changePlan ? 640 : 440
+        model.sheet == .changePlan ? SubscriptionLayout.changePlanSheetWidth : SubscriptionLayout.compactSheetWidth
     }
 
     private func title(_ text: String) -> some View {
@@ -655,14 +689,15 @@ struct SubscriptionSheet: View {
 
     private var changePlan: some View {
         VStack(alignment: .leading, spacing: 12) {
-            title(SubscriptionCopy.changePlanTitle.text)
+            Text(SubscriptionCopy.changePlanTitle.text)
+                .font(.system(size: 17, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
             ViewThatFits(in: .vertical) {
                 changePlanCards.fixedSize(horizontal: false, vertical: true)
                 ScrollView { changePlanCards }
-                    .frame(idealHeight: 380)
             }
-            .frame(maxHeight: 380, alignment: .top)
         }
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private var changePlanCards: some View {
@@ -772,8 +807,12 @@ struct SubscriptionSheet: View {
 
 extension View {
     /// A white card with a thin rim, as the Subscription page's panels are drawn.
-    func subscriptionPanel() -> some View {
+    func subscriptionPanel(highlighted: Bool = false) -> some View {
         background(Tokens.Palette.surface, in: RoundedRectangle(cornerRadius: Tokens.Radius.card))
-            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.card).strokeBorder(Tokens.Palette.line))
+            .overlay(
+                RoundedRectangle(cornerRadius: Tokens.Radius.card)
+                    .strokeBorder(highlighted ? Tokens.Palette.primary : Tokens.Palette.line,
+                                  lineWidth: highlighted ? 2 : 1)
+            )
     }
 }

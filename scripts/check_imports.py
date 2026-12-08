@@ -5,7 +5,7 @@ Rule AR-005 in docs/ARCHITECTURE.md ("Rules") is the authority; the list of
 code units and the directions each may import is the table under
 "Components", "Allowed dependency directions". This file only enforces them:
 
-  * every Swift or Ruby file outside docs/, scripts/, .github/ and .agents/
+  * every Swift or Ruby file outside docs/, scripts/, mcp/, .github/ and .agents/
     belongs to a listed code unit (mac/Package.swift, the package manifest,
     is the one exception);
   * a Swift file imports another code unit only if its unit may import it;

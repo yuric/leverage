@@ -169,7 +169,7 @@ PINNED_IMAGE = re.compile(r"^docker://[\w.:/-]+@sha256:[0-9a-f]{64}$", A)
 MIN_WORDS = 2  # a reason or a purpose is at least this many words
 # Folders that hold no product source: the definition in "Rules" in
 # docs/ARCHITECTURE.md. check_imports.py uses this constant too.
-NOT_PRODUCT = ("docs/", "scripts/", ".github/", ".agents/")
+NOT_PRODUCT = ("docs/", "scripts/", "mcp/", ".github/", ".agents/")
 # AR-007: the code folder of each component that the check covers, and the
 # folder of its tests. A file under a code folder is product source unless it
 # is Markdown or is in a test folder; a test file is test code (TEST_SUFFIXES)

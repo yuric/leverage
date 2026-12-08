@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "leverage-code-graph": {
+      "type": "stdio",
+      "command": "python3",
+      "args": ["-I", "${workspaceFolder}/mcp/code-graph/server.py"]
+    }
+  }
+}
