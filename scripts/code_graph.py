@@ -754,7 +754,7 @@ def _apply_release_state_locked(state):
             _ACTIVE_DB_INODE_COUNTS.pop(ino, None)
     # Backwards-compat cleanup if another loaded module version attached a shared counter.
     verified_counts = getattr(_SQLITE_REGISTRY, "verified_db_inode_counts", None)
-    if isinstance(verified_counts, dict):
+    if isinstance(verified_counts, dict) and state.get("verified_counter_tracked", True):
         for vino in state.get("verified_inodes", ()):
             if verified_counts.get(vino, 0) > 1:
                 verified_counts[vino] -= 1
@@ -921,6 +921,7 @@ class _TrackedSQLiteConnection(sqlite3.Connection):
             "abs_path": None,
             "inodes": set(),
             "verified_inodes": set(),
+            "verified_counter_tracked": False,
             "released": False,
         }
         self._tracking_finalizer = None
@@ -5034,22 +5035,32 @@ def open_db(db_path):
     _check_raw_path_no_symlinks(db_path)
     _validate_db_leaf_name(db_path.name, db_path)
     need_exclusive_wal = False
-    with _acquire_db_shared_lock_if_present(db_path, require_db_exists=False) as (
-        dst_fd,
-        parent_real,
-        _has_lock,
-        db_exists,
-    ):
-        if dst_fd is not None:
-            _check_no_pending_publication_pinned(dst_fd, db_path.name, db_path)
-        if dst_fd is None or parent_real is None or not db_exists:
-            raise sqlite3.OperationalError(f"unable to open database file: {db_path}")
-        conn, retry_reason = _open_verified_conn_under_lock(
-            db_path, dst_fd, parent_real, allow_rw_fallback=False
-        )
-        if conn is not None:
-            return conn
-        need_exclusive_wal = retry_reason == "wal_recovery"
+    for _attempt in range(2):
+        retry_unlocked_pub = False
+        with _acquire_db_shared_lock_if_present(db_path, require_db_exists=False) as (
+            dst_fd,
+            parent_real,
+            has_lock,
+            db_exists,
+        ):
+            if dst_fd is not None:
+                try:
+                    _check_no_pending_publication_pinned(dst_fd, db_path.name, db_path)
+                except ValueError:
+                    if not has_lock and _attempt == 0:
+                        retry_unlocked_pub = True
+                    else:
+                        raise
+            if not retry_unlocked_pub:
+                if dst_fd is None or parent_real is None or not db_exists:
+                    raise sqlite3.OperationalError(f"unable to open database file: {db_path}")
+                conn, retry_reason = _open_verified_conn_under_lock(
+                    db_path, dst_fd, parent_real, allow_rw_fallback=False
+                )
+                if conn is not None:
+                    return conn
+                need_exclusive_wal = retry_reason == "wal_recovery"
+                break
 
     if need_exclusive_wal:
         try:
@@ -5141,41 +5152,51 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
     fast_journal_mode = ""
     need_wal_recovery = False
     if os.path.lexists(db_path) or os.path.lexists(db_path.parent / _pending_publication_name(db_path.name)):
-        with _acquire_db_shared_lock_if_present(db_path, require_db_exists=False) as (
-            shared_dst_fd,
-            _shared_parent_real,
-            has_shared_lock,
-            shared_db_exists,
-        ):
-            if shared_dst_fd is not None:
-                _check_no_pending_publication_pinned(shared_dst_fd, db_path.name, db_path)
-            if shared_dst_fd is not None and shared_db_exists:
-                insp = _inspect_existing_db_readonly(
-                    db_path, allow_rw_fallback=False, dst_fd=shared_dst_fd
-                )
-                if insp.status == "ok":
-                    fast_meta, fast_schema_ok, fast_journal_mode = (
-                        insp.meta,
-                        insp.schema_ok,
-                        insp.journal_mode,
-                    )
-                    if not force and not refresh:
-                        _check_schema_compatible_for_query(db_path, fast_meta, fast_schema_ok)
-                        return {"action": "skipped", "db": str(db_path)}
-                elif insp.status == "corrupt":
-                    raise CorruptDatabaseError(_format_corrupt_db_message(db_path, insp.error))
-                elif insp.status == "locked":
-                    raise LockedDatabaseError(insp.error)
-                elif insp.status == "foreign":
-                    raise ForeignDatabaseError(insp.error)
-                elif insp.status == "retry_under_lock" and insp.journal_mode == "hot_journal" and not refresh and not force:
-                    raise ValueError(
-                        f"Database at {db_path} has an unrecovered hot rollback journal; "
-                        f"re-run without --no-refresh to recover under exclusive lock."
-                    )
-                elif insp.status == "retry_under_lock" and insp.journal_mode == "wal_recovery":
-                    need_wal_recovery = True
-                # insp.status in ("missing", "retry_under_lock") falls through to LOCK_EX
+        for _attempt in range(2):
+            retry_unlocked_pub = False
+            with _acquire_db_shared_lock_if_present(db_path, require_db_exists=False) as (
+                shared_dst_fd,
+                _shared_parent_real,
+                has_shared_lock,
+                shared_db_exists,
+            ):
+                if shared_dst_fd is not None:
+                    try:
+                        _check_no_pending_publication_pinned(shared_dst_fd, db_path.name, db_path)
+                    except ValueError:
+                        if not has_shared_lock and _attempt == 0:
+                            retry_unlocked_pub = True
+                        else:
+                            raise
+                if not retry_unlocked_pub:
+                    if shared_dst_fd is not None and shared_db_exists:
+                        insp = _inspect_existing_db_readonly(
+                            db_path, allow_rw_fallback=False, dst_fd=shared_dst_fd
+                        )
+                        if insp.status == "ok":
+                            fast_meta, fast_schema_ok, fast_journal_mode = (
+                                insp.meta,
+                                insp.schema_ok,
+                                insp.journal_mode,
+                            )
+                            if not force and not refresh:
+                                _check_schema_compatible_for_query(db_path, fast_meta, fast_schema_ok)
+                                return {"action": "skipped", "db": str(db_path)}
+                        elif insp.status == "corrupt":
+                            raise CorruptDatabaseError(_format_corrupt_db_message(db_path, insp.error))
+                        elif insp.status == "locked":
+                            raise LockedDatabaseError(insp.error)
+                        elif insp.status == "foreign":
+                            raise ForeignDatabaseError(insp.error)
+                        elif insp.status == "retry_under_lock" and insp.journal_mode == "hot_journal" and not refresh and not force:
+                            raise ValueError(
+                                f"Database at {db_path} has an unrecovered hot rollback journal; "
+                                f"re-run without --no-refresh to recover under exclusive lock."
+                            )
+                        elif insp.status == "retry_under_lock" and insp.journal_mode == "wal_recovery":
+                            need_wal_recovery = True
+                        # insp.status in ("missing", "retry_under_lock") falls through to LOCK_EX
+                    break
 
         if (
             fast_meta is not None
@@ -6784,6 +6805,18 @@ def main(argv=None):
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
+    except subprocess.CalledProcessError as exc:
+        stderr = (
+            exc.stderr.decode("utf-8", errors="replace").strip()
+            if isinstance(exc.stderr, (bytes, bytearray))
+            else str(exc.stderr or "").strip()
+        )
+        msg = stderr or str(exc)
+        if args.as_json:
+            print(json.dumps({"found": False, "error": msg}, indent=2))
+        else:
+            print(f"Error: {msg}", file=sys.stderr)
+        return 1
 
     print(json.dumps(data, indent=2) if args.as_json else format_text(args.command, data))
     if isinstance(data, dict) and data.get("found") is False:

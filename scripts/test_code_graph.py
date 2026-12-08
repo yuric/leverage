@@ -2692,54 +2692,80 @@ export function boot() {}
                     finally:
                         pending_only_dir.rmdir()
 
-                    # If `.lock` is absent on the reader's first check and a cooperative first-build
-                    # publisher creates `.lock` + `.publishing` immediately afterward, `open_db()`
-                    # MUST re-check and wait on `LOCK_SH` instead of reporting a false crash marker!
+                    # If `.lock` is absent on the reader's unlocked check and a cooperative
+                    # first-build publisher creates `.lock` + holds `LOCK_EX` + creates `.publishing`
+                    # BEFORE `_check_no_pending_publication_pinned` runs, `open_db()` MUST retry
+                    # under `LOCK_SH`, block until the publisher finishes, and open cleanly!
                     race_pub_db = self.root / ".code-graph" / "race-first-build.sqlite"
-                    race_lock_name = CG._lock_file_name(race_pub_db.name)
+                    race_lock_path = race_pub_db.parent / CG._lock_file_name(race_pub_db.name)
                     race_pend_dir = race_pub_db.parent / CG._pending_publication_name(race_pub_db.name)
                     try:
-                        orig_stat_race = os.stat
-                        simulated_pub = [False]
+                        orig_check_pend = CG._check_no_pending_publication_pinned
+                        pub_thread_holder = []
+                        pub_locked_ev = threading.Event()
+                        injected_once = [False]
 
-                        def spy_stat_first_build(path, *a, **kw):
-                            if path == race_lock_name and kw.get("dir_fd") is not None and not simulated_pub[0]:
-                                simulated_pub[0] = True
-                                # Publisher creates `.lock`, `.publishing`, then completes publication
-                                # before the reader's retry acquires LOCK_SH.
-                                CG.ensure_fresh(self.root, race_pub_db, force=True)
-                                raise FileNotFoundError(errno.ENOENT, "No such file", path)
-                            return orig_stat_race(path, *a, **kw)
+                        def _publisher_worker():
+                            import fcntl as _fcntl
+                            fd_lk = os.open(race_lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+                            try:
+                                _fcntl.flock(fd_lk, _fcntl.LOCK_EX)
+                                race_pend_dir.mkdir(exist_ok=True)
+                                pub_locked_ev.set()
+                                # Hold LOCK_EX + `.publishing` briefly while reader hits LOCK_SH!
+                                time.sleep(0.08)
+                                race_pend_dir.rmdir()
+                                # Publish the real DB bytes before releasing LOCK_EX.
+                                race_pub_db.write_bytes(wal_db_bytes)
+                            finally:
+                                try:
+                                    _fcntl.flock(fd_lk, _fcntl.LOCK_UN)
+                                finally:
+                                    os.close(fd_lk)
 
-                        with unittest.mock.patch.object(os, "stat", side_effect=spy_stat_first_build):
+                        def spy_check_pend(dfd, name, disp):
+                            if name == race_pub_db.name and not injected_once[0]:
+                                injected_once[0] = True
+                                t_pub = threading.Thread(target=_publisher_worker)
+                                pub_thread_holder.append(t_pub)
+                                t_pub.start()
+                                self.assertTrue(pub_locked_ev.wait(timeout=5.0))
+                            return orig_check_pend(dfd, name, disp)
+
+                        with unittest.mock.patch.object(CG, "_check_no_pending_publication_pinned", side_effect=spy_check_pend):
                             c_race = CG.open_db(race_pub_db)
                         try:
-                            self.assertTrue(simulated_pub[0])
+                            self.assertTrue(injected_once[0])
                             self.assertGreater(c_race.execute("SELECT COUNT(*) FROM nodes").fetchone()[0], 0)
                         finally:
                             c_race.close()
+                            for t_p in pub_thread_holder:
+                                t_p.join(timeout=5.0)
                     finally:
                         if race_pend_dir.exists():
                             race_pend_dir.rmdir()
                         for suf in ("", "-wal", "-shm", "-journal", ".lock"):
                             Path(str(race_pub_db) + suf).unlink(missing_ok=True)
 
-                    # Backwards-compat GC cleanup: if an older loaded module attached
-                    # `verified_db_inode_counts` on `_SQLITE_REGISTRY`, releasing a verified state
-                    # decrements it cleanly even while another unverified connection stays open.
+                    # Backwards-compat GC cleanup: closing a current-version connection
+                    # (`verified_counter_tracked=False`) MUST NOT decrement a legacy reader's
+                    # `verified_db_inode_counts` entry, whereas releasing a legacy state DOES.
                     fake_verified = collections.Counter({conc_ino: 1})
                     had_legacy_attr = hasattr(CG._SQLITE_REGISTRY, "verified_db_inode_counts")
                     prev_legacy = getattr(CG._SQLITE_REGISTRY, "verified_db_inode_counts", None)
                     CG._SQLITE_REGISTRY.verified_db_inode_counts = fake_verified
                     try:
-                        fake_state = {
+                        c_curr_ver = CG.open_db(conc_wal_db)
+                        c_curr_ver.close()
+                        self.assertEqual(fake_verified[conc_ino], 1)
+                        legacy_state = {
                             "abs_path": str(conc_wal_db),
                             "inodes": set(),
                             "verified_inodes": {conc_ino},
                             "released": False,
                         }
                         with CG._SQLITE_REGISTRY_LOCK:
-                            CG._apply_release_state_locked(fake_state)
+                            CG._apply_release_state_locked(legacy_state)
                         self.assertNotIn(conc_ino, fake_verified)
                     finally:
                         if had_legacy_attr:
@@ -4298,6 +4324,22 @@ struct SwiftTestingSampleTests {
                     ci_lf_err = g_lf_err.changed_impact(base=base_with_link)
                 self.assertFalse(ci_lf_err["found"])
                 self.assertIn("ls-files failed", ci_lf_err.get("error", ""))
+
+            # Default CLI path (`changed-impact --json`) MUST also handle `CalledProcessError`
+            # from auto-refresh `git ls-files -z` cleanly as JSON (exit code 1, no traceback).
+            def fail_ls_files_refresh(root, git_args, root_fd=None, check=False):
+                if git_args[:2] == ["ls-files", "-z"]:
+                    raise subprocess.CalledProcessError(128, ["git"] + git_args, stderr=b"fatal: index unreadable")
+                return orig_run_git_lt(root, git_args, root_fd=root_fd, check=check)
+
+            cli_buf = io.StringIO()
+            with unittest.mock.patch.object(CG, "_run_git", side_effect=fail_ls_files_refresh), \
+                    contextlib.redirect_stdout(cli_buf):
+                rc_cli_err = CG.main(["changed-impact", "--root", str(self.root), "--db", str(self.db), "--json"])
+            self.assertEqual(rc_cli_err, 1)
+            cli_payload = json.loads(cli_buf.getvalue())
+            self.assertFalse(cli_payload["found"])
+            self.assertIn("index unreadable", cli_payload["error"])
         finally:
             subprocess.run(["git", "-C", str(self.root), "reset", "-q", "--hard", base_before_branch_add], check=True)
 
