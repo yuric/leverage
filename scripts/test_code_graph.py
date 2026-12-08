@@ -656,11 +656,16 @@ class FixtureCodeGraphTests(unittest.TestCase):
         unrelated = self.root / "important.txt"
         unrelated.write_text("do not overwrite me\n", encoding="utf-8")
         unrelated_mtime_before = unrelated.stat().st_mtime_ns
-        with self.assertRaises(ValueError):
+        with self.assertRaises(CG.ForeignDatabaseError) as unrel_ctx:
             CG.ensure_fresh(self.root, unrelated)
-        with self.assertRaises(ValueError):
+        self.assertIn("--db", str(unrel_ctx.exception))
+        self.assertIn("preserve", str(unrel_ctx.exception).lower())
+        self.assertNotIn(f"remove {unrelated}", str(unrel_ctx.exception))
+        with self.assertRaises(CG.ForeignDatabaseError) as unrel_force_ctx:
             CG.ensure_fresh(self.root, unrelated, force=True)
-        with self.assertRaises(ValueError):
+        self.assertIn("--db", str(unrel_force_ctx.exception))
+        self.assertNotIn(f"remove {unrelated}", str(unrel_force_ctx.exception))
+        with self.assertRaises(CG.ForeignDatabaseError):
             CG.CodeGraphQuery(self.root, db_path=unrelated)
         cli_proc = subprocess.run(
             [sys.executable, "-I", str(REPO_ROOT / "scripts/code_graph.py"), "summary", "--root", str(self.root), "--db", str(unrelated)],
@@ -1890,10 +1895,54 @@ export function boot() {}
             CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False)
         self.assertEqual(self.db.read_bytes(), b"")
 
-        # Non-SQLite file must still be refused even under --force
+        # Non-SQLite file must still be refused even under --force, WITHOUT telling user to delete it
         self.db.write_text("not a sqlite database", encoding="utf-8")
-        with self.assertRaises(ValueError):
+        with self.assertRaises(CG.ForeignDatabaseError) as non_sql_ctx:
             CG.ensure_fresh(self.root, self.db, force=True)
+        self.assertIn("--db", str(non_sql_ctx.exception))
+        self.assertIn("preserve", str(non_sql_ctx.exception).lower())
+        self.assertNotIn(f"remove {self.db}", str(non_sql_ctx.exception))
+        self.db.unlink(missing_ok=True)
+
+        # Damaged `edges` data page in an otherwise readable code-graph DB MUST be caught
+        # by inspection (even under refresh=False) and by live rebuild with CorruptDatabaseError
+        # naming the path, never silently accepted as `skipped` or leaking raw sqlite3 errors.
+        CG.ensure_fresh(self.root, self.db, force=True)
+        c_loc = sqlite3.connect(str(self.db))
+        try:
+            c_loc.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            c_loc.execute("PRAGMA journal_mode = DELETE")
+            page_size = c_loc.execute("PRAGMA page_size").fetchone()[0]
+            edges_root = c_loc.execute(
+                "SELECT rootpage FROM sqlite_master WHERE type='table' AND name='edges'"
+            ).fetchone()[0]
+        finally:
+            c_loc.close()
+        raw_db = bytearray(self.db.read_bytes())
+        page_off = (edges_root - 1) * page_size
+        self.assertLess(page_off + page_size, len(raw_db) + 1)
+        raw_db[page_off : page_off + 64] = b"\xff" * 64
+        self.db.write_bytes(raw_db)
+        with self.assertRaises(CG.CorruptDatabaseError) as dmg_ro_ctx:
+            CG.ensure_fresh(self.root, self.db, refresh=False)
+        self.assertIn(str(self.db), str(dmg_ro_ctx.exception))
+        self.assertIn("manually", str(dmg_ro_ctx.exception).lower())
+        with self.assertRaises(CG.CorruptDatabaseError) as dmg_force_ctx:
+            CG.ensure_fresh(self.root, self.db, force=True)
+        self.assertIn(str(self.db), str(dmg_force_ctx.exception))
+        self.assertIn("manually", str(dmg_force_ctx.exception).lower())
+        # Also verify live rebuild translates mid-write SQLITE_CORRUPT into CorruptDatabaseError.
+        for suf in ("", "-wal", "-shm", "-journal"):
+            Path(str(self.db) + suf).unlink(missing_ok=True)
+        CG.ensure_fresh(self.root, self.db, force=True)
+        corrupt_write_err = sqlite3.DatabaseError("database disk image is malformed")
+        if hasattr(corrupt_write_err, "sqlite_errorcode"):
+            corrupt_write_err.sqlite_errorcode = 11
+        with unittest.mock.patch.object(CG, "_write_graph_in_transaction", side_effect=corrupt_write_err):
+            with self.assertRaises(CG.CorruptDatabaseError) as mid_write_ctx:
+                CG.ensure_fresh(self.root, self.db, force=True)
+        self.assertIn(str(self.db), str(mid_write_ctx.exception))
+        self.assertIn("manually", str(mid_write_ctx.exception).lower())
 
     def test_wal_checkpoint_truncates_and_parsers_handle_edge_cases(self):
         # H1: Repeated live rebuilds should leave -wal truncated (<= 4 KiB).
@@ -2141,6 +2190,66 @@ struct SwiftTestingSampleTests {
                 pub_db.unlink(missing_ok=True)
                 sidecar.unlink(missing_ok=True)
                 Path(str(pub_db) + ".lock").unlink(missing_ok=True)
+
+        # Simultaneous post-link sidecars (-wal + -shm) must BOTH be reported on the initial error.
+        both_db = self.root / ".code-graph" / "postlink_both.sqlite"
+        both_wal = Path(str(both_db) + "-wal")
+        both_shm = Path(str(both_db) + "-shm")
+        both_pending = both_db.parent / CG._pending_publication_name(both_db.name)
+        orig_link = os.link
+
+        def link_with_two_sidecars(src, dst, *args, **kwargs):
+            both_wal.write_text("wal\n", encoding="utf-8")
+            both_shm.write_text("shm\n", encoding="utf-8")
+            return orig_link(src, dst, *args, **kwargs)
+
+        dst_fd_both = CG._open_parent_dir_fd(both_db.parent)
+        try:
+            with unittest.mock.patch.object(os, "link", side_effect=link_with_two_sidecars):
+                with self.assertRaises(ValueError) as both_ctx:
+                    CG._publish_serialized_sqlite_pinned(dst_fd_both, both_db.name, both_db, sample_bytes)
+            self.assertIn(str(both_wal), str(both_ctx.exception))
+            self.assertIn(str(both_shm), str(both_ctx.exception))
+            self.assertIn(both_pending.name, str(both_ctx.exception))
+            self.assertTrue(both_pending.is_dir())
+        finally:
+            os.close(dst_fd_both)
+            if (both_pending / "state.json").exists():
+                (both_pending / "state.json").unlink()
+            if both_pending.exists():
+                both_pending.rmdir()
+            for p in (both_db, both_wal, both_shm, Path(str(both_db) + ".lock")):
+                p.unlink(missing_ok=True)
+
+        # Failed marker-directory fsync (EINVAL) MUST abort before os.link is ever called.
+        fsync_db = self.root / ".code-graph" / "fsync_einval.sqlite"
+        fsync_pending = fsync_db.parent / CG._pending_publication_name(fsync_db.name)
+        orig_fsync = os.fsync
+
+        def fail_dir_fsync(fd):
+            if CG.stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError(errno.EINVAL, "Invalid argument")
+            return orig_fsync(fd)
+
+        dst_fd_fsync = CG._open_parent_dir_fd(fsync_db.parent)
+        try:
+            with (
+                unittest.mock.patch.object(os, "fsync", side_effect=fail_dir_fsync),
+                unittest.mock.patch.object(os, "link", wraps=os.link) as link_spy,
+            ):
+                with self.assertRaises(OSError) as fsync_ctx:
+                    CG._publish_serialized_sqlite_pinned(dst_fd_fsync, fsync_db.name, fsync_db, sample_bytes)
+            self.assertEqual(fsync_ctx.exception.errno, errno.EINVAL)
+            link_spy.assert_not_called()
+            self.assertFalse(fsync_db.exists())
+            self.assertFalse(fsync_pending.exists())
+        finally:
+            os.close(dst_fd_fsync)
+            if (fsync_pending / "state.json").exists():
+                (fsync_pending / "state.json").unlink()
+            if fsync_pending.exists():
+                fsync_pending.rmdir()
+            fsync_db.unlink(missing_ok=True)
 
         # Concurrent reader + first-build publisher: pause publisher RIGHT AFTER os.link
         # (before post-link verification clears the pending marker) and launch a concurrent
@@ -2410,9 +2519,23 @@ struct SwiftTestingSampleTests {
 
         conn_a = CG.open_db(cache_a)
         try:
+            # Capture WAL/SHM inodes while active in WAL mode, then switch to DELETE mode.
+            # Unlinked sidecar inodes MUST NOT linger in `_ACTIVE_DB_INODE_COUNTS` or park
+            # `.lock` fds if the OS (Linux tmpfs/ext4) immediately reuses them.
+            wal_a = Path(str(cache_a) + "-wal")
+            shm_a = Path(str(cache_a) + "-shm")
+            old_sidecar_inodes = []
+            for sc in (wal_a, shm_a):
+                if sc.exists():
+                    sc_st = os.lstat(sc)
+                    old_sidecar_inodes.append((sc, (sc_st.st_dev, sc_st.st_ino)))
             # Switch cache_a to DELETE journal mode and execute a real SELECT inside BEGIN
             # so SQLite actually holds a POSIX SHARED read lock before the scan.
             self.assertEqual(conn_a.execute("PRAGMA journal_mode = DELETE").fetchone()[0].lower(), "delete")
+            for sc, old_ino in old_sidecar_inodes:
+                self.assertNotIn(old_ino, CG._ACTIVE_DB_INODE_COUNTS)
+                if not sc.exists():
+                    self.assertNotIn(old_ino, CG._active_sqlite_inodes())
             conn_a.execute("BEGIN")
             cnt_before = conn_a.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
             self.assertGreater(cnt_before, 0)
@@ -2426,28 +2549,15 @@ struct SwiftTestingSampleTests {
             self.assertEqual(conn_a.execute("SELECT COUNT(*) FROM nodes").fetchone()[0], cnt_before)
             self.assertEqual(conn_a.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
-            # Simulate Linux tmpfs/ext4 inode reuse: even if a stale unlinked sidecar inode
-            # lingers in `_ACTIVE_DB_INODE_COUNTS` and happens to match a newly created `.lock`
-            # file's inode, `_acquire_db_lock` MUST NOT falsely reject it as hard-linked!
-            reuse_db = self.root / ".code-graph" / "reuse_lock.sqlite"
-            reuse_lock = Path(str(reuse_db) + ".lock")
-            reuse_lock.parent.mkdir(parents=True, exist_ok=True)
-            reuse_lock.write_bytes(b"")
-            rl_st = os.lstat(reuse_lock)
-            rl_ino = (rl_st.st_dev, rl_st.st_ino)
-            with CG._SQLITE_REGISTRY_LOCK:
-                CG._ACTIVE_DB_INODE_COUNTS[rl_ino] += 1
-            try:
-                res_reuse = CG.ensure_fresh(self.root, reuse_db, force=True)
-                self.assertEqual(res_reuse["action"], "rebuilt")
-            finally:
-                with CG._SQLITE_REGISTRY_LOCK:
-                    if CG._ACTIVE_DB_INODE_COUNTS.get(rl_ino, 0) > 1:
-                        CG._ACTIVE_DB_INODE_COUNTS[rl_ino] -= 1
-                    else:
-                        CG._ACTIVE_DB_INODE_COUNTS.pop(rl_ino, None)
-                for suf in ("", "-wal", "-shm", "-journal", ".lock"):
-                    Path(str(reuse_db) + suf).unlink(missing_ok=True)
+            # Repeated lock acquire/release cycles on another cache while conn_a stays open
+            # MUST NOT leak or defer-park lock file descriptors.
+            deferred_before = sum(len(v) for v in CG._DEFERRED_CLOSE_FDS.values())
+            for _ in range(8):
+                self.assertEqual(CG.ensure_fresh(self.root, cache_b, refresh=False)["action"], "skipped")
+                c_tmp = CG.open_db(cache_b)
+                c_tmp.close()
+            deferred_after = sum(len(v) for v in CG._DEFERRED_CLOSE_FDS.values())
+            self.assertEqual(deferred_after, deferred_before)
         finally:
             if conn_a.in_transaction:
                 conn_a.execute("ROLLBACK")

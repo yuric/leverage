@@ -747,31 +747,30 @@ def _drain_pending_gc_releases_locked():
         _drain_deferred_fds_locked()
 
 
+def _db_main_inode(path):
+    """Return {(st_dev, st_ino)} for the main SQLite database file if it exists."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return set()
+    return {(st.st_dev, st.st_ino)}
+
+
 def _active_sqlite_inodes_locked():
-    """Return all currently active in-process SQLite DB/sidecar inodes and pin newly observed
-    sidecar inodes onto their owning live connection state(s) in a single pass.
+    """Return all currently active in-process SQLite DB/sidecar inodes.
+
+    `_ACTIVE_DB_INODE_COUNTS` pins only open main database inodes (whose kernel
+    inodes cannot be reused while the connection holds an open file description).
+    Transient sidecar inodes (`-wal`, `-shm`, `-journal`) are inspected live on
+    disk so unlinked sidecar inodes reused by Linux tmpfs/ext4 (e.g. for `.lock`)
+    never linger and never park descriptors on release.
 
     Caller holds `_SQLITE_REGISTRY_LOCK`.
     """
     _drain_pending_gc_releases_locked()
     inodes = set(_ACTIVE_DB_INODE_COUNTS.keys())
-    path_inodes_cache = {}
-    for st in _ACTIVE_TRACKING_STATES.values():
-        abs_path = st.get("abs_path")
-        if not abs_path:
-            continue
-        found = path_inodes_cache.get(abs_path)
-        if found is None:
-            found = _db_and_sidecar_inodes(abs_path)
-            path_inodes_cache[abs_path] = found
-        for ino in found:
-            if ino not in st["inodes"]:
-                st["inodes"].add(ino)
-                _ACTIVE_DB_INODE_COUNTS[ino] += 1
-        inodes |= found
     for p in _ACTIVE_DB_PATH_COUNTS:
-        if p not in path_inodes_cache:
-            inodes |= _db_and_sidecar_inodes(p)
+        inodes |= _db_and_sidecar_inodes(p)
     return inodes
 
 
@@ -906,7 +905,7 @@ class _TrackedSQLiteConnection(sqlite3.Connection):
     def _register_tracking(self, canonical_path, initial_inodes):
         with _SQLITE_REGISTRY_LOCK:
             _drain_pending_gc_releases_locked()
-            post_inodes = _db_and_sidecar_inodes(canonical_path)
+            post_inodes = _db_main_inode(canonical_path)
             all_inodes = set(initial_inodes) | post_inodes
             self._tracking_state["abs_path"] = canonical_path
             self._tracking_state["inodes"] = all_inodes
@@ -949,7 +948,7 @@ def _connect_sqlite(db_path, mode, timeout=None):
     canonical_path = _canonical_db_path(db_path)
     with _SQLITE_REGISTRY_LOCK:
         _drain_pending_gc_releases_locked()
-        initial_inodes = _db_and_sidecar_inodes(canonical_path)
+        initial_inodes = _db_main_inode(canonical_path)
         _ACTIVE_DB_PATH_COUNTS[canonical_path] += 1
         for ino in initial_inodes:
             _ACTIVE_DB_INODE_COUNTS[ino] += 1
@@ -3329,11 +3328,55 @@ def _is_sqlite_corruption_error(exc):
     )
 
 
+def _is_sqlite_notadb_error(exc):
+    """Return True if `exc` reports `SQLITE_NOTADB` (26) rather than internal page corruption."""
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code is not None:
+        return isinstance(code, int) and (code & 0xFF) == 26
+    if type(exc) is not sqlite3.DatabaseError:
+        return False
+    msg = str(exc).strip().lower()
+    return msg in ("file is not a database", "file is encrypted or is not a database")
+
+
+def _has_sqlite_magic_header_pinned(dst_fd, db_name, expected_inode):
+    """Return True if `(dst_fd, db_name)` matches `expected_inode` and starts with SQLite 3 magic."""
+    if expected_inode is None:
+        return False
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(db_name, flags, dir_fd=dst_fd)
+    except OSError:
+        return False
+    inode = None
+    try:
+        fst = os.fstat(fd)
+        inode = (fst.st_dev, fst.st_ino)
+        if not stat.S_ISREG(fst.st_mode) or inode != expected_inode or fst.st_size < 16:
+            return False
+        return os.pread(fd, 16, 0) == b"SQLite format 3\x00"
+    except OSError:
+        return False
+    finally:
+        _safe_close_repo_fd(fd, inode)
+
+
+def _format_corrupt_db_message(db_path, detail):
+    if "manually" in detail and "re-run `build`" in detail:
+        return detail
+    return (
+        f"{detail}; verify the `--db` path points to a disposable code-graph cache, "
+        f"then remove {db_path} (and any -wal/-shm/-journal sidecars) manually and re-run `build`."
+    )
+
+
 def _raise_typed_sqlite_error(db_path, exc):
     if _is_sqlite_lock_error(exc):
         raise LockedDatabaseError(f"Database is locked or busy at {db_path}: {exc}") from exc
     if _is_sqlite_corruption_error(exc):
-        raise CorruptDatabaseError(f"Corrupted SQLite database at {db_path}: {exc}") from exc
+        raise CorruptDatabaseError(
+            _format_corrupt_db_message(db_path, f"Corrupted SQLite database at {db_path}: {exc}")
+        ) from exc
     raise ForeignDatabaseError(
         f"Refusing to overwrite unrecognized database at {db_path}: {exc}"
     ) from exc
@@ -3460,6 +3503,12 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
             schema_ok = _db_has_current_schema(conn)
             jm_row = conn.execute("PRAGMA journal_mode").fetchone()
             journal_mode = str(jm_row[0]).lower() if jm_row else ""
+            qc_rows = conn.execute("PRAGMA quick_check(1)").fetchall()
+            if not qc_rows or str(qc_rows[0][0]).lower() != "ok":
+                detail = str(qc_rows[0][0]) if qc_rows else "empty quick_check result"
+                raise CorruptDatabaseError(
+                    f"Corrupted SQLite database at {db_path}: PRAGMA quick_check failed ({detail})"
+                )
             if not _verify_still_same_inode():
                 raise ForeignDatabaseError(f"Database identity changed during inspection: {db_path}")
             return DbInspection("ok", meta, schema_ok, journal_mode, None, leaf_inode)
@@ -3481,6 +3530,18 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
                 if _is_sqlite_corruption_error(exc):
                     if not same:
                         return DbInspection("foreign", None, False, "", f"Database identity changed during inspection: {db_path}", None)
+                    if _is_sqlite_notadb_error(exc) and not _has_sqlite_magic_header_pinned(
+                        dst_fd, db_name, leaf_inode
+                    ):
+                        return DbInspection(
+                            "foreign",
+                            None,
+                            False,
+                            "",
+                            f"Refusing non-SQLite file at {db_path}: {exc}. "
+                            f"Verify the `--db` path and preserve the file unless you confirm it is a disposable cache.",
+                            leaf_inode,
+                        )
                     return DbInspection("corrupt", None, False, "", f"Corrupted SQLite database at {db_path}: {exc}", leaf_inode)
                 return DbInspection("foreign", None, False, "", f"Refusing to overwrite unrecognized database at {db_path}: {exc}", inode_out)
             return DbInspection("foreign", None, False, "", str(exc), inode_out)
@@ -3901,6 +3962,7 @@ def _publish_serialized_sqlite_pinned(dst_fd, db_name, db_path_display, raw_byte
     pdir_inode = None
     pstate_inode = None
     pending_cleared = False
+    link_attempted = False
     stage_leaf = "stage.sqlite"
     pending_state_leaf = "state.json"
 
@@ -4023,12 +4085,9 @@ def _publish_serialized_sqlite_pinned(dst_fd, db_name, db_path_display, raw_byte
         finally:
             os.close(p_fd)
         for dir_to_sync in (pdir_fd, dst_fd):
-            try:
-                os.fsync(dir_to_sync)
-            except OSError as exc:
-                if exc.errno not in (errno.EINVAL, errno.EBADF, errno.EROFS):
-                    raise
+            os.fsync(dir_to_sync)
 
+        link_attempted = True
         try:
             os.link(stage_leaf, db_name, src_dir_fd=stage_fd, dst_dir_fd=dst_fd, follow_symlinks=False)
         except FileExistsError as exc:
@@ -4044,18 +4103,25 @@ def _publish_serialized_sqlite_pinned(dst_fd, db_name, db_path_display, raw_byte
                 f"(pending marker retained at {pending_full})"
             )
 
-        # Post-link sidecar verification: if an unexpected sidecar appeared concurrently,
+        # Post-link sidecar verification: if any unexpected sidecars appeared concurrently,
         # NEVER rename or unlink the public database; keep the pending-publication marker
         # in place so subsequent opens refuse the ambiguous DB+sidecar and report all paths.
+        conflicting_sidecars = []
         for suffix in ("-wal", "-shm", "-journal"):
+            sidecar_full = str(db_path_display) + suffix
             try:
                 os.stat(db_name + suffix, dir_fd=dst_fd, follow_symlinks=False)
             except FileNotFoundError:
                 continue
-            sidecar_full = str(db_path_display) + suffix
+            except OSError as st_exc:
+                conflicting_sidecars.append(f"{sidecar_full} (status unverified: {st_exc.strerror})")
+            else:
+                conflicting_sidecars.append(sidecar_full)
+        if conflicting_sidecars:
             raise ValueError(
                 f"Refusing to open newly published database {db_path_display}: unexpected SQLite "
-                f"sidecar appeared at {sidecar_full} (pending marker retained at {pending_full}; "
+                f"sidecar(s) appeared ({', '.join(conflicting_sidecars)}; "
+                f"pending marker retained at {pending_full}; "
                 f"inspect and remove the conflicting files manually before re-running `build`)."
             )
 
@@ -4069,12 +4135,13 @@ def _publish_serialized_sqlite_pinned(dst_fd, db_name, db_path_display, raw_byte
         except FileNotFoundError:
             tmp_unlinked = True
 
-        try:
-            os.fsync(dst_fd)
-        except OSError as exc:
-            if exc.errno not in (errno.EINVAL, errno.EBADF, errno.EROFS):
-                raise
+        os.fsync(dst_fd)
     finally:
+        if not link_attempted and pdir_fd is not None and not pending_cleared:
+            try:
+                _clear_pending_marker()
+            except OSError:
+                pass
         if stage_fd is not None and tmp_inode is not None and not tmp_unlinked:
             try:
                 cur_tmp = os.stat(stage_leaf, dir_fd=stage_fd, follow_symlinks=False)
@@ -4187,6 +4254,21 @@ def _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges, ds
         try:
             _verify_open_db_is_code_graph(conn, db_path)
             _write_graph_in_transaction(conn, meta, file_rows, nodes, edges)
+            _ensure_wal_mode(conn)
+        except (ForeignDatabaseError, LockedDatabaseError, CorruptDatabaseError):
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.DatabaseError:
+                    pass
+            raise
+        except sqlite3.DatabaseError as exc:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.DatabaseError:
+                    pass
+            _raise_typed_sqlite_error(db_path, exc)
         except Exception:
             if conn.in_transaction:
                 try:
@@ -4194,8 +4276,6 @@ def _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges, ds
                 except sqlite3.DatabaseError:
                     pass
             raise
-
-        _ensure_wal_mode(conn)
     finally:
         conn.close()
 
@@ -4278,11 +4358,17 @@ def _promote_existing_db_to_wal(db_path, dst_fd=None, expected_inode=None):
     conn = _open_pinned_existing_rw(db_path, dst_fd=dst_fd, expected_inode=expected_inode)
     try:
         try:
-            _verify_open_db_is_code_graph(conn, db_path)
-        finally:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-        _ensure_wal_mode(conn)
+            try:
+                _verify_open_db_is_code_graph(conn, db_path)
+            finally:
+                if conn.in_transaction:
+                    try:
+                        conn.execute("ROLLBACK")
+                    except sqlite3.DatabaseError:
+                        pass
+            _ensure_wal_mode(conn)
+        except sqlite3.DatabaseError as exc:
+            _raise_typed_sqlite_error(db_path, exc)
     finally:
         conn.close()
 
@@ -4296,6 +4382,22 @@ def _update_existing_db_head(db_path, head_sha, full_fp, dst_fd=None, expected_i
             conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('git_head', ?)", (head_sha,))
             conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('fingerprint', ?)", (full_fp,))
             conn.execute("COMMIT")
+            _ensure_wal_mode(conn)
+            return dict(conn.execute("SELECT key, value FROM meta").fetchall())
+        except (ForeignDatabaseError, LockedDatabaseError, CorruptDatabaseError):
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.DatabaseError:
+                    pass
+            raise
+        except sqlite3.DatabaseError as exc:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.DatabaseError:
+                    pass
+            _raise_typed_sqlite_error(db_path, exc)
         except Exception:
             if conn.in_transaction:
                 try:
@@ -4303,8 +4405,6 @@ def _update_existing_db_head(db_path, head_sha, full_fp, dst_fd=None, expected_i
                 except sqlite3.DatabaseError:
                     pass
             raise
-        _ensure_wal_mode(conn)
-        return dict(conn.execute("SELECT key, value FROM meta").fetchall())
     finally:
         conn.close()
 
@@ -4345,10 +4445,7 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
                         _check_schema_compatible_for_query(db_path, fast_meta, fast_schema_ok)
                         return {"action": "skipped", "db": str(db_path)}
                 elif insp.status == "corrupt":
-                    raise CorruptDatabaseError(
-                        f"{insp.error}; remove {db_path} (and any -wal/-shm/-journal sidecars) "
-                        f"manually and re-run `build`."
-                    )
+                    raise CorruptDatabaseError(_format_corrupt_db_message(db_path, insp.error))
                 elif insp.status == "locked":
                     raise LockedDatabaseError(insp.error)
                 elif insp.status == "foreign":
@@ -4402,10 +4499,7 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
                 if insp.status == "locked":
                     raise LockedDatabaseError(insp.error)
                 if insp.status == "corrupt":
-                    raise CorruptDatabaseError(
-                        f"{insp.error}; remove {db_path} (and any -wal/-shm/-journal sidecars) "
-                        f"manually and re-run `build`."
-                    )
+                    raise CorruptDatabaseError(_format_corrupt_db_message(db_path, insp.error))
                 raise ForeignDatabaseError(insp.error)
             existing_meta, schema_ok, journal_mode = insp.meta, insp.schema_ok, insp.journal_mode
             if not force and not refresh:
