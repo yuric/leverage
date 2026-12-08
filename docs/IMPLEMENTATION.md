@@ -1900,8 +1900,8 @@ next event" means the work waited.
 | `LimitThenSignedOutEndToEndTests.testHeldUntilTheNextSignsIn` | A limit while the next login is signed out; Sign in again | The seat's next event | 4 | 4 | 4 |
 
 - **Against what.** The owner set the recovery time ceiling to 900
-  seconds on 2026-12-08. Every interval is within it, and within the
-  900-second working bar the check used before it was set.
+  seconds on 2026-12-08. Every interval is within it: the script's
+  working bar of 900 seconds is equal to it.
 - **Caveat.** The runs are scripted: they prove the time is recorded and
   read from the log, not how long the owner will wait.
 
@@ -2233,8 +2233,9 @@ skeleton's pull request description, as rule AR-004 asks.
     owner's standing instruction for this run is to decide, record and
     continue. The plan's IDs are listed under
     [The Handoff milestone](#the-handoff-milestone). The fourth open PRD
-    decision, the recovery time ceiling, was the owner's: he chose 15
-    minutes on 2026-12-03 and set it on 2026-12-08.
+    decision, the recovery time ceiling, is not answered: it is the
+    owner's, under [Waiting for the owner](#waiting-for-the-owner).
+    (Added 2026-12-08: the owner set it to 15 minutes.)
 
     | ID | Chosen meanwhile | Alternative |
     | --- | --- | --- |
