@@ -74,8 +74,9 @@ Internal links, PRD requirement IDs, PR title and Rules compliance.
 For a change that needs integration testing before merge, run
 `gh workflow run ci.yml --ref <branch>`. Every push to `main` runs
 the full suite. Deployment uses the CI and Docs push results for the exact
-commit being released. The commands are in
-[AGENTS.md](AGENTS.md#build-test-and-run).
+commit being released. The full build, test, and check commands are in
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (and summarized in
+[AGENTS.md](AGENTS.md#build-test-and-run)).
 
 | Check | What it verifies | Run it locally |
 |-------|------------------|----------------|
