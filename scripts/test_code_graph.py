@@ -1869,12 +1869,16 @@ export function boot() {}
         # B2 (macOS): /tmp -> private/tmp OS root alias must not be falsely rejected.
         if sys.platform == "darwin":
             mac_tmp_db = Path("/tmp") / f"leverage_cg_test_{os.getpid()}.sqlite"
+            mac_dotdot_db = Path("/private/../tmp") / f"leverage_cg_alias_{os.getpid()}.sqlite"
             try:
                 res = CG.ensure_fresh(self.root, mac_tmp_db, force=True)
                 self.assertEqual(res["action"], "rebuilt")
+                res_alias = CG.ensure_fresh(self.root, mac_dotdot_db, force=True)
+                self.assertEqual(res_alias["action"], "rebuilt")
             finally:
-                for suf in ("", "-wal", "-shm", "-journal", ".lock"):
-                    Path(str(mac_tmp_db) + suf).unlink(missing_ok=True)
+                for db_p in (mac_tmp_db, mac_dotdot_db):
+                    for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                        Path(str(db_p) + suf).unlink(missing_ok=True)
 
         # B3: Corrupt/truncated SQLite-header default cache is NEVER silently deleted, renamed,
         # or quarantined (even under `build --force`); it is refused with CorruptDatabaseError
@@ -2042,6 +2046,89 @@ export function boot() {}
             with self.assertRaises(sqlite3.DatabaseError):
                 CG.open_db(self.db)
         self.assertEqual(closed_on_err, [True])
+        # Verify _ensure_wal_mode propagates checkpoint disk I/O errors (with committed note & code)
+        # while suppressing expected lock/busy contention.
+        class _CheckpointConn:
+            def __init__(self, ckpt_err):
+                self._ckpt_err = ckpt_err
+            def execute(self, sql, *a, **kw):
+                if sql == "PRAGMA journal_mode":
+                    return type("_R", (), {"fetchone": lambda self: ("wal",)})()
+                if "wal_checkpoint" in sql:
+                    raise self._ckpt_err
+                return self
+        busy_err = sqlite3.OperationalError("database is locked")
+        busy_err.sqlite_errorcode = 5
+        CG._ensure_wal_mode(_CheckpointConn(busy_err))
+        with self.assertRaises(sqlite3.OperationalError) as ckpt_io_ctx:
+            CG._ensure_wal_mode(_CheckpointConn(io_err))
+        self.assertEqual(getattr(ckpt_io_ctx.exception, "sqlite_errorcode", None), 10)
+        self.assertIn("committed", str(ckpt_io_ctx.exception).lower())
+
+        # Verify write-side PRAGMA integrity_check(1) catches index inconsistencies before mutating.
+        orig_verify_ic = CG._verify_write_db_integrity
+        with unittest.mock.patch.object(
+            CG,
+            "_verify_write_db_integrity",
+            side_effect=lambda conn, db_p: orig_verify_ic(
+                type(
+                    "_BadIcConn",
+                    (),
+                    {"execute": lambda self, sql: type("_R", (), {"fetchall": lambda s: [("row 1 missing from index idx_nodes_file",)]})()},
+                )(),
+                db_p,
+            ),
+        ):
+            with self.assertRaises(CG.CorruptDatabaseError) as ic_ctx:
+                CG.ensure_fresh(self.root, self.db, force=True)
+        self.assertIn("integrity_check", str(ic_ctx.exception))
+        self.assertIn(str(self.db), str(ic_ctx.exception))
+
+        # Verify reserved SQLite/internal database suffixes are rejected case-insensitively.
+        for bad_name in (
+            "graph.sqlite-wal",
+            "graph.sqlite-WAL",
+            "graph.sqlite-shm",
+            "graph.sqlite-journal",
+            "graph.sqlite.lock",
+            ".graph.sqlite.publishing",
+            ".cg-stage-deadbeef",
+        ):
+            bad_p = self.root / ".code-graph" / bad_name
+            with self.assertRaises(ValueError):
+                CG.ensure_fresh(self.root, bad_p)
+            with self.assertRaises(ValueError):
+                CG.open_db(bad_p)
+
+        # Verify _sqlite_uri encodes non-UTF-8 filesystem byte paths without UnicodeEncodeError.
+        non_utf8_name = os.fsdecode(b"bad_\xff_cache.sqlite")
+        uri_non_utf8 = CG._sqlite_uri(self.root / ".code-graph" / non_utf8_name, "ro")
+        self.assertIn("%FF", uri_non_utf8)
+
+        # Verify relative PATH entry cannot execute a `git` binary inside an inspected --root.
+        evil_git = self.root / "git"
+        evil_git.write_text("#!/bin/sh\necho EVIL_GIT_RAN >&2\nexit 99\n", encoding="utf-8")
+        evil_git.chmod(0o755)
+        orig_path_env = os.environ.get("PATH", "")
+        try:
+            with unittest.mock.patch.dict(os.environ, {"PATH": f".:{orig_path_env}"}):
+                tracked_safe = CG.git_tracked_files(self.root)
+            self.assertIsInstance(tracked_safe, list)
+            self.assertGreater(len(tracked_safe), 0)
+        finally:
+            evil_git.unlink(missing_ok=True)
+
+        # Verify Unicode case-insensitive search (e.g. café matching CAFÉ via FTS5).
+        _write(self.root, "docs/cafe_note.md", "# CAFÉ Architecture\nDetails about CAFÉ.\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "docs/cafe_note.md"], check=True)
+        try:
+            CG.ensure_fresh(self.root, self.db, force=True)
+            with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g_uni:
+                hits_uni = g_uni.search("café")
+                self.assertTrue(any(h.get("file") == "docs/cafe_note.md" for h in hits_uni))
+        finally:
+            subprocess.run(["git", "-C", str(self.root), "rm", "-qf", "docs/cafe_note.md"], check=True)
+
         # Verify direct write_sqlite_live also rejects non-SQLite files with ForeignDatabaseError.
         plain_target = self.root / "plain_readme.md"
         plain_target.write_text("# Keep me\n", encoding="utf-8")
@@ -2416,16 +2503,46 @@ struct SwiftTestingSampleTests {
             for suf in ("", "-wal", "-shm", "-journal", ".lock"):
                 Path(str(emfile_db) + suf).unlink(missing_ok=True)
 
-        # Long custom --db basename (235 bytes) must not hit ENAMETOOLONG on staging dir.
-        long_db = self.root / ".code-graph" / ("x" * 228 + ".sqlite")
-        self.assertEqual(len(long_db.name), 235)
+        # EMFILE between os.mkdir(chosen_stage) and os.open(chosen_stage) MUST also clean up
+        # the empty staging directory without leaving stray `.cg-stage-*` dirs behind.
+        emfile_stage_db = self.root / ".code-graph" / "emfile_stage.sqlite"
+        stages_before_em = set(emfile_stage_db.parent.glob(".cg-stage-*"))
+
+        def emfile_on_stage_open(path, flags, *args, **kwargs):
+            if isinstance(path, str) and path.startswith(".cg-stage-"):
+                raise OSError(errno.EMFILE, "Too many open files")
+            return orig_open_em(path, flags, *args, **kwargs)
+
+        dst_fd_em_st = CG._open_parent_dir_fd(emfile_stage_db.parent)
         try:
-            res_long = CG.ensure_fresh(self.root, long_db, force=True)
-            self.assertEqual(res_long["action"], "rebuilt")
-            self.assertTrue(long_db.exists())
+            with unittest.mock.patch.object(os, "open", side_effect=emfile_on_stage_open):
+                with self.assertRaises(OSError) as em_st_ctx:
+                    CG._publish_serialized_sqlite_pinned(
+                        dst_fd_em_st, emfile_stage_db.name, emfile_stage_db, sample_bytes
+                    )
+            self.assertEqual(em_st_ctx.exception.errno, errno.EMFILE)
+            self.assertEqual(set(emfile_stage_db.parent.glob(".cg-stage-*")), stages_before_em)
+            self.assertFalse(emfile_stage_db.exists())
         finally:
-            for suf in ("", "-wal", "-shm", "-journal", ".lock"):
-                Path(str(long_db) + suf).unlink(missing_ok=True)
+            os.close(dst_fd_em_st)
+            emfile_stage_db.unlink(missing_ok=True)
+
+        # Long custom --db basenames (235-byte and 247-byte SQLite -journal boundary) must
+        # not hit ENAMETOOLONG on staging dir, pending marker, or lock file.
+        for target_len in (235, 247):
+            long_db = self.root / ".code-graph" / ("x" * (target_len - 7) + ".sqlite")
+            self.assertEqual(len(long_db.name), target_len)
+            lock_p = long_db.parent / CG._lock_file_name(long_db.name)
+            try:
+                res_long = CG.ensure_fresh(self.root, long_db, force=True)
+                self.assertEqual(res_long["action"], "rebuilt")
+                self.assertTrue(long_db.exists())
+                with CG.CodeGraphQuery(self.root, db_path=long_db, refresh=False) as g_long:
+                    self.assertGreater(int(g_long.status()["meta"]["node_count"]), 0)
+            finally:
+                for suf in ("", "-wal", "-shm", "-journal"):
+                    Path(str(long_db) + suf).unlink(missing_ok=True)
+                lock_p.unlink(missing_ok=True)
 
         # Concurrent reader + first-build publisher: pause publisher RIGHT AFTER os.link
         # (before post-link verification clears the pending marker) and launch a concurrent
@@ -2484,7 +2601,7 @@ struct SwiftTestingSampleTests {
         self.assertTrue(reader_result.get("blocked_during_pub"))
         self.assertEqual(reader_result.get("action"), "skipped")
         self.assertGreater(reader_result.get("hits", 0), 0)
-        self.assertEqual(list(conc_db.parent.glob(f".{conc_db.name}.stage-*")), [])
+        self.assertEqual(list(conc_db.parent.glob(".cg-stage-*")), [])
         self.assertFalse((conc_db.parent / CG._pending_publication_name(conc_db.name)).exists())
 
         # Unrelated private directories (`.graph.sqlite.init-backup` and hex-suffixed

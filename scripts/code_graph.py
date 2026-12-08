@@ -51,6 +51,7 @@ import json  # noqa: E402
 import posixpath  # noqa: E402
 import re  # noqa: E402
 import secrets  # noqa: E402
+import shutil  # noqa: E402
 import sqlite3  # noqa: E402
 import stat  # noqa: E402
 import subprocess  # noqa: E402
@@ -557,9 +558,10 @@ def _parse_git_z_name_status(stdout_bytes):
 _FCHDIR_GIT_STUB = (
     "import os, sys\n"
     "fd = int(sys.argv[1])\n"
+    "git_exe = sys.argv[2]\n"
     "os.fchdir(fd)\n"
     "os.close(fd)\n"
-    "os.execvp('git', ['git', *sys.argv[2:]])\n"
+    "os.execv(git_exe, [git_exe, *sys.argv[3:]])\n"
 )
 
 
@@ -595,12 +597,21 @@ def _sanitized_git_env():
     }
 
 
+def _resolve_git_executable(git_env):
+    """Resolve `git` to an absolute executable path in the caller's cwd BEFORE `fchdir`."""
+    git_path = shutil.which("git", path=git_env.get("PATH"))
+    if not git_path:
+        raise FileNotFoundError("git executable not found in PATH")
+    return os.path.abspath(git_path)
+
+
 def _run_git(root, git_args, root_fd=None, check=False):
     """Run git anchored directly to a pinned root directory descriptor."""
     git_env = _sanitized_git_env()
+    git_exe = _resolve_git_executable(git_env)
     if not hasattr(os, "fchdir"):
         return subprocess.run(
-            ["git", "-C", str(root), *git_args],
+            [git_exe, "-C", str(root), *git_args],
             capture_output=True,
             check=check,
             env=git_env,
@@ -613,7 +624,7 @@ def _run_git(root, git_args, root_fd=None, check=False):
             raise ValueError(f"Unable to open repository root directory {root}: {exc}") from exc
     try:
         return subprocess.run(
-            [sys.executable, "-I", "-c", _FCHDIR_GIT_STUB, str(root_fd), *git_args],
+            [sys.executable, "-I", "-c", _FCHDIR_GIT_STUB, str(root_fd), git_exe, *git_args],
             pass_fds=(root_fd,),
             capture_output=True,
             check=check,
@@ -654,17 +665,23 @@ def _open_root_dir_fd(repo_root):
     base_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     step_flags = base_flags | getattr(os, "O_NOFOLLOW", 0)
     cur_fd = os.open(raw_parts[0], base_flags)
-    cur_path = Path(raw_parts[0])
+    fs_root_st = os.stat(raw_parts[0])
+    fs_root_id = (fs_root_st.st_dev, fs_root_st.st_ino)
     try:
         for seg in raw_parts[1:]:
             if seg == ".":
                 continue
-            cur_path = cur_path / seg
             if seg == "..":
                 # Every prior segment was opened with O_NOFOLLOW, so `..` never crosses a symlink.
                 next_fd = os.open("..", base_flags, dir_fd=cur_fd)
             else:
-                flags = base_flags if cur_path in _DARWIN_OS_ROOT_SYMLINKS else step_flags
+                cur_st = os.fstat(cur_fd)
+                is_darwin_root_alias = (
+                    bool(_DARWIN_OS_ROOT_SYMLINKS)
+                    and (cur_st.st_dev, cur_st.st_ino) == fs_root_id
+                    and (Path(raw_parts[0]) / seg) in _DARWIN_OS_ROOT_SYMLINKS
+                )
+                flags = base_flags if is_darwin_root_alias else step_flags
                 next_fd = os.open(seg, flags, dir_fd=cur_fd)
             try:
                 os.close(cur_fd)
@@ -3070,7 +3087,7 @@ class GraphBuilder:
 
 def _sqlite_uri(db_path, mode):
     canonical = _canonical_db_path(db_path)
-    return f"file:{urllib.parse.quote(canonical, safe='/:')}?mode={mode}"
+    return f"file:{urllib.parse.quote_from_bytes(os.fsencode(canonical), safe='/:')}?mode={mode}"
 
 
 _DARWIN_OS_ROOT_SYMLINKS = (
@@ -3127,6 +3144,10 @@ def _verify_pinned_parent_realpath(dst_fd, parent):
     return parent_real
 
 
+_RESERVED_DB_SUFFIXES = ("-wal", "-shm", "-journal", ".lock", ".publishing")
+_MAX_FS_NAME_BYTES = 255
+
+
 def _validate_leaf_name(name, label="filename"):
     """Validate a single-component leaf filename using host-platform path separators."""
     seps = [os.sep]
@@ -3142,8 +3163,28 @@ def _validate_leaf_name(name, label="filename"):
         raise ValueError(f"Invalid {label}: {name!r}")
 
 
+def _validate_db_leaf_name(name, db_path_display):
+    """Validate a database basename and reject reserved SQLite/internal suffixes."""
+    _validate_leaf_name(name, "graph database filename")
+    lower_name = name.lower()
+    if lower_name.endswith(_RESERVED_DB_SUFFIXES) or lower_name.startswith(".cg-stage-"):
+        raise ValueError(f"Refusing reserved SQLite or internal database filename: {db_path_display}")
+
+
 def _pending_publication_name(db_name):
-    return f".{db_name}.publishing"
+    cand = f".{db_name}.publishing"
+    if len(os.fsencode(cand)) <= _MAX_FS_NAME_BYTES:
+        return cand
+    digest = hashlib.sha256(os.fsencode(db_name)).hexdigest()[:24]
+    return f".cg-{digest}.publishing"
+
+
+def _lock_file_name(db_name):
+    cand = db_name + ".lock"
+    if len(os.fsencode(cand)) <= _MAX_FS_NAME_BYTES:
+        return cand
+    digest = hashlib.sha256(os.fsencode(db_name)).hexdigest()[:24]
+    return f".cg-{digest}.lock"
 
 
 def _check_no_pending_publication_pinned(dst_fd, db_name, db_path_display):
@@ -3191,13 +3232,28 @@ def _check_raw_path_no_symlinks(path):
     raw_parts = p.parts if p.is_absolute() else (Path.cwd().parts + p.parts)
     if not raw_parts:
         return
-    cur = Path(raw_parts[0])
+    fs_root = Path(raw_parts[0])
+    try:
+        fs_root_st = os.stat(fs_root)
+        fs_root_id = (fs_root_st.st_dev, fs_root_st.st_ino)
+    except OSError:
+        fs_root_id = None
+    cur = fs_root
     for part in raw_parts[1:]:
+        parent_before = cur
         cur = cur / part
         if part in (".", ".."):
             continue
-        if os.path.islink(cur) and cur not in _DARWIN_OS_ROOT_SYMLINKS:
-            raise ValueError(f"Refusing symlinked component in graph database path: {cur}")
+        if os.path.islink(cur):
+            allowed_darwin_alias = False
+            if _DARWIN_OS_ROOT_SYMLINKS and fs_root_id is not None and (fs_root / part) in _DARWIN_OS_ROOT_SYMLINKS:
+                try:
+                    pst = os.stat(parent_before)
+                    allowed_darwin_alias = (pst.st_dev, pst.st_ino) == fs_root_id
+                except OSError:
+                    allowed_darwin_alias = False
+            if not allowed_darwin_alias:
+                raise ValueError(f"Refusing symlinked component in graph database path: {cur}")
 
 
 def _validate_db_path(root, db_path, check_orphan_sidecars=True):
@@ -3205,14 +3261,15 @@ def _validate_db_path(root, db_path, check_orphan_sidecars=True):
     and orphan SQLite sidecars when creating a new database.
 
     When `check_orphan_sidecars=False` (pre-lock check), only rejects an orphan
-    sidecar if neither `db_path` nor `db_path.lock` exists after observing the
+    sidecar if neither `db_path` nor its lock file exists after observing the
     sidecar, avoiding false orphan rejections between concurrent first-build callers.
     Authoritative orphan validation runs with `check_orphan_sidecars=True` inside
     `_acquire_db_lock`.
     """
     root = Path(root)
     db_path = Path(db_path)
-    lock_path = Path(str(db_path) + ".lock")
+    _validate_db_leaf_name(db_path.name, db_path)
+    lock_path = db_path.parent / _lock_file_name(db_path.name)
 
     # 0. Inspect raw path components before any lexical normalization so `symlink/..`
     # cannot hide a symlinked ancestor component in either `root` or `db_path`.
@@ -3253,7 +3310,7 @@ def _validate_db_path(root, db_path, check_orphan_sidecars=True):
         if os.path.islink(anc) and anc not in _DARWIN_OS_ROOT_SYMLINKS:
             raise ValueError(f"Refusing symlinked ancestor directory for graph database: {anc}")
 
-    for suffix in ("-wal", "-shm", "-journal", ".lock"):
+    for suffix in ("-wal", "-shm", "-journal"):
         sidecar = Path(str(db_path) + suffix)
         try:
             sst = os.lstat(sidecar)
@@ -3261,17 +3318,22 @@ def _validate_db_path(root, db_path, check_orphan_sidecars=True):
             continue
         if stat.S_ISLNK(sst.st_mode):
             raise ValueError(f"Refusing symlinked database sidecar: {sidecar}")
-        if suffix == ".lock":
-            if not stat.S_ISREG(sst.st_mode):
-                raise ValueError(f"Refusing non-regular lock file: {sidecar}")
-        else:
-            if not stat.S_ISREG(sst.st_mode):
-                raise ValueError(f"Refusing non-regular SQLite sidecar: {sidecar}")
-            if not db_exists:
-                if check_orphan_sidecars:
-                    raise ValueError(f"Refusing to create database: orphan SQLite sidecar exists at {sidecar}")
-                if not os.path.lexists(db_path) and not _lock_file_exists(lock_path):
-                    raise ValueError(f"Refusing to create database: orphan SQLite sidecar exists at {sidecar}")
+        if not stat.S_ISREG(sst.st_mode):
+            raise ValueError(f"Refusing non-regular SQLite sidecar: {sidecar}")
+        if not db_exists:
+            if check_orphan_sidecars:
+                raise ValueError(f"Refusing to create database: orphan SQLite sidecar exists at {sidecar}")
+            if not os.path.lexists(db_path) and not _lock_file_exists(lock_path):
+                raise ValueError(f"Refusing to create database: orphan SQLite sidecar exists at {sidecar}")
+    try:
+        lst = os.lstat(lock_path)
+    except FileNotFoundError:
+        lst = None
+    if lst is not None:
+        if stat.S_ISLNK(lst.st_mode):
+            raise ValueError(f"Refusing symlinked database sidecar: {lock_path}")
+        if not stat.S_ISREG(lst.st_mode):
+            raise ValueError(f"Refusing non-regular lock file: {lock_path}")
 
     # 2. If db_path sits under root (including the default .code-graph cache),
     # verify no intermediate component under root is a symlink and that parent
@@ -3644,8 +3706,8 @@ def _acquire_db_shared_lock_if_present(db_path, require_db_exists=True):
     except FileNotFoundError:
         yield None, None, False, False
         return
-    lock_name = db_name + ".lock"
-    lock_display = str(db_path) + ".lock"
+    lock_name = _lock_file_name(db_name)
+    lock_display = str(db_path.parent / lock_name)
     lock_fd = None
     lock_inode = None
     locked = False
@@ -3714,8 +3776,8 @@ def _acquire_db_lock(root, db_path):
     _ensure_db_parent_dir(root, db_path)
     db_path = Path(db_path)
     dst_fd, _, db_name = _open_pinned_db_parent(db_path)
-    lock_name = db_name + ".lock"
-    lock_display = str(db_path) + ".lock"
+    lock_name = _lock_file_name(db_name)
+    lock_display = str(db_path.parent / lock_name)
     lock_fd = None
     lock_inode = None
     try:
@@ -3898,8 +3960,16 @@ def _ensure_wal_mode(conn):
     try:
         conn.execute("PRAGMA busy_timeout = 0")
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    except sqlite3.OperationalError:
-        pass
+    except sqlite3.OperationalError as exc:
+        if not _is_sqlite_lock_error(exc):
+            err = type(exc)(f"WAL checkpoint failed after graph transaction committed: {exc}")
+            for attr in ("sqlite_errorcode", "sqlite_errorname"):
+                if hasattr(exc, attr):
+                    try:
+                        setattr(err, attr, getattr(exc, attr))
+                    except Exception:
+                        pass
+            raise err from exc
     finally:
         try:
             conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
@@ -3959,7 +4029,7 @@ def _publish_serialized_sqlite_pinned(dst_fd, db_name, db_path_display, raw_byte
       appears after `os.link`, leaves the pending-publication marker in place (so all
       subsequent opens refuse the ambiguous DB+sidecar) and reports all conflicting paths.
     """
-    _validate_leaf_name(db_name, "database leaf name")
+    _validate_db_leaf_name(db_name, db_path_display)
     parent_dir = Path(db_path_display).parent
     _check_no_pending_publication_pinned(dst_fd, db_name, db_path_display)
 
@@ -4087,7 +4157,7 @@ def _publish_serialized_sqlite_pinned(dst_fd, db_name, db_path_display, raw_byte
         # `rmdir`, never calling `os.unlink` on any file in shared `dst_fd`).
         marker_payload = json.dumps(
             {"db": str(db_path_display), "tmp_dev": tmp_inode[0], "tmp_ino": tmp_inode[1]}
-        ).encode("utf-8")
+        ).encode("utf-8", errors="backslashreplace")
         os.mkdir(pending_name, 0o700, dir_fd=dst_fd)
         try:
             pdir_pre_st = os.stat(pending_name, dir_fd=dst_fd, follow_symlinks=False)
@@ -4303,6 +4373,19 @@ def _open_pinned_existing_rw(db_path, dst_fd=None, expected_inode=None):
                 pass
 
 
+def _verify_write_db_integrity(conn, db_path):
+    """Run full B-tree and index integrity check before mutating an existing cache."""
+    ic_rows = conn.execute("PRAGMA integrity_check(1)").fetchall()
+    if not ic_rows or str(ic_rows[0][0]).lower() != "ok":
+        detail = str(ic_rows[0][0]) if ic_rows else "empty integrity_check result"
+        raise CorruptDatabaseError(
+            _format_corrupt_db_message(
+                db_path,
+                f"Corrupted SQLite database at {db_path}: PRAGMA integrity_check failed ({detail})",
+            )
+        )
+
+
 def _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges, dst_fd=None, expected_inode=None):
     """Atomically verify ownership and rebuild an existing DB on a single pinned connection."""
     db_path = Path(db_path)
@@ -4311,6 +4394,7 @@ def _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges, ds
     try:
         try:
             _verify_open_db_is_code_graph(conn, db_path, preserve_operational=True)
+            _verify_write_db_integrity(conn, db_path)
             _write_graph_in_transaction(conn, meta, file_rows, nodes, edges)
             _ensure_wal_mode(conn)
         except (ForeignDatabaseError, LockedDatabaseError, CorruptDatabaseError):
@@ -4361,6 +4445,7 @@ def write_sqlite_live(root, db_path, meta, file_rows, nodes, edges):
 
 def open_db(db_path):
     db_path = Path(db_path)
+    _validate_db_leaf_name(db_path.name, db_path)
     with _acquire_db_shared_lock_if_present(db_path, require_db_exists=True) as (
         dst_fd,
         parent_real,
@@ -4426,6 +4511,7 @@ def _promote_existing_db_to_wal(db_path, dst_fd=None, expected_inode=None):
         try:
             try:
                 _verify_open_db_is_code_graph(conn, db_path, preserve_operational=True)
+                _verify_write_db_integrity(conn, db_path)
             finally:
                 if conn.in_transaction:
                     try:
@@ -4445,6 +4531,7 @@ def _update_existing_db_head(db_path, head_sha, full_fp, dst_fd=None, expected_i
     try:
         try:
             _verify_open_db_is_code_graph(conn, db_path, preserve_operational=True)
+            _verify_write_db_integrity(conn, db_path)
             conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('git_head', ?)", (head_sha,))
             conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('fingerprint', ?)", (full_fp,))
             conn.execute("COMMIT")
@@ -4816,11 +4903,12 @@ class CodeGraphQuery:
             if add_rows(exact):
                 return results
 
-            # 2. FTS5 search for pure ASCII alphanumeric/whitespace queries (all
-            # deduplicated tokens up to MAX_SEARCH_TERMS, ranked with bm25). Any
-            # query containing non-alphanumeric punctuation/symbols skips FTS5 so
-            # unicode61 never strips literal characters or pre-limits lookalikes.
-            has_non_alnum = bool(re.search(r"[^A-Za-z0-9\s]", q))
+            # 2. FTS5 search for alphanumeric/whitespace queries (including Unicode
+            # letters so unicode61 case-folding matches accented terms like café/CAFÉ,
+            # up to MAX_SEARCH_TERMS, ranked with bm25). Any query containing
+            # non-alphanumeric punctuation/symbols skips FTS5 so unicode61 never
+            # strips literal characters or pre-limits lookalikes.
+            has_non_alnum = any(not (ch.isalnum() or ch.isspace()) for ch in q)
             has_fts = self.conn.execute("SELECT value FROM meta WHERE key = 'has_fts'").fetchone()
             if not has_non_alnum and has_fts and has_fts[0] == "1":
                 fts_tokens = [f'"{tok}"*' for tok in distinct_terms]
