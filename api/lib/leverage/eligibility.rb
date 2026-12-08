@@ -43,14 +43,13 @@ module Leverage
       end
 
       # FR-208: whether the judging rules let the seat judge the review's
-      # task. A workspace with no seat another added is read once per
-      # review, so the reviewers' count adds no statement.
+      # task. Reads the unjudgeable seats once per review, so the reviewers'
+      # count adds no statement under the workspace lock (issue #369).
       def may_judge?(seat)
         return false if AgentManagement.added?(seat)
-        @linked = AgentManagement.linked_workspace?(@review.workspace_id) if @linked.nil?
-        return true unless @linked
 
-        AgentManagement.may_judge_task?(seat, @review.task_id)
+        @unjudgeable_seats ||= AgentManagement.unjudgeable_seat_ids(@review.workspace_id, @review.task_id)
+        !@unjudgeable_seats.include?(seat.id)
       end
 
       def provider_allowed?(provider)

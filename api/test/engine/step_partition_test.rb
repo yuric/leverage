@@ -242,8 +242,10 @@ class StepPartitionTest < ActiveSupport::TestCase
 
   # App round 2 (PRD Permissions): what the walks must reach with the
   # owner changing permissions, seats adding tasks and seats reporting their
-  # models. Fixed seeds, as COVERAGE_SEEDS.
-  AGENT_SEEDS = [ 10_005, 10_008, 10_011, 10_048 ].freeze
+  # models. Fixed seeds, as COVERAGE_SEEDS. Seed 10_010 covers "a seat's task
+  # reaches Done" under ADR 0042 item 7 (on by default), where seed 10_005's
+  # reviewer-created task can no longer be reviewed by its creator.
+  AGENT_SEEDS = [ 10_005, 10_008, 10_010, 10_011, 10_048 ].freeze
   AGENT_OUTCOMES = [
     "change_permissions completed", "report_model completed", "report_model refused forbidden",
     "agent_add_task completed", "agent_add_task pending", "agent_add_task refused forbidden",

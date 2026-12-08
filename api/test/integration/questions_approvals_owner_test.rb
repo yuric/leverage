@@ -161,7 +161,8 @@ class QuestionsApprovalsOwnerTest < ActionDispatch::IntegrationTest
     before = read("get_workspace_settings")
     length = 900
     settings = before.merge("lease_length_seconds" => length, "recovery_time_ceiling_seconds" => 300)
-    saved = send_command("change_workspace_settings", body: settings).fetch("result")
+    body = settings.except("agent_management", "plan_agents_count", "plan_agents_count_sent_at")
+    saved = send_command("change_workspace_settings", body: body).fetch("result")
     assert_equal settings, saved
     assert_equal settings, read("get_workspace_settings")
 

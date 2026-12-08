@@ -613,6 +613,35 @@ class AgentManagementTest < ActiveSupport::TestCase
     with_switch("false") { assert_not AM.may_judge_task?(boss, built.id) }
   end
 
+  test "an unlinked seat's lineage includes itself while the switch is on (ADR 0042 item 7)" do
+    adder = scenario.seat(role: "general")
+    drafter = scenario.seat(role: "general")
+    other = scenario.seat(role: "reviewer")
+    builder = scenario.seat(role: "builder")
+    task = scenario.task(state: "in_review", builder: builder)
+    scenario.append("task.created", task: task, actor_kind: "seat", actor_id: adder.id,
+      payload: { state: "backlog", added_action_ids: [], imaginarium_entry: nil, added_criterion_ids: [], mention_id: nil })
+    scenario.job(kind: "contract_draft", task: task, state: "finished", seat: drafter)
+    review = Review.find_by!(task_id: task.id, verdict: nil)
+    on do
+      assert_not AM.may_judge_task?(adder, task.id)
+      assert_not AM.may_judge_task?(drafter, task.id)
+      assert AM.may_judge_task?(other, task.id)
+      assert_not Leverage::Eligibility.may_review?(adder, review)
+      assert_not Leverage::Eligibility.may_review?(drafter, review)
+      assert Leverage::Eligibility.may_review?(other, review)
+      excluded = AM.unjudgeable_seat_ids(scenario.workspace_id, task.id)
+      [ adder, drafter, builder, other ].each do |seat|
+        assert_equal AM.may_judge_task?(seat, task.id), !excluded.include?(seat.id)
+      end
+    end
+    with_switch("false") do
+      assert AM.may_judge_task?(adder, task.id)
+      assert AM.may_judge_task?(drafter, task.id)
+      assert_empty AM.unjudgeable_seat_ids(scenario.workspace_id, task.id)
+    end
+  end
+
   test "a lineage seat's verdict is refused not_eligible at the result, and the review goes back" do
     boss = manager
     agent = on { added(boss) }

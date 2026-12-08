@@ -296,17 +296,18 @@ module Leverage
     # Whether any seat of the workspace was added by a seat.
     def linked_workspace?(workspace_id) = links? && Seat.where(workspace_id: workspace_id).where.not(added_by_seat_id: nil).exists?
 
-    # The seat's lineage when it is linked to another seat by "added by",
-    # whether the switch is on or off, else nil: the lineage rule reads
-    # nothing for a seat that added no agent and that no seat added, and
-    # the existing rules keep it from what it built, as before Manage
-    # agents. With Manage agents on by default, a workspace where no seat
-    # has added an agent judges work exactly as it did (ADR 0042, amended
-    # 2026-12-08).
+    # Whether the lineage rule reads anything for the seat: while the
+    # switch is on (ADR 0042 item 7: a seat's lineage includes itself, so
+    # no seat judges a task it added or drafted either), and while it is
+    # off for a seat linked to another, a grant stored while it was on.
+    # With neither, the existing rules already keep a seat from what it
+    # built, and nothing changes.
     def lineage_for(seat)
       linked = links? && (added?(seat) ||
         Seat.where(workspace_id: seat.workspace_id, added_by_seat_id: seat.id).exists?)
-      lineage_ids(seat) if linked
+      return unless enabled? || linked
+
+      linked ? lineage_ids(seat) : [ seat.id ]
     end
 
     # The ids of the tasks whose work the seat may not judge (a relation of
@@ -340,6 +341,65 @@ module Leverage
 
       excluded = unjudgeable_task_ids(seat)
       excluded.nil? || !excluded.exists?(id: task_id)
+    end
+
+    # The seat ids that may not judge task_id under the lineage rule (a Set),
+    # read once per review so Eligibility::ReviewFacts#may_judge? stays O(1)
+    # queries regardless of how many reviewers exist (issue #369). Returns
+    # the exact dual of unjudgeable_task_ids: every seat whose lineage_for
+    # intersects the seats that built, held, added or drafted task_id.
+    def unjudgeable_seat_ids(workspace_id, task_id, linked: nil)
+      return Set.new unless task_id
+
+      linked = linked_workspace?(workspace_id) if linked.nil?
+      return Set.new unless enabled? || linked
+
+      touching = task_lineage_seats(workspace_id, task_id)
+      return Set.new if touching.empty?
+      return touching unless linked
+
+      expanded = expand_lineages(workspace_id, touching.to_a, linked_only: !enabled?)
+      enabled? ? touching | expanded : expanded
+    end
+
+    def task_lineage_seats(workspace_id, task_id)
+      sql = <<~SQL.squish
+        SELECT builder_seat_id::text FROM tasks WHERE id = :task_id AND workspace_id = :workspace_id AND builder_seat_id IS NOT NULL
+        UNION SELECT holder_seat_id::text FROM tasks WHERE id = :task_id AND workspace_id = :workspace_id AND holder_seat_id IS NOT NULL
+        UNION SELECT payload ->> 'seat_id' FROM events WHERE workspace_id = :workspace_id AND task_id = :task_id AND type = :builder_grant AND payload ->> 'seat_id' IS NOT NULL
+        UNION SELECT payload ->> 'lease_seat_id' FROM events WHERE workspace_id = :workspace_id AND task_id = :task_id AND type IN (:lease_grants) AND payload ->> 'lease_seat_id' IS NOT NULL
+        UNION SELECT actor_id::text FROM events WHERE workspace_id = :workspace_id AND task_id = :task_id AND type = 'task.created' AND actor_kind = 'seat' AND actor_id IS NOT NULL
+        UNION SELECT claimed_by_seat_id::text FROM jobs WHERE workspace_id = :workspace_id AND task_id = :task_id AND kind = 'contract_draft' AND state = 'finished' AND claimed_by_seat_id IS NOT NULL
+      SQL
+      ApplicationRecord.lease_connection.select_values(
+        ApplicationRecord.sanitize_sql([ sql, {
+          task_id: task_id, workspace_id: workspace_id,
+          builder_grant: Leases::BUILDER_GRANT, lease_grants: Rules::ProviderRecord::LEASE_GRANTS
+        } ])).to_set
+    end
+
+    def expand_lineages(workspace_id, seat_ids, linked_only: false)
+      return Set.new if seat_ids.empty? || !links?
+
+      filter = if linked_only
+        "WHERE EXISTS (SELECT 1 FROM seats s WHERE s.workspace_id = :workspace_id " \
+          "AND ((s.id = down.id AND s.added_by_seat_id IS NOT NULL) OR s.added_by_seat_id = down.id))"
+      else
+        ""
+      end
+      sql = <<~SQL.squish
+        WITH RECURSIVE up(id, added_by_seat_id) AS (
+          SELECT id, added_by_seat_id FROM seats WHERE id IN (:ids) AND workspace_id = :workspace_id
+          UNION SELECT seats.id, seats.added_by_seat_id FROM seats JOIN up ON seats.id = up.added_by_seat_id
+        ), roots AS (SELECT id FROM up WHERE added_by_seat_id IS NULL),
+        down(id) AS (
+          SELECT id FROM roots
+          UNION SELECT seats.id FROM seats JOIN down ON seats.added_by_seat_id = down.id
+        )
+        SELECT down.id FROM down #{filter}
+      SQL
+      ApplicationRecord.lease_connection.select_values(
+        ApplicationRecord.sanitize_sql([ sql, { ids: seat_ids, workspace_id: workspace_id } ])).to_set
     end
 
     # Whether the seat may hold or finish the job: an added agent takes no

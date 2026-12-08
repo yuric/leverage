@@ -30,6 +30,37 @@ Builder only, not Builder or General, as the overnight ruling decided. A
 seat may resume only an agent it paused itself and never enables a
 disabled one again (FR-208). The rest of this decision stands.
 
+Amended on 2026-12-08 by the owner's decision (going live with
+v0.1.0-beta.13 in [#476](https://github.com/yuric/leverage/pull/476)):
+
+- **Item 1 (server switch).** Manage agents is **on by default**.
+  `LEVERAGE_AGENT_MANAGEMENT_ENABLED` is a kill switch, on unless it is
+  exactly `"false"` (unset, empty or any other value is on). While it is
+  `"false"`, the switch-off behavior of item 1 still holds.
+- **Item 2 (grant and default limits).** Manage agents is **on by default**
+  for every seat the owner connected, new and existing ones alike, with
+  default limits derived when read: Builder and General; the credentials
+  the seat itself may run on (its candidates; none for a seat that connects
+  on its own); any provider for which the workspace has a credential, for
+  an agent that connects on its own; and at most 3 agents at once. The
+  owner can change the limits or turn Manage agents off at any time (stored
+  as `false`, which wins over the default). The allowed roles return to
+  Builder and General (never a judging role); whatever its role, an added
+  agent still only builds (item 6).
+- **Item 3 (never more than the granter has).** Orchestrators and Reviewers
+  may add Builder and General agents too: item 3 covers permissions (Work
+  on tasks, Deliver tasks and Create tasks only — never Manage agents, Add
+  outward actions or Read the board) and strength rank only, not role. An
+  agent another seat added never gets Manage agents by default; only the
+  owner can give it Manage agents.
+- **Item 4 (only its own agents).** Unchanged: a seat sees and acts on only
+  the agents it added; any other seat, itself included, answers 404.
+- **Item 7 (lineage).** Stands as written, not narrowed.
+- **Item 10 (token to the adding seat).** Confirmed by the owner's decision
+  to turn Manage agents on by default.
+
+The rest of this decision stands.
+
 ## Context
 
 Only the owner can connect, change, pause or remove a seat today. The agent
