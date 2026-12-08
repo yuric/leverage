@@ -82,10 +82,11 @@ class SubscriptionsController < ActionController::API
     plan = params[:plan]
     return problem("Choose one of the plans.", :unprocessable_entity) unless offered?(plan)
 
-    case Billing::Changes.change_plan(@user, plan)
+    case result = Billing::Changes.change_plan(@user, plan)
     when :no_subscription then problem("There is no subscription to change.", :conflict)
     when :unavailable then problem("The current subscription cannot change plans.", :conflict)
     when :ending then problem("The subscription is set to end. Subscribe again after it ends.", :conflict)
+    when Billing::Changes::NotPaid then upgrade_not_paid(result)
     else render json: { subscription: state }
     end
   end
@@ -105,6 +106,7 @@ class SubscriptionsController < ActionController::API
 
   def confirm
     result = Billing::Changes.confirm(@user, token: params[:token], actor: customer_actor)
+    return upgrade_not_paid(result) if result.is_a?(Billing::Changes::NotPaid)
     return problem("This review has changed or expired. Review your subscription again.", :conflict) unless result == :changed
 
     render json: { subscription: state }
@@ -331,5 +333,18 @@ class SubscriptionsController < ActionController::API
 
   def problem(message, status)
     render json: { error: message }, status: status
+  end
+
+  # The upgrade was not charged, so the plan is unchanged and nothing on it
+  # is due (ADR 0053): no payment due is recorded and the answer is 402.
+  def upgrade_not_paid(result)
+    if result.needs_authentication
+      code = "upgrade_needs_authentication"
+      message = "Your bank needs you to confirm this payment. Your plan changes once it is paid."
+    else
+      code = "upgrade_payment_failed"
+      message = "Your payment didn't go through, so your plan hasn't changed. Update your payment method, or pay on Stripe's page."
+    end
+    render json: { error: message, code: code, invoice_url: result.invoice_url }, status: :payment_required
   end
 end

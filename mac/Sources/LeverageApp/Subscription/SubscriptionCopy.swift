@@ -31,12 +31,13 @@ enum SubscriptionCopy: OwnerFacingCopy {
     case equivalentArchivedPrice
     case grantExplanation, returnToPaid, returnEnding, returnRenewing
     case refundStatus, amountUnverified, refundDestination, invoiceAdjustment
-    case reviewPrice, renewsAgain, estimatedAdjustment
+    case reviewPrice, renewsAgain, estimatedAdjustment, chargedNow, creditedNextPayment
     case bannerHeading
     // Failures
     case portalUnavailableDuringGrant
     case notSetUp, stripeFailed, unreachable, signedOut, alreadySubscribed, nothingToManage, invalidResponse, reviewUnavailable
     case browserFailed, tryAgain, opening
+    case upgradeDeclined, upgradeNeedsAuthentication, payOnStripe
     // Plan features (FR-189 to FR-197)
     case featureAgents, featureAPITokens, featureHostedApps, featureChat, featureAnalytics, featureImaginarium
     case seePlans, featureLocked, featureLockedNote, overCount
@@ -99,7 +100,7 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .keepSubscription: "Keep subscription"
         case .cancelTitle: "Cancel subscription?"
         case .changePlanTitle: "Change plan"
-        case .changePlanNote: "The difference in price is added to or taken off your next payment."
+        case .changePlanNote: "An upgrade is charged to your payment method at once; a downgrade is credited on your next payment."
         case .yourPlan: "Your plan"
         case .checkoutSettling: "Your previous subscription’s invoice items are being settled. Try Checkout again shortly."
         case .grantExplanation: "Your complimentary upgrade runs through {date}. To choose another plan before then, first return to your paid plan, {plan}."
@@ -119,6 +120,13 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .reviewPrice: "{plan}, {price}. Effective {date}."
         case .renewsAgain: "Automatic renewal restarts. Your next billing date is {date}."
         case .estimatedAdjustment: "Estimated adjustment on your next invoice: {amount}."
+        case .chargedNow: "Charged now: {amount}. Your new plan starts once this payment goes through."
+        case .creditedNextPayment: "Credited on your next payment: {amount}"
+        case .upgradeDeclined:
+            "Your payment didn't go through, so your plan hasn't changed. Update your payment method, or pay on Stripe's page."
+        case .upgradeNeedsAuthentication:
+            "Your bank needs you to confirm this payment. Finish it on Stripe's page, and your new plan starts once it's paid."
+        case .payOnStripe: "Pay on Stripe's page"
         case .bannerHeading: "Your subscription payment didn't go through."
         case .notSetUp: "Subscriptions aren't available yet. Everything in Leverage keeps working without one."
         case .stripeFailed: "Stripe could not be reached. Try again."
@@ -429,6 +437,7 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .portalUnavailableDuringGrant: .portalUnavailableDuringGrant
         case .nothingToManage: .nothingToManage
         case .reviewUnavailable: .reviewUnavailable
+        case .upgradeNotPaid(let needsAuthentication, _): needsAuthentication ? .upgradeNeedsAuthentication : .upgradeDeclined
         case .unreachable: .unreachable
         // A Keychain that cannot be read is no sign-out: it reads as an
         // answer not understood, and can be tried again.

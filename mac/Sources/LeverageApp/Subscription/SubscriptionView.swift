@@ -73,6 +73,16 @@ struct SubscriptionFailureLine: View {
                     .buttonStyle(.link)
                     .disabled(model.isWorking)
             }
+            if model.offersPaymentFix {
+                Button(SubscriptionCopy.updatePaymentMethod.text) { Task { await model.updatePaymentMethod() } }
+                    .buttonStyle(.link)
+                    .disabled(model.isWorking)
+                if model.invoiceURL != nil {
+                    Button(SubscriptionCopy.payOnStripe.text) { model.payInvoice() }
+                        .buttonStyle(.link)
+                        .disabled(model.isWorking)
+                }
+            }
         }
         .font(.system(size: Tokens.FontSize.body))
     }
@@ -654,7 +664,14 @@ struct SubscriptionSheet: View {
                 note(SubscriptionCopy.renewsAgain.filled(["date": SubscriptionCopy.date(terms.periodEndsAt, clock: clock)]))
             }
             let adjustment = SubscriptionCopy.money(cents: terms.adjustmentCents, currency: terms.currency, clock: clock)
-            note(SubscriptionCopy.estimatedAdjustment.filled(["amount": adjustment]))
+            if terms.chargedNow == true {
+                note(SubscriptionCopy.chargedNow.filled(["amount": adjustment]))
+            } else if terms.adjustmentCents < 0 {
+                let credit = SubscriptionCopy.money(cents: -terms.adjustmentCents, currency: terms.currency, clock: clock)
+                note(SubscriptionCopy.creditedNextPayment.filled(["amount": credit]))
+            } else {
+                note(SubscriptionCopy.estimatedAdjustment.filled(["amount": adjustment]))
+            }
         }
     }
 

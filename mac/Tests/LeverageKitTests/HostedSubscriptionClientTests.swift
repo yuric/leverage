@@ -437,6 +437,49 @@ struct HostedSubscriptionClientTests {
         #expect(try JSONDecoder().decode([String: String].self, from: #require(requests[1].body)) == ["token": "one-time"])
     }
 
+    @Test("a review reads charged_now true, false and missing")
+    func reviewChargedNow() async throws {
+        func body(_ extra: String) -> String {
+            #"{"review":{"action":"change","plan":"pro","token":"t","currency":"usd","amount_cents":3000,"adjustment_cents":1000,"interval":"month","interval_count":1,"effective_at":"2027-01-15T10:30:00Z","period_ends_at":"2027-02-01T10:30:00Z","restarts_renewal":false\#(extra)}}"#
+        }
+        let client = client("charged.subscription.test", answers: [
+            Self.json(200, body(#","charged_now":true"#)), Self.json(200, body(#","charged_now":false"#)),
+            Self.json(200, body("")),
+        ])
+        #expect(try await client.review(.change, plan: .pro).chargedNow == true)
+        #expect(try await client.review(.change, plan: .pro).chargedNow == false)
+        #expect(try await client.review(.change, plan: .pro).chargedNow == nil)
+    }
+
+    @Test("a 402 from confirm or plan change names an unpaid upgrade, with a valid invoice page or none")
+    func upgradeNotPaid() async throws {
+        let invoice = URL(string: "https://invoice.stripe.com/i/made_up")!
+        let client = client("unpaid.subscription.test", answers: [
+            Self.json(402, #"{"error":"Declined.","code":"upgrade_payment_failed","invoice_url":"https://invoice.stripe.com/i/made_up"}"#),
+            Self.json(402, #"{"error":"Authenticate.","code":"upgrade_needs_authentication","invoice_url":"https://invoice.stripe.com/i/made_up"}"#),
+            Self.json(402, #"{"error":"Declined.","code":"upgrade_payment_failed"}"#),
+            Self.json(402, #"{"error":"Declined.","code":"upgrade_payment_failed","invoice_url":null}"#),
+            Self.json(402, #"{"error":"Declined.","code":"upgrade_payment_failed","invoice_url":"http://invoice.stripe.com/i/x"}"#),
+            Self.json(402, #"{"error":"Declined.","code":"upgrade_payment_failed","invoice_url":"https://u:p@invoice.stripe.com/i/x"}"#),
+            Self.json(402, #"{"error":"Pay up.","code":"something_else"}"#),
+            Self.json(402, #"{"error":"Pay up."}"#),
+        ])
+        await #expect(throws: SubscriptionServiceError.upgradeNotPaid(needsAuthentication: false, invoice: invoice)) {
+            _ = try await client.confirm("t")
+        }
+        await #expect(throws: SubscriptionServiceError.upgradeNotPaid(needsAuthentication: true, invoice: invoice)) {
+            _ = try await client.changePlan(to: .pro)
+        }
+        for _ in 0..<4 {
+            await #expect(throws: SubscriptionServiceError.upgradeNotPaid(needsAuthentication: false, invoice: nil)) {
+                _ = try await client.confirm("t")
+            }
+        }
+        for _ in 0..<2 {
+            await #expect(throws: SubscriptionServiceError.invalidResponse) { _ = try await client.confirm("t") }
+        }
+    }
+
     @Test("billing history reads a refund, its next-invoice adjustment and the original method after the plan ends")
     func priorRefund() async throws {
         let client = client("settlement.subscription.test", answers: [Self.json(200,

@@ -137,6 +137,11 @@ module Billing
       # or uncollectible is recorded. Those states are final in Stripe, so
       # the first read decides as well as one under the lock would, and no
       # lock is held while Stripe answers.
+      #
+      # An upgrade's own invoice that fails leaves no payment due (ADR
+      # 0053): while Stripe holds the upgrade as a pending update, the
+      # current plan is paid for, and Stripe voids that invoice when the
+      # update lapses.
       def invoice!(invoice_id, failed_at: nil, event: nil, settled_only: false)
         invoice = Billing.client.v1.invoices.retrieve(invoice_id)
         subscription_id = id_of(invoice.parent&.subscription_details&.subscription)
@@ -144,7 +149,8 @@ module Billing
         return unless subscription_id && binding
         return if settled_only && !SETTLED_INVOICE.include?(invoice.status)
 
-        return unless subscription!(subscription_id, binding: binding)
+        remote = subscription!(subscription_id, binding: binding)
+        return unless remote
         binding.user.with_lock do
           invoice = Billing.client.v1.invoices.retrieve(invoice_id) unless settled_only
           next unless id_of(invoice.customer) == binding.customer_id &&
@@ -156,7 +162,7 @@ module Billing
 
           if SETTLED_INVOICE.include?(invoice.status)
             row.clear_payment_due if row.failed_invoice_id == invoice.id
-          elsif failed_at && invoice.status == "open"
+          elsif failed_at && invoice.status == "open" && !pending_upgrade?(remote, invoice)
             first = [row.failed_invoice_id == invoice.id ? row.first_failed_at : nil, failed_at].compact.min
             row.assign_attributes(failed_invoice_id: invoice.id, failed_amount_cents: invoice.amount_due,
               failed_currency: invoice.currency, first_failed_at: first,
@@ -232,6 +238,11 @@ module Billing
       end
 
       private
+
+      def pending_upgrade?(remote, invoice)
+        remote[:pending_update].present? && invoice[:billing_reason] == "subscription_update" &&
+          id_of(remote[:latest_invoice]) == invoice.id
+      end
 
       def default_card_changed?(event)
         settings = event&.data&.[](:previous_attributes)&.[](:invoice_settings)

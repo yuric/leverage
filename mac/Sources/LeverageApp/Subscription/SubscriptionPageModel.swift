@@ -151,6 +151,12 @@ final class SubscriptionPageModel {
     /// A call to the service is under way; the buttons that make one wait.
     private(set) var isWorking = false
     private(set) var failure: SubscriptionCopy?
+    /// Stripe's invoice page for an upgrade that was not paid, when the
+    /// service named one. It lives and dies with `failure`.
+    private(set) var invoiceURL: URL?
+    /// The failure is an upgrade that was not paid: the plan has not changed,
+    /// and the owner can update the payment method or pay on the invoice.
+    var offersPaymentFix: Bool { failure == .upgradeDeclined || failure == .upgradeNeedsAuthentication }
     private(set) var receipts: Receipts = .loading
     private(set) var settlements: [SubscriptionSettlement] = []
 
@@ -478,8 +484,9 @@ final class SubscriptionPageModel {
         sheet = .changePlan
     }
 
-    /// Choosing another plan changes the subscription to it; the difference
-    /// in price is on the next payment (FR-014).
+    /// Choosing another plan changes the subscription to it. An upgrade is
+    /// charged at once, and the plan changes only once it is paid; a
+    /// downgrade is credited on the next payment (FR-014, ADR 0053).
     func changePlan(to plan: SubscriptionPlan) async {
         guard plan != subscription.currentPlan,
               let client = await managementSession(retry: .changePlan(plan)) else { return }
@@ -593,6 +600,12 @@ final class SubscriptionPageModel {
             sheet = nil
             failure = .reviewUnavailable
             await subscription.refresh()
+        } catch SubscriptionServiceError.upgradeNotPaid(let needsAuthentication, let invoice) {
+            guard subscription.isCurrent else { return }
+            sheet = nil
+            failure = needsAuthentication ? .upgradeNeedsAuthentication : .upgradeDeclined
+            invoiceURL = invoice
+            await subscription.refresh()
         } catch {
             fail(error, retry: call)
         }
@@ -644,8 +657,15 @@ final class SubscriptionPageModel {
         }
     }
 
+    /// Opens the invoice of an upgrade that was not paid.
+    func payInvoice() {
+        guard let url = invoiceURL else { return }
+        if !openURL(url) { fail(.browserFailed, retry: .page(url)) }
+    }
+
     func clearFailure() {
         failure = nil
+        invoiceURL = nil
         failedCall = nil
     }
 

@@ -149,24 +149,25 @@ class SubscriptionManagementTest < ActionDispatch::IntegrationTest
 
   # -- Change plan (FR-014) --
 
-  test "change plan replaces the subscription's price with Stripe's default proration and answers the new state" do
-    subscribe
-    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
-    stub_stripe(:post, "/subscriptions/sub_test_1", subscription_object(plan: "pro"))
+  # An upgrade is charged at once (ADR 0053): see subscription_upgrade_test.rb.
+  test "change plan to a cheaper plan replaces the subscription's price with Stripe's default proration and answers the new state" do
+    subscribe(plan: "pro")
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(plan: "pro"))
+    stub_stripe(:post, "/subscriptions/sub_test_1", subscription_object(plan: "plus"))
 
-    json_post "/subscription/plan", { plan: "pro" }
+    json_post "/subscription/plan", { plan: "plus" }
     assert_response :success
-    assert_equal({ "status" => "active", "plan" => "pro", "renews_on" => "2027-01-15T00:00:00Z",
+    assert_equal({ "status" => "active", "plan" => "plus", "renews_on" => "2027-01-15T00:00:00Z",
       "payment_method" => { "kind" => "card", "brand" => "visa", "last4" => "4242", "exp_month" => 12, "exp_year" => 2030 } },
       response.parsed_body.fetch("subscription"))
-    assert_equal "pro", Subscription.sole.plan
+    assert_equal "plus", Subscription.sole.plan
 
     assert_requested(:post, SUBSCRIPTION, times: 1) do |request|
       form = stripe_form(request)
-      request.headers["Idempotency-Key"].to_s.start_with?("subscription-#{Subscription.sole.id}-plan-pro-") &&
-        form["items"] == { "0" => { "id" => "si_test_1", "price" => StripeStub::PRICES["pro"] } } &&
-        form["proration_behavior"] == "create_prorations" && form["metadata"] == { "plan" => "pro" } &&
-        form["expand"] == EXPAND_FORM
+      request.headers["Idempotency-Key"].to_s.start_with?("subscription-#{Subscription.sole.id}-plan-plus-") &&
+        form["items"] == { "0" => { "id" => "si_test_1", "price" => StripeStub::PRICES["plus"] } } &&
+        form["proration_behavior"] == "create_prorations" && form["metadata"] == { "plan" => "plus" } &&
+        form["expand"] == EXPAND_FORM && !form.key?("payment_behavior")
     end
   end
 

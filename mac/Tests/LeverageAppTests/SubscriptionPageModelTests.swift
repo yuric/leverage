@@ -1178,6 +1178,52 @@ struct SubscriptionPageModelTests {
         #expect(rig.service.confirmations.value.isEmpty)
     }
 
+    @Test("an upgrade that was not paid closes the sheet, says the plan has not changed and offers to pay")
+    func upgradeNotPaid() async throws {
+        let invoice = URL(string: "https://invoice.stripe.com/i/made_up_3")!
+        for (needsAuthentication, copy, text) in [
+            (false, SubscriptionCopy.upgradeDeclined,
+             "Your payment didn't go through, so your plan hasn't changed. Update your payment method, or pay on Stripe's page."),
+            (true, SubscriptionCopy.upgradeNeedsAuthentication,
+             "Your bank needs you to confirm this payment. Finish it on Stripe's page, and your new plan starts once it's paid."),
+        ] {
+            let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+            rig.service.answer.value = .success(SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+            let terms = try Self.resumeReview()
+            rig.service.reviewAnswer.value = { _, _ in terms }
+            rig.service.confirmAnswer.value = { _ in
+                throw SubscriptionServiceError.upgradeNotPaid(needsAuthentication: needsAuthentication, invoice: invoice)
+            }
+            await rig.page.review(.change, plan: .pro)
+            try #require(rig.page.sheet == .review(terms))
+            await rig.page.confirmReview()
+            #expect(rig.page.sheet == nil)
+            #expect(rig.page.failure == copy)
+            #expect(copy.text == text)
+            #expect(rig.page.offersPaymentFix && rig.page.invoiceURL == invoice)
+            #expect(!rig.page.canRetry)
+            #expect(rig.subscription.state == .active(plan: .plus, renewsOn: Self.renews))
+            rig.page.payInvoice()
+            #expect(rig.opened.value == [invoice])
+            #expect(await rig.page.updatePaymentMethod())
+            #expect(rig.opened.value == [invoice, Self.portalPage])
+            #expect(rig.page.failure == nil && rig.page.invoiceURL == nil && !rig.page.offersPaymentFix)
+        }
+    }
+
+    @Test("an unpaid upgrade with no invoice page offers no Pay on Stripe's page")
+    func upgradeNotPaidNoInvoice() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        let terms = try Self.resumeReview()
+        rig.service.reviewAnswer.value = { _, _ in terms }
+        rig.service.confirmAnswer.value = { _ in throw SubscriptionServiceError.upgradeNotPaid(needsAuthentication: false, invoice: nil) }
+        await rig.page.review(.change, plan: .pro)
+        await rig.page.confirmReview()
+        #expect(rig.page.offersPaymentFix && rig.page.invoiceURL == nil)
+        rig.page.payInvoice()
+        #expect(rig.opened.value.isEmpty)
+    }
+
     @Test("an ending plan reviews the actual price and requires confirmation to restart renewal")
     func reviewResume() async throws {
         let rig = Rig(stored: SubscriptionSnapshot(.cancelled(plan: .plus, endsOn: Self.renews)))

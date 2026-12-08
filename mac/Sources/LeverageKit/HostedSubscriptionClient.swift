@@ -321,6 +321,12 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         case 409 where path == "subscription/portal" && problem?.code == "portal_unavailable_during_grant":
             throw SubscriptionServiceError.portalUnavailableDuringGrant
         case 409 where fromService: throw conflict
+        case 402 where problem?.code == "upgrade_payment_failed" || problem?.code == "upgrade_needs_authentication":
+            // An invoice address that is not an https page is dropped, not
+            // an answer the app refuses.
+            let invoice = problem?.invoiceURL.flatMap(URL.init(string:)).flatMap { try? Self.page($0) }
+            throw SubscriptionServiceError.upgradeNotPaid(
+                needsAuthentication: problem?.code == "upgrade_needs_authentication", invoice: invoice)
         case 502 where fromService: throw SubscriptionServiceError.stripeFailed
         case 503 where fromService: throw SubscriptionServiceError.notSetUp
         case 429, 500...599: throw SubscriptionServiceError.unreachable
@@ -334,6 +340,11 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
     private struct Problem: Decodable {
         let error: String
         let code: String?
+        let invoiceURL: String?
+        enum CodingKeys: String, CodingKey {
+            case error, code
+            case invoiceURL = "invoice_url"
+        }
     }
 }
 

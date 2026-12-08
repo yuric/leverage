@@ -238,6 +238,28 @@ struct SubscriptionRenderTests {
                               "February 15, 2027", "$5.00", "Confirm and restart renewal"]))
     }
 
+    @Test("the review sheet says what is charged now, what is credited later, or the estimate")
+    func reviewAdjustmentLines() async throws {
+        let cases: [(String, String, [String], [String])] = [
+            (#","adjustment_cents":500,"charged_now":true"#, "charged now",
+             ["Charged now: $5.00. Your new plan starts once this payment goes through."], ["Estimated adjustment", "Credited"]),
+            (#","adjustment_cents":-500"#, "credit",
+             ["Credited on your next payment: $5.00"], ["Estimated adjustment", "Charged now", "-$5.00"]),
+            (#","adjustment_cents":500,"charged_now":false"#, "estimate",
+             ["Estimated adjustment on your next invoice: $5.00."], ["Charged now", "Credited"]),
+        ]
+        for (extra, _, shown, hidden) in cases {
+            let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews)))
+            let review = try JSONDecoder.subscription.decode(SubscriptionChangeReview.self, from: Data(
+                #"{"token":"once","action":"change","plan":"pro","amount_cents":3000,"currency":"usd","interval":"month","interval_count":1,"effective_at":"2027-01-25T00:00:00Z","period_ends_at":"2027-02-15T00:00:00Z","restarts_renewal":false\#(extra)}"#.utf8))
+            rig.service.reviewAnswer.value = { _, _ in review }
+            await rig.page.review(.change, plan: .pro)
+            let sheet = try text(of: SubscriptionSheet(model: rig.page, email: nil), width: 480, height: 320)
+            #expect(shows(sheet, shown))
+            for line in hidden { #expect(!sheet.contains(line)) }
+        }
+    }
+
     @Test("the former subscriber sees the refund after revocation and an unverified amount has no dollar figure")
     func endedRefund() async throws {
         let state = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: Data(
@@ -278,7 +300,7 @@ struct SubscriptionRenderTests {
         rig.page.showChangePlan()
         let changePlan = try text(of: sheet, width: 660, height: 420)
         #expect(shows(changePlan, [
-            "Change plan", "Your plan", "Choose Pro", "Choose Starter", "added to or taken off your next payment",
+            "Change plan", "Your plan", "Choose Pro", "Choose Starter", "An upgrade is charged to your payment method at once",
         ]))
         #expect(!changePlan.contains("browser"))
         rig.page.dismiss()

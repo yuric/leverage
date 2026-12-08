@@ -181,8 +181,9 @@ and turning it on is in [Billing](../../infra/accounts/README.md#billing).
   logs and rows for keys, page URLs, bearers and event bodies.
 - [x] The Mac's client of the service, the Subscription page and its
   buttons.
-- [x] The receipts read from Stripe, a plan change with Stripe's default
-  proration, cancelling at the end of the paid period without a Stripe
+- [x] The receipts read from Stripe, a plan change that charges an upgrade
+  at once and credits a downgrade on the next invoice
+  ([ADR 0053](../adr/0053-upgrades-are-paid-when-made.md)), cancelling at the end of the paid period without a Stripe
   page, the next payment's amount from Stripe's invoice preview, and the
   end of the paid period while a payment is due. The details are in the
   [ADR's addendum](../adr/0023-the-subscription-service.md#addendum-managing-the-subscription-from-the-app).
