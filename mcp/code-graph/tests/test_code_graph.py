@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Self-tests for scripts/code_graph.py and scripts/code_graph_mcp.py.
+"""Self-tests for mcp/code-graph (graph engine, CLI, and MCP framing).
 
 Runs synthetic multi-language fixture tests (Ruby, Swift, Python, SQL, contract
 JSON, transactional live-DB refresh, CLI output, and MCP stdio JSON-RPC framing) plus
 live-repository invariant checks against a temporary SQLite database.
 
 Usage:
-  python3 -I scripts/test_code_graph.py
+  python3 -I mcp/code-graph/tests/test_code_graph.py
 """
 
 import sys
@@ -36,16 +36,22 @@ import unittest.mock  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 
-def _load(name):
-    spec = importlib.util.spec_from_file_location(name, os.path.join(_HERE, f"{name}.py"))
+_PKG_ROOT = Path(_HERE).parent
+REPO_ROOT = _PKG_ROOT.parents[1]
+CLI_SCRIPT = _PKG_ROOT / "cli.py"
+ENGINE_SCRIPT = _PKG_ROOT / "code_graph" / "engine.py"
+SERVER_SCRIPT = _PKG_ROOT / "server.py"
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, str(path))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-CG = _load("code_graph")
-MCP = _load("code_graph_mcp")
-REPO_ROOT = Path(_HERE).parent
+CG = _load("code_graph", ENGINE_SCRIPT)
+MCP = _load("code_graph_mcp", SERVER_SCRIPT)
 
 
 def _write(root, rel, content):
@@ -669,7 +675,7 @@ class FixtureCodeGraphTests(unittest.TestCase):
         with self.assertRaises(CG.ForeignDatabaseError):
             CG.CodeGraphQuery(self.root, db_path=unrelated)
         cli_proc = subprocess.run(
-            [sys.executable, "-I", str(REPO_ROOT / "scripts/code_graph.py"), "summary", "--root", str(self.root), "--db", str(unrelated)],
+            [sys.executable, "-I", str(CLI_SCRIPT), "summary", "--root", str(self.root), "--db", str(unrelated)],
             capture_output=True,
             text=True,
             check=False,
@@ -884,7 +890,7 @@ class FixtureCodeGraphTests(unittest.TestCase):
 
             # 4. CLI exits non-zero on missing ref or unsafe base
             cli_bad = subprocess.run(
-                [sys.executable, "-I", str(REPO_ROOT / "scripts/code_graph.py"), "changed-impact", f"--base={bad_base}", "--root", str(self.root), "--db", str(self.db)],
+                [sys.executable, "-I", str(CLI_SCRIPT), "changed-impact", f"--base={bad_base}", "--root", str(self.root), "--db", str(self.db)],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -1078,7 +1084,7 @@ export function boot() {}
             self.assertIn("op:claim_next_task", formatted)
 
         cli_zero = subprocess.run(
-            [sys.executable, "-I", str(REPO_ROOT / "scripts/code_graph.py"), "path", "claim_next_task", "claim_next_task", "--root", str(self.root), "--db", str(self.db)],
+            [sys.executable, "-I", str(CLI_SCRIPT), "path", "claim_next_task", "claim_next_task", "--root", str(self.root), "--db", str(self.db)],
             capture_output=True,
             text=True,
             check=True,
@@ -1289,7 +1295,7 @@ export function boot() {}
 
         # CLI JSON output & not-found exit code
         out = subprocess.run(
-            [sys.executable, "-I", str(REPO_ROOT / "scripts/code_graph.py"), "trace-op", "claim_next_task", "--root", str(self.root), "--db", str(self.db), "--json"],
+            [sys.executable, "-I", str(CLI_SCRIPT), "trace-op", "claim_next_task", "--root", str(self.root), "--db", str(self.db), "--json"],
             capture_output=True,
             text=True,
             check=True,
@@ -1298,7 +1304,7 @@ export function boot() {}
         self.assertTrue(parsed["found"])
 
         missing = subprocess.run(
-            [sys.executable, "-I", str(REPO_ROOT / "scripts/code_graph.py"), "inspect", "does_not_exist_xyz", "--root", str(self.root), "--db", str(self.db)],
+            [sys.executable, "-I", str(CLI_SCRIPT), "inspect", "does_not_exist_xyz", "--root", str(self.root), "--db", str(self.db)],
             capture_output=True,
             text=True,
             check=False,
@@ -1591,7 +1597,7 @@ export function boot() {}
         crashed_db = self.root / ".code-graph" / "interrupted-first.sqlite"
         crash_script = (
             "import importlib.util, os\n"
-            f"spec = importlib.util.spec_from_file_location('cg', {str(REPO_ROOT / 'scripts/code_graph.py')!r})\n"
+            f"spec = importlib.util.spec_from_file_location('cg', {str(ENGINE_SCRIPT)!r})\n"
             "cg = importlib.util.module_from_spec(spec)\n"
             "spec.loader.exec_module(cg)\n"
             "orig = cg._write_graph_in_transaction\n"
@@ -1768,7 +1774,7 @@ export function boot() {}
         self.assertIn("--no-refresh", str(ctx.exception))
 
         cli_v1 = subprocess.run(
-            [sys.executable, "-I", str(REPO_ROOT / "scripts/code_graph.py"), "trace-table", "tasks", "--no-refresh", "--root", str(self.root), "--db", str(v1_db)],
+            [sys.executable, "-I", str(CLI_SCRIPT), "trace-table", "tasks", "--no-refresh", "--root", str(self.root), "--db", str(v1_db)],
             capture_output=True,
             text=True,
             check=False,
@@ -1803,7 +1809,7 @@ export function boot() {}
         self.assertIn("--no-refresh", str(dctx.exception))
 
         cli_damaged = subprocess.run(
-            [sys.executable, "-I", str(REPO_ROOT / "scripts/code_graph.py"), "status", "--no-refresh", "--root", str(self.root), "--db", str(damaged_v2)],
+            [sys.executable, "-I", str(CLI_SCRIPT), "status", "--no-refresh", "--root", str(self.root), "--db", str(damaged_v2)],
             capture_output=True,
             text=True,
             check=False,
@@ -3239,7 +3245,7 @@ struct SwiftTestingSampleTests {
 
         # M5: CLI rejects out-of-range numeric bounds
         bad = subprocess.run(
-            [sys.executable, "-I", str(REPO_ROOT / "scripts/code_graph.py"), "impact", "claim_next_task", "--depth", "99", "--root", str(self.root), "--db", str(self.db)],
+            [sys.executable, "-I", str(CLI_SCRIPT), "impact", "claim_next_task", "--depth", "99", "--root", str(self.root), "--db", str(self.db)],
             capture_output=True,
             text=True,
             check=False,
@@ -3998,7 +4004,7 @@ struct SwiftTestingSampleTests {
         # MCP loader never overwrites an unrelated or partially-initialized `sys.modules['code_graph']`,
         # and distinct worktree paths get distinct private module keys.
         self.assertIs(CG._SQLITE_REGISTRY, MCP.CG._SQLITE_REGISTRY)
-        target_real = os.path.realpath(os.path.join(MCP._HERE, "code_graph.py"))
+        target_real = os.path.realpath(os.path.join(MCP._PKG_DIR, "engine.py"))
         priv_name = MCP._private_cg_module_name(target_real)
         partial_mod = type(sys)("code_graph")
         partial_mod.__file__ = target_real  # Simulates concurrent in-progress import missing CodeGraphQuery
@@ -4011,8 +4017,8 @@ struct SwiftTestingSampleTests {
             self.assertTrue(hasattr(reloaded_cg, "CodeGraphQuery"))
             self.assertIs(reloaded_cg._SQLITE_REGISTRY, CG._SQLITE_REGISTRY)
             self.assertNotEqual(
-                MCP._private_cg_module_name("/worktree_a/scripts/code_graph.py"),
-                MCP._private_cg_module_name("/worktree_b/scripts/code_graph.py"),
+                MCP._private_cg_module_name("/worktree_a/mcp/code-graph/code_graph/engine.py"),
+                MCP._private_cg_module_name("/worktree_b/mcp/code-graph/code_graph/engine.py"),
             )
         finally:
             if orig_cg_mod is None:
@@ -5285,6 +5291,94 @@ class LiveRepositoryCodeGraphTests(unittest.TestCase):
         board_op = self.graph.trace_operation("get_board")
         self.assertTrue(board_op["found"])
         self.assertGreater(len(board_op["tables"]), 0)
+
+        # 6. Benchmark blind-spot regressions:
+        # - ActiveRecord Model.exists? and Model => hash-key table dispatch
+        self.assertIn("file:api/lib/leverage/credential_use.rb", api_jobs["referenced_by"])
+        self.assertIn("file:api/lib/leverage/log_audit.rb", api_jobs["referenced_by"])
+        self.assertIn("file:api/lib/leverage/content_deletion.rb", api_jobs["referenced_by"])
+        # - trace_operation resolves nested OpenAPI schemas, downstream Swift callers, and targeted tests
+        hb_op = self.graph.trace_operation("heartbeat_task")
+        self.assertTrue(hb_op["found"])
+        self.assertIn("schema:HeartbeatResult", hb_op["transitive_schemas"])
+        self.assertIn("schema:TransportError", hb_op["transitive_schemas"])
+        self.assertIn("file:mac/Sources/LeverageMCP/HeldWork.swift", hb_op["swift_callers"])
+        self.assertIn("file:mac/Sources/LeverageRunner/Heartbeat.swift", hb_op["downstream_swift_callers"])
+        self.assertIn("file:mac/Tests/LeverageMCPTests/HeartbeatPumpTests.swift", hb_op["tests"])
+        self.assertNotIn("file:mac/Tests/LeverageAppTests/AgentFloorRefreshIntegrationTests.swift", hb_op["tests"])
+        # - trace_event surfaces golden contract traces
+        done_ev = self.graph.trace_event("task.done")
+        self.assertTrue(done_ev["found"])
+        self.assertGreaterEqual(len(done_ev["golden_traces"]), 21)
+        self.assertIn("api/contract/traces/01-happy-path.json", done_ev["golden_traces"])
+        # - impact on openapi.json surfaces generated Swift files
+        oa_imp = self.graph.impact(["api/contract/openapi.json"], depth=1)
+        self.assertTrue(oa_imp["found"])
+        self.assertIn("mac/Sources/LeverageKit/Generated/Contract.swift", oa_imp["affected_files"])
+        self.assertIn("mac/Sources/LeverageKit/Generated/AgentTools.swift", oa_imp["affected_files"])
+        # - trace_requirement surfaces 1-hop untagged dependents cleanly
+        fr207 = self.graph.trace_requirement("FR-207")
+        self.assertTrue(fr207["found"])
+        self.assertIn("api/app/controllers/v1/agent/agents_controller.rb", fr207["related_untagged_files"])
+        self.assertIn("mac/Sources/LeverageApp/Agents/ConnectAgentSheet.swift", fr207["related_untagged_files"])
+
+        # 7. Adversarial review regressions (H3/H4/M6/M7/M8/L3):
+        self.assertEqual(CG.SCHEMA_VERSION, "4")
+        unit_names = {u["unit"] for u in self.graph.summary()["units"]}
+        self.assertIn("mcp-code-graph", unit_names)
+        self.assertTrue(self.graph.inspect("unit:mcp-code-graph")["found"])
+        # No duplicate TransportError uses_schema edges on inspect(op:heartbeat_task)
+        hb_ins = self.graph.inspect("op:heartbeat_task")
+        te_edges = [e for e in hb_ins["outbound"].get("uses_schema", []) if e["id"] == "schema:TransportError"]
+        self.assertEqual(len(te_edges), 1)
+        # HelperRequestKind.startSeat must not false-match HTTP op:start_seat
+        start_op = self.graph.trace_operation("start_seat")
+        self.assertTrue(start_op["found"])
+        self.assertNotIn("file:mac/Tests/LeverageHelperTests/LauncherTests.swift", start_op["tests"])
+        # get_health must retain fallback tests even though LeverageClient is a hub
+        health_op = self.graph.trace_operation("get_health")
+        self.assertTrue(health_op["found"])
+        self.assertGreater(len(health_op["tests"]), 0)
+        # mcp/code-graph/ self-test discovery via impact
+        cg_imp = self.graph.impact(["mcp/code-graph/code_graph/engine.py"], depth=1)
+        self.assertTrue(cg_imp["found"])
+        self.assertIn("mcp/code-graph/tests/test_code_graph.py", cg_imp["tests_to_run"])
+        self.assertIn("mcp/code-graph/tests/test_mcp_server.py", cg_imp["tests_to_run"])
+
+    def test_null_contract_json_and_ruby_rescue_do_not_crash_or_false_match(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            root.mkdir()
+            _make_fixture_repo(root)
+            _write(
+                root,
+                "api/contract/openapi.json",
+                json.dumps({"components": {"schemas": None, "responses": None}, "paths": None}),
+            )
+            _write(
+                root,
+                "api/contract/traces/null_cmds.json",
+                json.dumps({"name": "null_cmds", "commands": None}),
+            )
+            _write(
+                root,
+                "api/contract/traces/null_events.json",
+                json.dumps({"name": "null_events", "commands": [{"command": "claim", "expect": {"events": None}}]}),
+            )
+            _write(
+                root,
+                "api/lib/leverage/rescue_only.rb",
+                "module Leverage\n  def self.run\n    raise 'x'\n  rescue Task => err\n    err\n  end\nend\n",
+            )
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-q", "-m", "null contract edge cases"], check=True, capture_output=True)
+            db = Path(td) / "graph.sqlite"
+            CG.ensure_fresh(root, db_path=db, force=True)
+            with CG.CodeGraphQuery(root, db_path=db, refresh=False) as g:
+                tbl = g.trace_table("tasks")
+                self.assertTrue(tbl["found"])
+                api_tasks = next(t for t in tbl["tables"] if t["table"]["id"] == "table:api:tasks")
+                self.assertNotIn("file:api/lib/leverage/rescue_only.rb", api_tasks["referenced_by"])
 
 
 if __name__ == "__main__":

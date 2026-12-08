@@ -39,7 +39,7 @@ knowing them.
 | AR-006 | [One mechanism per cross-cutting concern](#ar-006-one-mechanism-per-cross-cutting-concern) | Active |
 | AR-007 | [Tests that fail before the change, never silently weakened](#ar-007-tests-that-fail-before-the-change-never-silently-weakened) | Active |
 
-A product source file is a source file outside `docs/`, `scripts/`,
+A product source file is a source file outside `docs/`, `scripts/`, `mcp/`,
 `.github/`, and `.agents/`.
 
 ### How the rules are applied

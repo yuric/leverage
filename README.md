@@ -40,6 +40,7 @@ from them.
 | `hosting/` | The hosting service of [Hosted apps](docs/hosted-apps/PRD.md), Ruby for AWS Lambda, tested on stand-ins and not yet run on AWS. |
 | `infra/` | The CloudFormation templates and operator guides for the [account service](infra/accounts/README.md) and [Hosted apps](infra/hosted-apps/README.md). |
 | `scripts/` | The repository's checks, the end-to-end runs with stand-in tools, the restore drill and the app build. |
+| [`mcp/`](mcp/README.md) | Local developer MCP servers for agents working on this repository (starting with [mcp/code-graph/](mcp/code-graph/README.md)); separate from Leverage's shipped product MCP server in `mac/Sources/LeverageMCP/`. |
 | `evals/` | The eval suites of two shipped rules: [specific details](evals/specific-details/README.md) and [outward action approval](evals/approves-actions/README.md). |
 | [docs/onboarding/PRD.md](docs/onboarding/PRD.md) | Onboarding: the setup assistant and the setup checklist. |
 | [docs/imaginarium/PRD.md](docs/imaginarium/PRD.md) | The Imaginarium: the gallery of ready-made project prompts. |

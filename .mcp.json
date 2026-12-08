@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "leverage-code-graph": {
+      "type": "stdio",
+      "command": "python3",
+      "args": ["-I", "${CLAUDE_PROJECT_DIR:-.}/mcp/code-graph/server.py"]
+    }
+  }
+}
