@@ -2582,12 +2582,13 @@ skeleton's pull request description, as rule AR-004 asks.
     Gemini login decision stands, and this closes question 20.
 
 21. **The provider names and the marks beside them on the Age of Lever
-    page.** Answered 2026-12-03: "Keep the glyphs". The page names Codex,
-    Grok, Claude and Gemini, each beside a Unicode glyph in a tinted tile
-    (`marketing-page/styles.css`, `.provider-mark`), not a logo file. No
-    person has read any provider's brand or trademark guidelines; the owner
-    kept the glyphs without that reading. The footer and the README say the
-    names belong to their owners and that Leverage is not affiliated with or
+    page.** Answered 2026-12-03: "Keep the glyphs"; updated 2026-12-08 by the
+    owner to replace the Codex and Grok placeholders with monochrome inline
+    SVG marks inside `.provider-mark` (`marketing-page/styles.css`) while
+    keeping the Claude and Gemini Unicode glyphs and badge sizes. No
+    third-party logo files are bundled, and no person has read any provider's
+    brand or trademark guidelines. The footer and the README say the names
+    belong to their owners and that Leverage is not affiliated with or
     endorsed by them.
 
 22. **The choices made for the owner in the review fixes of

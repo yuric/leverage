@@ -1806,7 +1806,7 @@ Each choice is recorded in the ADR named beside it.
 | Generated app images | The helper's generated Dockerfiles (`mac/Sources/LeverageHelper/HostedApps/AppManifest.swift`), built on the owner's Mac for `linux/arm64`: a static site `FROM scratch`; a web app on `public.ecr.aws/docker/library/node:22.20.0-slim@sha256:b21fe589dfbe5cc39365d0544b9be3f1f33f55f3c86c87a76ff65a02f8f5848e` (Node.js, MIT) with the AWS Lambda Web Adapter 0.9.1 from `public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1@sha256:46d6625e68cbbdd2efab4a20245977664513f13ffef47915b000d431adcea0b4` (Apache-2.0), which Lambda needs to serve an HTTP app and which no standard library replaces; a Node.js standard-library front in the image answers the hosting service's events | [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) |
 | Subscriptions | Part of the account service; Stripe Checkout, the customer portal and signed webhooks | [ADR 0023](adr/0023-the-subscription-service.md) |
 | API tokens' runs | opencode 2, driven by the runner, for every token provider | [ADR 0024](adr/0024-tokens-through-opencode.md) |
-| Marketing beta requests | The existing AWS-hosted owner intake, with Twilio | [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) |
+| Marketing beta requests | Removed from the marketing page | [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) (Deprecated) |
 | Hosted profile images | Rails Active Storage stores attachments in PostgreSQL and objects in a private S3 bucket. | [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) |
 | Overturn after action completion | A durable event on the action | [ADR 0016](adr/0016-an-overturned-approval-that-changes-nothing-is-an-event.md) |
 
@@ -1868,7 +1868,7 @@ missing from this list):
 - [0022. Providers and harnesses](adr/0022-providers-and-harnesses.md)
 - [0023. The subscription service](adr/0023-the-subscription-service.md)
 - [0024. An API token carries out work through opencode](adr/0024-tokens-through-opencode.md)
-- [0025. Route marketing beta requests to owner intake](adr/0025-route-marketing-beta-requests-to-owner-intake.md)
+- [0025. Route marketing beta requests to owner intake](adr/0025-route-marketing-beta-requests-to-owner-intake.md) (Deprecated)
 - [0026. Store profile images on S3 with Active Storage](adr/0026-store-profile-images-on-s3-with-active-storage.md)
 - [0027. Owner-initiated Mac updates](adr/0027-owner-initiated-mac-updates.md)
 - [0028. Host the account service on AWS, with a web task role for images](adr/0028-host-the-account-service-with-a-web-task-role.md)

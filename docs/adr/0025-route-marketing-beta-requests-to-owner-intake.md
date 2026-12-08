@@ -1,6 +1,6 @@
 # 0025. Route marketing beta requests to owner intake
 
-Status: Accepted
+Status: Deprecated
 
 ## Context
 

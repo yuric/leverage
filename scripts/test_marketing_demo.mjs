@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import test from 'node:test'
-import { runInNewContext } from 'node:vm'
 import { mountWorkflow } from '../marketing-page/workflow.mjs'
 
 function marketingPage(filename) {
@@ -16,57 +15,52 @@ function block(pattern, source = page) {
   return match[0]
 }
 
-test('the marketing page provides a beta request form with an accessible result', () => {
-  const form = block(/<form data-beta-request[^>]*>[\s\S]*?<\/form>/)
-  assert.match(form, /method="post"/)
-  assert.match(form, /name="email" type="email"[^>]*required/)
-  assert.match(form, /name="message"[^>]*maxlength="1500"/)
-  assert.match(form, /role="status"[^>]*data-beta-request-status/)
-  assert.match(page, /<script type="module" src="\.\/beta-request\.mjs">/)
+test('the marketing page omits the retired beta access request form and script', () => {
+  assert.equal(existsSync(new URL('../marketing-page/beta-request.mjs', import.meta.url)), false)
+  assert.doesNotMatch(page, /beta-request|Request beta access/i)
+  assert.doesNotMatch(marketingPage('styles.css'), /\.beta-request\b/)
+  assert.doesNotMatch(marketingPage('help.html'), /#beta-request|request beta access/i)
+  assert.doesNotMatch(marketingPage('privacy.html'), /Beta access requests/i)
 })
 
-test('beta requests retry unchanged details and confirm both owner channels before clearing', async () => {
-  const button = { disabled: false }
-  const status = { textContent: '' }
-  const fields = new Map([['email', 'owner-audit@example.com'], ['message', 'First message'], ['website', '']])
-  const requests = []
-  let submit
-  let reset = false
-  let nextId = 0
-  const form = {
-    hidden: true,
-    querySelector: (selector) => selector.startsWith('button') ? button : status,
-    addEventListener: (_event, listener) => { submit = listener },
-    reset: () => { reset = true },
-  }
-  runInNewContext(marketingPage('beta-request.mjs'), {
-    document: { querySelector: () => form },
-    crypto: { randomUUID: () => String(++nextId) },
-    FormData: function () { return fields },
-    AbortController,
-    setTimeout,
-    clearTimeout,
-    fetch: async (_url, options) => {
-      requests.push(JSON.parse(options.body))
-      const email = requests.length === 3 ? 'accepted' : 'failed'
-      return { ok: true, json: async () => ({ sent: true, channels: { sms: 'duplicate', email } }) }
-    },
-  })
+test('Codex and Grok use vector marks across every placement without changing badge sizes', () => {
+  const codexMarks = [...page.matchAll(/<span class="provider-mark codex"[^>]*>([\s\S]*?)<\/span>/g)]
+  const grokMarks = [...page.matchAll(/<span class="provider-mark grok"[^>]*>([\s\S]*?)<\/span>/g)]
+  const claudeMarks = [...page.matchAll(/<span class="provider-mark claude"[^>]*>([\s\S]*?)<\/span>/g)]
+  const geminiMarks = [...page.matchAll(/<span class="provider-mark gemini"[^>]*>([\s\S]*?)<\/span>/g)]
 
-  assert.equal(form.hidden, false)
-  const event = { preventDefault() {} }
-  await submit(event)
-  assert.match(status.textContent, /could not be sent/)
-  assert.equal(reset, false)
-  await submit(event)
-  assert.deepEqual(requests[0], requests[1])
-  fields.set('message', 'Revised message')
-  await submit(event)
-  assert.equal(requests[2].event_id, '2')
-  assert.equal(requests[2].message, 'Revised message')
-  assert.equal(status.textContent, 'Your request was sent.')
-  assert.equal(reset, true)
-  assert.equal(button.disabled, false)
+  assert.equal(codexMarks.length, 4)
+  assert.equal(grokMarks.length, 2)
+  assert.equal(claudeMarks.length, 4)
+  assert.equal(geminiMarks.length, 2)
+
+  for (const [, content] of codexMarks) {
+    assert.match(content, /^<svg\b[^>]*viewBox="0 0 24 24"[\s\S]*<\/svg>$/)
+    assert.doesNotMatch(content, /›_/)
+  }
+  for (const [, content] of grokMarks) {
+    assert.match(content, /^<svg\b[^>]*viewBox="0 0 24 24"[\s\S]*<\/svg>$/)
+    assert.doesNotMatch(content, /╱/)
+  }
+  for (const [, content] of claudeMarks) assert.equal(content, '✳')
+  for (const [, content] of geminiMarks) assert.equal(content, '✦')
+
+  const styles = marketingPage('styles.css')
+  const handoffCss = marketingPage('handoff.css')
+  assert.match(styles, /\.provider-mark\s*\{[^}]*width:\s*1\.75rem;\s*height:\s*1\.75rem;/)
+  assert.match(styles, /\.feature-handoff \.provider-mark\s*\{\s*width:\s*2\.2rem;\s*height:\s*2\.2rem;/)
+  assert.match(styles, /\.feature-handoff \.provider-mark\s*\{\s*width:\s*1\.42rem;\s*height:\s*1\.42rem;/)
+  assert.match(handoffCss, /\.handoff-provider \.provider-mark\s*\{[^}]*width:\s*1\.17rem;\s*height:\s*1\.17rem;/)
+})
+
+test('the homepage footer separates its header row and notices to prevent overlap', () => {
+  const footer = block(/<footer class="site-footer">[\s\S]*?<\/footer>/)
+  assert.match(footer, /class="page-width footer-inner footer-stacked"/)
+  assert.match(footer, /<div class="footer-top">[\s\S]*<a class="wordmark"[\s\S]*<nav class="footer-links"[\s\S]*<\/div>/)
+  assert.match(footer, /<div class="footer-notes">[\s\S]*<p>[\s\S]*<\/p>[\s\S]*<p>[\s\S]*<\/p>[\s\S]*<\/div>/)
+  const styles = marketingPage('styles.css')
+  assert.match(styles, /\.footer-inner \.wordmark\s*\{\s*flex-shrink:\s*0;\s*\}/)
+  assert.match(styles, /\.footer-stacked\s*\{[^}]*flex-direction:\s*column;/)
 })
 
 test('the Handoff section appears before the Imaginarium', () => {

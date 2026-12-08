@@ -1924,7 +1924,7 @@ actions it reads from the hosting service's admin API (FR-183).
 
 | ID | Requirement |
 | --- | --- |
-| FR-120 | Visitors can request beta access from the public marketing page with an email and optional notes. Each accepted request alerts the owner by SMS and email. The form sends no automatic message to the visitor and preserves their input when a request fails. |
+| FR-120 | Retired (2026-12-08): the beta access request form was removed from the public marketing page. |
 
 ## Data model
 
