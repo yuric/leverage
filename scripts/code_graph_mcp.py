@@ -48,8 +48,8 @@ MAX_ARG_STR_LEN = 2048
 MAX_IMPACT_TARGETS = 50
 _EOF = object()
 _DIGITS_RE = re.compile(rb"^[0-9]+$")
-# RFC 9110 Section 5.6.2 field-name token grammar (1*tchar followed by ':').
-_LSP_HEADER_RE = re.compile(rb"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+\s*:")
+# RFC 9110 Section 5.6.2 field-name token grammar (1*tchar immediately followed by ':'; no whitespace before ':').
+_LSP_HEADER_RE = re.compile(rb"^([!#$%&'*+\-.^_`|~0-9A-Za-z]+):")
 
 
 class FrameError(Exception):
@@ -558,10 +558,11 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
         if not stripped:
             continue
 
-        if _LSP_HEADER_RE.match(stripped):
+        first_hdr = _LSP_HEADER_RE.match(stripped)
+        if first_hdr:
             if len(line) > MAX_HEADER_LINE_BYTES:
                 raise FrameError("Header line exceeds maximum size", code=-32700, framing="lsp", fatal=True)
-            headers = [stripped]
+            headers = [(first_hdr.group(1).lower(), stripped[first_hdr.end():].strip())]
             for _ in range(MAX_HEADER_LINES):
                 hdr = stream.readline(MAX_HEADER_LINE_BYTES + 1)
                 if not hdr:
@@ -571,20 +572,20 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
                 if hdr in (b"\r\n", b"\n"):
                     break
                 hdr_stripped = hdr.strip()
-                if not _LSP_HEADER_RE.match(hdr_stripped):
+                hdr_match = _LSP_HEADER_RE.match(hdr_stripped)
+                if not hdr_match:
                     raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
-                headers.append(hdr_stripped)
+                headers.append((hdr_match.group(1).lower(), hdr_stripped[hdr_match.end():].strip()))
             else:
                 raise FrameError("Too many headers in frame", code=-32600, framing="lsp", fatal=True)
 
             length = None
-            for hline in headers:
-                if hline.lower().startswith(b"content-length:"):
-                    raw_len = hline.split(b":", 1)[1].strip()
-                    if not _DIGITS_RE.fullmatch(raw_len):
+            for field_name, field_value in headers:
+                if field_name == b"content-length":
+                    if not _DIGITS_RE.fullmatch(field_value):
                         raise FrameError("Invalid Content-Length header", code=-32700, framing="lsp", fatal=True)
                     try:
-                        parsed_len = int(raw_len.decode("ascii"))
+                        parsed_len = int(field_value.decode("ascii"))
                     except ValueError as exc:
                         raise FrameError("Invalid Content-Length header", code=-32700, framing="lsp", fatal=True) from exc
                     if length is not None and length != parsed_len:

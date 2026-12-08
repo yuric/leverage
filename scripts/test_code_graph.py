@@ -1491,7 +1491,8 @@ export function boot() {}
             conn.close()
 
         # M2b: Interrupted first build (SIGKILL mid-build before atomic link) leaves no broken
-        # target DB stub, and subsequent ensure_fresh builds cleanly.
+        # target DB stub and zero temp files/staging dirs on disk (build runs in :memory:),
+        # and subsequent ensure_fresh builds cleanly and fsyncs destination dir.
         crashed_db = self.root / ".code-graph" / "interrupted-first.sqlite"
         crash_script = (
             "import importlib.util, os\n"
@@ -1508,8 +1509,8 @@ export function boot() {}
         proc = subprocess.run([sys.executable, "-I", "-c", crash_script], check=False)
         self.assertEqual(proc.returncode, 1)
         self.assertFalse(crashed_db.exists())
-        stale_before = list(crashed_db.parent.glob(f".{crashed_db.name}.init-*"))
-        self.assertGreater(len(stale_before), 0)
+        self.assertEqual(list(crashed_db.parent.glob(f".{crashed_db.name}.init-*")), [])
+        self.assertEqual(list(crashed_db.parent.glob(f".{crashed_db.name}.tmp-*")), [])
         fsynced_fds = []
         orig_fsync = os.fsync
 
@@ -1520,8 +1521,10 @@ export function boot() {}
         with unittest.mock.patch.object(os, "fsync", side_effect=spy_fsync):
             recovered = CG.ensure_fresh(self.root, crashed_db)
         self.assertEqual(recovered["action"], "rebuilt")
-        self.assertGreater(len(fsynced_fds), 0)
+        # Both temp file fd and destination dir fd are fsynced.
+        self.assertGreaterEqual(len(fsynced_fds), 2)
         self.assertEqual(list(crashed_db.parent.glob(f".{crashed_db.name}.init-*")), [])
+        self.assertEqual(list(crashed_db.parent.glob(f".{crashed_db.name}.tmp-*")), [])
         with CG.CodeGraphQuery(self.root, db_path=crashed_db, refresh=False) as g:
             self.assertGreater(len(g.search("claim_next_task")), 0)
             self.assertEqual(g.conn.execute("PRAGMA journal_mode").fetchone()[0].lower(), "wal")
@@ -2090,45 +2093,117 @@ struct SwiftTestingSampleTests {
             sidecar.unlink()
             Path(str(pub_db) + ".lock").unlink(missing_ok=True)
 
-        # Staging directory replacement: if `.init-*` is renamed and replaced by another
-        # directory containing a file before cleanup, cleanup must NEVER unlink files in
-        # the replacement directory or remove the replacement directory itself.
-        stage_db = self.root / ".code-graph" / "stage_replace.sqlite"
-        stage_db.parent.mkdir(parents=True, exist_ok=True)
-        orig_connect = CG._connect_sqlite
-        replaced_holder = {}
+        # Concurrent reader + first-build publisher: pause publisher RIGHT AFTER os.link
+        # (before post-link sidecar check) and launch a concurrent reader. Because the
+        # reader acquires LOCK_SH on `.lock`, it blocks until the publisher finishes,
+        # never creates -wal/-shm during publication, and never triggers false rollback.
+        conc_db = self.root / ".code-graph" / "concurrent_reader_pub.sqlite"
+        conc_db.parent.mkdir(parents=True, exist_ok=True)
+        linked_evt = threading.Event()
+        release_pub_evt = threading.Event()
+        reader_started_evt = threading.Event()
+        reader_finished_evt = threading.Event()
+        reader_result = {}
+        orig_link = os.link
 
-        def swap_stage_dir_on_connect(path, mode, *args, **kwargs):
-            stage_dir = Path(path).parent
-            if stage_dir.name.startswith(f".{stage_db.name}.init-") and "dir" not in replaced_holder:
-                moved = stage_db.parent / (stage_dir.name + ".moved")
-                os.rename(stage_dir, moved)
-                stage_dir.mkdir(mode=0o700)
-                precious = stage_dir / "graph.sqlite"
-                precious.write_text("precious replacement file\n", encoding="utf-8")
-                replaced_holder["dir"] = stage_dir
-                replaced_holder["moved"] = moved
-                replaced_holder["precious"] = precious
-            return orig_connect(path, mode, *args, **kwargs)
+        def pause_after_link(src, dst, *args, **kwargs):
+            res = orig_link(src, dst, *args, **kwargs)
+            if dst == conc_db.name:
+                linked_evt.set()
+                release_pub_evt.wait(timeout=10)
+            return res
 
+        def reader_worker():
+            linked_evt.wait(timeout=10)
+            reader_started_evt.set()
+            try:
+                res = CG.ensure_fresh(self.root, conc_db, refresh=False)
+                with CG.CodeGraphQuery(self.root, db_path=conc_db, refresh=False) as g:
+                    hits = g.search("claim_next_task")
+                reader_result["action"] = res["action"]
+                reader_result["hits"] = len(hits)
+            except Exception as exc:
+                reader_result["error"] = exc
+            finally:
+                reader_finished_evt.set()
+
+        t_reader = threading.Thread(target=reader_worker)
+        t_reader.start()
         try:
-            with unittest.mock.patch.object(CG, "_connect_sqlite", side_effect=swap_stage_dir_on_connect):
-                with self.assertRaises(ValueError):
-                    CG.ensure_fresh(self.root, stage_db)
-            self.assertFalse(stage_db.exists())
-            self.assertTrue(replaced_holder["dir"].is_dir())
-            self.assertTrue(replaced_holder["precious"].exists())
-            self.assertEqual(replaced_holder["precious"].read_text(encoding="utf-8"), "precious replacement file\n")
+            def release_after_reader_blocks():
+                reader_started_evt.wait(timeout=10)
+                time.sleep(0.15)
+                # Reader must still be blocked on LOCK_SH while publisher holds LOCK_EX.
+                reader_result["blocked_during_pub"] = not reader_finished_evt.is_set()
+                release_pub_evt.set()
+
+            t_rel = threading.Thread(target=release_after_reader_blocks)
+            t_rel.start()
+            with unittest.mock.patch.object(os, "link", side_effect=pause_after_link):
+                pub_res = CG.ensure_fresh(self.root, conc_db)
+            t_rel.join(timeout=10)
         finally:
-            if "precious" in replaced_holder:
-                replaced_holder["precious"].unlink(missing_ok=True)
-            if "dir" in replaced_holder and replaced_holder["dir"].exists():
-                replaced_holder["dir"].rmdir()
-            if "moved" in replaced_holder and replaced_holder["moved"].exists():
-                for child in replaced_holder["moved"].iterdir():
-                    child.unlink(missing_ok=True)
-                replaced_holder["moved"].rmdir()
-            Path(str(stage_db) + ".lock").unlink(missing_ok=True)
+            release_pub_evt.set()
+            t_reader.join(timeout=10)
+        self.assertEqual(pub_res["action"], "rebuilt")
+        self.assertNotIn("error", reader_result)
+        self.assertTrue(reader_result.get("blocked_during_pub"))
+        self.assertEqual(reader_result.get("action"), "skipped")
+        self.assertGreater(reader_result.get("hits", 0), 0)
+
+        # Unrelated private directories (`.graph.sqlite.init-backup` and hex-suffixed
+        # `.init-*` directories) MUST survive BOTH the first build AND a subsequent
+        # `--force` build completely untouched (no staging dir sweep exists).
+        priv_db = self.root / ".code-graph" / "priv_keep.sqlite"
+        priv_db.parent.mkdir(parents=True, exist_ok=True)
+        keep_dirs = [
+            priv_db.parent / f".{priv_db.name}.init-backup",
+            priv_db.parent / f".{priv_db.name}.init-0123456789abcdef",
+        ]
+        try:
+            for d in keep_dirs:
+                d.mkdir(mode=0o700, exist_ok=True)
+                (d / "graph.sqlite").write_text("private backup data\n", encoding="utf-8")
+            res1 = CG.ensure_fresh(self.root, priv_db)
+            self.assertEqual(res1["action"], "rebuilt")
+            res2 = CG.ensure_fresh(self.root, priv_db, force=True)
+            self.assertEqual(res2["action"], "rebuilt")
+            for d in keep_dirs:
+                self.assertTrue(d.is_dir())
+                self.assertEqual((d / "graph.sqlite").read_text(encoding="utf-8"), "private backup data\n")
+        finally:
+            for d in keep_dirs:
+                if (d / "graph.sqlite").exists():
+                    (d / "graph.sqlite").unlink()
+                if d.exists():
+                    d.rmdir()
+            for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                Path(str(priv_db) + suf).unlink(missing_ok=True)
+
+        # Read-only cache directory works cleanly with --no-refresh on a freshly published
+        # WAL DB (both with `.lock` present via O_RDONLY LOCK_SH and without `.lock`).
+        ro_dir = self.root / ".code-graph" / "ro_cache_dir"
+        ro_dir.mkdir(parents=True, exist_ok=True)
+        ro_db = ro_dir / "graph.sqlite"
+        CG.ensure_fresh(self.root, ro_db)
+        try:
+            os.chmod(ro_dir, 0o500)
+            res_ro = CG.ensure_fresh(self.root, ro_db, refresh=False)
+            self.assertEqual(res_ro["action"], "skipped")
+            with CG.CodeGraphQuery(self.root, db_path=ro_db, refresh=False) as g:
+                self.assertGreater(len(g.search("claim_next_task")), 0)
+            os.chmod(ro_dir, 0o700)
+            Path(str(ro_db) + ".lock").unlink(missing_ok=True)
+            os.chmod(ro_dir, 0o500)
+            res_ro2 = CG.ensure_fresh(self.root, ro_db, refresh=False)
+            self.assertEqual(res_ro2["action"], "skipped")
+            with CG.CodeGraphQuery(self.root, db_path=ro_db, refresh=False) as g:
+                self.assertGreater(len(g.search("claim_next_task")), 0)
+        finally:
+            os.chmod(ro_dir, 0o700)
+            for p in ro_dir.iterdir():
+                p.unlink(missing_ok=True)
+            ro_dir.rmdir()
 
     def test_pinned_root_anchors_git_and_direct_builder_rejects_symlink_root(self):
         # Direct GraphBuilder must reject a symlinked root instead of resolving it first.
@@ -2166,6 +2241,27 @@ struct SwiftTestingSampleTests {
             finally:
                 os.close(root_fd)
 
+            # M1: Git repo-selection env vars (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE) pointing
+            # at another repository must be ignored when listing/indexing the pinned repo.
+            os.rename(repo_a, repo_b)
+            os.rename(moved_a, repo_a)
+            override_env = {
+                "GIT_DIR": str(repo_b / ".git"),
+                "GIT_WORK_TREE": str(repo_b),
+                "GIT_INDEX_FILE": str(repo_b / ".git" / "index"),
+            }
+            with unittest.mock.patch.dict(os.environ, override_env, clear=False):
+                self.assertEqual(CG.git_tracked_files(repo_a), ["only_in_a.md"])
+                head_a_env = CG.git_head_sha(repo_a)
+                head_a_real = subprocess.run(
+                    ["git", "-C", str(repo_a), "rev-parse", "HEAD"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                    env={k: v for k, v in os.environ.items() if k not in override_env},
+                ).stdout.strip()
+                self.assertEqual(head_a_env, head_a_real)
+
     def test_active_sqlite_inodes_protected_across_caches_and_toctou_never_closes_fd(self):
         # Race-free second cache: while tracked cache A is open in this process,
         # building cache B must never call os.open on cache A's inode.
@@ -2187,24 +2283,46 @@ struct SwiftTestingSampleTests {
 
         conn_a = CG.open_db(cache_a)
         try:
+            # Switch cache_a to DELETE journal mode and execute a real SELECT inside BEGIN
+            # so SQLite actually holds a POSIX SHARED read lock before the scan.
+            self.assertEqual(conn_a.execute("PRAGMA journal_mode = DELETE").fetchone()[0].lower(), "delete")
             conn_a.execute("BEGIN")
+            cnt_before = conn_a.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
+            self.assertGreater(cnt_before, 0)
+            # Confirm another connection sees the POSIX SHARED read lock before scan.
+            probe = sqlite3.connect(str(cache_a), timeout=0.0, isolation_level=None)
+            try:
+                with self.assertRaises(sqlite3.OperationalError):
+                    probe.execute("BEGIN EXCLUSIVE")
+            finally:
+                probe.close()
             with unittest.mock.patch.object(os, "open", side_effect=forbid_cache_a_open):
                 res_b = CG.ensure_fresh(self.root, cache_b, force=True)
                 self.assertEqual(res_b["action"], "rebuilt")
+            # Verify the POSIX SHARED read lock survived the scan intact.
+            probe2 = sqlite3.connect(str(cache_a), timeout=0.0, isolation_level=None)
+            try:
+                with self.assertRaises(sqlite3.OperationalError):
+                    probe2.execute("BEGIN EXCLUSIVE")
+            finally:
+                probe2.close()
+            self.assertEqual(conn_a.execute("SELECT COUNT(*) FROM nodes").fetchone()[0], cnt_before)
             self.assertEqual(conn_a.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         finally:
+            if conn_a.in_transaction:
+                conn_a.execute("ROLLBACK")
             conn_a.close()
 
         # TOCTOU race between lstat and open: if a tracked leaf resolves to an active SQLite
         # inode at open time, os.close MUST NOT be called while the SQLite connection holds
-        # locks; deferred fd is closed only after the SQLite connection closes.
+        # locks; a failed wrong-thread close() MUST NOT unregister protection or close the
+        # deferred fd; deferred fd is closed only after close() succeeds on the owning thread.
         raced_target = self.root / "docs/raced_leaf.md"
         raced_target.write_text("# initial\n", encoding="utf-8")
         subprocess.run(["git", "-C", str(self.root), "add", "docs/raced_leaf.md"], check=True)
         conn_a = CG.open_db(cache_a)
         opened_raced_fds = []
         closed_fds = []
-        orig_stat = os.stat
         orig_close = os.close
 
         def spy_open_raced(path, flags, *args, **kwargs):
@@ -2221,6 +2339,8 @@ struct SwiftTestingSampleTests {
 
         try:
             conn_a.execute("BEGIN")
+            # Execute a real SELECT before the scan so SQLite holds a POSIX SHARED lock.
+            self.assertGreater(conn_a.execute("SELECT COUNT(*) FROM nodes").fetchone()[0], 0)
             with (
                 unittest.mock.patch.object(os, "open", side_effect=spy_open_raced),
                 unittest.mock.patch.object(os, "close", side_effect=spy_close),
@@ -2231,10 +2351,34 @@ struct SwiftTestingSampleTests {
             self.assertEqual(len(opened_raced_fds), 1)
             raced_fd = opened_raced_fds[0]
             self.assertNotIn(raced_fd, closed_fds)
-            # Confirm the deferred descriptor is genuinely still open while conn_a is live.
+            # Confirm the deferred descriptor is genuinely still open and the POSIX lock survived.
+            self.assertEqual((os.fstat(raced_fd).st_dev, os.fstat(raced_fd).st_ino), a_inode)
+            probe3 = sqlite3.connect(str(cache_a), timeout=0.0, isolation_level=None)
+            try:
+                with self.assertRaises(sqlite3.OperationalError):
+                    probe3.execute("BEGIN EXCLUSIVE")
+            finally:
+                probe3.close()
+            # Wrong-thread close() fails with ProgrammingError and MUST NOT unregister protection.
+            wrong_thread_err = []
+
+            def bad_close():
+                try:
+                    conn_a.close()
+                except Exception as exc:
+                    wrong_thread_err.append(exc)
+
+            wt = threading.Thread(target=bad_close)
+            wt.start()
+            wt.join(timeout=5)
+            self.assertEqual(len(wrong_thread_err), 1)
+            self.assertIsInstance(wrong_thread_err[0], sqlite3.ProgrammingError)
+            self.assertIn(a_inode, CG._active_sqlite_inodes())
             self.assertEqual((os.fstat(raced_fd).st_dev, os.fstat(raced_fd).st_ino), a_inode)
             self.assertEqual(conn_a.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         finally:
+            if conn_a.in_transaction:
+                conn_a.execute("ROLLBACK")
             with unittest.mock.patch.object(os, "close", side_effect=spy_close):
                 conn_a.close()
         self.assertIn(raced_fd, closed_fds)
@@ -2278,13 +2422,39 @@ struct SwiftTestingSampleTests {
         orig_put = CG._BoundedDirFdCache.put
 
         def track_put(cache_self, key, fd, keep_fd=None):
-            orig_put(cache_self, key, fd, keep_fd=keep_fd)
+            res = orig_put(cache_self, key, fd, keep_fd=keep_fd)
             peak_open["max"] = max(peak_open["max"], len(cache_self))
+            return res
 
         with unittest.mock.patch.object(CG._BoundedDirFdCache, "put", track_put):
             stats, _, _ = CG.scan_repo_files(self.root, extra_paths, max_open_dir_fds=16)
         self.assertEqual(len(stats), 75)
         self.assertLessEqual(peak_open["max"], 16)
+
+        # Low #2: max_open=1 never permits 2 entries, both on direct keep_fd collision and full scan.
+        peak_one = {"max": 0}
+
+        def track_put_one(cache_self, key, fd, keep_fd=None):
+            res = orig_put(cache_self, key, fd, keep_fd=keep_fd)
+            peak_one["max"] = max(peak_one["max"], len(cache_self))
+            return res
+
+        with unittest.mock.patch.object(CG._BoundedDirFdCache, "put", track_put_one):
+            stats1, _, _ = CG.scan_repo_files(self.root, extra_paths, max_open_dir_fds=1)
+        self.assertEqual(len(stats1), 75)
+        self.assertLessEqual(peak_one["max"], 1)
+
+        c1 = CG._BoundedDirFdCache(max_open=1)
+        fd1 = os.open(str(self.root / "docs"), os.O_RDONLY)
+        fd2 = os.open(str(self.root / "scripts"), os.O_RDONLY)
+        try:
+            self.assertTrue(c1.put(b"docs", fd1))
+            self.assertEqual(len(c1), 1)
+            self.assertFalse(c1.put(b"scripts", fd2, keep_fd=fd1))
+            self.assertEqual(len(c1), 1)
+        finally:
+            c1.close_all()
+            os.close(fd2)
 
     def test_mcp_oversized_rfc9110_extension_headers_are_fatal_under_default_frame_cap(self):
         # Valid extension header with underscore works normally.
@@ -2514,6 +2684,282 @@ struct SwiftTestingSampleTests {
         with self.assertRaises(RuntimeError) as ctx:
             CG._ensure_wal_mode(FakeConn())
         self.assertIn("Failed to enable WAL journal mode", str(ctx.exception))
+
+    def test_round5_recovery_symlink_dotdot_errorcode_and_unlink_failures(self):
+        # (a) `..` after symlink path consistency:
+        # `root/.code-graph/sublink/../graph.sqlite` where `sublink -> other/sub` resolves
+        # via the OS to `other/graph.sqlite`, NEVER `root/.code-graph/graph.sqlite`.
+        self.db.parent.mkdir(parents=True, exist_ok=True)
+        self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
+        with tempfile.TemporaryDirectory() as other_tmp:
+            other_dir = Path(other_tmp)
+            other_sub = other_dir / "sub"
+            other_sub.mkdir()
+            other_db = other_dir / "graph.sqlite"
+            CG.ensure_fresh(self.root, other_db, force=True)
+            other_raw_before = other_db.read_bytes()
+            other_st = os.lstat(other_db)
+            other_inode = (other_st.st_dev, other_st.st_ino)
+            sublink = self.db.parent / "sublink"
+            os.symlink(str(other_sub), str(sublink))
+            try:
+                tricky_path = self.db.parent / "sublink" / ".." / "graph.sqlite"
+                self.assertFalse(CG._is_default_cache_path(self.root, tricky_path))
+                insp = CG._inspect_existing_db_readonly(tricky_path)
+                self.assertEqual(insp.status, "ok")
+                self.assertEqual(insp.inode, other_inode)
+                with self.assertRaises(ValueError):
+                    CG.ensure_fresh(self.root, tricky_path, force=True)
+                self.assertEqual(other_db.read_bytes(), other_raw_before)
+                self.assertTrue(self.db.exists())
+            finally:
+                sublink.unlink(missing_ok=True)
+
+        # Inode replacement between inspection and unlink MUST refuse recovery and preserve replacement.
+        self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
+        corrupt_st = os.lstat(self.db)
+        corrupt_inode = (corrupt_st.st_dev, corrupt_st.st_ino)
+        replacement_db = self.root / ".code-graph" / "replacement_healthy.sqlite"
+        CG.ensure_fresh(self.root, replacement_db, force=True)
+        os.replace(replacement_db, self.db)
+        replacement_bytes = self.db.read_bytes()
+        dst_fd = CG._open_parent_dir_fd(self.db.parent)
+        try:
+            self.assertFalse(CG._is_recoverable_corrupt_sqlite_pinned(dst_fd, self.db.name, corrupt_inode))
+            with self.assertRaises(ValueError):
+                CG._unlink_corrupt_cache_and_sidecars_pinned(dst_fd, self.db.name, corrupt_inode, self.db)
+        finally:
+            os.close(dst_fd)
+        self.assertEqual(self.db.read_bytes(), replacement_bytes)
+        self.db.unlink()
+
+        # (b) Explicit non-corruption sqlite_errorcode (e.g. SQLITE_ERROR=1) with "malformed"
+        # in message text MUST NOT be classified as corrupt or deleted by --force.
+        fake_err = sqlite3.DatabaseError("malformed database schema (bad_view)")
+        fake_err.sqlite_errorcode = 1  # SQLITE_ERROR, not SQLITE_CORRUPT (11) or SQLITE_NOTADB (26)
+        self.assertFalse(CG._is_sqlite_corruption_error(fake_err))
+
+        CG.ensure_fresh(self.root, self.db, force=True)
+        raw_valid = self.db.read_bytes()
+        with unittest.mock.patch.object(CG, "_verify_open_db_is_code_graph", side_effect=fake_err):
+            insp_err = CG._inspect_existing_db_readonly(self.db)
+            self.assertEqual(insp_err.status, "foreign")
+            with self.assertRaises(CG.ForeignDatabaseError):
+                CG.ensure_fresh(self.root, self.db, force=True)
+        self.assertEqual(self.db.read_bytes(), raw_valid)
+
+        # (c) Unlink failure reporting: failing to unlink main DB aborts immediately without
+        # touching sidecars; failing to unlink a sidecar raises OSError naming that sidecar.
+        for suf in ("", "-wal", "-shm", "-journal"):
+            Path(str(self.db) + suf).unlink(missing_ok=True)
+        self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
+        wal_sidecar = Path(str(self.db) + "-wal")
+        wal_sidecar.write_bytes(b"stale wal bytes")
+        orig_unlink = os.unlink
+
+        def fail_main_unlink(name, *args, **kwargs):
+            if name == self.db.name:
+                raise OSError(errno.EACCES, "Permission denied")
+            return orig_unlink(name, *args, **kwargs)
+
+        with unittest.mock.patch.object(os, "unlink", side_effect=fail_main_unlink):
+            with self.assertRaises(OSError) as ctx_main:
+                CG.ensure_fresh(self.root, self.db, force=True)
+        self.assertEqual(ctx_main.exception.errno, errno.EACCES)
+        self.assertIn(self.db.name, str(ctx_main.exception))
+        # Main DB failed -> sidecar MUST remain untouched!
+        self.assertTrue(self.db.exists())
+        self.assertTrue(wal_sidecar.exists())
+        self.assertEqual(wal_sidecar.read_bytes(), b"stale wal bytes")
+
+        def fail_wal_unlink(name, *args, **kwargs):
+            if name == self.db.name + "-wal":
+                raise OSError(errno.EACCES, "Permission denied")
+            return orig_unlink(name, *args, **kwargs)
+
+        with unittest.mock.patch.object(os, "unlink", side_effect=fail_wal_unlink):
+            with self.assertRaises(OSError) as ctx_wal:
+                CG.ensure_fresh(self.root, self.db, force=True)
+        self.assertEqual(ctx_wal.exception.errno, errno.EACCES)
+        self.assertIn(self.db.name + "-wal", str(ctx_wal.exception))
+        wal_sidecar.unlink(missing_ok=True)
+
+    def test_round5_eio_read_error_aborts_build(self):
+        CG.ensure_fresh(self.root, self.db, force=True)
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+            orig_files = int(g.status()["meta"]["file_count"])
+
+        orig_read = os.read
+        calls = {"n": 0}
+
+        def fail_with_eio(fd, size):
+            calls["n"] += 1
+            if calls["n"] >= 3:
+                raise OSError(errno.EIO, "Input/output error")
+            return orig_read(fd, size)
+
+        with unittest.mock.patch.object(os, "read", side_effect=fail_with_eio):
+            with self.assertRaises(OSError) as ctx:
+                CG.ensure_fresh(self.root, self.db, force=True)
+        self.assertEqual(ctx.exception.errno, errno.EIO)
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+            self.assertEqual(int(g.status()["meta"]["file_count"]), orig_files)
+
+    def test_round5_resolve_target_typed_ranking_endpoint_whitespace_and_overlimit_inspect(self):
+        # 1. Tracked file named `claim_next_task` must NOT hide `trace_operation("claim_next_task")`.
+        _write(self.root, "claim_next_task", "plain file sharing operation name\n")
+        # 2. Tracked root file with leading AND trailing whitespace in its full relative path.
+        endpoint_ws = " edge_space.md "
+        _write(self.root, endpoint_ws, "# Edge whitespace\nMentions FR-001.\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "claim_next_task", endpoint_ws], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "add colliding and endpoint-ws files"], check=True)
+        CG.ensure_fresh(self.root, self.db, force=True)
+
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+            tr = g.trace_operation("claim_next_task")
+            self.assertTrue(tr["found"])
+            self.assertEqual(tr["operation"]["id"], "op:claim_next_task")
+            f_ins = g.inspect("file:claim_next_task")
+            self.assertTrue(f_ins["found"])
+            self.assertEqual(f_ins["node"]["kind"], "file")
+
+            self.assertEqual(g.resolve_target(endpoint_ws), [f"file:{endpoint_ws}"])
+            ws_ins = g.inspect(endpoint_ws)
+            self.assertTrue(ws_ins["found"])
+            self.assertEqual(ws_ins["node"]["id"], f"file:{endpoint_ws}")
+
+            # Low #3: inspect on an unmatched 33-distinct-word target returns unresolved cleanly.
+            over_limit_target = " ".join(f"unmatchedtok{i}" for i in range(CG.MAX_SEARCH_TERMS + 1))
+            ins_over = g.inspect(over_limit_target)
+            self.assertFalse(ins_over["found"])
+            self.assertEqual(ins_over["suggestions"], [])
+
+    def test_round5_staged_deletion_kept_on_disk_reports_impact(self):
+        CG.ensure_fresh(self.root, self.db, force=True)
+        claim_rel = "api/lib/leverage/transitions/entries/claim.rb"
+        subprocess.run(["git", "-C", str(self.root), "rm", "--cached", "-q", claim_rel], check=True)
+        # File is STILL present on disk after `git rm --cached`!
+        self.assertTrue((self.root / claim_rel).is_file())
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=True) as g:
+            ci = g.changed_impact(base="HEAD")
+            self.assertTrue(ci["found"])
+            self.assertIn(claim_rel, ci.get("deleted_files", []))
+            self.assertIsNotNone(ci["impact"])
+            self.assertTrue(ci["impact"]["found"])
+            self.assertIn("claim_next_task", ci["impact"]["operations"])
+            self.assertIn("api/test/engine/entries/claim_test.rb", ci["impact"]["tests_to_run"])
+
+    def test_round5_markdown_percent_encoded_links_and_ruby_swift_byte_tests(self):
+        # M5: Markdown links TO percent-encoded byte filenames decode to raw bytes first.
+        lit_pct = "docs/note_%FE.md"
+        byte_md = "non-utf8://docs/note_%FE.md"
+        index_md = "docs/index_m5.md"
+        builder = CG.GraphBuilder(self.root)
+        file_bytes = {
+            lit_pct: b"# Literal percent file\n",
+            byte_md: b"# Raw 0xFE byte file\n",
+            index_md: b"# Index\nSee [byte](note_%FE.md).\n",
+        }
+        file_stats = {k: (1, len(v)) for k, v in file_bytes.items()}
+        _, _, _, edges = builder.build_full(
+            tracked=sorted(file_bytes.keys()),
+            file_stats=file_stats,
+            files_fp="fp1",
+            full_fp="fullfp1",
+            head_sha="0" * 40,
+            file_bytes=file_bytes,
+        )
+        link_pairs = {(e["src"], e["dst"], e["kind"]) for e in edges}
+        self.assertIn((f"file:{index_md}", f"file:{byte_md}", "links_to"), link_pairs)
+        self.assertNotIn((f"file:{index_md}", f"file:{lit_pct}", "links_to"), link_pairs)
+
+        # Explicit %25FE targets the literal %FE filename.
+        builder2 = CG.GraphBuilder(self.root)
+        file_bytes2 = {
+            lit_pct: b"# Literal percent file\n",
+            byte_md: b"# Raw 0xFE byte file\n",
+            index_md: b"# Index\nSee [lit](note_%25FE.md).\n",
+        }
+        file_stats2 = {k: (1, len(v)) for k, v in file_bytes2.items()}
+        _, _, _, edges2 = builder2.build_full(
+            tracked=sorted(file_bytes2.keys()),
+            file_stats=file_stats2,
+            files_fp="fp2",
+            full_fp="fullfp2",
+            head_sha="0" * 40,
+            file_bytes=file_bytes2,
+        )
+        link_pairs2 = {(e["src"], e["dst"], e["kind"]) for e in edges2}
+        self.assertIn((f"file:{index_md}", f"file:{lit_pct}", "links_to"), link_pairs2)
+        self.assertNotIn((f"file:{index_md}", f"file:{byte_md}", "links_to"), link_pairs2)
+
+        # Medium #5 (live Swift test discovery under mac/Tests/ with non-UTF-8 filename):
+        swift_src = "non-utf8://mac/Sources/LeverageKit/Byte_%FE.swift"
+        swift_test = "non-utf8://mac/Tests/LeverageKitTests/Byte_%FETests.swift"
+        builder3 = CG.GraphBuilder(self.root)
+        file_bytes3 = {
+            swift_src: b"public struct ByteModel {}\n",
+            swift_test: b"import Testing\n@Test func works() {}\n",
+        }
+        file_stats3 = {k: (1, len(v)) for k, v in file_bytes3.items()}
+        _, _, _, edges3 = builder3.build_full(
+            tracked=sorted(file_bytes3.keys()),
+            file_stats=file_stats3,
+            files_fp="fp3",
+            full_fp="fullfp3",
+            head_sha="0" * 40,
+            file_bytes=file_bytes3,
+        )
+        test_pairs3 = {(e["src"], e["dst"], e["kind"]) for e in edges3}
+        self.assertIn((f"file:{swift_test}", f"file:{swift_src}", "tests"), test_pairs3)
+
+        # Medium #5 (deleted Ruby & Swift ASCII basenames in non-UTF-8 directories match UTF-8 tests):
+        _write(self.root, "api/test/byte_dir_widget_test.rb", "class ByteDirWidgetTest\nend\n")
+        _write(self.root, "mac/Tests/LeverageKitTests/ByteDirWidgetTests.swift", "import Testing\n")
+        subprocess.run(
+            ["git", "-C", str(self.root), "add", "api/test/byte_dir_widget_test.rb", "mac/Tests/LeverageKitTests/ByteDirWidgetTests.swift"],
+            check=True,
+        )
+        subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "add utf8 ruby and swift tests"], check=True)
+        CG.ensure_fresh(self.root, self.db, force=True)
+
+        fake_diff_out = (
+            b"D\x00api/lib/dir_\xfe/byte_dir_widget.rb\x00"
+            b"D\x00mac/Sources/LeverageKit/dir_\xfe/ByteDirWidget.swift\x00"
+        )
+        orig_run_git = CG._run_git
+
+        def mock_byte_dir_diff(root, git_args, root_fd=None, check=False):
+            if git_args[:2] == ["diff", "--name-status"]:
+                if git_args[-1:] == ["--"] and len(git_args) == 4:
+                    return subprocess.CompletedProcess(git_args, 0, fake_diff_out, b"")
+                return subprocess.CompletedProcess(git_args, 0, b"", b"")
+            return orig_run_git(root, git_args, root_fd=root_fd, check=check)
+
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+            with unittest.mock.patch.object(CG, "_run_git", side_effect=mock_byte_dir_diff):
+                ci = g.changed_impact(base="HEAD")
+            self.assertIn("api/test/byte_dir_widget_test.rb", ci["impact"]["tests_to_run"])
+            self.assertIn("mac/Tests/LeverageKitTests/ByteDirWidgetTests.swift", ci["impact"]["tests_to_run"])
+
+    def test_round5_mcp_rejects_whitespace_before_header_colon(self):
+        ping_body = b'{"jsonrpc":"2.0","id":77,"method":"ping"}'
+        # Duplicate malformed header `Content-Length : 10` alongside valid Content-Length must be fatal (-32700).
+        bad_dup = (
+            f"Content-Length: {len(ping_body)}\r\nContent-Length : 10\r\n\r\n".encode("ascii")
+            + ping_body
+        )
+        out_dup = io.BytesIO()
+        MCP.serve(self.root, self.db, stdin=io.BytesIO(bad_dup), stdout=out_dup)
+        first, framing = MCP.read_message(io.BytesIO(out_dup.getvalue()))
+        self.assertEqual(framing, "lsp")
+        self.assertEqual(first["error"]["code"], -32700)
+
+        # Leading `Content-Length : 10` must also be rejected cleanly (never parsed as valid LSP header).
+        bad_first = b"Content-Length : 10\r\n\r\n" + ping_body
+        with self.assertRaises(MCP.FrameError) as ctx:
+            MCP.read_message(io.BytesIO(bad_first))
+        self.assertEqual(ctx.exception.code, -32700)
 
 
 class LiveRepositoryCodeGraphTests(unittest.TestCase):
