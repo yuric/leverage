@@ -3447,16 +3447,26 @@ def _is_sqlite_notadb_error(exc):
     return msg in ("file is not a database", "file is encrypted or is not a database")
 
 
+def _is_verified_open_db_inode(inode):
+    """Return True iff `inode` has BOTH an active open connection and verified status."""
+    if inode is None:
+        return False
+    with _SQLITE_REGISTRY_LOCK:
+        _drain_pending_gc_releases_locked()
+        if _ACTIVE_DB_INODE_COUNTS.get(inode, 0) <= 0:
+            _VERIFIED_DB_INODE_COUNTS.pop(inode, None)
+            return False
+        return _VERIFIED_DB_INODE_COUNTS.get(inode, 0) > 0
+
+
 def _has_sqlite_magic_header_pinned(dst_fd, db_name, expected_inode):
     """Return True if `(dst_fd, db_name)` matches `expected_inode` and starts with SQLite 3 magic."""
     if expected_inode is None:
         return False
     # Fast-path: if this main DB inode is already open as a verified code-graph DB in
     # this process, avoid opening a fresh fd that `_safe_close_repo_fd` would have to park.
-    with _SQLITE_REGISTRY_LOCK:
-        _drain_pending_gc_releases_locked()
-        if _VERIFIED_DB_INODE_COUNTS.get(expected_inode, 0) > 0:
-            return True
+    if _is_verified_open_db_inode(expected_inode):
+        return True
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(db_name, flags, dir_fd=dst_fd)
@@ -3659,7 +3669,12 @@ def _verify_sidecar_recovery_on_copy(dst_fd, db_name, expected_inode, db_path_di
         copy_db = os.path.join(tmp_dir, "copy.sqlite")
         copy_sidecar = copy_db + sidecar_suffix
         _stream_pinned_file_to_path(dst_fd, db_name, copy_db, expected_inode=expected_inode)
-        _stream_pinned_file_to_path(dst_fd, db_name + sidecar_suffix, copy_sidecar)
+        try:
+            _stream_pinned_file_to_path(dst_fd, db_name + sidecar_suffix, copy_sidecar)
+        except FileNotFoundError:
+            if sidecar_suffix == "-wal":
+                return "sidecar_vanished"
+            raise
         copy_conn = sqlite3.connect(_sqlite_uri(copy_db, "rw"), uri=True, isolation_level=None)
         try:
             copy_conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
@@ -3896,12 +3911,9 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
                         f"Unrecovered WAL sidecar {db_name}-wal requires exclusive recovery",
                         leaf_inode,
                     )
-                with _SQLITE_REGISTRY_LOCK:
-                    _drain_pending_gc_releases_locked()
-                    already_open_here = _VERIFIED_DB_INODE_COUNTS.get(leaf_inode, 0) > 0
-                if not already_open_here:
+                if not _is_verified_open_db_inode(leaf_inode):
                     try:
-                        _verify_sidecar_recovery_on_copy(dst_fd, db_name, leaf_inode, db_path, "-wal")
+                        copy_res = _verify_sidecar_recovery_on_copy(dst_fd, db_name, leaf_inode, db_path, "-wal")
                     except (
                         ForeignDatabaseError,
                         LockedDatabaseError,
@@ -3911,6 +3923,26 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
                         OSError,
                     ) as copy_exc:
                         return _classify_exc(copy_exc)
+                    if copy_res == "sidecar_vanished":
+                        # Another cooperative reader checkpointed and unlinked `-wal` between
+                        # copying the main DB and opening `-wal`; re-check under LOCK_EX and
+                        # retry once only if a non-empty `-wal` reappeared.
+                        try:
+                            still_wal = _has_nonempty_wal()
+                        except OSError as wal_exc:
+                            return DbInspection("foreign", None, False, "", str(wal_exc), None)
+                        if still_wal:
+                            try:
+                                _verify_sidecar_recovery_on_copy(dst_fd, db_name, leaf_inode, db_path, "-wal")
+                            except (
+                                ForeignDatabaseError,
+                                LockedDatabaseError,
+                                CorruptDatabaseError,
+                                sqlite3.DatabaseError,
+                                ValueError,
+                                OSError,
+                            ) as copy_exc2:
+                                return _classify_exc(copy_exc2)
             try:
                 conn = _connect_sqlite(pinned_path, "ro")
                 return _run_inspection(conn)
@@ -4856,16 +4888,7 @@ def _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges, ds
 def write_sqlite_live(root, db_path, meta, file_rows, nodes, edges):
     """Create a new DB atomically or rebuild an existing DB in-place under `_acquire_db_lock`."""
     db_path = Path(db_path)
-    with contextlib.ExitStack() as lock_stack:
-        try:
-            dst_fd = lock_stack.enter_context(_acquire_db_lock(root, db_path))
-        except OSError as exc:
-            if not refresh and not force and exc.errno in (errno.EACCES, errno.EROFS, errno.EPERM):
-                raise ValueError(
-                    f"Database at {db_path} requires exclusive WAL recovery, which cannot run in a "
-                    f"read-only directory ({exc.strerror or exc})."
-                ) from exc
-            raise
+    with _acquire_db_lock(root, db_path) as dst_fd:
         _validate_db_path(root, db_path, check_orphan_sidecars=True)
         _check_no_pending_publication_pinned(dst_fd, db_path.name, db_path)
         insp = _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=dst_fd)
@@ -5096,6 +5119,7 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
     fast_meta = None
     fast_schema_ok = False
     fast_journal_mode = ""
+    need_wal_recovery = False
     if os.path.lexists(db_path) or os.path.lexists(db_path.parent / _pending_publication_name(db_path.name)):
         with _acquire_db_shared_lock_if_present(db_path, require_db_exists=False) as (
             shared_dst_fd,
@@ -5129,6 +5153,8 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
                         f"Database at {db_path} has an unrecovered hot rollback journal; "
                         f"re-run without --no-refresh to recover under exclusive lock."
                     )
+                elif insp.status == "retry_under_lock" and insp.journal_mode == "wal_recovery":
+                    need_wal_recovery = True
                 # insp.status in ("missing", "retry_under_lock") falls through to LOCK_EX
 
         if (
@@ -5165,7 +5191,7 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
         try:
             dst_fd = lock_stack.enter_context(_acquire_db_lock(root, db_path))
         except OSError as exc:
-            if not refresh and not force and exc.errno in (errno.EACCES, errno.EROFS, errno.EPERM):
+            if need_wal_recovery and not refresh and not force and exc.errno in (errno.EACCES, errno.EROFS, errno.EPERM):
                 raise ValueError(
                     f"Database at {db_path} requires exclusive WAL recovery, which cannot run in a "
                     f"read-only directory ({exc.strerror or exc})."
@@ -5272,10 +5298,11 @@ _GIT_SHA_RE = re.compile(r"^[0-9a-f]{40,64}$")
 
 
 def _git_tree_regular_files(root, rev_sha, root_fd=None):
-    """Return canonical repo paths for regular tracked blobs (`100644`/`100755`) in `rev_sha`."""
+    """Return `(regular_paths, error)` for regular tracked blobs (`100644`/`100755`) in `rev_sha`."""
     proc = _run_git(root, ["ls-tree", "-r", "-z", rev_sha], root_fd=root_fd, check=False)
     if proc.returncode != 0:
-        return None
+        err = proc.stderr.decode("utf-8", errors="replace").strip() or f"git ls-tree exited with {proc.returncode}"
+        return None, err
     regular = set()
     for entry in proc.stdout.split(b"\x00"):
         if not entry or b"\t" not in entry:
@@ -5284,7 +5311,7 @@ def _git_tree_regular_files(root, rev_sha, root_fd=None):
         parts = header.split(b" ")
         if parts and parts[0] in (b"100644", b"100755") and raw_path:
             regular.add(_encode_git_path(raw_path))
-    return regular
+    return regular, None
 
 
 def _resolve_git_commit(root, rev, root_fd=None):
@@ -5916,7 +5943,9 @@ class CodeGraphQuery:
                 mb_cand = mb_proc.stdout.decode("utf-8", errors="replace").strip()
                 if _GIT_SHA_RE.fullmatch(mb_cand):
                     baseline_sha = mb_cand
-            baseline_regular = _git_tree_regular_files(self.root, baseline_sha, root_fd=root_fd)
+            baseline_regular, tree_err = _git_tree_regular_files(self.root, baseline_sha, root_fd=root_fd)
+            if tree_err is not None:
+                return {"found": False, "base": base, "error": tree_err, "changed_files": [], "impact": None}
 
             tracked_now = set(git_tracked_files(self.root, root_fd=root_fd))
             sorted_changed = sorted(changed)
@@ -5977,21 +6006,19 @@ class CodeGraphQuery:
                 if has_node:
                     existing_seed_ids.append(fid)
                 # Classify a changed path in `deleted_files` only when the merge-base
-                # tree actually contained a regular tracked file (`100644`/`100755`)
-                # at that path and it is no longer a regular tracked file now.
-                if baseline_regular is not None:
-                    is_deleted = (
-                        rel in baseline_regular
-                        and (rel not in tracked_now or disk_states.get(rel) != "regular")
+                # tree contained a regular tracked file (`100644`/`100755`) at that path
+                # and it was removed from the index or deleted/typechanged on disk
+                # (preserving sparse-checkout-omitted tracked files whose status is `M`).
+                is_deleted = (
+                    rel in baseline_regular
+                    and (
+                        rel not in tracked_now
+                        or (
+                            disk_states.get(rel) != "regular"
+                            and (rel in git_deleted or rel in git_typechanged)
+                        )
                     )
-                else:
-                    is_deleted = (
-                        rel in git_deleted and (rel not in tracked_now or disk_states.get(rel) != "regular")
-                    ) or (
-                        rel in git_typechanged
-                        and rel not in newly_added_since_base
-                        and disk_states.get(rel) == "excluded"
-                    )
+                )
                 if is_deleted:
                     deleted_files.append(rel)
                 elif not has_node and disk_states.get(rel) == "regular":
