@@ -1784,7 +1784,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canDisableFileAndShellTools: false,
                 allowsBestEffortIsolation: true,
                 hasImageTool: false,
-                tool: HarnessTool(name: "grok", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")), .probe), signIn: Evidenced(SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(nil, .unverified), environment: Evidenced([], .unverified), extraSearchFolders: Evidenced([".grok/bin"], .unverified), keyVariable: nil),
+                tool: HarnessTool(name: "grok", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")), .probe), signIn: Evidenced(SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://x.ai/cli/install.sh")!, allowedHosts: ["x.ai"]), .documented), environment: Evidenced([], .unverified), extraSearchFolders: Evidenced([".grok/bin"], .documented), keyVariable: nil),
                 keyHiddenFromCommands: nil,
                 subagents: SubagentFacts(usageRead: Evidenced(.no, .unverified), usageReadVersion: nil, off: Evidenced(.noneKnown, .unverified), offVersion: nil))
         case .opencode: return HarnessDescriptor(

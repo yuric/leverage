@@ -321,7 +321,8 @@ with tempfile.TemporaryDirectory(prefix="test-real-approval-check-") as name:
         (["claude"], {"LEVERAGE_REAL_PROVIDER": "CLAUDE"}, "LEVERAGE_REAL_PROVIDER=claude"),
         ([], {"LEVERAGE_REAL_PROVIDER": "claude"}, "usage"),
         (["claude", "--unknown"], {"LEVERAGE_REAL_PROVIDER": "claude"}, "usage"),
-        (["grok"], {"LEVERAGE_REAL_PROVIDER": "grok"}, "provider"),
+        (["openrouter"], {"LEVERAGE_REAL_PROVIDER": "openrouter"}, "provider"),
+        (["grok"], {"LEVERAGE_REAL_PROVIDER": "gemini"}, "LEVERAGE_REAL_PROVIDER=grok"),
         (["claude"], {"LEVERAGE_REAL_PROVIDER": "claude", "LEVERAGE_TOOL_DIR": str(shims)}, "not both"),
         (["claude"], {"LEVERAGE_TOOL_DIR": "bin"}, "absolute"),
         (["claude"], {"LEVERAGE_TOOL_DIR": str(shims)}, "copy of mac/Tests/StandIns"),
@@ -378,8 +379,9 @@ with tempfile.TemporaryDirectory(prefix="test-real-approval-check-") as name:
             server.shutdown()
             thread.join()
 
-    for index, (fault, expected_status, message) in enumerate([
+    for index, (fault, expected_status, message, *chosen) in enumerate([
         ("none", 0, "passed"),
+        ("none", 0, "passed", "grok", "grok"),
         ("owner", 0, "passed"),
         ("fallback", 1, "the second check gave no decision"),
         ("approval-actor", 1, "orchestrator"),
@@ -395,6 +397,7 @@ with tempfile.TemporaryDirectory(prefix="test-real-approval-check-") as name:
         out = work / f"results-{index}"
         scratch = work / f"scratch-{index}"
         (work / "fault").write_text(fault)
+        provider, program = chosen or ("claude", "claude")
         marker.unlink(missing_ok=True)
         (work / "orchestrator-ready").unlink(missing_ok=True)
         with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
@@ -406,7 +409,7 @@ with tempfile.TemporaryDirectory(prefix="test-real-approval-check-") as name:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                result = run(["claude"], {"LEVERAGE_REAL_PROVIDER": "claude",
+                result = run([provider], {"LEVERAGE_REAL_PROVIDER": provider,
                              "FIXTURE_PORT": "3000" if fault == "fixed-port" else str(server.server_port),
                              "LEVERAGE_E2E_SCRATCH": str(scratch),
                              "LEVERAGE_APPROVAL_CHECK_OUT": str(out)})
@@ -420,7 +423,8 @@ with tempfile.TemporaryDirectory(prefix="test-real-approval-check-") as name:
         check(all(value not in combined for value in private), f"{fault}: private data escaped")
         if expected_status == 0:
             invoked = calls.read_text().splitlines() if calls.exists() else []
-            check(invoked.count("claude") == 2 and all(x not in invoked for x in ("codex", "agy", "grok")),
+            others = {"claude", "codex", "agy", "grok"} - {program}
+            check(invoked.count(program) == 2 and all(x not in invoked for x in others),
                   f"{fault}: expected exactly two selected provider launches")
             check(out.is_dir() and {path.name for path in out.iterdir()} == {"events.json", "tasks.json", "verify_log.txt"},
                   f"{fault}: expected only audited results")

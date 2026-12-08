@@ -45,7 +45,14 @@
       "opens_browser_itself": "unknown",
       "reads_from_terminal": "unknown"
     },
-    "installer": null,
+    "installer": {
+      "kind": "script",
+      "shell": "/bin/bash",
+      "url": "https://x.ai/cli/install.sh",
+      "allowed_hosts": [
+        "x.ai"
+      ]
+    },
     "environment": [],
     "extra_search_folders": [
       ".grok/bin"
@@ -109,9 +116,9 @@
       "note": "`grok login --help`: \"--oauth  Force browser (loopback) login instead of device-code authentication\"."
     },
     "tool.installer": {
-      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L355-L356",
-      "evidence": "unverified",
-      "note": "The vendor's pages answered 403 and 404 again on 2026-11-19."
+      "source": "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/README.md#L41-L47",
+      "evidence": "documented",
+      "note": "xAI's Grok Build README, Installing the released binary: `curl -fsSL https://x.ai/cli/install.sh | bash` on macOS. A read-only HEAD of the documented installer on 2026-12-07 answered 200 from x.ai with no redirect. The script is bash, reads nothing from a terminal, downloads the binary from x.ai/cli (falling back to storage.googleapis.com), and links grok into ~/.grok/bin; it edits the rc file of the shell $SHELL names, which the helper's installer environment does not set."
     },
     "tool.environment": {
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L357-L358",
@@ -119,9 +126,9 @@
       "note": "Grok was not signed in on the Mac that took the facts, so no prompt has run."
     },
     "tool.extra_search_folders": {
-      "source": "https://github.com/yuric/leverage/blob/ec368451d29ecf58e058f43ee6957f886cd28a1b/mac/Sources/LeverageKit/ProviderCatalog.swift#L263-L271",
-      "evidence": "unverified",
-      "note": "Grok Build alone is looked for there; whether its installer uses it is unverified. Before ADR 0022 step 7 every tool's search path and PATH held it."
+      "source": "https://x.ai/cli/install.sh",
+      "evidence": "documented",
+      "note": "The vendor's installer links grok into BIN_DIR, ${GROK_BIN_DIR:-$HOME/.grok/bin} (read 2026-12-07). Grok Build alone is looked for there. Before ADR 0022 step 7 every tool's search path and PATH held it."
     },
     "can_disable_file_and_shell_tools": {
       "source": "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/14-headless-mode.md#L43-L98",

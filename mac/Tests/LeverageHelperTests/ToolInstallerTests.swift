@@ -307,13 +307,13 @@ struct ToolInstallerTests {
         #expect(versionFailure.checks == [.init(check: .toolInstalled, passed: false, failure: .noAnswer)])
     }
 
-    @Test("an install_tool request for a provider with no installer fails as not installed")
-    func installRequestWithoutInstaller() async throws {
+    @Test("an install_tool request that names no provider fails as not installed")
+    func installRequestWithoutProvider() async throws {
         let rig = try HelperRig(emptyToolDir: true)
         let downloads = Downloads(file: rig.tools.installer)
         let installer = ToolInstaller(settings: rig.settings, timings: fastTimings, fetch: downloads.fetch)
 
-        let result = await installer.handle(helperRequest(.installTool, params: .init(provider: .grok)))
+        let result = await installer.handle(helperRequest(.installTool, params: .init()))
 
         #expect(result.outcome == .failed)
         #expect(result.checks == [HelperCheckResult(check: .toolInstalled, passed: false, failure: .notInstalled)])

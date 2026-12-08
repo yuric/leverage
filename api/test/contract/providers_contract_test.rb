@@ -342,6 +342,18 @@ class ProvidersContractTest < Minitest::Test
     end
   end
 
+  # Add credential offers to install every command-line harness's tool,
+  # Grok Build's included (owner ruling, 2026-12-07), from the vendor's
+  # documented installer.
+  def test_every_command_line_harness_has_a_documented_installer
+    harnesses.each do |name, harness|
+      next unless harness["runtime"] == "cli_tool"
+
+      refute_nil harness.dig("tool", "installer"), name
+      assert_equal "documented", harness.dig("sources", "tool.installer", "evidence"), name
+    end
+  end
+
   def test_a_script_installers_documentation_names_its_catalog_command
     harnesses.each_value do |harness|
       installer = harness.dig("tool", "installer")

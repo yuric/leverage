@@ -131,8 +131,8 @@ struct AddChecksTests {
         #expect(rig.folders.existing(for: request.credentialID!) == nil)
     }
 
-    @Test("a provider Leverage cannot install keeps looking, and goes on when the tool appears")
-    func noInstallerKeepsLooking() async throws {
+    @Test("a missing tool the owner installs by hand instead of Install is found, and the add goes on")
+    func manualInstallKeepsLooking() async throws {
         let rig = try HelperRig(emptyToolDir: true)
         let request = addRequest(.grok)
         let into = rig.toolDir.appendingPathComponent("grok")
@@ -148,7 +148,8 @@ struct AddChecksTests {
         try await installer.value
 
         let waiting = rig.progress(of: request.id).first { $0.state == .waitingForInstall }
-        #expect(waiting?.install == InstallOffer(installable: false, what: "Grok Build", sourceURL: nil))
+        #expect(waiting?.install == InstallOffer(
+            installable: true, what: "Grok Build", sourceURL: URL(string: "https://x.ai/cli/install.sh")))
         #expect(allPassed(result))
     }
 

@@ -173,7 +173,7 @@ struct ProviderCatalogTests {
         #expect(gemini.installer.evidence == .documented)
     }
 
-    @Test("Grok: treated as one sign-in for the Mac, status from its text, no installer")
+    @Test("Grok: treated as one sign-in for the Mac, status from its text, the vendor's install script")
     func grok() throws {
         let grok = try entry("grok")
         #expect(grok.accountFolderVariable == Evidenced(nil, .unverified))
@@ -184,7 +184,10 @@ struct ProviderCatalogTests {
         #expect(grok.signIn == Evidenced(
             SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown),
             .help))
-        #expect(grok.installer == Evidenced(nil, .unverified))
+        #expect(grok.installer == Evidenced(
+            Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://x.ai/cli/install.sh")!,
+                      allowedHosts: ["x.ai"]),
+            .documented))
     }
 
     @Test("an installer address must be HTTPS on a host its entry lists", arguments: [

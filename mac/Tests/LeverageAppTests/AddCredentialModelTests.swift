@@ -723,6 +723,7 @@ struct AddCredentialModelTests {
         (Provider.claude, "curl -fsSL https://claude.ai/install.sh | bash"),
         (.codex, "curl -fsSL https://chatgpt.com/codex/install.sh | sh"),
         (.gemini, "curl -fsSL https://antigravity.google/cli/install.sh | bash"),
+        (.grok, "curl -fsSL https://x.ai/cli/install.sh | bash"),
         (.openaiApi, "curl -fsSL https://opencode.ai/v2/install | bash"),
     ])
     func copiesManualCommand(provider: Provider, expected: String) async throws {
@@ -749,6 +750,7 @@ struct AddCredentialModelTests {
             "curl -fsSL https://claude.ai/install.sh | bash",
             "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
             "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+            "curl -fsSL https://x.ai/cli/install.sh | bash",
             "curl -fsSL https://opencode.ai/v2/install | bash",
         ]
         let manuals = (ProviderCatalog.entries + ProviderCatalog.tokenEntries).compactMap { entry in
@@ -894,9 +896,27 @@ struct AddCredentialModelTests {
         #expect(await ShellFixtures.eventually { model.installAsk != nil })
         #expect(model.installAsk?.text == "Leverage can't install Grok Build yet. Install it, and Leverage continues on its own.")
         #expect(model.installAsk?.canInstall == false)
-        #expect(model.installAsk?.manual == nil)
         await model.install()
         #expect(Fixtures.calls(owner, .installTool).isEmpty)
+        model.cancel()
+        await task.value
+    }
+
+    @Test("a missing Grok Build is offered from x.ai, with Install and its vendor command")
+    func grokInstallOffer() async throws {
+        let source = try #require(URL(string: "https://x.ai/cli/install.sh"))
+        let grok = InstallOffer(installable: true, what: "Grok Build", sourceURL: source)
+        let owner = owner(answers: [
+            Fixtures.request(requestID, progress: [Fixtures.progress(.toolInstalled, .waitingForInstall, install: grok)], updated: 1)
+        ])
+        let model = makeModel(owner)
+        await start(model, .grok)
+        let task = Task { await model.signIn() }
+        #expect(await ShellFixtures.eventually { model.installAsk != nil })
+        #expect(model.installAsk?.canInstall == true)
+        #expect(model.installAsk?.text.contains("Grok Build") == true)
+        #expect(model.installAsk?.text.contains("x.ai") == true)
+        #expect(model.installAsk?.manual == .command("curl -fsSL https://x.ai/cli/install.sh | bash"))
         model.cancel()
         await task.value
     }
