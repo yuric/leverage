@@ -3304,12 +3304,27 @@ def _check_no_pending_publication_pinned(dst_fd, db_name, db_path_display):
                         and s_dir not in (".", "..")
                         and s_leaf not in (".", "..")
                     ):
+                        sdir_fd = None
                         try:
-                            os.stat(s_dir, dir_fd=dst_fd, follow_symlinks=False)
+                            sdir_fd = os.open(
+                                s_dir,
+                                _TRAVERSE_DIR_FLAGS | getattr(os, "O_NOFOLLOW", 0),
+                                dir_fd=dst_fd,
+                            )
+                            try:
+                                os.stat(s_leaf, dir_fd=sdir_fd, follow_symlinks=False)
+                            except FileNotFoundError:
+                                present.append(f"stage_dir={parent_dir / s_dir}")
+                            else:
+                                present.append(f"stage={parent_dir / s_dir / s_leaf}")
                         except OSError:
                             pass
-                        else:
-                            present.append(f"stage={parent_dir / s_dir / s_leaf}")
+                        finally:
+                            if sdir_fd is not None:
+                                try:
+                                    os.close(sdir_fd)
+                                except OSError:
+                                    pass
         finally:
             os.close(sfd)
     except (OSError, ValueError):
@@ -6987,7 +7002,7 @@ def main(argv=None):
         else:
             print(f"Error: {msg}", file=sys.stderr)
         return 1
-    except OSError as exc:
+    except (OSError, sqlite3.Error) as exc:
         msg = str(exc)
         if args.as_json:
             print(json.dumps({"found": False, "error": msg}, indent=2))

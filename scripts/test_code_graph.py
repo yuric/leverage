@@ -2607,6 +2607,23 @@ export function boot() {}
                                 ).fetchone()[0],
                                 "in_wal_only",
                             )
+                        # Stale read-only cache WITH a writable `0o600` `.lock` raises sqlite3.OperationalError
+                        # in the library, and CLI `status --json` must catch it cleanly without traceback.
+                        try:
+                            stale_probe_file.write_bytes(orig_probe_bytes + b"\n<!-- stale-wlock -->\n")
+                            with self.assertRaises(sqlite3.OperationalError):
+                                CG.ensure_fresh(self.root, ro_healthy_db, refresh=True)
+                            cli_wlock_buf = io.StringIO()
+                            with contextlib.redirect_stdout(cli_wlock_buf):
+                                rc_wlock_stale = CG.main(
+                                    ["status", "--root", str(self.root), "--db", str(ro_healthy_db), "--json"]
+                                )
+                            self.assertEqual(rc_wlock_stale, 1)
+                            cli_wlock_data = json.loads(cli_wlock_buf.getvalue())
+                            self.assertFalse(cli_wlock_data["found"])
+                            self.assertTrue(cli_wlock_data.get("error"))
+                        finally:
+                            stale_probe_file.write_bytes(orig_probe_bytes)
                         os.chmod(ro_healthy_dir, 0o755)
                         ro_wlock_path.unlink(missing_ok=True)
                         os.chmod(ro_healthy_dir, 0o555)
@@ -2801,7 +2818,15 @@ export function boot() {}
                         with self.assertRaises(ValueError) as pend_ctx:
                             CG.open_db(pending_only_db)
                         self.assertIn("publication marker", str(pend_ctx.exception).lower())
+                        self.assertIn("stage=", str(pend_ctx.exception))
                         self.assertIn(".cg-stage-diagtest/stage.sqlite", str(pend_ctx.exception))
+                        # If `stage.sqlite` was already unlinked and only the staging directory
+                        # remains, report `stage_dir=` instead of a nonexistent file path.
+                        (pending_stage_dir / "stage.sqlite").unlink()
+                        with self.assertRaises(ValueError) as pend_dir_ctx:
+                            CG.open_db(pending_only_db)
+                        self.assertIn("stage_dir=", str(pend_dir_ctx.exception))
+                        self.assertNotIn("stage.sqlite", str(pend_dir_ctx.exception))
                     finally:
                         (pending_only_dir / "state.json").unlink(missing_ok=True)
                         (pending_stage_dir / "stage.sqlite").unlink(missing_ok=True)
