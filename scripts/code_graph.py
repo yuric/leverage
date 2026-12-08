@@ -679,11 +679,23 @@ def git_head_sha(root, root_fd=None):
     return proc.stdout.decode("utf-8").strip()
 
 
+if hasattr(os, "O_SEARCH"):
+    _TRAVERSE_DIR_FLAGS = os.O_SEARCH | getattr(os, "O_DIRECTORY", 0)
+elif hasattr(os, "O_PATH"):
+    _TRAVERSE_DIR_FLAGS = os.O_PATH | getattr(os, "O_DIRECTORY", 0)
+elif sys.platform == "darwin":
+    _TRAVERSE_DIR_FLAGS = 0x40000000 | getattr(os, "O_DIRECTORY", 0)
+else:
+    _TRAVERSE_DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+
+
 def _open_root_dir_fd(repo_root):
     """Open the repository root directory by walking each component with O_NOFOLLOW.
 
     Walks from `/` (prepending cwd parts for relative paths) segment-by-segment
-    via `os.open(..., dir_fd=cur_fd)` with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW`
+    via `os.open(..., dir_fd=cur_fd)` using search-only descriptors (`O_SEARCH` /
+    `O_PATH` where supported) for intermediate ancestors and `O_RDONLY | O_DIRECTORY`
+    for the final repository root, with `O_NOFOLLOW` on every non-root-alias segment
     (allowing only macOS OS root aliases `/tmp`, `/var`, `/etc`), closing any
     TOCTOU window where an ancestor directory is swapped to a symlink.
     """
@@ -691,18 +703,20 @@ def _open_root_dir_fd(repo_root):
     raw_parts = p.parts if p.is_absolute() else (Path.cwd().parts + p.parts)
     if not raw_parts:
         raise OSError(errno.ENOENT, f"Empty repository root path: {repo_root!r}")
-    base_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    step_flags = base_flags | getattr(os, "O_NOFOLLOW", 0)
-    cur_fd = os.open(raw_parts[0], base_flags)
+    final_base_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    traverse_base_flags = _TRAVERSE_DIR_FLAGS
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    steps = [seg for seg in raw_parts[1:] if seg != "."]
+    cur_fd = os.open(raw_parts[0], traverse_base_flags if steps else final_base_flags)
     try:
         fs_root_st = os.fstat(cur_fd)
         fs_root_id = (fs_root_st.st_dev, fs_root_st.st_ino)
-        for seg in raw_parts[1:]:
-            if seg == ".":
-                continue
+        for idx, seg in enumerate(steps):
+            is_last = idx == len(steps) - 1
+            cur_base = final_base_flags if is_last else traverse_base_flags
             if seg == "..":
                 # Every prior segment was opened with O_NOFOLLOW, so `..` never crosses a symlink.
-                next_fd = os.open("..", base_flags, dir_fd=cur_fd)
+                next_fd = os.open("..", cur_base, dir_fd=cur_fd)
             else:
                 cur_st = os.fstat(cur_fd)
                 is_darwin_root_alias = (
@@ -710,7 +724,7 @@ def _open_root_dir_fd(repo_root):
                     and (cur_st.st_dev, cur_st.st_ino) == fs_root_id
                     and (Path(raw_parts[0]) / seg) in _DARWIN_OS_ROOT_SYMLINKS
                 )
-                flags = base_flags if is_darwin_root_alias else step_flags
+                flags = cur_base if is_darwin_root_alias else (cur_base | nofollow)
                 next_fd = os.open(seg, flags, dir_fd=cur_fd)
             try:
                 os.close(cur_fd)
@@ -1130,7 +1144,7 @@ def _lstat_repo_path(root_fd, rel_path):
     parts = _validate_rel_path_parts(rel_path)
     if not parts:
         return "excluded", None
-    step_dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    step_dir_flags = _TRAVERSE_DIR_FLAGS | getattr(os, "O_NOFOLLOW", 0)
     cur_fd = root_fd
     owns_cur = False
     try:
@@ -1184,8 +1198,7 @@ def _open_repo_file_fd(repo_root, rel_path, root_fd=None, dir_fd_cache=None, ski
     if not parts:
         return None, None
 
-    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    step_dir_flags = dir_flags | getattr(os, "O_NOFOLLOW", 0)
+    step_dir_flags = _TRAVERSE_DIR_FLAGS | getattr(os, "O_NOFOLLOW", 0)
     leaf_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
 
     if root_fd is None:
@@ -5230,6 +5243,37 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
     fast_schema_ok = False
     fast_journal_mode = ""
     need_wal_recovery = False
+    def _is_meta_up_to_date(meta, schema_ok_flag, jmode):
+        if not (
+            meta is not None
+            and not force
+            and meta.get("graph_magic") == GRAPH_MAGIC
+            and meta.get("schema_version") == SCHEMA_VERSION
+            and schema_ok_flag
+            and jmode == "wal"
+        ):
+            return False
+        skip_inodes = _active_sqlite_inodes(db_path)
+        try:
+            rfd = _open_root_dir_fd(root)
+        except OSError as r_exc:
+            if r_exc.errno in _FD_EXHAUSTION_ERRNOS:
+                raise
+            raise ValueError(f"Unable to open repository root directory {root}: {r_exc}") from r_exc
+        try:
+            tracked_files = git_tracked_files(root, root_fd=rfd)
+            head = git_head_sha(root, root_fd=rfd)
+            _, f_fp, tot_fp = compute_file_stats(
+                root, tracked_files, git_head=head, root_fd=rfd, skip_inodes=skip_inodes
+            )
+        finally:
+            os.close(rfd)
+        return (
+            meta.get("files_fingerprint") == f_fp
+            and meta.get("git_head") == head
+            and meta.get("fingerprint") == tot_fp
+        )
+
     if os.path.lexists(db_path) or os.path.lexists(db_path.parent / _pending_publication_name(db_path.name)):
         for _attempt in range(2):
             retry_unlocked_pub = False
@@ -5277,41 +5321,17 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
                         # insp.status in ("missing", "retry_under_lock") falls through to LOCK_EX
                     break
 
-        if (
-            fast_meta is not None
-            and not force
-            and fast_meta.get("graph_magic") == GRAPH_MAGIC
-            and fast_meta.get("schema_version") == SCHEMA_VERSION
-            and fast_schema_ok
-            and fast_journal_mode == "wal"
-        ):
-            skip_inodes = _active_sqlite_inodes(db_path)
-            try:
-                root_fd = _open_root_dir_fd(root)
-            except OSError as exc:
-                if exc.errno in _FD_EXHAUSTION_ERRNOS:
-                    raise
-                raise ValueError(f"Unable to open repository root directory {root}: {exc}") from exc
-            try:
-                tracked = git_tracked_files(root, root_fd=root_fd)
-                head_sha = git_head_sha(root, root_fd=root_fd)
-                _, files_fp, full_fp = compute_file_stats(
-                    root, tracked, git_head=head_sha, root_fd=root_fd, skip_inodes=skip_inodes
-                )
-            finally:
-                os.close(root_fd)
-            if (
-                fast_meta.get("files_fingerprint") == files_fp
-                and fast_meta.get("git_head") == head_sha
-                and fast_meta.get("fingerprint") == full_fp
-            ):
-                return {"action": "up_to_date", "db": str(db_path), "meta": fast_meta}
+        if _is_meta_up_to_date(fast_meta, fast_schema_ok, fast_journal_mode):
+            return {"action": "up_to_date", "db": str(db_path), "meta": fast_meta}
 
     with contextlib.ExitStack() as lock_stack:
         try:
             dst_fd = lock_stack.enter_context(_acquire_db_lock(root, db_path))
         except OSError as exc:
-            if need_wal_recovery and not refresh and not force and exc.errno in (errno.EACCES, errno.EROFS, errno.EPERM):
+            if need_wal_recovery and not force and exc.errno in (errno.EACCES, errno.EROFS, errno.EPERM):
+                ro_meta = None
+                ro_schema_ok = False
+                ro_journal_mode = ""
                 with _acquire_db_shared_lock_if_present(db_path, require_db_exists=True) as (
                     ro_dst_fd,
                     _ro_parent_real,
@@ -5327,18 +5347,29 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
                             allow_readonly_media_wal=True,
                         )
                         if ro_insp.status == "ok":
-                            _check_schema_compatible_for_query(db_path, ro_insp.meta, ro_insp.schema_ok)
-                            return {"action": "skipped", "db": str(db_path)}
-                        if ro_insp.status == "corrupt":
+                            if not refresh:
+                                _check_schema_compatible_for_query(db_path, ro_insp.meta, ro_insp.schema_ok)
+                                return {"action": "skipped", "db": str(db_path)}
+                            ro_meta, ro_schema_ok, ro_journal_mode = (
+                                ro_insp.meta,
+                                ro_insp.schema_ok,
+                                ro_insp.journal_mode,
+                            )
+                        elif ro_insp.status == "corrupt":
                             raise CorruptDatabaseError(_format_corrupt_db_message(db_path, ro_insp.error))
-                        if ro_insp.status == "locked":
+                        elif ro_insp.status == "locked":
                             raise LockedDatabaseError(ro_insp.error)
-                        if ro_insp.status == "foreign":
+                        elif ro_insp.status == "foreign":
                             raise ForeignDatabaseError(ro_insp.error)
-                raise ValueError(
-                    f"Database at {db_path} requires exclusive WAL recovery, which cannot run in a "
-                    f"read-only directory ({exc.strerror or exc})."
-                ) from exc
+                if ro_meta is not None:
+                    if _is_meta_up_to_date(ro_meta, ro_schema_ok, ro_journal_mode):
+                        return {"action": "up_to_date", "db": str(db_path), "meta": ro_meta}
+                    raise
+                if not refresh:
+                    raise ValueError(
+                        f"Database at {db_path} requires exclusive WAL recovery, which cannot run in a "
+                        f"read-only directory ({exc.strerror or exc})."
+                    ) from exc
             raise
         _validate_db_path(root, db_path, check_orphan_sidecars=True)
         db_name = db_path.name

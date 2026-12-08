@@ -2561,6 +2561,25 @@ export function boot() {}
                                 ).fetchone()[0],
                                 "in_wal_only",
                             )
+                        # Default `refresh=True` (CLI / MCP) MUST also succeed on read-only media
+                        # when HEAD + tracked-file fingerprint match, and raise PermissionError if stale.
+                        res_ro_rf = CG.ensure_fresh(self.root, ro_healthy_db, refresh=True)
+                        self.assertEqual(res_ro_rf["action"], "up_to_date")
+                        with CG.CodeGraphQuery(self.root, db_path=ro_healthy_db, refresh=True) as g_ro_rf:
+                            self.assertEqual(
+                                g_ro_rf.conn.execute(
+                                    "SELECT value FROM meta WHERE key = 'wal_sentinel'"
+                                ).fetchone()[0],
+                                "in_wal_only",
+                            )
+                        stale_probe_file = self.root / "docs" / "PRD.md"
+                        orig_probe_bytes = stale_probe_file.read_bytes()
+                        try:
+                            stale_probe_file.write_bytes(orig_probe_bytes + b"\n<!-- stale-check -->\n")
+                            with self.assertRaises(PermissionError):
+                                CG.ensure_fresh(self.root, ro_healthy_db, refresh=True)
+                        finally:
+                            stale_probe_file.write_bytes(orig_probe_bytes)
                         # Writable `-shm` (`0o644`) in a `0o555` dir must still fail closed.
                         os.chmod(ro_healthy_dir, 0o755)
                         os.chmod(str(ro_healthy_db) + "-shm", 0o644)
@@ -3703,6 +3722,38 @@ struct SwiftTestingSampleTests {
                 parents_out = CG._run_git(repo_a, ["rev-list", "--parents", "-n", "1", "HEAD"], check=True).stdout.decode("utf-8").strip().split()
                 # Must see both HEAD and its real parent (graft stripped!).
                 self.assertEqual(len(parents_out), 2)
+
+            # Execute-only (`0o111` for owner, analogous to `0o711` for non-owner) intermediate
+            # ancestor directories must still allow indexing and querying a readable checkout.
+            exec_parent = sp / "exec_only_parent"
+            exec_repo = exec_parent / "repo"
+            exec_repo.mkdir(parents=True)
+            subprocess.run(["git", "-C", str(exec_repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(exec_repo), "config", "user.email", "test@example.com"], check=True)
+            subprocess.run(["git", "-C", str(exec_repo), "config", "user.name", "Test"], check=True)
+            (exec_repo / "hello.md").write_text("# Hello Exec Parent\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(exec_repo), "add", "hello.md"], check=True)
+            subprocess.run(["git", "-C", str(exec_repo), "commit", "-q", "-m", "init"], check=True)
+            exec_db = exec_repo / ".code-graph" / "graph.sqlite"
+            os.chmod(exec_parent, 0o111)
+            try:
+                if os.geteuid() != 0:
+                    with self.assertRaises(PermissionError):
+                        bad_fd = os.open(
+                            exec_parent,
+                            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+                        )
+                        os.close(bad_fd)
+                res_exec = CG.ensure_fresh(exec_repo, exec_db, refresh=True)
+                self.assertEqual(res_exec["action"], "rebuilt")
+                res_exec2 = CG.ensure_fresh(exec_repo, exec_db, refresh=True)
+                self.assertEqual(res_exec2["action"], "up_to_date")
+                with CG.CodeGraphQuery(exec_repo, db_path=exec_db, refresh=True) as g_exec:
+                    self.assertIsNotNone(
+                        g_exec.conn.execute("SELECT 1 FROM nodes WHERE id = 'file:hello.md'").fetchone()
+                    )
+            finally:
+                os.chmod(exec_parent, 0o755)
 
     def test_active_sqlite_inodes_protected_across_caches_and_toctou_never_closes_fd(self):
         # Race-free second cache: while tracked cache A is open in this process,
