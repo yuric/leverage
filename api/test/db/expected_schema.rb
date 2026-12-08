@@ -190,6 +190,8 @@ module ExpectedSchema
         # the projects it may read.
         "may_read_board" => bool("false"),
         "board_project_ids" => col("uuid[]", default: "'{}'::uuid[]"),
+        # FR-211 (proposed): Add outward actions, off for every seat.
+        "may_add_actions" => bool("false"),
         # FR-207 to FR-209 (ADR 0042): Manage agents (null for the default
         # limits, false for off, or custom limits) and the seat that added
         # this one.
@@ -308,7 +310,9 @@ module ExpectedSchema
         "extra_rounds" => int(default: "0"),
         "credential_id" => uuid(null: true),
         "resume_pending_since" => time,
-        "content_deleted_at" => time
+        "content_deleted_at" => time,
+        # FR-211 (proposed): the task an agent's task was added from.
+        "added_from_task_id" => uuid(null: true)
       ).merge(STAMPS),
       indexes: [
         idx("workspace_id"),
@@ -469,7 +473,12 @@ module ExpectedSchema
         # and, from its receipt, the app's address.
         "image_digest" => text(null: true),
         "grant_id" => text(null: true),
-        "app_address" => text(null: true)
+        "app_address" => text(null: true),
+        # FR-211, FR-212 (proposed): the seat that added the action, its
+        # advisory condition and the builder's evidence of its latest start.
+        "added_by_seat_id" => uuid(null: true),
+        "condition" => text(null: true),
+        "start_evidence" => jsonb(null: true)
       ),
       indexes: [ idx("workspace_id"), idx("task_id", "position", unique: true), idx("approval_job_id") ],
       foreign_keys: [ fk("workspace_id", "workspaces"), fk("task_id", "tasks"), fk("approval_job_id", "jobs") ]

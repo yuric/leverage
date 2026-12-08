@@ -76,6 +76,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     "remove_tag" => :remove_tag,
     "resolve_task_tag" => :resolve_task_tag,
     "offer_blocked_task_again" => :offer_blocked_task_again,
+    "remove_wait" => :remove_wait,
     "resolve_tag" => :resolve_tag,
     "downgrade_tag" => :downgrade_tag,
     "add_task_comment" => :add_task_comment,
@@ -629,6 +630,14 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   def resolve_task_tag = tag_call({})
   def resolve_tag = tag_call({ "evidence" => { "kind" => "note", "value" => "The example worked." } }, holder: true)
   def downgrade_tag = tag_call({ "reason" => "Work can proceed." }, holder: true)
+
+  def remove_wait
+    cancelled = @scenario.task(state: "cancelled")
+    task = @scenario.task(state: "ready")
+    TaskTag.create!(workspace_id: task.workspace_id, task_id: task.id, kind: "wait", target_task_id: cancelled.id,
+      added_at: @scenario.database_now, added_by_kind: "owner")
+    owner_call(ids: { "id" => task.id })
+  end
 
   def offer_blocked_task_again
     task = working_task

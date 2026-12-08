@@ -57,10 +57,11 @@ module Leverage
         now = WorkspaceLock.clock if reclaim_waits.any?
         access = access_details(workspace_id, items)
         stops = action_stop_details(workspace_id, items)
+        approvals = approval_details(workspace_id, items)
         solutions = InboxSolutions.new(workspace_id, items.map(&:first))
         items.map do |item, seq|
           shape = Shapes.inbox_item(item, seq)
-          detail = access[item.hold_id] || stops[item.hold_id]
+          detail = access[item.hold_id] || stops[item.hold_id] || approvals[item.id]
           shape[:detail] = detail if detail
           if item.kind == COUNTED
             shape[:facts] = item.facts.merge("waiting_checks" => count)
@@ -95,6 +96,23 @@ module Leverage
           .joins("INNER JOIN jobs ON jobs.id = actions.approval_job_id AND jobs.workspace_id = actions.workspace_id")
           .where(jobs: { kind: "approval", state: "finished" }).pluck("holds.id", "jobs.result")
           .filter_map { |id, result| [ id, result["reason"] ] if result&.fetch("decision", nil) == "stop" }.to_h
+      end
+
+      # FR-211, FR-212: an Approval item names the seat that added its
+      # action, and shows its condition with the fixed words under it.
+      def approval_details(workspace_id, items)
+        ids = items.filter_map { |item, _seq| item.facts["action_id"] if item.kind == "approval" }
+        return {} if ids.empty? || !AgentActions.columns?
+
+        actions = Action.where(workspace_id: workspace_id, id: ids)
+          .where("added_by_seat_id IS NOT NULL OR condition IS NOT NULL").index_by(&:id)
+        return {} if actions.empty?
+
+        names = Seat.where(workspace_id: workspace_id, id: actions.values.map(&:added_by_seat_id)).pluck(:id, :name).to_h
+        items.each_with_object({}) do |(item, _seq), details|
+          action = actions[item.facts["action_id"]] if item.kind == "approval"
+          details[item.id] = AgentActions.approval_detail(action, seat_name: names[action.added_by_seat_id]) if action
+        end
       end
 
       def offerable_tasks(workspace_id, items)

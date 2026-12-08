@@ -22,7 +22,7 @@ enum RealRuleCheck {
 
     static var provider: Provider? {
         environment["LEVERAGE_RULE_CHECK_PROVIDER"].flatMap(Provider.init(rawValue:))
-            .flatMap { [.claude, .codex, .gemini].contains($0) ? $0 : nil }
+            .flatMap { [.claude, .codex, .gemini, .grok].contains($0) ? $0 : nil }
     }
 
     /// The stand-in path: the script was given a copy of the stand-ins.
@@ -114,8 +114,9 @@ struct RealRuleCheckTests {
             environment[EnvironmentKeys.path] = "/usr/bin:/bin"
             environment[EnvironmentKeys.home] = try folder.folder("home").path
             environment[EnvironmentKeys.toolDir] = standIns.appendingPathComponent("bin").path
-            if provider == .gemini {
-                try Data("signed in\n".utf8).write(to: standIns.appendingPathComponent("state/signed-in-agy"))
+            // Antigravity and Grok Build keep one sign-in for the Mac.
+            if let sharedSignIn = [Provider.gemini: "agy", .grok: "grok"][provider] {
+                try Data("signed in\n".utf8).write(to: standIns.appendingPathComponent("state/signed-in-\(sharedSignIn)"))
             } else {
                 let account = try folder.folder("account")
                 try Data("signed in\n".utf8).write(to: account.appendingPathComponent(".standin-signed-in"))

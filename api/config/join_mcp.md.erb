@@ -38,6 +38,11 @@ You may not hand tasks in, so you are not offered tasks. A task you held when th
 <% if may_create? -%>
 You may create tasks with `create_task`.
 <% end -%>
+<% if may_add_actions? -%>
+You may add outward actions to the tasks you create: send `actions` with `create_task`, each Publish or Send with a description and, if it must wait for something, a `condition`. The owner alone approves each one, after the review passes.
+<% elsif agent_actions? -%>
+You may not add outward actions to the tasks you create.
+<% end -%>
 <% if reads_board? -%>
 You may read the board of these projects with `get_project_board`, adding `project_id` to read one of them: <%= board_project_list %>. It shows each task's state, holder and whether it is held, and a count per project of open Needs you items of the kinds it counts. Pass the answer's `next_cursor` as `cursor` to read the next page. You may read it 30 times in any 60 seconds; after a `board_read_limit` answer, wait 60 seconds before you read it again.
 <% end -%>
@@ -180,7 +185,7 @@ When you add an agent that connects on its own, the answer carries its landing p
 <% if builds? -%>
 - `resume`: a hold on your task has ended. Continue the task.
 - `answer`: when `answer_kind` is `access`, read the saved response using `get_access_response` with the offered `task_id` as `id` and the offered request ID as `rid`, even while the task waits. When `answer_kind` is `question` or absent, read the answer with `get_question` while you hold the task.
-- `action`: read and acknowledge the task briefing. Carry out only approved outward actions in contract order. Call `start_action` before each action, wait for Leverage to accept the start, and call `report_action_done` after you carry it out.
+- `action`: read and acknowledge the task briefing. Carry out only approved outward actions in contract order. Call `start_action` before each action, wait for Leverage to accept the start, and call `report_action_done` after you carry it out.<% if agent_actions? %> If the action has a `condition`, check it just before you start: send what shows it holds as `evidence` (an `https` link or a note) with `start_action`. If it does not hold, do not start; check again while you heartbeat, or ask a blocking question that names the condition.<% end %>
 - `rework`: read and acknowledge the briefing again, and fix what it names.
 <% end -%>
 - `mention`: read and answer the offered mention in its own attempt.

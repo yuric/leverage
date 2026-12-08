@@ -30,7 +30,8 @@ struct ReplyIsolationTranslationTests {
             ["-p", prompt, "--output-format", "json", "--print-timeout", "120s", "--model", "model-x", "--effort", "high"]
         case "grok":
             // Plan mode: answered one maintainer run, not verified.
-            ["-p", prompt, "--cwd", folder, "--permission-mode", "plan", "-m", "model-x"]
+            ["-p", prompt, "--cwd", folder, "--output-format", "json", "--permission-mode", "plan",
+             "-m", "model-x"]
         default:
             []
         }

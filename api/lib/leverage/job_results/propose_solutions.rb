@@ -11,7 +11,7 @@ module Leverage
       def acceptable?(ctx, job, answer)
         item = SolutionJobs.current_item(job)
         selected = answer.fetch("recommended_choice")
-        return false unless item && selected != "other"
+        return false unless item && selected != "other" && selected != InboxSolutions.unrecommended_choice(item)
 
         solutions = InboxSolutions.new(job.workspace_id, [ item ])
         return false unless solutions.options(item).any? { |option| option.fetch(:choice) == selected }
@@ -31,6 +31,9 @@ module Leverage
 
         params = values["agent"] || values["contract"]
         return true unless params
+        # FR-212: a suggested contract keeps every action an agent added as
+        # it is: kind, description and condition.
+        return false if values.key?("contract") && AgentActions.touches_marked?(Task.find(job.task_id), values["contract"]["actions"])
 
         # The editors share these read-only checks with their command entries.
         # Only the owner's later pick can run the gate or perform the command.

@@ -224,6 +224,8 @@ class BackupRestoreTest < CommittingTestCase
 
   # Restoring a pre-Imaginarium dump exercises each subsequent schema upgrade.
   NEWEST_MIGRATION = "20261207150000".freeze # AddAgentManagement
+  AGENT_ACTIONS_MIGRATION = "20261207140000".freeze # AddAgentOutwardActions
+  WAIT_TAGS_MIGRATION = "20261207130000".freeze # AllowWaitTaskTags
   BOARD_READ_MIGRATION = "20261207120000".freeze # AddBoardReadToSeats
   TASK_RUNS_MIGRATION = "20261204120000".freeze # CreateTaskRuns
   FAILED_MENTION_ENDING_MIGRATION = "20261203120000".freeze # AllowFailedMentionAttemptEnding
@@ -253,6 +255,12 @@ class BackupRestoreTest < CommittingTestCase
     ALTER TABLE workspaces DROP CONSTRAINT workspaces_plan_agents_count,
       DROP COLUMN plan_agents_count, DROP COLUMN plan_agents_count_sent_at;
     ALTER TABLE seats DROP COLUMN manage_agents, DROP COLUMN added_by_seat_id;
+    ALTER TABLE actions DROP CONSTRAINT actions_condition_length, DROP CONSTRAINT actions_deploy_is_the_owners,
+      DROP COLUMN added_by_seat_id, DROP COLUMN condition, DROP COLUMN start_evidence;
+    ALTER TABLE seats DROP COLUMN may_add_actions;
+    ALTER TABLE tasks DROP COLUMN added_from_task_id;
+    ALTER TABLE task_tags DROP CONSTRAINT task_tags_wait_names_a_task, DROP CONSTRAINT task_tags_kind,
+      ADD CONSTRAINT task_tags_kind CHECK (kind IN ('blocked', 'warning'));
     DROP TABLE board_read_counts;
     ALTER TABLE seats DROP COLUMN may_read_board, DROP COLUMN board_project_ids;
     DROP TABLE task_run_entries, task_runs;
@@ -296,7 +304,7 @@ class BackupRestoreTest < CommittingTestCase
     ALTER TABLE tasks DROP CONSTRAINT tasks_imaginarium_source,
       DROP COLUMN imaginarium_entry_id, DROP COLUMN imaginarium_catalog_version;
     DELETE FROM schema_migrations WHERE version IN
-      ('#{NEWEST_MIGRATION}', '#{BOARD_READ_MIGRATION}', '#{TASK_RUNS_MIGRATION}', '#{FAILED_MENTION_ENDING_MIGRATION}', '#{IMAGE_TOOL_MIGRATION}', '#{MENTION_RUN_CEILING_MIGRATION}', '#{MENTION_CREDENTIAL_MIGRATION}', '#{ANALYTICS_INDEX_MIGRATION}', '#{HOSTED_APPS_MIGRATION}', '#{FLOOR_INDEX_MIGRATION}', '#{DIRECTING_VIEWS_MIGRATION}', '#{DIRECTING_CHAT_MIGRATION}', '#{DIRECTING_SOLUTIONS_MIGRATION}', '#{DIRECTING_TASK_MIGRATION}',
+      ('#{NEWEST_MIGRATION}', '#{AGENT_ACTIONS_MIGRATION}', '#{WAIT_TAGS_MIGRATION}', '#{BOARD_READ_MIGRATION}', '#{TASK_RUNS_MIGRATION}', '#{FAILED_MENTION_ENDING_MIGRATION}', '#{IMAGE_TOOL_MIGRATION}', '#{MENTION_RUN_CEILING_MIGRATION}', '#{MENTION_CREDENTIAL_MIGRATION}', '#{ANALYTICS_INDEX_MIGRATION}', '#{HOSTED_APPS_MIGRATION}', '#{FLOOR_INDEX_MIGRATION}', '#{DIRECTING_VIEWS_MIGRATION}', '#{DIRECTING_CHAT_MIGRATION}', '#{DIRECTING_SOLUTIONS_MIGRATION}', '#{DIRECTING_TASK_MIGRATION}',
        '#{RUN_SPEND_CEILING_MIGRATION}', '#{SINGLE_LOGIN_MIGRATION}', '#{IMAGINARIUM_CATALOG_MIGRATION}', '#{ADOPTION_LIMIT_MIGRATION}',
        '#{LEASE_BUDGET_MIGRATION}', '#{ADOPTION_ATTEMPTS_MIGRATION}', '#{HOSTED_LEASE_MIGRATION}',
        '#{HOSTED_BINDING_MIGRATION}', '#{AGENT_RESTART_MIGRATION}', '#{COMMENTS_MIGRATION}',
@@ -347,18 +355,20 @@ class BackupRestoreTest < CommittingTestCase
 
   def assert_directing_schema_restored
     db = ActiveRecord::Base.lease_connection
-    [ DIRECTING_TASK_MIGRATION, DIRECTING_SOLUTIONS_MIGRATION, DIRECTING_CHAT_MIGRATION, DIRECTING_VIEWS_MIGRATION, FLOOR_INDEX_MIGRATION, MENTION_CREDENTIAL_MIGRATION, MENTION_RUN_CEILING_MIGRATION, IMAGE_TOOL_MIGRATION, FAILED_MENTION_ENDING_MIGRATION, TASK_RUNS_MIGRATION, BOARD_READ_MIGRATION, NEWEST_MIGRATION ].each do |version|
+    [ DIRECTING_TASK_MIGRATION, DIRECTING_SOLUTIONS_MIGRATION, DIRECTING_CHAT_MIGRATION, DIRECTING_VIEWS_MIGRATION, FLOOR_INDEX_MIGRATION, MENTION_CREDENTIAL_MIGRATION, MENTION_RUN_CEILING_MIGRATION, IMAGE_TOOL_MIGRATION, FAILED_MENTION_ENDING_MIGRATION, TASK_RUNS_MIGRATION, BOARD_READ_MIGRATION, WAIT_TAGS_MIGRATION, AGENT_ACTIONS_MIGRATION, NEWEST_MIGRATION ].each do |version|
       assert_includes migration_versions, version
     end
     tables = %w[task_tags tag_release_exclusions access_requests access_responses inbox_notes
                 chat_messages mentions mention_attempts seat_capabilities labels task_labels views task_runs task_run_entries
                 board_read_counts]
     tables.each { |table| assert db.table_exists?(table), "#{table} is missing from the restore" }
-    { tasks: %w[delegate_seat_id state_changed_at], questions: %w[solutions],
+    { tasks: %w[delegate_seat_id state_changed_at added_from_task_id], questions: %w[solutions],
+      actions: %w[added_by_seat_id condition start_evidence],
       comments: %w[content_deleted_at], jobs: %w[item_revision], mentions: %w[rearm_required],
       mention_attempts: %w[credential_id run_ceiling_reached], task_tags: %w[content_deleted_at],
       inbox_items: %w[revision recommended_choice recommendation_reason suggested_value content_deleted_at],
-      workspaces: %w[default_views_seeded_at], seats: %w[may_read_board board_project_ids] }.each do |table, columns|
+      workspaces: %w[default_views_seeded_at plan_agents_count plan_agents_count_sent_at],
+      seats: %w[may_add_actions may_read_board board_project_ids manage_agents added_by_seat_id] }.each do |table, columns|
       columns.each { |column| assert db.column_exists?(table, column), "#{table}.#{column} is missing from the restore" }
     end
     assert db.index_exists?(:events, %i[workspace_id type subject_id])
@@ -371,6 +381,8 @@ class BackupRestoreTest < CommittingTestCase
     assert_includes check, "image_tool", "FR-038: the restore lets a seat declare an image tool"
     ending = db.select_value("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'mention_attempts_ending_kind'")
     assert_includes ending, "failed", "FR-128: the restore lets a seat end its attempt as failed"
+    kinds = db.select_value("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'task_tags_kind'")
+    assert_includes kinds, "wait", "FR-222: the restore lets a task carry a Wait tag"
   end
 
   # A dump carries the schema of the day it was made, and the replay test

@@ -7,15 +7,22 @@ module Leverage
       # Refused forbidden, before its body is read, for a seat without
       # Create tasks and for a seat the owner has turned off (UX-13c): Off
       # stops a seat from starting work as it stops its claims. A paused
-      # seat may still add a task.
+      # seat may still add a task. A body that names actions is refused
+      # invalid while the switch of FR-210 is off, and forbidden from a seat
+      # without Add outward actions (FR-211); while the switch is on the
+      # task records the task it was added from.
       class CreateTask < AddTask
         def load(ctx)
           @seat = Seat.find_by(workspace_id: ctx.workspace.id, id: ctx.request.caller_id, removed_at: nil)
           raise NotFound, "No such seat" unless @seat
 
+          body = ctx.request.params
+          # FR-210: refused as the request schema refused it before the
+          # field existed, before any permission is read.
+          raise Invalid, "Outward actions are not taken in an agent's Add task on this server." if
+            body.key?("actions") && !AgentActions.enabled?
           return unless creator?
 
-          body = ctx.request.params
           params = body.slice("title", "details", "priority", "project_id", "work_reference", "tags", "label_names")
           if body.key?("mention_id")
             load_request(ctx, body["mention_id"], body["attempt_id"], params)
@@ -31,10 +38,12 @@ module Leverage
           end
           load_task(ctx, params)
           @contract = body.slice("title", "details", "criteria", "work_reference")
+          load_actions(body) if body.key?("actions")
         end
 
         def refusals(ctx)
           return [ "forbidden" ] unless creator?
+          return [ "forbidden" ] if @actions_forbidden
 
           return [ "invalid_state" ] if @invalid_request
 
@@ -47,6 +56,8 @@ module Leverage
         def perform(ctx)
           super
           id = @result.fetch("task_id")
+          origin = AgentActions.origin_task_id(@seat, @work)
+          Task.where(id: id).update_all(added_from_task_id: origin) if origin
           if @task_request
             @task_request.update!(requested_task_id: id)
             task = Task.find(id)
@@ -59,6 +70,20 @@ module Leverage
         end
 
         private
+
+        # FR-210, FR-211: outward actions in an agent's Add task, only while
+        # the switch is on and from a seat with Add outward actions; they are
+        # written by the same Complete contract, with the seat's mark. While
+        # the switch is off load refuses the body invalid, as it was refused
+        # before the field existed, so that nothing changes (FR-210 names
+        # forbidden).
+        def load_actions(body)
+          @actions_forbidden = !@seat.may_add_actions
+          return if @actions_forbidden
+
+          AgentActions.check_inputs!(nil, body["actions"], agent: true)
+          @contract["actions"] = body["actions"]
+        end
 
         # A request that names its attempt (FR-128) is taken only while that
         # attempt is the open one: under the workspace lock, so a proposal of

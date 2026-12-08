@@ -650,12 +650,28 @@ struct AddTaskModelTests {
 
     // MARK: rule checks (RD-27, RM-3)
 
-    nonisolated private static func rules(acceptance: Bool? = nil, provider: Bool? = nil) -> RulesList {
+    nonisolated private static func rules(acceptance: Bool? = nil, provider: Bool? = nil, waitTags: Bool = false) -> RulesList {
         var rows: [RuleRow] = []
         if let acceptance { rows.append(Fixtures.ruleRow(key: "acceptance_criteria", name: "Every task needs acceptance criteria", enabled: acceptance)) }
         if let provider { rows.append(Fixtures.ruleRow(key: "different_provider_review", name: "A different provider reviews every task", enabled: provider)) }
         rows.append(Fixtures.ruleRow(key: "specific_details", name: "Every task needs specific details"))
-        return RulesList(rules: rows)
+        return RulesList(rules: rows, waitTagsOffered: waitTags)
+    }
+
+    @Test("the form offers Wait only when the rules read says the server accepts it")
+    func waitFollowsTheRulesRead() async {
+        let on = scripted()
+        on.script { $0.listRules = { Self.rules(waitTags: true) } }
+        let offered = makeModel(on)
+        #expect(offered.waitTagsOffered == false)
+        await offered.loadRules()
+        #expect(offered.waitTagsOffered)
+
+        let off = scripted()
+        off.script { $0.listRules = { Self.rules() } }
+        let hidden = makeModel(off)
+        await hidden.loadRules()
+        #expect(hidden.waitTagsOffered == false)
     }
 
     @Test("a save that answers pending closes the sheet: a check is looking at the details")

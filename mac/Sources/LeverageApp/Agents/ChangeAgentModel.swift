@@ -49,6 +49,11 @@ final class ChangeAgentModel {
     var strengthRank: Int
     var enabled: Bool
     var permissions: SeatPermissions
+    /// Add outward actions (FR-211), as the seat has it now.
+    var mayAddActions: Bool
+    /// Whether the roster read said the server's switch is on: only then is
+    /// the toggle shown and a change sent (FR-210).
+    let offersAddActions: Bool
     /// The board read, prefilled from the seat; shown only while offered (FR-213).
     var boardRead: BoardReadPermission
     let boardReadOffered: Bool
@@ -78,8 +83,10 @@ final class ChangeAgentModel {
     init(
         api: any OwnerAPI, seat: Seat, credentials: [ConnectAgentModel.CredentialChoice], holdsTask: Bool = false,
         onChanged: @escaping @MainActor () async -> Void, tables: ProviderTables = .generated,
-        boardReadOffered: Bool = false, offersManageAgents: Bool = false
+        agentActionsEnabled: Bool? = nil, boardReadOffered: Bool = false, offersManageAgents: Bool = false
     ) {
+        offersAddActions = agentActionsEnabled == true
+        mayAddActions = seat.mayAddActions ?? false
         self.boardReadOffered = boardReadOffered
         boardRead = seat.boardRead ?? BoardReadPermission()
         self.offersManageAgents = offersManageAgents
@@ -245,6 +252,7 @@ final class ChangeAgentModel {
             credentialID: login,
             enabled: enabled != seat.enabled ? enabled : nil,
             permissions: permissions != seat.permissions ? permissions : nil,
+            mayAddActions: offersAddActions && mayAddActions != (seat.mayAddActions ?? false) ? mayAddActions : nil,
             boardRead: boardReadOffered && boardRead != (seat.boardRead ?? BoardReadPermission()) ? boardRead : nil,
             manageAgents: manageSetting)
         return request == ChangeSeatRequest() ? nil : request

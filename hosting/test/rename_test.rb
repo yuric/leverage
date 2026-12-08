@@ -431,9 +431,9 @@ class RenameTest < Minitest::Test
                                  { "action_id" => World::ACTION, "prefix" => "apple-pie", "rename_sequence" => 10, "allow_brand" => true }))
   end
 
-  # A short name with a blocked word is refused for a new app's grant and
-  # as a rename's prefix.
-  def test_a_short_name_with_a_blocked_word_is_refused_for_a_new_app_and_a_rename
+  # The check is a new app's too: a short name a rename's prefix would be
+  # refused for is refused when the grant is asked for.
+  def test_a_new_apps_short_name_is_held_to_the_check
     # bankside-cafe and blog-index were refused here before D51b; they now
     # pass (test_a_prefix_holding_a_blocked_word_is_refused).
     %w[piggy-bank my-wallet apple-pie-recipes].each_with_index do |short_name, i|

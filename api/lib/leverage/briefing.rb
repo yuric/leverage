@@ -265,7 +265,7 @@ module Leverage
       { "id" => row.id, "task_id" => row.task_id, "kind" => row.kind, "description" => row.description.to_s,
         "state" => row.state, "approved_by_kind" => row.approved_by_kind, "approved_by_id" => row.approved_by_id,
         "approved_at" => approval&.at&.utc&.iso8601(6), "position" => row.position,
-        "stopped_by_rule_check_id" => checks[stop&.cause_id] }
+        "stopped_by_rule_check_id" => checks[stop&.cause_id] }.merge(AgentActions.read_fields(row))
     end
 
     def criterion_json(criterion, evidence)

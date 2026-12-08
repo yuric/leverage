@@ -51,6 +51,7 @@ module Leverage
           Actions.revoke_open(ctx, @task)
           Holds.open_holds(@task).each { |hold| Holds.close(ctx, hold: hold, task: @task, choice: "cancel") }
           InboxItems.cancel_for_task(ctx, @task)
+          WaitCancelled.after_cancel(ctx, @task, cancelled)
           @result = nil
         end
 

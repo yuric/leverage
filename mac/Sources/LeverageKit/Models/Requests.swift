@@ -39,12 +39,39 @@ public struct CriterionInput: Codable, Equatable, Sendable {
 
 /// `ActionInput`: an outward action as the contract form sends it.
 public struct ActionInput: Codable, Equatable, Sendable {
+    /// The existing action this one is, so the server keeps its row and who
+    /// added it (FR-211); nil for an action the owner adds in the form.
+    public let id: UUID?
     public let kind: ActionKind
     public let description: String
+    /// The action's advisory condition; nil when it has none (FR-212).
+    public let condition: String?
 
-    public init(kind: ActionKind, description: String) {
+    public init(kind: ActionKind, description: String, id: UUID? = nil, condition: String? = nil) {
+        self.id = id
         self.kind = kind
         self.description = description
+        self.condition = condition
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, description, condition
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id)
+        kind = try container.decode(ActionKind.self, forKey: .kind)
+        description = try container.decode(String.self, forKey: .description)
+        condition = try container.decodeIfPresent(String.self, forKey: .condition)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(id, forKey: .id)
+        try container.encode(kind, forKey: .kind)
+        try container.encode(description, forKey: .description)
+        try container.encodeIfPresent(condition, forKey: .condition)
     }
 }
 
@@ -180,6 +207,8 @@ public struct ConnectSeatRequest: Encodable, Equatable, Sendable {
     /// its own.
     public let credentialID: UUID?
     public let permissions: SeatPermissions?
+    /// Add outward actions (FR-211): sent only while the server's switch is on.
+    public let mayAddActions: Bool?
     /// Sent only while the server offers the board read (FR-213).
     public let boardRead: BoardReadPermission?
     /// Manage agents (FR-207): `.keep` is not sent, so the server gives the
@@ -192,8 +221,9 @@ public struct ConnectSeatRequest: Encodable, Equatable, Sendable {
     public init(
         name: String, role: SeatRole, provider: Provider? = nil, model: String? = nil, effort: String? = nil,
         strengthRank: Int? = nil, credentialID: UUID? = nil, permissions: SeatPermissions? = nil,
-        boardRead: BoardReadPermission? = nil, manageAgents: Setting<ManageAgents> = .keep
+        mayAddActions: Bool? = nil, boardRead: BoardReadPermission? = nil, manageAgents: Setting<ManageAgents> = .keep
     ) {
+        self.mayAddActions = mayAddActions
         self.boardRead = boardRead
         self.manageAgents = manageAgents
         self.name = name
@@ -212,6 +242,7 @@ public struct ConnectSeatRequest: Encodable, Equatable, Sendable {
         case manageAgents = "manage_agents"
         case strengthRank = "strength_rank"
         case credentialID = "credential_id"
+        case mayAddActions = "may_add_actions"
         case boardRead = "board_read"
     }
 
@@ -226,6 +257,7 @@ public struct ConnectSeatRequest: Encodable, Equatable, Sendable {
         try container.encode(strengthRank, forKey: .strengthRank)
         try container.encodeID(credentialID, forKey: .credentialID)
         try container.encodeIfPresent(permissions, forKey: .permissions)
+        try container.encodeIfPresent(mayAddActions, forKey: .mayAddActions)
         try container.encodeIfPresent(boardRead, forKey: .boardRead)
         try manageAgents.write(to: &container, forKey: .manageAgents)
     }
@@ -498,6 +530,8 @@ public struct ChangeSeatRequest: Encodable, Equatable, Sendable {
     public var credentialID: Setting<UUID>
     public var enabled: Bool?
     public var permissions: SeatPermissions?
+    /// Add outward actions (FR-211): nil leaves it as it was.
+    public var mayAddActions: Bool?
     /// The whole set, sent only when it changed (FR-213).
     public var boardRead: BoardReadPermission?
     /// Manage agents (FR-207): `.set` gives its limits, `.clear` turns it off,
@@ -508,8 +542,9 @@ public struct ChangeSeatRequest: Encodable, Equatable, Sendable {
         name: String? = nil, role: SeatRole? = nil, model: Setting<String> = .keep,
         effort: Setting<String> = .keep, strengthRank: Setting<Int> = .keep,
         credentialID: Setting<UUID> = .keep, enabled: Bool? = nil, permissions: SeatPermissions? = nil,
-        boardRead: BoardReadPermission? = nil, manageAgents: Setting<ManageAgents> = .keep
+        mayAddActions: Bool? = nil, boardRead: BoardReadPermission? = nil, manageAgents: Setting<ManageAgents> = .keep
     ) {
+        self.mayAddActions = mayAddActions
         self.boardRead = boardRead
         self.manageAgents = manageAgents
         self.name = name
@@ -527,6 +562,7 @@ public struct ChangeSeatRequest: Encodable, Equatable, Sendable {
         case manageAgents = "manage_agents"
         case strengthRank = "strength_rank"
         case credentialID = "credential_id"
+        case mayAddActions = "may_add_actions"
         case boardRead = "board_read"
     }
 
@@ -545,6 +581,7 @@ public struct ChangeSeatRequest: Encodable, Equatable, Sendable {
         }
         try container.encodeIfPresent(enabled, forKey: .enabled)
         try container.encodeIfPresent(permissions, forKey: .permissions)
+        try container.encodeIfPresent(mayAddActions, forKey: .mayAddActions)
         try container.encodeIfPresent(boardRead, forKey: .boardRead)
     }
 }

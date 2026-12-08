@@ -28,7 +28,7 @@ enum CredentialsCopy: OwnerFacingCopy {
     // The pop-up's two steps.
     case sheetTitle, stepPick, stepName
     case nameLabel, namePlaceholder, nameHint, nameRequired
-    case added, back, cancel, signIn, retry
+    case added, addedOnePerMac, back, cancel, signIn, retry
 
     // The check list and what it waits for.
     case checkInstalled, checkSignedIn, checkAnswers
@@ -39,7 +39,7 @@ enum CredentialsCopy: OwnerFacingCopy {
     case installCheckingStatus, installQueued, installQueuedCheckStatus, installQueuedRetry, installPendingRetry
     case installStatusRetry, installRequestMissing, installCantAfterFailure
     case installExecutableMissing, installVersionFailed, installExecutionFailed, installExecutionTimedOut
-    case manualCommand, manualArchive, manualRecheck, manualContinues, copyCommand, copyLink, copyShortcut, installCopied
+    case manualCommand, manualVendorScript, manualArchive, manualRecheck, manualContinues, copyCommand, copyLink, copyShortcut, installCopied
 
     // One line for a check that failed.
     case failNotInstalled, failNotSignedIn, failNoAnswer, failRejected, failUnreachable, failTimedOut, failedGeneric
@@ -121,6 +121,7 @@ enum CredentialsCopy: OwnerFacingCopy {
         case .nameHint: "When you choose Sign in, we check that the {provider} tool is installed, signed in and answering."
         case .nameRequired: "Give it a name."
         case .added: "Added"
+        case .addedOnePerMac: "{provider} takes one login per Mac, and this Mac has it."
         case .back: "Back"
         case .cancel: "Cancel"
         case .signIn: "Sign in"
@@ -153,13 +154,14 @@ enum CredentialsCopy: OwnerFacingCopy {
         case .installRequestMissing: "The install request is no longer available. Retry install."
         case .installStillWaiting: "Leverage stopped waiting for the installer. You can check its status."
         case .installStatusUnavailable: "Leverage couldn’t check the installer. Check its status to try again."
-        case .installAddressRejected: "Leverage refused the installer download address."
+        case .installAddressRejected: "Leverage refused the download: its address or its signature is not the vendor’s."
         case .installDownloadFailed: "Leverage couldn’t download the installer. Check your connection and try again."
         case .installExecutableMissing: "The installer finished, but Leverage couldn’t find the executable."
         case .installVersionFailed: "Leverage found the executable, but its version check failed."
         case .installExecutionFailed: "Leverage couldn’t prepare or run the installer."
         case .installExecutionTimedOut: "The installer took too long to run."
         case .manualCommand: "Or paste this command into Terminal."
+        case .manualVendorScript: "Or paste the vendor’s own command into Terminal. Unlike Install, the vendor’s script may also change your shell’s startup file and add other command names."
         case .manualContinues: "Leverage continues when it finds the tool."
         case .manualRecheck: "After installing, choose Retry next to Cancel to check the tool again."
         case .manualArchive: "Download and unpack the archive, then put {program} in ~/.local/bin as {executable} and make it executable."

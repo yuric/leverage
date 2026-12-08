@@ -28,3 +28,5 @@ postgres://app:p@ss@db.example.invalid
 postgres://app:s3cretpass@db.example.invalid
 postgres://app:s3cretpass@db.example.invalid:5432
 postgres://app:s3cretpass@db.example.invalid:5432/x
+# HostedSubscriptionClientTests: an invoice link with user info, which the client must refuse.
+https://u:p@invoice.stripe.com

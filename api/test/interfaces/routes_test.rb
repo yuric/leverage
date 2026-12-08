@@ -98,7 +98,7 @@ class RoutesTest < ActiveSupport::TestCase
       MILESTONE_7.keys +
       %w[add_comment add_task_comment get_agent_floor search_workspace add_inbox_note get_inbox_navigation
         get_access_response save_access_response declare_capabilities add_tag change_tag remove_tag resolve_task_tag
-        offer_blocked_task_again resolve_tag downgrade_tag get_project_board] + HOSTED_APPS + DIRECTING_CHAT + DIRECTING_VIEWS +
+        offer_blocked_task_again resolve_tag downgrade_tag get_project_board remove_wait] + HOSTED_APPS + DIRECTING_CHAT + DIRECTING_VIEWS +
       RUN_TRANSCRIPTS + AGENT_MANAGEMENT
     assert_equal (expected + %w[get_owner_identity exchange_hosted_session get_imaginarium_catalog get_workspace_export
       list_helper_credentials]).sort, RouteTable::ROUTES.keys.sort

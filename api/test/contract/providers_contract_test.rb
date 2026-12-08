@@ -342,14 +342,51 @@ class ProvidersContractTest < Minitest::Test
     end
   end
 
-  def test_a_script_installers_documentation_names_its_catalog_command
+  # An installer is installed from what its vendor documents. The schema
+  # allows none (Add credential then asks the owner to install the tool);
+  # in this release every command-line harness's tool has one, Grok
+  # Build's included (owner ruling, 2026-12-07).
+  def test_an_installer_is_documented_and_this_releases_harnesses_have_one
+    harnesses.each do |name, harness|
+      next if harness.dig("tool", "installer").nil?
+
+      assert_equal "documented", harness.dig("sources", "tool.installer", "evidence"), name
+    end
+    with_installer = harnesses.select { |_, harness| harness.dig("tool", "installer") }.keys.sort
+    assert_equal %w[agy claude_code codex grok opencode], with_installer
+  end
+
+  # The command Add credential offers to copy is the vendor's documented one.
+  def test_an_installers_documentation_names_its_manual_command
     harnesses.each_value do |harness|
       installer = harness.dig("tool", "installer")
-      next unless installer && installer["kind"] == "script"
+      command = case installer&.fetch("kind")
+      when "script" then "curl -fsSL #{installer.fetch('url')} | #{File.basename(installer.fetch('shell'))}"
+      when "binary" then "curl -fsSL #{installer.fetch('manual_script')} | bash"
+      end
+      next unless command
 
-      command = "curl -fsSL #{installer.fetch('url')} | #{File.basename(installer.fetch('shell'))}"
       assert_includes harness.dig("sources", "tool.installer", "note"), command
     end
+  end
+
+  # A binary installer fetches only from its own hosts, and its program's
+  # address names the version it fetched.
+  def test_a_binary_installer_fetches_only_from_its_hosts
+    harnesses.each do |name, harness|
+      installer = harness.dig("tool", "installer")
+      next unless installer && installer["kind"] == "binary"
+
+      addresses = [ installer.fetch("url"), installer.fetch("binary_url").sub("{version}", "1.0.0"),
+                    installer.fetch("manual_script") ]
+      addresses.each do |address|
+        host = address[%r{\Ahttps://([a-z0-9.-]+)/}, 1]
+        refute_nil host, "#{name}: #{address} is not HTTPS"
+        assert_includes installer.fetch("allowed_hosts"), host, name
+      end
+      assert_includes installer.fetch("binary_url"), "{version}", name
+    end
+    assert_equal "5Y6N3AJ54S", harnesses.fetch("grok").dig("tool", "installer", "signing_team")
   end
 
   def test_every_fact_cites_its_source_and_every_source_names_a_fact
@@ -404,6 +441,32 @@ class ProvidersContractTest < Minitest::Test
     [ "/opt/grok/bin", "../grok/bin", ".grok/../../bin", "..", ".", "./bin", "bin/", "~/.grok/bin", "a//b", "" ].each do |folder|
       doctored = descriptor.merge("tool" => descriptor["tool"].merge("extra_search_folders" => [ folder ]))
       refute_empty meta_errors("harnesses", doctored), folder
+    end
+  end
+
+  # A harness's set_environment is fixed values for its tool, never one of
+  # the variables Leverage itself sets or passes on: not the tool's PATH,
+  # HOME, TMPDIR, LANG or USER, no LEVERAGE_, DYLD_ or LD_ variable, and not the
+  # harness's own key or account folder variable.
+  def test_the_schema_refuses_a_set_environment_variable_leverage_sets
+    descriptor = harnesses.fetch("grok")
+    assert_equal({ "GROK_DISABLE_AUTOUPDATER" => "1" }, descriptor.dig("tool", "set_environment"))
+    %w[PATH HOME TMPDIR LANG USER LEVERAGE_HELPER_TOKEN LEVERAGE_SEAT_TOKEN DYLD_INSERT_LIBRARIES
+       DYLD_LIBRARY_PATH LD_PRELOAD LD_LIBRARY_PATH].each do |name|
+      doctored = descriptor.merge("tool" => descriptor["tool"].merge("set_environment" => { name => "1" }))
+      refute_empty meta_errors("harnesses", doctored), name
+    end
+    allowed = descriptor.merge("tool" => descriptor["tool"].merge("set_environment" => { "PATHS_EXTRA" => "1" }))
+    assert_empty meta_errors("harnesses", allowed)
+  end
+
+  def test_set_environment_never_names_the_key_or_account_folder_variable
+    harnesses.each do |name, descriptor|
+      tool = descriptor["tool"] || {}
+      named = tool.fetch("set_environment", {}).keys
+      [ tool["key_variable"], tool["account_folder_variable"] ].compact.each do |variable|
+        refute_includes named, variable, name
+      end
     end
   end
 

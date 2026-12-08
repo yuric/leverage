@@ -37,7 +37,8 @@ enum AgentsCopy: OwnerFacingCopy {
     // A token that carries out work, offered with its model (ADR 0024 item 7).
     case loginOrTokenLabel, tokenChoice
     case modelLabel, effortLabel, clearEffort, promptModelHint, reportedModel, notReported, notOffered, needsNewerTool
-    case permissionHeading, mayWork, mayDeliver, mayCreate, mayReadBoard, boardProjectsLabel, boardNoProjects, mayList, mayNothing, deliverOffNote
+    case permissionHeading, mayWork, mayDeliver, mayCreate, mayAddActions, mayAddActionsHelp, mayReadBoard,
+        boardProjectsLabel, boardNoProjects, mayList, mayNothing, deliverOffNote
     case strengthLabel, strengthStandard, strengthStronger, strengthStrongest
     case connectionLabel, connectionMCP, connectionHTTP
     case notTestedForChecking
@@ -185,6 +186,9 @@ enum AgentsCopy: OwnerFacingCopy {
         case .mayWork: "Work on tasks"
         case .mayDeliver: "Deliver tasks"
         case .mayCreate: "Create tasks"
+        case .mayAddActions: "Add outward actions"
+        case .mayAddActionsHelp:
+            "Lets this agent name Publish and Send actions in the tasks it adds. You approve each one yourself."
         case .mayReadBoard: "Read the board"
         case .boardProjectsLabel: "Projects it may read"
         case .boardNoProjects: "There are no projects yet."

@@ -149,24 +149,25 @@ class SubscriptionManagementTest < ActionDispatch::IntegrationTest
 
   # -- Change plan (FR-014) --
 
-  test "change plan replaces the subscription's price with Stripe's default proration and answers the new state" do
-    subscribe
-    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
-    stub_stripe(:post, "/subscriptions/sub_test_1", subscription_object(plan: "pro"))
+  # An upgrade is charged at once (ADR 0053): see subscription_upgrade_test.rb.
+  test "change plan to a cheaper plan replaces the subscription's price with Stripe's default proration and answers the new state" do
+    subscribe(plan: "pro")
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(plan: "pro"))
+    stub_stripe(:post, "/subscriptions/sub_test_1", subscription_object(plan: "plus"))
 
-    json_post "/subscription/plan", { plan: "pro" }
+    json_post "/subscription/plan", { plan: "plus" }
     assert_response :success
-    assert_equal({ "status" => "active", "plan" => "pro", "renews_on" => "2027-01-15T00:00:00Z",
+    assert_equal({ "status" => "active", "plan" => "plus", "renews_on" => "2027-01-15T00:00:00Z",
       "payment_method" => { "kind" => "card", "brand" => "visa", "last4" => "4242", "exp_month" => 12, "exp_year" => 2030 } },
       response.parsed_body.fetch("subscription"))
-    assert_equal "pro", Subscription.sole.plan
+    assert_equal "plus", Subscription.sole.plan
 
     assert_requested(:post, SUBSCRIPTION, times: 1) do |request|
       form = stripe_form(request)
-      request.headers["Idempotency-Key"].to_s.start_with?("subscription-#{Subscription.sole.id}-plan-pro-") &&
-        form["items"] == { "0" => { "id" => "si_test_1", "price" => StripeStub::PRICES["pro"] } } &&
-        form["proration_behavior"] == "create_prorations" && form["metadata"] == { "plan" => "pro" } &&
-        form["expand"] == EXPAND_FORM
+      request.headers["Idempotency-Key"].to_s.start_with?("subscription-#{Subscription.sole.id}-plan-plus-") &&
+        form["items"] == { "0" => { "id" => "si_test_1", "price" => StripeStub::PRICES["plus"] } } &&
+        form["proration_behavior"] == "create_prorations" && form["metadata"] == { "plan" => "plus" } &&
+        form["expand"] == EXPAND_FORM && !form.key?("payment_behavior")
     end
   end
 
@@ -240,6 +241,7 @@ class SubscriptionManagementTest < ActionDispatch::IntegrationTest
 
   test "cancel sets the subscription to end with its paid period, with no Stripe page" do
     subscribe
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
     stub_stripe(:post, "/subscriptions/sub_test_1", subscription_object(cancel_at_period_end: true))
 
     json_post "/subscription/cancel"
@@ -262,6 +264,7 @@ class SubscriptionManagementTest < ActionDispatch::IntegrationTest
   test "cancel while a payment is due keeps the payment due" do
     subscribe(status: "past_due", failed_invoice_id: "in_test_1", failed_amount_cents: 2000,
       first_failed_at: Time.utc(2026, 12, 15), payment_due_by: Time.utc(2026, 12, 29))
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(status: "past_due"))
     stub_stripe(:post, "/subscriptions/sub_test_1", subscription_object(status: "past_due", cancel_at_period_end: true))
     stub_stripe(:get, "/invoices/in_test_1", invoice_object)
     json_post "/subscription/cancel"
@@ -347,6 +350,7 @@ class SubscriptionManagementTest < ActionDispatch::IntegrationTest
 
     subscribe
     stub_stripe(:get, "/invoices", { error: { type: "invalid_request_error", message: "Refused" } }, status: 400)
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
     stub_stripe(:post, "/subscriptions/sub_test_1", { error: { type: "invalid_request_error", message: "Refused" } }, status: 400)
     get "/subscription/receipts", headers: auth
     assert_response :bad_gateway

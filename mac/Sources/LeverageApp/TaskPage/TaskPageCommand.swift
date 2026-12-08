@@ -31,8 +31,8 @@ extension TaskPageModel {
         return switch action {
         case .addTag: canManageTags && (page?.tags?.count ?? 0) < 20
         case .removeTag: canManageTags && !(page?.tags ?? []).isEmpty
-        case .changeTag: canManageTags && (page?.tags ?? []).contains { $0.tag.kind == .blocked || allowsBlockedTag }
-        case .resolveTag: canManageTags && (page?.tags ?? []).contains { $0.tag.blocksWork }
+        case .changeTag: canManageTags && (page?.tags ?? []).contains { !changeTargets(for: $0.tag).isEmpty }
+        case .resolveTag: canManageTags && (page?.tags ?? []).contains { $0.tag.blocksWork || $0.tag.isWaiting }
         case .delegate: !delegateChoices.isEmpty
         case .clearDelegate: canClearDelegate
         case .changePriority, .moveToProject, .setLabels: canChangeSettings

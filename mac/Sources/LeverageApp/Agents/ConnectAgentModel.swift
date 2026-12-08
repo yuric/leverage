@@ -101,6 +101,12 @@ final class ConnectAgentModel {
     }
     var effort = ""
     var permissions = SeatPermissions()
+    /// Add outward actions (FR-211); off for a new agent.
+    var mayAddActions = false
+    /// Whether the roster read the presenter holds said the server's agent
+    /// actions switch is on; only then is the toggle shown and the value sent
+    /// (FR-210). Off where no roster was read, as from Needs you.
+    let offersAddActions: Bool
     /// The board read the owner chose; sent only while the server offers it (FR-213).
     var boardRead = BoardReadPermission()
     /// True while the roster read says the server offers the board read.
@@ -156,9 +162,10 @@ final class ConnectAgentModel {
         binding: SolutionBinding? = nil,
         planCheck: @escaping @MainActor () async -> PlanEntitlements? = { .unlimited },
         sessionIsCurrent: @escaping @MainActor () -> Bool = { true },
-        boardReadOffered offered: Bool = false,
+        agentActionsEnabled: Bool = false, boardReadOffered offered: Bool = false,
         agentManagement: @escaping @MainActor () async -> Bool = { false }
     ) {
+        offersAddActions = agentActionsEnabled
         offersBoardRead = offered
         self.agentManagement = agentManagement
         self.api = api
@@ -351,11 +358,13 @@ final class ConnectAgentModel {
             return ConnectSeatRequest(
                 name: typed, role: role, provider: login.provider, model: modelName, effort: effortText,
                 strengthRank: strengthRank, credentialID: login.id, permissions: permissions,
-                boardRead: boardReadToSend, manageAgents: manageAgents)
+                mayAddActions: offersAddActions ? mayAddActions : nil, boardRead: boardReadToSend,
+                manageAgents: manageAgents)
         case .connectsOnItsOwn:
             return ConnectSeatRequest(
                 name: typed, role: role, provider: provider, strengthRank: strengthRank, permissions: permissions,
-                boardRead: boardReadToSend, manageAgents: manageAgents)
+                mayAddActions: offersAddActions ? mayAddActions : nil, boardRead: boardReadToSend,
+                manageAgents: manageAgents)
         }
     }
 

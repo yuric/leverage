@@ -52,6 +52,9 @@ struct TaskCard: View {
                 ForEach(Array(card.blockers.enumerated()), id: \.offset) { _, text in
                     Text(verbatim: text).foregroundStyle(Tokens.Tone.stop.foreground)
                 }
+                if let waiting = card.waitingLine {
+                    Text(verbatim: waiting).foregroundStyle(Tokens.Tone.wait.foreground)
+                }
                 if let agent = card.agentName, card.state == .inReview {
                     Text(BoardListCopy.agentName.filled(["name": agent]))
                         .font(.callout).foregroundStyle(Tokens.Palette.text2)

@@ -74,6 +74,16 @@ on is its own pull request (FR-071).
 `scripts/generate_swift_contract.py` writes the Swift copies and the
 stand-ins' copy from the descriptors. Never edit them by hand.
 
+A tool's installer is one of three kinds, or null, when Add credential asks
+the owner to install the tool: `script`, the vendor's script run with its
+shell; `archive`, a release archive unpacked into the support folder; or
+`binary`, a vendor's signed program the helper fetches itself. A `binary`
+installer names the address that answers the current version, the
+program's address with `{version}`, the Apple team that signs it, the folder
+under the home folder it goes in, and the vendor's script that Add credential
+offers to copy. The helper runs the program only after `codesign` finds that
+team and Apple's notarization (`mac/Sources/LeverageHelper/ToolInstaller.swift`).
+
 ### What reads the descriptors now
 
 - The generator, and through it `Contract.swift` and the stand-ins' copy.
@@ -355,7 +365,17 @@ step 10), with nothing calling them for a run yet:
    folders, relative to the home folder and with no `.` or `..` part,
    where only this tool is looked for and which only its `PATH` holds,
    after the folders every tool shares; `[]` when the shared ones are
-   enough. Never add a folder there for another harness's tool.
+   enough. Never add a folder there for another harness's tool. A
+   `binary` installer's install folder is looked in before every other
+   folder, so the program whose signature the helper checked is the one
+   found.
+   `tool.set_environment`, optional, names variables every run of the
+   tool is given with a fixed value, such as Grok's
+   `GROK_DISABLE_AUTOUPDATER`; they never replace `PATH` or the account
+   folder variable, and they override the same name in Leverage's own
+   environment. The schema refuses `PATH`, `HOME`, `TMPDIR`, `LANG`,
+   `USER` and any `LEVERAGE_`, `DYLD_` or `LD_` variable there, and a contract
+   test refuses the harness's key or account folder variable.
 2. `api/contract/openapi.json`: the harness in `HelperRequestParams`'s
    `harness` enum. Regenerate; the generated `Harness` enum gains the case.
 3. Its translation,

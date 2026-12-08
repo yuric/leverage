@@ -13,7 +13,7 @@ module Leverage
       fields = { effective_at: event.effective_at, actor_kind: "app", actor_id: nil, cause_id: event.id, command_id: event.command_id }
       if event.type == DEFINITION.fetch("queued_on")
         return unless item.about_kind == DEFINITION.fetch("about")
-        return if DEFINITION.fetch("excluded_items").include?(item.kind) || InboxSolutions.deploy_approval?(item)
+        return if DEFINITION.fetch("excluded_items").include?(item.kind) || InboxSolutions.owner_only_approval?(item)
 
         task ||= Task.find_by!(workspace_id: ctx.workspace.id, id: item.about_id)
         input = self.input(item, task)
@@ -35,13 +35,14 @@ module Leverage
     def current_item(job)
       item = InboxItem.find_by(workspace_id: job.workspace_id, id: job.target_id, state: "open",
         revision: job.item_revision, about_kind: "task", about_id: job.task_id, content_deleted_at: nil)
-      item if item && !InboxSolutions.deploy_approval?(item)
+      item if item && !InboxSolutions.owner_only_approval?(item)
     end
 
     def input(item, task)
       stopped = Reads::Inbox.action_stop_details(task.workspace_id, [ [ item, nil ] ])[item.hold_id] if item.kind == "stopped_action"
       fields = InboxSolutions.new(task.workspace_id, [ item ]).fields(item, detail: stopped)
-      choices = fields.fetch(:solutions).reject { |option| option.fetch(:choice) == "other" }
+      unrecommended = InboxSolutions.unrecommended_choice(item)
+      choices = fields.fetch(:solutions).reject { |option| [ "other", unrecommended ].include?(option.fetch(:choice)) }
       return if choices.empty?
 
       detail = [ fields[:tried], stopped ].compact.uniq.join("\n").presence

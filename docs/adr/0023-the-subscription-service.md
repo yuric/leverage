@@ -58,6 +58,11 @@ details are answered below.
    proration, `proration_behavior=create_prorations`: the difference is
    added to, or credited on, the next invoice. Nothing is charged at the
    moment of the change ([Prorations](https://docs.stripe.com/billing/subscriptions/prorations)).
+
+   Note of 2026-12-08: for a customer's upgrade, this decision is
+   superseded by [ADR 0053](0053-upgrades-are-paid-when-made.md), which
+   charges the prorated difference when the change is made. A downgrade
+   and an admin's change still follow it.
 5. [MAINTENANCE.md](../../MAINTENANCE.md) says that subscribers get the
    support of their plan, and that everyone else, as the MIT License
    says, is owed none.

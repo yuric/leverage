@@ -822,6 +822,24 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     assert User.exists?(@user.id)
   end
 
+  test "owner and admin deletion refuse a cancel_at_period_end subscription with a pending_update (ADR 0053)" do
+    subscribe(cancel_at_period_end: true)
+    pending_switch = subscription_object("sub_test_false", plan: "plus", cancel_at_period_end: true, customer: "cus_test_false")
+      .merge(pending_update: { expires_at: 23.hours.from_now.to_i, cancel_at_period_end: false })
+    list = list_subscriptions([pending_switch])
+
+    delete_natively
+    assert_response :conflict
+    assert_equal "subscription_running", response.parsed_body.fetch("code")
+    assert_kept
+
+    admin = User.create!(email_address: "admin@example.test", password: PASSWORD, verified_at: Time.current, role: "admin")
+    session = UserSession.lookup(UserSession.issue(admin, "browser"), "browser")
+    assert_equal :subscription_running, AdminChange.delete!(session, @user, EMAIL)
+    assert_requested list, times: 2
+    assert_kept
+  end
+
   test "every status Stripe may still bill refuses the deletion, on any page of the list" do
     [
       { status: "active" }, { status: "trialing" }, { status: "past_due" }, { status: "unpaid" }, { status: "paused" },
@@ -1309,5 +1327,51 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     session = UserSession.lookup(UserSession.issue(admin, "browser"), "browser")
     assert_equal :subscription_pending, AdminChange.delete!(session, @user, EMAIL)
     assert User.exists?(@user.id)
+  end
+
+  test "a concurrent switch entering pending_update after the first list forces a re-list and refuses deletion" do
+    subscribe(cancel_at_period_end: true)
+    ending = subscription_object("sub_test_false", customer: "cus_test_false", plan: "plus",
+      cancel_at_period_end: true, period_end: PERIOD_END)
+    pending = ending.merge(pending_update: {
+      expires_at: 23.hours.from_now.to_i,
+      subscription_items: [{ id: "si_test_1", price: { id: StripeStub::PRICES.fetch("pro") } }]
+    })
+    calls = 0
+    list = stub_request(:get, %r{\A#{Regexp.escape(StripeStub::API)}/subscriptions\?.*\z}).to_return do
+      calls += 1
+      if calls == 1
+        # A concurrent switch commits Sync.apply! while the first list is
+        # running: sync_version advances while the local row still looks ending.
+        Billing::Sync.apply!(Stripe::Subscription.construct_from(pending))
+        stripe_json({ object: "list", url: "/v1/subscriptions", has_more: false, data: [ending] })
+      else
+        stripe_json({ object: "list", url: "/v1/subscriptions", has_more: false, data: [pending] })
+      end
+    end
+
+    delete_natively
+    assert_requested list, times: 2
+    assert_refused_as_running
+    assert_equal User::SUBSCRIPTION_RUNNING, response.parsed_body.fetch("error")
+    assert_equal 1, Subscription.sole.sync_version
+    assert_kept
+  end
+
+  test "repeated concurrent subscription syncs bound deletion retries and answer billing_unavailable" do
+    subscribe(cancel_at_period_end: true)
+    ending = subscription_object("sub_test_false", customer: "cus_test_false", plan: "plus",
+      cancel_at_period_end: true, period_end: PERIOD_END)
+    list = stub_request(:get, %r{\A#{Regexp.escape(StripeStub::API)}/subscriptions\?.*\z}).to_return do
+      Billing::Sync.apply!(Stripe::Subscription.construct_from(ending))
+      stripe_json({ object: "list", url: "/v1/subscriptions", has_more: false, data: [ending] })
+    end
+
+    delete_natively
+    assert_requested list, times: User::SUBSCRIPTION_LISTS
+    assert_response :service_unavailable
+    assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+    assert_equal User::BILLING_UNAVAILABLE, response.parsed_body.fetch("error")
+    assert_kept
   end
 end

@@ -181,8 +181,9 @@ and turning it on is in [Billing](../../infra/accounts/README.md#billing).
   logs and rows for keys, page URLs, bearers and event bodies.
 - [x] The Mac's client of the service, the Subscription page and its
   buttons.
-- [x] The receipts read from Stripe, a plan change with Stripe's default
-  proration, cancelling at the end of the paid period without a Stripe
+- [x] The receipts read from Stripe, a plan change that charges an upgrade
+  at once and credits a downgrade on the next invoice
+  ([ADR 0053](../adr/0053-upgrades-are-paid-when-made.md)), cancelling at the end of the paid period without a Stripe
   page, the next payment's amount from Stripe's invoice preview, and the
   end of the paid period while a payment is due. The details are in the
   [ADR's addendum](../adr/0023-the-subscription-service.md#addendum-managing-the-subscription-from-the-app).
@@ -199,13 +200,15 @@ and turning it on is in [Billing](../../infra/accounts/README.md#billing).
 
 ## Owner decisions and sandbox acceptance
 
-The owner settles plan inclusions, subscriber support, use without a
-subscription, the failed-payment deadline and what happens after it, and the
-timing and price handling of mid-month changes. The owner also settles the
-service host, privacy notice and sales tax. The preview marks plan inclusions
-as pending and uses sample dates and billing states. Set live copy, retry and
-plan-change settings, and any access policy only after the owner decides them.
-[PRD open decisions](../PRD.md#open-decisions).
+The owner decided mid-month plan changes on 2026-12-08
+([ADR 0053](../adr/0053-upgrades-are-paid-when-made.md)): upgrades charge
+the prorated difference at once, and downgrades are credited on the next
+invoice. The owner still settles plan inclusions, subscriber support, use
+without a subscription, the failed-payment deadline and what happens after
+it, the service host, privacy notice and sales tax. The preview marks plan
+inclusions as pending and uses sample dates and billing states. Set live
+copy, retry settings, and any access policy only after the owner decides
+them. [PRD open decisions](../PRD.md#open-decisions).
 
 Before enabling live billing, run the PRD's acceptance checks in Stripe
 sandbox. Pay for Plus in the browser and verify the app updates without a
@@ -232,7 +235,7 @@ available.
 - [x] A client of the service at the account host with the native session
   bearer: the state read with the payment method summary of FR-016, kept
   in `subscription-accounts-v3.json`; Checkout, Cancel and the portal; each refusal
-  told apart (401, 409, the service's own 502 and 503, a proxy's 5xx).
+  told apart (401, 402, 409, the service's own 502 and 503, a proxy's 5xx).
   Stripe's page URLs go to the browser and into no log.
 - [x] The plans, the Subscribe sheet, Checkout in the default browser, the
   waiting sheet with Open checkout again and Cancel, and "You're on
@@ -250,7 +253,8 @@ available.
   plan, Paid and View, which opens Stripe's invoice page (FR-012, FR-013).
   When they cannot be read, View receipts opens the portal's own list.
 - [x] A plan change applied from the plan the owner chose (FR-014), with
-  no Stripe page.
+  no Stripe page; an upgrade whose payment fails or needs authentication
+  links to Stripe's invoice page (ADR 0053).
 - [x] Cancel at the end of the period from the app's own question (FR-015),
   with no Stripe page.
 - [ ] Checked by a person in the running app, and the sandbox checks below.

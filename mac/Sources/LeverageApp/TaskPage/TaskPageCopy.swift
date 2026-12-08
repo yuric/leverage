@@ -13,7 +13,7 @@ enum TaskPageCopy: OwnerFacingCopy {
     case sectionDetails, sectionCriteria, sectionWork, history, comments, activity
     case workNotGiven, emptyLog, noEvidence
     case emptyComments, writeComment, addComment, commentTooLong, writeAnswer, answerQuestion, sendAnswer, answer
-    case sectionActions, askedBy, answeredBy, inReplyTo, waitingForAnswer, approvedBy, you, leverage
+    case actionCondition, actionAddedBy, actionBuilderReport, sectionActions, askedBy, answeredBy, inReplyTo, waitingForAnswer, approvedBy, you, leverage
     case publish, pay, send, delete, deploy
     case actionContracted, actionAwaitingBuild, actionRequested, actionApproved, actionStarted, actionStopped, actionWaived, actionRevoked, actionDone
 
@@ -146,6 +146,9 @@ enum TaskPageCopy: OwnerFacingCopy {
         case .inReplyTo: "In reply to “{question}”"
         case .waitingForAnswer: "Waiting for your answer."
         case .approvedBy: "Approved by {name}"
+        case .actionCondition: "Condition: {condition}"
+        case .actionAddedBy: "Added by {name}"
+        case .actionBuilderReport: "Builder's report: {value}"
         case .you: "You"
         case .leverage: "Leverage"
         case .publish: "Publish"

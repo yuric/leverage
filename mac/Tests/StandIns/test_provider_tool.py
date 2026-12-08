@@ -434,6 +434,17 @@ class Prompts(StandInTestCase):
         self.assertTrue(out.stdout.startswith("LEVERAGE-EVIDENCE: criterion-4.txt"))
         self.assertTrue(os.path.exists(os.path.join(target, "criterion-4.txt")))
 
+    def test_grok_answers_one_json_object_with_its_usage(self):
+        self.run_tool("grok", "login", "--oauth")
+        out = self.run_tool("grok", "-p", "criterion 4 LEVERAGE-EVIDENCE", "--cwd", self.tmp,
+                            "--output-format", "json")
+        self.assertEqual(out.returncode, 0)
+        reply = json.loads(out.stdout)
+        self.assertTrue(reply["text"].startswith("LEVERAGE-EVIDENCE: criterion-4.txt"))
+        self.assertEqual(reply["sessionId"], "standin-session")
+        self.assertEqual((reply["usage"]["input_tokens"], reply["usage"]["output_tokens"]), (70, 15))
+        self.assertNotIn("total_cost_usd", reply)
+
     def test_every_run_is_recorded_with_its_environment(self):
         self.run_tool("claude", "--version", env=self.env(MARKER="made-up-value"))
         with open(self.state("calls.jsonl")) as handle:

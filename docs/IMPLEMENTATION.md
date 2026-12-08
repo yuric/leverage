@@ -768,7 +768,7 @@ the PRD's milestone list. How the build is run locally is in
 | 0 | Skeleton | Merged | #10 | Not a PRD milestone; it gives the others a place to land. Adds the first product source file, so it activates AR-006 and AR-007: it names the mechanisms and adds the AR-007 check. It lists a second component, so it activates AR-005 too. Its versions and test tools are in [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | 1 | Contract | Merged | #12 | Adds `api/contract/`, the migrations and the gating interface, and the eleven PRD changes P-1 to P-11. The format is [ADR 0003](adr/0003-contract-format.md); the choices made for the owner are question 7 |
 | 2 | Core loop | Merged | [#13](https://github.com/yuric/leverage/pull/13) | With account setup and the part that starts agents. The first milestone usable without a terminal. Built on `feat/core-loop`; the PRD changes Q-1 to Q-15 and ADRs 0004 to 0007; the choices made for the owner are question 10 |
-| 3 | Handoff | Merged | [#14](https://github.com/yuric/leverage/pull/14) | With the owner commands Q-2 moved in and the daily backup (Q-14). Built on `feat/handoff`; the PRD changes R-1 to R-10 and ADRs 0008 to 0010; the choices made for the owner are question 11. Every interruption is shown with stand-in tools only. Not called done until the owner has set the recovery time ceiling (PRD, Build order and tracks) |
+| 3 | Handoff | Merged | [#14](https://github.com/yuric/leverage/pull/14) | With the owner commands Q-2 moved in and the daily backup (Q-14). Built on `feat/handoff`; the PRD changes R-1 to R-10 and ADRs 0008 to 0010; the choices made for the owner are question 11. Every interruption is shown with stand-in tools only. Called done at 900 seconds once the owner set the recovery time ceiling to 15 minutes on 2026-12-08 (PRD, Build order and tracks) |
 | 4 | Rule checks | Merged | [#15](https://github.com/yuric/leverage/pull/15) | With the planner and Draft contract, "No reviewer is eligible", the health line's orchestrator half and a job's limit and sign-out reports, which earlier milestones left to it. Built on `feat/rule-checks`; the PRD changes S-1 to S-14 and ADRs 0011 to 0013; the choices made for the owner are question 12. The eval suite was met by all three supported models. Model checks on real tools ran only in the eval and the real checks; no real builder, reviewer or planner has run through it |
 | 5 | Questions and approvals | Merged | [#16](https://github.com/yuric/leverage/pull/16) | Both shipped eval bars were met by all three supported tools. The scripted and Claude Code MCP checks reached Done on the integrated baseline. The owner's MCP run is ahead. See question 13 and [Measurements](#measurements). |
 | 6 | Credentials | Merged | [#17](https://github.com/yuric/leverage/pull/17) | Token Add, usage readings, row actions and reordering. Real provider and Keychain acceptance await the owner. See [reader evidence](#credentials-readers-and-recordings), [measurements](#credentials-runs) and question 14. |
@@ -824,9 +824,9 @@ it or someone made it for him, goes in one of four places:
 - **The owner's answers of 2026-12-03.** Each replaces a row that waited
   for the owner. Where an answer needs a code change, a separate pull
   request makes it.
-  - Recovery time ceiling: "15 minutes (Recommended)". Handoff may be
-    called done at 900 seconds once the owner sets it in Rules > Workspace
-    settings.
+  - Recovery time ceiling: "15 minutes (Recommended)". The owner set it
+    in Rules > Workspace settings on 2026-12-08, and Handoff is called done
+    at 900 seconds.
   - Local secrets the server does not list: "Yes, with guards". The helper
     deletes a Keychain item or accounts folder the server does not list at
     start-up only when the database is the same workspace and holds at
@@ -1571,6 +1571,9 @@ question 17.
 The owner approved Same as this Mac as the default appearance on
 2026-11-24 (FR-005). The subscription's working assumptions that still
 await the owner are in the PRD's [Open decisions](PRD.md#open-decisions).
+On 2026-12-08 the owner decided that a customer's upgrade is charged when
+it is made and starts once paid, and that a downgrade is credited on the
+next payment ([ADR 0053](adr/0053-upgrades-are-paid-when-made.md), FR-014).
 The [offline subscription preview](subscription/README.md#interactive-preview)
 exercises checkout and management with sample data, and the
 [billing handoff](subscription/billing-handoff.md) lists the service's
@@ -1618,8 +1621,7 @@ configuration and sandbox checks.
   the run then fails as in milestone 2 and the agent stops after three
   failures. PRD test 9 and the recorded-limit-replies release line are not
   met. Recorded sign-outs are of a tool that never held a login.
-- **Unverified:** the recovery ceiling (not set,
-  [Measurements](#measurements)), macOS notifications (fake notifier), the
+- **Unverified:** macOS notifications (fake notifier), the
   Linux `e2e` job (not yet run; uid 1000, x86_64 detectors).
 - **Until the Rule checks milestone** a reviewer's handoff may land on an
   account of the builder's provider (HE-41), and a handoff onto a Codex or
@@ -1669,7 +1671,7 @@ was revoked mid-run. `readers.json` keeps every login reader's captures at
 | Claude | `claude.ai/install.sh` (`documented`) | Polls `claude auth status` (`probe`); whether `claude auth login` needs no terminal is unknown |
 | Codex | `chatgpt.com/codex/install.sh` (`documented`) | Polls `codex login status` (`probe`); `codex login` behaviour unknown |
 | Gemini | `antigravity.google/cli/install.sh` (`documented`) | Repeats the test prompt every 15 s (`probe`, signed in only) |
-| Grok | None: no documented source; the pop-up says it can't install yet (`unverified`) | Reads `grok models` (`probe`, signed out only) |
+| Grok | The signed program from `x.ai/cli` (`documented`; signature and notarization checked before it runs, `ToolInstallerTests` with stand-ins) | Reads `grok models` (`probe`, signed out only) |
 
 ## Measurements
 
@@ -1900,10 +1902,9 @@ next event" means the work waited.
 | `SignedOutEndToEndTests.testHeldUntilSignIn` | A login found signed out, no other; Sign in again | The seat's next event | 4 | 4 | 4 |
 | `LimitThenSignedOutEndToEndTests.testHeldUntilTheNextSignsIn` | A limit while the next login is signed out; Sign in again | The seat's next event | 4 | 4 | 4 |
 
-- **Against what.** The recovery time ceiling is not set; it is the
-  owner's to set before the milestone is called done
-  ([Waiting for the owner](#waiting-for-the-owner)). Every interval is
-  within the 900-second working bar chosen for this check alone.
+- **Against what.** The owner set the recovery time ceiling to 900
+  seconds on 2026-12-08. Every interval is within it: the script's
+  working bar of 900 seconds is equal to it.
 - **Caveat.** The runs are scripted: they prove the time is recorded and
   read from the log, not how long the owner will wait.
 
@@ -2202,7 +2203,7 @@ skeleton's pull request description, as rule AR-004 asks.
     | CL-19 | The helper waits up to 10 minutes for a sign-in or install. | A shorter wait with a Retry button. |
     | CL-21 | Grok is one sign-in for the Mac. | A folder per Grok login, unverified. |
     | PV-4 | Helper opens the provider's own sign-in and goes on when status says signed in; for Antigravity it repeats the test prompt. | A Retry button. |
-    | PV-5 | Vendor's own install script, only over HTTPS from a listed host, after the owner confirms; Grok Build has none. | No installs from the pop-up. |
+    | PV-5 | Vendor's own install script, only over HTTPS from a listed host, after the owner confirms. For Grok Build, whose script checks no checksum, falls back to a second host and changes files besides the tool, the helper fetches xAI's signed program itself and runs it only after its signature and notarization are checked (2026-12-07). | No installs from the pop-up. |
     | PV-6 | `scripts/real_provider_run.sh` is narrower than PV-6's text: one build prompt through the runner's tool driver, no containers, seats or task, proves the driver's flags only (results: see the pull request). | PV-6's whole loop (also proves marker lines and a real reviewer); or the owner's first run finds a wrong flag. |
     | MA-1 | The board is built, the only way to a task, with Show cancelled. | A plain task list. |
     | MA-7 | Owner's session kept in the login Keychain; a rebuilt app may ask once to read it. | Sign in at every launch. |
@@ -2237,6 +2238,7 @@ skeleton's pull request description, as rule AR-004 asks.
     [The Handoff milestone](#the-handoff-milestone). The fourth open PRD
     decision, the recovery time ceiling, is not answered: it is the
     owner's, under [Waiting for the owner](#waiting-for-the-owner).
+    (Added 2026-12-08: the owner set it to 15 minutes.)
 
     | ID | Chosen meanwhile | Alternative |
     | --- | --- | --- |
@@ -3694,6 +3696,13 @@ skeleton's pull request description, as rule AR-004 asks.
     4. "A task that was taken back is still waiting" can stay open on a
        Ready task that then gets a Wait tag. Chosen: unchanged; it closes
        as today.
+    5. Built behind `LEVERAGE_WAIT_TAGS_ENABLED`. Two schema choices
+       beyond the PR: the choice list of a job's result, which a solution
+       job returns, also gained `remove_wait` (the Needs you item it
+       solves offers it), and the bundled MCP server's `create_task` tool
+       never lists the Wait kind, because it cannot read the switch; an
+       agent that calls the HTTP API directly may still name one while
+       the switch is on.
 
 <!-- markdownlint-disable-next-line MD029 -->
 63. **Subagents on a task (FR-219 to FR-221, ADR 0046).** Tracker item N8
@@ -3908,6 +3917,63 @@ skeleton's pull request description, as rule AR-004 asks.
     approve them instead, with the adder's lineage excluded; whether Pay
     and Delete may be added; whether a rule, not the builder, should check
     a condition. Nothing is built until the owner accepts.
+
+    *Built behind the switch* on 2026-12-07 in
+    [#470](https://github.com/yuric/leverage/pull/470), with ADR 0043 still
+    Proposed and
+    FR-210 to FR-212 still proposed; the switch stays off. Choices made
+    there as the narrowest safe reading: the permission is the seat column
+    `may_add_actions`, sent and read as `may_add_actions` beside
+    `permissions` rather than in the registry's `seat_permissions` list,
+    so that every seat read and request shape is unchanged while the switch
+    is off; the builder's evidence of a condition is kept on the action
+    (`start_evidence`), not in `action.started`, whose payload holds no
+    free text and stays at version 1; actions are matched by identity only
+    while the switch is on or the task has an agent's action or a
+    condition, and by position, as before, otherwise; the contract form
+    sends an action's id only when it has a condition or an agent's mark;
+    the switch's state is read in the roster read
+    (`agent_actions_enabled`); while the switch is off an agent's Add task
+    that names actions is refused 422 `invalid`, as the request schema
+    refused it before the field existed, so that the refusal agents
+    already see does not change (FR-210 now says so); while it is
+    off an action id or condition on a task that has neither is refused,
+    `start_action` takes no body and needs no evidence, and the agents'
+    MCP tools are generated and listed as they were before the switch,
+    the bundled MCP server learning the switch from the join instructions
+    the agent reads first; the generator leaves out of each tool's schema
+    the parts `openapi.json` marks `x-leverage-switch`, which marks
+    single fields with the switch they follow, beside question 67's
+    `x-leverage-gated`, which marks a whole operation, and the bundled MCP
+    server sends one notification when a join changes either; a seat
+    without Create tasks that names actions is refused `invalid`, as
+    before; a condition is stored trimmed; overriding the failed check of
+    an agent's action requests it again and opens the owner's Approval item, as for
+    Deploy a live app, and no recommendation names that override; an
+    action sent with no id that matches no action by kind, description
+    and condition takes an agent's action of the same kind and
+    description, so the owner's changed condition keeps the mark also in a
+    form filled in from a recommendation, which the Mac sends with the ids
+    it finds; a recommended contract that would remove, re-create,
+    re-describe or change the condition of an agent's action, or add a
+    copy of its kind and description beside it, is refused,
+    so only the owner's own form changes one; an action read without its
+    mark column is refused rather than read as the owner's; the switch's state is read
+    in the roster, rules and task page reads, so Add task and Edit
+    contract make no read beyond those they made before, and Connect takes
+    the flag from the roster read the Agents screen already holds; the
+    contract form marks an action an agent added and says that changing its
+    kind or description makes it the owner's, which the approval policy or
+    an orchestrator may then approve; the bundled MCP
+    server declares `tools.listChanged` in `initialize` whether the switch
+    is on or off, since it answers before it can know; a database before
+    this build's migration reads as the switch off. Export Workspace
+    (format version 3) does not carry an action's mark, condition or
+    evidence: its `ExportAction` takes no other field, and adding them
+    needs a new format version, left for when the owner accepts. Not
+    built: the reference runner's Finishing flow sends no evidence, so
+    with the switch on an app-run builder's start of an action with a
+    condition is refused `invalid` and the action does not start.
 
 <!-- markdownlint-disable-next-line MD029 -->
 67. **A read-only board for a seat the owner allows (issue #59, item N6).**
@@ -4191,6 +4257,18 @@ skeleton's pull request description, as rule AR-004 asks.
     preconditions. Open: whether the owner confirms both parts of the
     ruling, and whether any of findings 4 to 7 should be closed after all.
 
+<!-- markdownlint-disable-next-line MD029 -->
+81. **One Grok login per Mac, said in Add credential
+    ([Credentials](PRD.md#credentials)).** How Grok Build keeps an account
+    is not captured, so no folder per Grok login is verified. *Chosen
+    meanwhile, proposed by the orchestrator under the owner's delegation
+    (2026-12-07):* a Mac holds one Grok login, and Add credential says, for
+    every provider that takes one login per Mac (Grok and Gemini),
+    that this Mac has it where a second one would be added. The PRD's
+    Credentials list carries the proposed sentence. Open: the owner
+    confirms it, or asks for a folder per Grok login once how Grok Build
+    keeps an account is captured.
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged
@@ -4227,7 +4305,7 @@ run is also listed here until the owner has read it.
 | [ADR 0044](adr/0044-a-project-scoped-board-read-for-seats.md), Proposed | Claude proposed it in [#420](https://github.com/yuric/leverage/pull/420), as the orchestrator under the owner's delegation of 2026-12-07, for issue #59 item N6, with FR-213 to FR-215 ([question 67](#questions-for-the-owner)). Behind the server setting `LEVERAGE_BOARD_READ_ENABLED`, off by default and with no app control, Read the board is a seat permission scoped to the projects the owner names, answered by a paged, rate-limited allowlist read. Accept it and phase 2 builds it; reject it and no seat reads the board. |
 | [ADR 0045](adr/0045-what-a-build-may-run.md), Proposed | Claude proposed it in [#424](https://github.com/yuric/leverage/pull/424), as the orchestrator under the owner's delegation, for item 5 of [#59](https://github.com/yuric/leverage/issues/59), with FR-216 to FR-218 ([question 64](#questions-for-the-owner)). It lets the owner name each project's build commands, which the runner passes only to builds. The runner does not commit and runs no git program: it writes a ready to commit summary of the files changed, the check results and a suggested commit message, and the owner commits with the owner's own git; whether Leverage should commit stays open. It ships behind a server switch, off by default, that the app cannot set. A listed command runs code the project defines, so it is not a sandbox, and it can push with the owner's credentials wherever the tool's sandbox does not stop the network. Accept it, and FR-216 to FR-218 are built in their own pull requests; reject it, and builds keep today's flags ([#376](https://github.com/yuric/leverage/issues/376) stays open). |
 | [ADR 0046](adr/0046-subagents-run-inside-the-seats-run.md), Proposed | Proposed in [#422](https://github.com/yuric/leverage/pull/422) by the orchestrator under the owner's delegation, with FR-219 to FR-221 ([question 63](#questions-for-the-owner)). Read the ADR and accept, change or decline the requirements. |
-| [ADR 0047](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md), Proposed | Claude proposed it in [#421](https://github.com/yuric/leverage/pull/421), in a delegated run, under the owner's delegation, for item 7 of [#59](https://github.com/yuric/leverage/issues/59), with FR-222 to FR-224. A Wait tag keeps a task from being offered until the task it names is Done, and a cancelled named task opens a Needs you item. Accept it, and phase 2 builds it; reject it, and tasks are released by hand as today. |
+| [ADR 0047](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md), Proposed | Claude proposed it in [#421](https://github.com/yuric/leverage/pull/421), in a delegated run, under the owner's delegation, for item 7 of [#59](https://github.com/yuric/leverage/issues/59), with FR-222 to FR-224. A Wait tag keeps a task from being offered until the task it names is Done, and a cancelled named task opens a Needs you item. It is built behind `LEVERAGE_WAIT_TAGS_ENABLED`; nothing sets it, and turning it on stays the owner's. The build adds `remove_wait` to a solution job's choices and keeps `wait` out of the MCP `create_task` tool ([question 62](#questions-for-the-owner)). Accept the ADR, and the switch may be turned on; reject it, and tasks are released by hand as today. |
 | [ADR 0048](adr/0048-named-writes-beside-the-transition-function.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Claude proposed it on 2026-12-07, in a delegated run, from an architecture audit ([question 68](#questions-for-the-owner)). Two writes on a controller's path, the earlier local password wait and the hosted session's lease checkpoint, pass the static "no controller or read writes" test of [ADR 0011](adr/0011-gating-reads-and-the-transition-function-writes.md). Accept it, and the rule names the modules allowed to write beside the transition function and a runtime test holds it; reject it, and the two writes either move into Transitions entries with events or stay as they are, untested. |
 | [ADR 0049](adr/0049-hosted-sessions-expire-and-a-seat-that-connects-on-its-own-keeps-its-token.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Claude proposed it on 2026-12-07, in a delegated run, from the same audit ([question 69](#questions-for-the-owner)). It brings two sentences of [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) in line with FR-053 and the landing prompt: a hosted session expires, and a seat that connects on its own keeps its token in a file or its MCP settings. Accept it, and ADR 0006 is read with it; reject it, and ADR 0006 stays as written while the code differs from it. No code changes either way. |
 | [ADR 0050](adr/0050-limiting-sign-in-guesses-per-account.md), Proposed; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Claude proposed it on 2026-12-07, in a delegated run ([question 71](#questions-for-the-owner)), after a per-account sign-in limit was withdrawn in review because it could keep an owner out. Sign-in stays limited per address. Accept it, and the account service limits wrong passwords per account and exempts devices that hold a token issued at sign-in or password reset, in the account service and the Mac; reject it, and sign-in stays limited per address only. |
@@ -4238,7 +4316,6 @@ run is also listed here until the owner has read it.
 | A real probe of opencode's `subagent` deny rule | A precondition of FR-221 for opencode ([question 63](#questions-for-the-owner)), run by the maintainer once the owner accepts it: on the pinned opencode version, run a token build with the rule in `leverage-build`'s inline configuration and a prompt that asks for a subagent, and record whether a subagent started. It runs on opencode 2.4.3, the descriptor's version; the runner today accepts any opencode 2 or later (`OpenCodeTranslation.swift:167-177`). If a subagent started, `subagent_off` is recorded as none and token runs keep going as today until the owner accepts a reduced ceiling or a refusal. The rule is read from opencode's documentation only, not its source; until the probe passes, the runner does not rely on it. |
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
-| The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |
 | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) | Records the owner's decisions; the owner has not read its text. Two points in it are the agent's: the directory names `api/` and `mac/`, and the helper written in Swift |
 | The eval suite of "Every task needs specific details" | The 24 cases and their labels, the instruction's wording, the bar and the list of supported models (RV-2 to RV-5), all chosen by agents. On the case set of 2026-11-20 no supported model missed the bar: Claude Code, Codex and Antigravity each scored 24 of 24 at their default model. On the current case set, run on 2026-11-24 (Codex and Antigravity) and 2026-12-04 (Claude Code), all three met the bar, each 24 of 24 as Orchestrator and as General ([Measurements](#measurements)) |
 | The orchestrator's and the planner's role files | `api/config/role_files/orchestrator.md` and `planner.md`, written in the delegated run (RD-61) |
@@ -4253,7 +4330,7 @@ run is also listed here until the owner has read it.
 | [ADR 0014](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-and-output.md), [ADR 0015](adr/0015-one-method-decides-what-a-finishing-task-does-next.md) and [ADR 0016](adr/0016-an-overturned-approval-that-changes-nothing-is-an-event.md) | The owner reads the MCP, Finishing and overturn records. |
 | The owner's MCP run | Connect an agent through MCP from Agents and let the agent finish one task. |
 | The approval rule and materials | Read `api/config/role_files/builder.md` and `orchestrator.md`, the approval instruction and the 40 cases with their labels. On the current cases Claude Code, Codex and Antigravity met the main bar in both modes (Claude Code on 2026-12-04). No held-out run was made. |
-| Grok | Outside both committed eval runs and untried as an MCP client. After sign-in, the maintainer can run `LEVERAGE_EVAL=approves-actions LEVERAGE_EVAL_REAL=1 LEVERAGE_EVAL_PROVIDERS=grok scripts/eval_rule.sh approves-actions`. Both shipped suites must cover and pass Grok for it to appear in the registry. |
+| Grok | Outside both committed eval runs and untried as an MCP client. After sign-in, the maintainer can run `LEVERAGE_EVAL=approves-actions LEVERAGE_EVAL_REAL=1 LEVERAGE_EVAL_PROVIDERS=grok scripts/eval_rule.sh approves-actions`. Both shipped suites must cover and pass Grok for it to appear in the registry. `scripts/real_rule_check.sh` and `scripts/real_approval_check.sh` also take `grok`; neither has run on it. |
 | [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md) and [ADR 0018](adr/0018-usage-readers-and-their-tested-versions.md) | Read both Credentials records. |
 | The four-login release line | Stand-ins prove Add and Verify, including the automatic first reading. Add and verify real Claude and Codex logins in helper-created folders, and add and verify the first real Grok login. Try the pop-up installers where offered. The earlier real Gemini check remains the evidence for Gemini Add. |
 | Real account usage | Check Codex figures and resets against the tool, compare two accounts of one provider, and check that a read leaves a running account signed in. Claude figures also need a usable recording and an enabled reader. |

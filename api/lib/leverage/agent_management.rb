@@ -240,6 +240,7 @@ module Leverage
       end
       forbidden ||= !fields[:manage_agents].nil? if fields.key?(:manage_agents)
       forbidden ||= fields[:board_read] == true
+      forbidden ||= fields[:may_add_actions] == true
       forbidden ||= fields[:strength_rank].to_i > manager.strength_rank if fields.key?(:strength_rank)
       forbidden ? [ "forbidden" ] : []
     end
