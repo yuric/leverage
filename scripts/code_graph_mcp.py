@@ -555,6 +555,9 @@ def _read_exact(stream, length):
     return bytes(buf)
 
 
+_CTRL_AND_SPACE = bytes(range(0x21)) + b"\x7f"
+
+
 def _strip_single_eol(raw):
     if raw.endswith(b"\r\n"):
         return raw[:-2]
@@ -593,8 +596,9 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
 
         if _MALFORMED_LSP_HEADER_RE.match(line_no_eol):
             raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
+        lead_stripped = line_no_eol.lstrip(_CTRL_AND_SPACE)
         if line_no_eol and (line_no_eol[0] <= 0x20 or line_no_eol[0] == 0x7F) and (
-            _LSP_HEADER_RE.match(stripped) or _MALFORMED_LSP_HEADER_RE.match(stripped)
+            _LSP_HEADER_RE.match(lead_stripped) or _MALFORMED_LSP_HEADER_RE.match(lead_stripped)
         ):
             raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
 
