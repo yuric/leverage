@@ -752,6 +752,14 @@ def _apply_release_state_locked(state):
             _ACTIVE_DB_INODE_COUNTS[ino] -= 1
         else:
             _ACTIVE_DB_INODE_COUNTS.pop(ino, None)
+    # Backwards-compat cleanup if another loaded module version attached a shared counter.
+    verified_counts = getattr(_SQLITE_REGISTRY, "verified_db_inode_counts", None)
+    if isinstance(verified_counts, dict):
+        for vino in state.get("verified_inodes", ()):
+            if verified_counts.get(vino, 0) > 1:
+                verified_counts[vino] -= 1
+            else:
+                verified_counts.pop(vino, None)
     return True
 
 
@@ -4108,6 +4116,7 @@ def _acquire_db_shared_lock_if_present(db_path, require_db_exists=True):
         yield None, None, False, False
         return
     lock_name = _lock_file_name(db_name)
+    pending_name = _pending_publication_name(db_name)
     lock_display = str(db_path.parent / lock_name)
     lock_fd = None
     lock_inode = None
@@ -4119,13 +4128,15 @@ def _acquire_db_shared_lock_if_present(db_path, require_db_exists=True):
             except FileNotFoundError:
                 yield dst_fd, parent_real, False, False
                 return
-        # Pre-check lock entry before opening so a hard-linked DB inode or non-regular file
-        # is rejected without ever opening/closing an active SQLite inode.
-        try:
-            pre_lst = os.stat(lock_name, dir_fd=dst_fd, follow_symlinks=False)
-        except FileNotFoundError:
-            pre_lst = None
-        if pre_lst is not None:
+
+        def _try_acquire_lock_sh():
+            nonlocal lock_fd, lock_inode, locked
+            # Pre-check lock entry before opening so a hard-linked DB inode or non-regular file
+            # is rejected without ever opening/closing an active SQLite inode.
+            try:
+                pre_lst = os.stat(lock_name, dir_fd=dst_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                return False
             if stat.S_ISLNK(pre_lst.st_mode):
                 raise ValueError(f"Refusing symlinked lock file: {lock_display}")
             if not stat.S_ISREG(pre_lst.st_mode):
@@ -4138,11 +4149,11 @@ def _acquire_db_shared_lock_if_present(db_path, require_db_exists=True):
                 lock_fd = os.open(lock_name, open_flags, dir_fd=dst_fd)
             except FileNotFoundError:
                 lock_fd = None
+                return False
             except OSError as exc:
                 if exc.errno == errno.ELOOP:
                     raise ValueError(f"Refusing symlinked lock file: {lock_display}") from exc
                 raise
-        if lock_fd is not None:
             fst = os.fstat(lock_fd)
             lock_inode = (fst.st_dev, fst.st_ino)
             if not stat.S_ISREG(fst.st_mode):
@@ -4152,6 +4163,23 @@ def _acquire_db_shared_lock_if_present(db_path, require_db_exists=True):
             if fcntl is not None:
                 fcntl.flock(lock_fd, fcntl.LOCK_SH)
             locked = True
+            return True
+
+        _try_acquire_lock_sh()
+        # If `.lock` was initially absent but a concurrent first-build publisher created
+        # `.lock`, `.publishing`, or `db_name` right afterward, re-check and wait on
+        # `LOCK_SH` so we never mistake an in-progress first build for a crashed marker.
+        if not locked:
+            saw_pub_or_db = False
+            for cand in (pending_name, db_name, lock_name):
+                try:
+                    os.stat(cand, dir_fd=dst_fd, follow_symlinks=False)
+                    saw_pub_or_db = True
+                    break
+                except FileNotFoundError:
+                    continue
+            if saw_pub_or_db:
+                _try_acquire_lock_sh()
         try:
             try:
                 os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
@@ -5306,6 +5334,23 @@ def _git_tree_regular_files(root, rev_sha, root_fd=None):
     return regular, None
 
 
+def _git_index_regular_files(root, root_fd=None):
+    """Return `(regular_paths, error)` for regular staged blobs (`100644`/`100755`) in the Git index."""
+    proc = _run_git(root, ["ls-files", "-s", "-z"], root_fd=root_fd, check=False)
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip() or f"git ls-files exited with {proc.returncode}"
+        return None, err
+    regular = set()
+    for entry in proc.stdout.split(b"\x00"):
+        if not entry or b"\t" not in entry:
+            continue
+        header, raw_path = entry.split(b"\t", 1)
+        parts = header.split(b" ")
+        if parts and parts[0] in (b"100644", b"100755") and raw_path:
+            regular.add(_encode_git_path(raw_path))
+    return regular, None
+
+
 def _resolve_git_commit(root, rev, root_fd=None):
     """Safely resolve a git revision to a verified hex commit SHA."""
     if not isinstance(rev, str) or not rev or rev != rev.strip():
@@ -5931,7 +5976,9 @@ class CodeGraphQuery:
             if tree_err is not None:
                 return {"found": False, "base": base, "error": tree_err, "changed_files": [], "impact": None}
 
-            tracked_now = set(git_tracked_files(self.root, root_fd=root_fd))
+            tracked_regular_now, idx_err = _git_index_regular_files(self.root, root_fd=root_fd)
+            if idx_err is not None:
+                return {"found": False, "base": base, "error": idx_err, "changed_files": [], "impact": None}
             sorted_changed = sorted(changed)
             disk_states = {}
             for rel in sorted_changed:
@@ -5997,7 +6044,7 @@ class CodeGraphQuery:
                 is_deleted = (
                     rel in baseline_regular
                     and (
-                        rel not in tracked_now
+                        rel not in tracked_regular_now
                         or disk_states.get(rel) == "excluded"
                         or (
                             disk_states.get(rel) != "regular"

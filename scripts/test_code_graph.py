@@ -19,6 +19,7 @@ sys.path[:] = [
     p for p in sys.path if os.path.realpath(p or os.curdir) != os.path.realpath(_HERE)
 ]
 
+import collections  # noqa: E402
 import contextlib  # noqa: E402
 import errno  # noqa: E402
 import gc  # noqa: E402
@@ -2691,6 +2692,61 @@ export function boot() {}
                     finally:
                         pending_only_dir.rmdir()
 
+                    # If `.lock` is absent on the reader's first check and a cooperative first-build
+                    # publisher creates `.lock` + `.publishing` immediately afterward, `open_db()`
+                    # MUST re-check and wait on `LOCK_SH` instead of reporting a false crash marker!
+                    race_pub_db = self.root / ".code-graph" / "race-first-build.sqlite"
+                    race_lock_name = CG._lock_file_name(race_pub_db.name)
+                    race_pend_dir = race_pub_db.parent / CG._pending_publication_name(race_pub_db.name)
+                    try:
+                        orig_stat_race = os.stat
+                        simulated_pub = [False]
+
+                        def spy_stat_first_build(path, *a, **kw):
+                            if path == race_lock_name and kw.get("dir_fd") is not None and not simulated_pub[0]:
+                                simulated_pub[0] = True
+                                # Publisher creates `.lock`, `.publishing`, then completes publication
+                                # before the reader's retry acquires LOCK_SH.
+                                CG.ensure_fresh(self.root, race_pub_db, force=True)
+                                raise FileNotFoundError(errno.ENOENT, "No such file", path)
+                            return orig_stat_race(path, *a, **kw)
+
+                        with unittest.mock.patch.object(os, "stat", side_effect=spy_stat_first_build):
+                            c_race = CG.open_db(race_pub_db)
+                        try:
+                            self.assertTrue(simulated_pub[0])
+                            self.assertGreater(c_race.execute("SELECT COUNT(*) FROM nodes").fetchone()[0], 0)
+                        finally:
+                            c_race.close()
+                    finally:
+                        if race_pend_dir.exists():
+                            race_pend_dir.rmdir()
+                        for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                            Path(str(race_pub_db) + suf).unlink(missing_ok=True)
+
+                    # Backwards-compat GC cleanup: if an older loaded module attached
+                    # `verified_db_inode_counts` on `_SQLITE_REGISTRY`, releasing a verified state
+                    # decrements it cleanly even while another unverified connection stays open.
+                    fake_verified = collections.Counter({conc_ino: 1})
+                    had_legacy_attr = hasattr(CG._SQLITE_REGISTRY, "verified_db_inode_counts")
+                    prev_legacy = getattr(CG._SQLITE_REGISTRY, "verified_db_inode_counts", None)
+                    CG._SQLITE_REGISTRY.verified_db_inode_counts = fake_verified
+                    try:
+                        fake_state = {
+                            "abs_path": str(conc_wal_db),
+                            "inodes": set(),
+                            "verified_inodes": {conc_ino},
+                            "released": False,
+                        }
+                        with CG._SQLITE_REGISTRY_LOCK:
+                            CG._apply_release_state_locked(fake_state)
+                        self.assertNotIn(conc_ino, fake_verified)
+                    finally:
+                        if had_legacy_attr:
+                            CG._SQLITE_REGISTRY.verified_db_inode_counts = prev_legacy
+                        else:
+                            delattr(CG._SQLITE_REGISTRY, "verified_db_inode_counts")
+
                     # Direct `write_sqlite_live` MUST preserve PermissionError (not NameError)
                     # on lock acquisition failure, and `ensure_fresh(..., refresh=False)` on a
                     # missing cache in a read-only dir MUST NOT misreport WAL recovery.
@@ -4200,6 +4256,48 @@ struct SwiftTestingSampleTests {
                     self.assertTrue(ci_sp["found"])
                     self.assertIn("api/lib/leverage/widget.rb", ci_sp["changed_files"])
                     self.assertNotIn("api/lib/leverage/widget.rb", ci_sp.get("deleted_files", []))
+
+            # Sparse-checkout-omitted baseline regular file turned into a `120000` symlink in the
+            # index MUST enter `deleted_files` and infer its test even with no worktree `D`/`T`.
+            def mock_sparse_symlink_index(root, git_args, root_fd=None, check=False):
+                if git_args[:2] == ["diff", "--name-status"]:
+                    if git_args[-1:] == ["--"] and len(git_args) == 5 and "..." in git_args[3]:
+                        return subprocess.CompletedProcess(git_args, 0, b"T\x00api/lib/leverage/widget.rb\x00", b"")
+                    return subprocess.CompletedProcess(git_args, 0, b"", b"")
+                if git_args[:3] == ["ls-files", "-s", "-z"]:
+                    res = orig_run_git_lt(root, git_args, root_fd=root_fd, check=check)
+                    lines = []
+                    for entry in res.stdout.split(b"\x00"):
+                        if entry.endswith(b"\tapi/lib/leverage/widget.rb"):
+                            entry = b"120000" + entry[6:]
+                        lines.append(entry)
+                    return subprocess.CompletedProcess(git_args, res.returncode, b"\x00".join(lines), res.stderr)
+                return orig_run_git_lt(root, git_args, root_fd=root_fd, check=check)
+
+            def mock_sparse_widget_missing(rfd, rel):
+                if rel == "api/lib/leverage/widget.rb":
+                    return "missing", None
+                return orig_lstat_repo(rfd, rel)
+
+            with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g_sp_sym:
+                with unittest.mock.patch.object(CG, "_run_git", side_effect=mock_sparse_symlink_index), \
+                        unittest.mock.patch.object(CG, "_lstat_repo_path", side_effect=mock_sparse_widget_missing):
+                    ci_sp_sym = g_sp_sym.changed_impact(base=base_with_link)
+                self.assertTrue(ci_sp_sym["found"])
+                self.assertIn("api/lib/leverage/widget.rb", ci_sp_sym.get("deleted_files", []))
+                self.assertIn("api/test/widget_test.rb", ci_sp_sym["impact"]["tests_to_run"])
+
+            # Failed `git ls-files -s -z` MUST return structured `found=False` error (not CalledProcessError).
+            def fail_ls_files(root, git_args, root_fd=None, check=False):
+                if git_args[:3] == ["ls-files", "-s", "-z"]:
+                    return subprocess.CompletedProcess(git_args, 128, b"", b"fatal: ls-files failed")
+                return orig_run_git_lt(root, git_args, root_fd=root_fd, check=check)
+
+            with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g_lf_err:
+                with unittest.mock.patch.object(CG, "_run_git", side_effect=fail_ls_files):
+                    ci_lf_err = g_lf_err.changed_impact(base=base_with_link)
+                self.assertFalse(ci_lf_err["found"])
+                self.assertIn("ls-files failed", ci_lf_err.get("error", ""))
         finally:
             subprocess.run(["git", "-C", str(self.root), "reset", "-q", "--hard", base_before_branch_add], check=True)
 
