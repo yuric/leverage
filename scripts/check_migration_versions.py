@@ -71,6 +71,16 @@ ACCEPTED_STEPS = (
     # reached main, and the two migrations touch disjoint tables.
     ("api/db/migrate/20261207130000_allow_wait_task_tags.rb", "e16cc03abaaa25bdc156fb8aafb9451fe7ebe95f"),
     ("api/db/migrate/20261207130000_add_agent_outward_actions.rb", "e16cc03abaaa25bdc156fb8aafb9451fe7ebe95f"),
+    # PR #476 merged main (#472, board read) into its branch and renumbered its
+    # own migration from 20261207120420 to 20261207140000, then to 20261207150000
+    # above #458 (130000) and #470 (140000), then merged main (#458, #470) into
+    # its branch; none of the earlier branch versions reached main, and the
+    # migrations touch disjoint columns and constraints.
+    ("api/db/migrate/20261207120000_add_board_read_to_seats.rb", "825d8337272130b46c5203cfc78e8f6de23db1cf"),
+    ("api/db/migrate/20261207120420_add_agent_management.rb", "825d8337272130b46c5203cfc78e8f6de23db1cf"),
+    ("api/db/migrate/20261207140000_add_agent_management.rb", "ab2a653266a1dc2a15a2b91091d8b843c0241e50"),
+    ("api/db/migrate/20261207130000_allow_wait_task_tags.rb", "9a21eb6d6c60b541cb674e8ba3770b3573f0b4c4"),
+    ("api/db/migrate/20261207140000_add_agent_outward_actions.rb", "9a21eb6d6c60b541cb674e8ba3770b3573f0b4c4"),
 )
 CHANGE = "this change"
 
