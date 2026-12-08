@@ -143,7 +143,7 @@ class DirectingTablesTest < Minitest::Test
       codes = commands.fetch(name).fetch("refusal_guards").map { |guard| guard.fetch("refusal") }.uniq
       assert_equal %w[invalid_state not_eligible], codes, name
     end
-    # A verdict and a job result too, under the judging rules (FR-208, proposed).
+    # A verdict and a job result too, under the judging rules (FR-208).
     assert_equal %w[claim claim_review claim_job set_delegate post_chat_message pass_review fail_review submit_job_result],
       registry.fetch("refusals").find { |entry| entry["code"] == "not_eligible" }.fetch("commands")
   end

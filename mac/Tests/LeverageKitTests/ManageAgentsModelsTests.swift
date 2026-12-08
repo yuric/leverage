@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import LeverageKit
 
-/// Manage agents (FR-207, proposed) on the owner reads, the owner commands
+/// Manage agents (FR-207) on the owner reads, the owner commands
 /// and the join read. Absent fields are the server switch off: they decode,
 /// and encode back to nothing.
 struct ManageAgentsModelsTests {

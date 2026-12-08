@@ -67,8 +67,8 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     "get_command" => :command,
     "start_mention" => :mention, "get_mention" => :mention, "reply_to_mention" => :mention, "report_mention_cost" => :mention,
     "fail_mention" => :mention,
-    # A seat with Manage agents, on agents it added (FR-208, FR-209,
-    # proposed), with the server switch on: any role may be given it.
+    # A seat with Manage agents, on agents it added (FR-208, FR-209),
+    # with the server switch on: any role may be given it.
     "connect_agent" => :agents, "list_agents" => :agents, "change_agent" => :agents, "pause_agent" => :agents,
     "resume_agent" => :agents, "remove_agent" => :agents, "issue_agent_landing_prompt" => :agents
   }.freeze

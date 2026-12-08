@@ -15123,7 +15123,7 @@
       "TransportError": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Transport errors (IF-3), outside the registry refusals: 400 malformed, 401 unauthenticated, 404 not_found, 422 key_reused (same key, different body) or invalid (a body that fails its schema, including a link or work reference carrying sign-in details). The list of agents a seat added returns 404 not_found, as a call that does not exist, while the agent management kill switch is off or the seat may not manage agents (FR-207). Hosted sign-in can also return 401 device_session_expired, 403 account_mismatch, 422 local_password_required, 429 local_password_rate_limited or 503 service_unavailable. The board read (get_project_board) can return 429 board_read_limit, with Retry-After, after 30 reads in any 60 seconds. A locked workspace returns 423 workspace_locked.",
+        "description": "Transport errors (IF-3), outside the registry refusals: 400 malformed, 401 unauthenticated, 404 not_found, 422 key_reused (same key, different body) or invalid (a body that fails its schema, including a link or work reference carrying sign-in details). The list of agents a seat added returns 404 not_found, as a call that does not exist, while the agent management kill switch is off (FR-207). Hosted sign-in can also return 401 device_session_expired, 403 account_mismatch, 422 local_password_required, 429 local_password_rate_limited or 503 service_unavailable. The board read (get_project_board) can return 429 board_read_limit, with Retry-After, after 30 reads in any 60 seconds. A locked workspace returns 423 workspace_locked.",
         "properties": {
           "error": {
             "type": "object",
@@ -19813,7 +19813,7 @@
                 "type": "null"
               }
             ],
-            "description": "Manage agents, on by default: omitted gives the seat the default limits (Builder and General, the credentials the seat itself may run on, the providers of the workspace's credentials, 3 at once), read each time they are used; the limits set the owner's own; null turns it off. While the switch is off, the field is 422 `invalid`, even as null (FR-207)."
+            "description": "Manage agents, on by default: omitted gives the seat the default limits (Builder and General, the credentials the seat itself may run on, any provider (`claude`, `codex`, `gemini` or `grok`), 3 at once), read each time they are used; the limits set the owner's own; null turns it off. While the switch is off, the field is 422 `invalid`, even as null (FR-207)."
           }
         },
         "required": [
@@ -27637,7 +27637,7 @@
       "ManageAgents": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Manage agents and its limits (FR-207, ADR 0042): the roles the seat may give, Builder or General, though an agent a seat adds only builds whatever its role; the credentials it may put an agent on; the providers an agent that connects on its own may name; and the most agents it may have at once. Manage agents is on by default with the default limits: Builder and General, the credentials the seat itself may run on, the providers of the workspace's credentials and 3 at once; a seat another seat added never has the default.",
+        "description": "Manage agents and its limits (FR-207, ADR 0042): the roles the seat may give, Builder or General, though an agent a seat adds only builds whatever its role; the credentials it may put an agent on; the providers an agent that connects on its own may name; and the most agents it may have at once. Manage agents is on by default with the default limits: Builder and General, the credentials the seat itself may run on, any provider (`claude`, `codex`, `gemini` or `grok`) and 3 at once; a seat another seat added never has the default.",
         "properties": {
           "roles": {
             "type": "array",

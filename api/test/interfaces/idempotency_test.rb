@@ -482,7 +482,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     return first unless field && first["result"]&.fetch(field, nil)
 
     # A seat's Connect of an agent answers its seat id alone on a repeat
-    # (FR-209, proposed).
+    # (FR-209).
     return first.merge("result" => first.fetch("result").slice("seat_id")) if operation == "connect_agent"
 
     once_fields = %w[issue_landing_prompt issue_agent_landing_prompt].include?(operation) ? [ field, "text" ] : [ field ]
@@ -824,7 +824,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
                        "model" => nil, "effort" => nil, "strength_rank" => nil, "credential_id" => nil })
   end
 
-  # --- the cases: a seat with Manage agents (FR-208, FR-209, proposed) ------
+  # --- the cases: a seat with Manage agents (FR-208, FR-209) ----------------
 
   def agent_manager
     ENV[Leverage::AgentManagement::SWITCH] = "true"

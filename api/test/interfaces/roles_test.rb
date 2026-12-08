@@ -45,7 +45,7 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
   ROLE_INDEPENDENT = %w[get_join get_next get_command create_task report_model declare_capabilities report_cost
                         get_chat get_project_board get_mention start_mention reply_to_mention report_mention_cost fail_mention].freeze
   READS = { "get_task_briefing" => :task, "get_review_briefing" => :review }.freeze
-  # A seat with Manage agents, any role (FR-208, FR-209, proposed): covered
+  # A seat with Manage agents, any role (FR-208, FR-209): covered
   # by AgentManagementCallsTest and RolesMatrixTest, with the switch on.
   AGENT_MANAGEMENT = %w[connect_agent list_agents change_agent pause_agent resume_agent remove_agent
                         issue_agent_landing_prompt].freeze

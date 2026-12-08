@@ -197,7 +197,7 @@ module Leverage
         "get_task_run_transcript" => "v1/agent/tasks#transcript",
         "record_transcript" => "v1/agent/tasks#record_transcript",
         "get_owner_task_run_transcript" => "v1/owner/tasks#transcript",
-        # Agents that manage agents (FR-207 to FR-209, proposed).
+        # Agents that manage agents (FR-207 to FR-209).
         "connect_agent" => "v1/agent/agents#create",
         "list_agents" => "v1/agent/agents#index",
         "change_agent" => "v1/agent/agents#change",

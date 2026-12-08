@@ -13,7 +13,7 @@ class OpenapiTest < Minitest::Test
   # The landing prompt carries the seat's token in its text, so it is one of
   # them (GA-13); connect_seat issues no token.
   # A seat's Connect of an agent that connects on its own also returns its
-  # token, in the first answer only (FR-209, proposed).
+  # token, in the first answer only (FR-209).
   ONE_TIME_RESPONSES = %w[SeatTokenPickup LandingPromptIssued HelperTokenIssued OwnerSession AgentConnected].freeze
   # The operation that returns each one, and the token property it carries.
   ONE_TIME_OPERATIONS = {

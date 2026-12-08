@@ -79,7 +79,7 @@ class RoutesTest < ActiveSupport::TestCase
   # Run transcripts (FR-199 to FR-204).
   RUN_TRANSCRIPTS = %w[get_task_runs get_task_run_transcript record_transcript get_owner_task_run_transcript].freeze
 
-  # A seat with Manage agents (FR-208, FR-209, proposed).
+  # A seat with Manage agents (FR-208, FR-209).
   AGENT_MANAGEMENT = %w[connect_agent list_agents change_agent pause_agent resume_agent remove_agent
                         issue_agent_landing_prompt].freeze
 
