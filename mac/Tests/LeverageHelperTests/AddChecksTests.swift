@@ -70,27 +70,110 @@ struct AddChecksTests {
         }
     }
 
-    @Test("Gemini has no status command: the repeated test prompt notices the sign-in and goes on")
-    func geminiByRepeatedPrompt() async throws {
+    @Test("Gemini launches one interactive login, opens the verified Google URL once, writes the pasted code without polling prompts, and passes")
+    func geminiPasteCodeSignIn() async throws {
         let rig = try HelperRig()
         let request = addRequest(.gemini)
-        // The owner signs in only once the helper says it is waiting, so
-        // the first prompt is always answered signed out.
-        let signer = Task {
-            _ = await eventually { rig.progress(of: request.id).contains { $0.state == .waitingForSignIn } }
-            try rig.tools.signIn("agy")
+        let credential = try #require(request.credentialID)
+        let pendingCodes = PendingSignInCodes()
+        let captured = CapturedLog()
+        let openedURLs = Locked<[URL]>([])
+        var checks = AddChecks(api: rig.api, settings: rig.settings, timings: fastTimings,
+                               prober: StandInPrompt(), log: captured.log)
+        checks.pendingSignInCodes = pendingCodes
+        checks.openSignInURL = { url in
+            openedURLs.update { $0.append(url) }
+            return true
+        }
+        let code = "4/0AeanS0madeUpStandInCode"
+        let paster = Task {
+            _ = await eventually {
+                !openedURLs.value.isEmpty
+                    && rig.progress(of: request.id).contains { $0.state == .waitingForSignIn }
+            }
+            await pendingCodes.insert(code, credentialID: credential)
         }
 
-        let result = await rig.checks().add(request)
-        try await signer.value
+        let result = await checks.add(request)
+        await paster.value
 
         #expect(allPassed(result))
-        let prompts = try rig.tools.calls().filter { $0.tool == "agy" && $0.argv.first == "-p" }
-        #expect(prompts.count >= 2)
+        #expect(openedURLs.value.count == 1)
+        #expect(openedURLs.value.first?.host == "accounts.google.com")
+        let calls = try rig.tools.calls().filter { $0.tool == "agy" }
+        let loginCalls = calls.filter { $0.argv.isEmpty && $0.env["AGY_CLI_CDE_AUTH_ACTION"] == "login" }
+        #expect(loginCalls.count == 1)
+        let prompts = calls.filter { $0.argv.first == "-p" }
+        // Only the initial check (signed out) and the post-code verification check (signed in);
+        // zero background -p polls while waiting and no AGY_CLI_CDE_AUTH_ACTION leaked into -p runs.
+        #expect(prompts.count == 2)
+        #expect(prompts.allSatisfy { $0.env["AGY_CLI_CDE_AUTH_ACTION"] == nil })
         let states = rig.progress(of: request.id).filter { $0.check == .signedIn }.map(\.state)
         #expect(states.contains(.waitingForSignIn))
+        #expect(states.last == .passed)
+        #expect(!captured.text.contains(code))
+        #expect(!captured.text.contains("accounts.google.com"))
+        #expect(!rig.everythingSent().contains(code))
         // Antigravity is one sign-in for the Mac: no folder is made for it.
-        #expect(rig.folders.existing(for: request.credentialID!) == nil)
+        #expect(rig.folders.existing(for: credential) == nil)
+    }
+
+    @Test("Gemini retries cleanly within the sign-in window when a pasted authorization code is rejected")
+    func geminiInvalidCodeThenRetry() async throws {
+        let rig = try HelperRig()
+        let request = addRequest(.gemini)
+        let credential = try #require(request.credentialID)
+        let pendingCodes = PendingSignInCodes()
+        let openedCount = Locked(0)
+        var checks = AddChecks(api: rig.api, settings: rig.settings, timings: fastTimings,
+                               prober: StandInPrompt(), log: quietLog)
+        checks.pendingSignInCodes = pendingCodes
+        checks.openSignInURL = { _ in
+            openedCount.update { $0 += 1 }
+            return true
+        }
+        let paster = Task {
+            _ = await eventually { openedCount.value == 1 }
+            await pendingCodes.insert("invalid-standin-code", credentialID: credential)
+            _ = await eventually { openedCount.value == 2 }
+            await pendingCodes.insert("valid-standin-code", credentialID: credential)
+        }
+
+        let result = await checks.add(request)
+        await paster.value
+
+        #expect(allPassed(result))
+        #expect(openedCount.value == 2)
+    }
+
+    @Test("Gemini refuses a disallowed sign-in URL without opening the browser or logging it")
+    func geminiRefusesDisallowedURL() async throws {
+        let rig = try HelperRig()
+        let fakeURL = "https://evil.example.invalid/phish?secret=1"
+        let agyTool = rig.tools.tool("agy")
+        let script = """
+            #!/bin/sh
+            if [ "$1" = "--version" ]; then echo "0.0.1-standin"; exit 0; fi
+            if [ "$1" = "-p" ]; then echo '{"status":"ERROR","response":"","error":"not authenticated"}'; exit 1; fi
+            echo "Visit \(fakeURL)"
+            exit 0
+            """
+        try Data(script.utf8).write(to: agyTool)
+        let opened = Locked(false)
+        let captured = CapturedLog()
+        var checks = AddChecks(api: rig.api, settings: rig.settings, timings: fastTimings,
+                               prober: StandInPrompt(), log: captured.log)
+        checks.openSignInURL = { _ in
+            opened.value = true
+            return true
+        }
+
+        let result = await checks.add(addRequest(.gemini))
+
+        #expect(result.outcome == .failed)
+        #expect(result.checks.last == HelperCheckResult(check: .signedIn, passed: false, failure: .notSignedIn))
+        #expect(!opened.value)
+        #expect(!captured.text.contains("evil.example.invalid"))
     }
 
     @Test("a Gemini sign-in that never comes fails as not signed in when the wait ends")
@@ -99,9 +182,16 @@ struct AddChecksTests {
         var timings = fastTimings
         timings.waitAtMost = .milliseconds(600)
         let request = addRequest(.gemini)
+        let opened = Locked(0)
+        var checks = rig.checks(timings: timings)
+        checks.openSignInURL = { _ in
+            opened.update { $0 += 1 }
+            return true
+        }
 
-        let result = await rig.checks(timings: timings).add(request)
+        let result = await checks.add(request)
 
+        #expect(opened.value == 1)
         #expect(result.outcome == .failed)
         #expect(result.checks.last == HelperCheckResult(check: .signedIn, passed: false, failure: .notSignedIn))
         #expect(rig.progress(of: request.id).last

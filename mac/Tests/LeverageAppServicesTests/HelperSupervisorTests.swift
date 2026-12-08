@@ -232,6 +232,38 @@ struct HelperSupervisorTests {
         await fake.expectNothingLeft()
     }
 
+    @Test("signInCode and cancelRequest reach the running helper over stdin without recording pending removals")
+    func sendsSignInCodeAndCancelRequest() async throws {
+        let fake = try FakeHelperProgram(exitCodes: [], input: .recorded)
+        let helper = supervisor(fake)
+        let credentialID = UUID()
+        let requestID = UUID()
+        let code = "4/0AeanS0supervisorCode"
+
+        #expect(await helper.start(apiBaseURL: apiURL, issuer: issuer([])) == .running)
+        try await helper.send(.signInCode(credentialID: credentialID, code: code))
+        try await helper.send(.cancelRequest(requestID: requestID))
+        #expect(await eventually { fake.inputLines(ofRun: 1).count == 2 })
+        await helper.stop()
+
+        let decoded = try fake.inputLines(ofRun: 1).map { try LocalHelperMessage.decodeLine($0) }
+        #expect(decoded.count == 2)
+        if case .signInCode(let cid, let received) = decoded[0] {
+            #expect(cid == credentialID && received == code)
+        } else {
+            Issue.record("expected .signInCode first")
+        }
+        if case .cancelRequest(let rid) = decoded[1] {
+            #expect(rid == requestID)
+        } else {
+            Issue.record("expected .cancelRequest second")
+        }
+        let removals = PendingCredentialRemovals(supportFolder: fake.support)
+        #expect(try !removals.contains(credentialID))
+        #expect(try !removals.contains(requestID))
+        await fake.expectNothingLeft()
+    }
+
     @Test("sending without a running helper throws before start and after stop")
     func refusesSendWithoutHelper() async throws {
         let fake = try FakeHelperProgram(exitCodes: [])

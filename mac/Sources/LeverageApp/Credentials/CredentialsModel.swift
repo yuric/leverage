@@ -48,6 +48,10 @@ final class CredentialsModel {
     private(set) var rows: [CredentialRow] = []
     private(set) var verifying: Set<UUID> = []
     private(set) var signingIn: Set<UUID> = []
+    private(set) var signInCodeWaiting: Set<UUID> = []
+    private var signInCodeInputs: [UUID: String] = [:]
+    private var submittingSignInCodes: Set<UUID> = []
+    private var signInCodeFailures: [UUID: String] = [:]
     private var failures: [UUID: String] = [:]
     private var refreshFailures: [UUID: (at: Date, line: String)] = [:]
     private(set) var pendingRemoval: CredentialRow?
@@ -100,13 +104,50 @@ final class CredentialsModel {
     /// Sign in again is running for that login: the helper opened the
     /// provider's sign-in, and the app waits for the owner (MA-17).
     func isSigningIn(_ id: UUID) -> Bool { signingIn.contains(id) }
-    /// The line a row shows while Sign in again waits for the owner, or nil:
-    /// a tool with no sign-in command (Antigravity) opens no window.
+    func isWaitingForSignInCode(_ id: UUID) -> Bool { signInCodeWaiting.contains(id) }
+    func signInCodeInput(for id: UUID) -> String { signInCodeInputs[id] ?? "" }
+    func signInCodeFailure(for id: UUID) -> String? { signInCodeFailures[id] }
+
+    func setSignInCodeInput(_ code: String, for id: UUID) {
+        signInCodeInputs[id] = code
+        signInCodeFailures[id] = nil
+    }
+
+    func canSubmitSignInCode(_ id: UUID) -> Bool {
+        let trimmed = (signInCodeInputs[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return isWaitingForSignInCode(id) && !submittingSignInCodes.contains(id)
+            && !trimmed.isEmpty && !trimmed.contains("\n") && !trimmed.contains("\r")
+    }
+
+    func discardSignInCodeInput(for id: UUID) {
+        signInCodeInputs.removeValue(forKey: id)
+        signInCodeFailures.removeValue(forKey: id)
+    }
+
+    func submitSignInCode(for id: UUID) async {
+        guard canSubmitSignInCode(id) else { return }
+        let code = (signInCodeInputs[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        submittingSignInCodes.insert(id)
+        discardSignInCodeInput(for: id)
+        defer { submittingSignInCodes.remove(id) }
+        do {
+            try await helper.send(.signInCode(credentialID: id, code: code))
+        } catch {
+            if !Task.isCancelled {
+                signInCodeFailures[id] = CredentialsCopy.signInCodeHelperDown.text
+            }
+        }
+    }
+
+    /// The line a row shows while Sign in again waits for the owner, or nil.
     func signInWaitingLine(_ id: UUID) -> String? {
-        guard signingIn.contains(id) else { return nil }
-        let noCommand = rows.first(where: { $0.id == id })
-            .map { !ProviderTables.generated.hasSignInCommand($0.provider) } ?? false
-        return (noCommand ? CredentialsCopy.waitingGemini : .waitingSignIn).text
+        guard signingIn.contains(id), let row = rows.first(where: { $0.id == id }) else { return nil }
+        if tables.readsSignInCodeFromTerminal(row.provider) {
+            return signInCodeWaiting.contains(id)
+                ? CredentialsCopy.waitingSignInCode.filled(["tool": ProviderNames.tool(row.provider)])
+                : CredentialsCopy.verifying.text
+        }
+        return CredentialsCopy.waitingSignIn.text
     }
 
     func failure(for id: UUID) -> String? { failures[id] ?? refreshFailures[id]?.line }
@@ -457,7 +498,11 @@ final class CredentialsModel {
         guard let row = rows.first(where: { $0.id == id }), row.canSignInAgain, canVerify(id) else { return }
         signingIn.insert(id)
         failures[id] = nil
-        defer { signingIn.remove(id) }
+        defer {
+            signingIn.remove(id)
+            signInCodeWaiting.remove(id)
+            discardSignInCodeInput(for: id)
+        }
         let key = signInKeys[id] ?? IdempotencyKey()
         signInKeys[id] = key
         do {
@@ -466,18 +511,35 @@ final class CredentialsModel {
             signInKeys[id] = nil
             if let requestID = outcome.helperRequestID {
                 let follower = HelperRequestFollower(api: api, timing: timing)
-                if let request = try await follower.follow(requestID, giveUpAfter: timing.giveUpAfter),
-                   !request.succeeded {
+                if let request = try await follower.follow(
+                    requestID, giveUpAfter: timing.giveUpAfter,
+                    update: { [weak self] update in
+                        self?.applySignInProgress(update, for: id, provider: row.provider)
+                    }
+                ), !request.succeeded {
                     failures[id] = CredentialsCopy.failureLine(for: request, provider: row.provider)
                 }
             }
             signingIn.remove(id)
+            signInCodeWaiting.remove(id)
+            discardSignInCodeInput(for: id)
             await load()
         } catch is CancellationError {
             return
         } catch {
             if CommandKey.wasAnswered(error) { signInKeys[id] = nil }
             failures[id] = ShellCopy.sentence(for: error).text
+        }
+    }
+
+    private func applySignInProgress(_ request: HelperRequest, for id: UUID, provider: Provider) {
+        let waiting = request.progress.last(where: { $0.check == .signedIn })?.state == .waitingForSignIn
+            || (request.progress.last(where: { $0.state == .waitingForSignIn })?.check == .signedIn)
+        if waiting && tables.readsSignInCodeFromTerminal(provider) {
+            signInCodeWaiting.insert(id)
+        } else {
+            signInCodeWaiting.remove(id)
+            discardSignInCodeInput(for: id)
         }
     }
 

@@ -15,6 +15,7 @@ struct AssistantRig {
     let setup: SetupModel
     let store: FakeSetupProgressStore
     let navigator: Navigator
+    let runtime: FakeAppRuntime
     let model: SetupAssistantModel
 
     /// The workspace answers `credentials`, `seats` and `board` until a test scripts otherwise.
@@ -33,7 +34,8 @@ struct AssistantRig {
         let runtime = FakeAppRuntime()
         let model = SetupAssistantModel(
             setup: setup, api: owner, helper: runtime.helper, navigator: navigator, timing: .quick, tables: tables)
-        return AssistantRig(owner: owner, setup: setup, store: store, navigator: navigator, model: model)
+        return AssistantRig(
+            owner: owner, setup: setup, store: store, navigator: navigator, runtime: runtime, model: model)
     }
 
     /// The two-provider workspace: a Claude and a Codex login.
@@ -642,5 +644,47 @@ struct SetupAssistantModelTests {
         rig.model.back()
         #expect(rig.model.attempt == nil)
         #expect(rig.model.screen == .welcome)
+    }
+
+    @Test("Gemini paste-code flow during setup submits the authorization code locally and Cancel sends cancel_request")
+    func geminiSignInCodePasteAndCancel() async throws {
+        let rig = await AssistantRig.make()
+        let checkID = helperRequestID
+        rig.owner.script { answers in
+            answers.addCredential = { request, key in
+                .completed(
+                    AddCredentialResult(credentialID: request.credentialID, helperRequestID: checkID),
+                    key: key.value, command: .addCredential)
+            }
+            answers.helperRequest = { id, _, _ in
+                Fixtures.request(id, state: .pickedUp,
+                                 progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1)
+            }
+        }
+        rig.model.next()
+        rig.model.pick(.gemini)
+        let attempt = try #require(rig.model.attempt)
+        attempt.name = "Personal"
+        let task = Task { await rig.model.signIn() }
+        #expect(await ShellFixtures.eventually { attempt.showsSignInCodeInput })
+        #expect(attempt.signInNote == "Finish signing in to Antigravity in your browser, then paste the authorization code here.")
+
+        attempt.signInCodeInput = "4/0AeanS0setupCode"
+        await attempt.submitSignInCode()
+        #expect(attempt.signInCodeInput.isEmpty)
+
+        rig.model.cancelSignIn()
+        await task.value
+        #expect(rig.model.attempt == nil)
+        #expect(await ShellFixtures.eventually { rig.runtime.fakeHelper.messages.value.count == 2 })
+        let messages = rig.runtime.fakeHelper.messages.value
+        #expect(messages.contains {
+            if case .signInCode(let cred, let code) = $0 { return cred == attempt.credentialID && code == "4/0AeanS0setupCode" }
+            return false
+        })
+        #expect(messages.contains {
+            if case .cancelRequest(let req) = $0 { return req == checkID }
+            return false
+        })
     }
 }

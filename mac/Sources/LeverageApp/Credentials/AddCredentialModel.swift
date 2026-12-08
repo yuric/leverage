@@ -141,6 +141,12 @@ final class AddCredentialModel {
     var tokenModel = ""
     /// The per-run spend ceiling as typed, in US dollars.
     var ceiling = ""
+    /// Pasted authorization code for terminal-interactive sign-in; cleared
+    /// immediately on submit, completion, failure, cancel, or dismiss.
+    var signInCodeInput = ""
+    private(set) var showsSignInCodeInput = false
+    private(set) var isSubmittingSignInCode = false
+    private(set) var signInCodeFailure: String?
     private(set) var checks: [CheckLine] = []
     private(set) var signInNote: String?
     private(set) var installAsk: InstallAsk?
@@ -314,8 +320,17 @@ final class AddCredentialModel {
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedToken: String { token.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedSignInCode: String { signInCodeInput.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var nameContainsToken: Bool { !trimmedToken.isEmpty && name.contains(trimmedToken) }
     private var canStartChecks: Bool { !isWorking && (step == .nameIt || canRetry) }
+
+    /// Whether Submit can be pressed for a pasted authorization code.
+    var canSubmitSignInCode: Bool {
+        showsSignInCodeInput && !isSubmittingSignInCode
+            && !trimmedSignInCode.isEmpty
+            && !trimmedSignInCode.contains("\n")
+            && !trimmedSignInCode.contains("\r")
+    }
 
     /// Whether Sign in (or Retry) can be pressed.
     var canSignIn: Bool {
@@ -371,6 +386,8 @@ final class AddCredentialModel {
             ]
         }
         signInNote = nil
+        showsSignInCodeInput = false
+        discardSignInCodeInput()
         installAsk = nil
         installFinished = false
         installFailure = nil
@@ -555,6 +572,11 @@ final class AddCredentialModel {
                     guard let answered = try await api.addCredential(request, key: key).completedResult() else {
                         throw LeverageClientError.invalidBody
                     }
+                    if cancelled || Task.isCancelled {
+                        let reqID = answered.helperRequestID
+                        Task { [helper] in try? await helper.send(.cancelRequest(requestID: reqID)) }
+                        throw CancellationError()
+                    }
                     result = answered
                 }
                 addKey = nil
@@ -593,6 +615,8 @@ final class AddCredentialModel {
                 tokenAdds.release(request.credentialID)
             } else {
                 currentLoginCheck = nil
+                showsSignInCodeInput = false
+                discardSignInCodeInput()
             }
             if end.succeeded {
                 if isToken { discardTokenInput() }
@@ -729,10 +753,20 @@ final class AddCredentialModel {
             return CheckLine(check: line.check, state: reported.state, text: line.text)
         }
         if !isToken {
-            let waitingForSignIn = request.progress.contains { $0.state == .waitingForSignIn }
-            signInNote = waitingForSignIn
-                ? (tables.hasSignInCommand(provider) ? CredentialsCopy.waitingSignIn : CredentialsCopy.waitingGemini).text
-                : nil
+            let waitingForSignIn = request.progress.last(where: { $0.check == .signedIn })?.state == .waitingForSignIn
+                || (request.progress.last(where: { $0.state == .waitingForSignIn })?.check == .signedIn)
+            let readsCode = tables.readsSignInCodeFromTerminal(provider)
+            showsSignInCodeInput = waitingForSignIn && readsCode
+            if !showsSignInCodeInput {
+                discardSignInCodeInput()
+            }
+            if waitingForSignIn {
+                signInNote = readsCode
+                    ? CredentialsCopy.waitingSignInCode.filled(["tool": ProviderNames.tool(provider)])
+                    : CredentialsCopy.waitingSignIn.text
+            } else {
+                signInNote = nil
+            }
         }
 
         guard let installed = request.progress.last(where: { $0.check == .toolInstalled }) else { return }
@@ -872,12 +906,44 @@ final class AddCredentialModel {
         }
     }
 
-    /// Cancel: stops following. The helper's own wait runs out by itself (CL-19).
+    /// Sends the pasted OAuth authorization code locally to the helper and
+    /// clears the input buffer immediately.
+    func submitSignInCode() async {
+        guard canSubmitSignInCode else { return }
+        let targetCredentialID = currentLoginID ?? replacementID ?? credentialID
+        let code = trimmedSignInCode
+        isSubmittingSignInCode = true
+        discardSignInCodeInput()
+        defer { isSubmittingSignInCode = false }
+        do {
+            try await helper.send(.signInCode(credentialID: targetCredentialID, code: code))
+        } catch {
+            if !Task.isCancelled {
+                signInCodeFailure = CredentialsCopy.signInCodeHelperDown.text
+            }
+        }
+    }
+
+    func discardSignInCodeInput() {
+        signInCodeInput = ""
+        signInCodeFailure = nil
+    }
+
+    /// Cancel: stops following and notifies the helper to cancel the active
+    /// check request without forgetting the credential for Resume/Retry.
     func cancel() {
+        let activeRequestID = currentLoginCheck ?? pendingTokenCheck
+        currentLoginCheck = nil
+        pendingTokenCheck = nil
         cancelled = true
         checkTask?.cancel()
         installTask?.cancel()
+        showsSignInCodeInput = false
         discardTokenInput()
+        discardSignInCodeInput()
+        if let activeRequestID {
+            Task { [helper] in try? await helper.send(.cancelRequest(requestID: activeRequestID)) }
+        }
     }
 
     private func discardTokenInput() {

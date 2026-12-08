@@ -703,4 +703,35 @@ struct RequestLoopTests {
         #expect(stopped?.outcome == .finished)
         #expect(rig.calls(.reportRunStopped).count == 1)
     }
+
+    @Test("a request cancelled before pickup reports failed without starting work or forgetting its credential")
+    func cancelRequestBeforePickup() async throws {
+        let rig = try HelperRig()
+        let running = RunningRequests()
+        let queued = helperRequest(.runAddChecks, credential: UUID(), params: .init(provider: .gemini, credentialKind: .login))
+        let executed = Locked(false)
+        _ = running.cancelRequest(queued.id)
+
+        let queue = Queue([.success(queued)])
+        let reported = Locked<[HelperRequestResult]>([])
+        rig.api.script {
+            $0.next = { _ in try await queue.next() }
+            $0.reportRequestResult = { _, result, key in
+                reported.update { $0.append(result) }
+                return .completed(.object([:]), key: key.value, command: .reportRequestResult)
+            }
+        }
+        let loop = RequestLoop(api: rig.api, timings: fastTimings, log: quietLog, running: running) { _ in
+            executed.value = true
+            return HelperRequestResult(outcome: .finished, checks: [], toolVersion: nil)
+        }
+        let task = Task { await loop.run() }
+        #expect(await eventually { reported.value.count == 1 })
+        task.cancel()
+        _ = await task.value
+
+        #expect(!executed.value)
+        #expect(reported.value.first?.outcome == .failed)
+        #expect(!running.isForgotten(queued.credentialID!))
+    }
 }

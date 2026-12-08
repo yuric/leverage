@@ -310,8 +310,9 @@ struct CopyTests {
     func needsYouPlaceholders() throws {
         // "time": a reset time, which the offline item names (review finding 22).
         // "harnesses": the harnesses with an image tool, from their descriptors (FR-038).
+        // "tool": the provider's tool display name when Sign in again asks for a pasted authorization code.
         let known: Set<String> = [
-            "account", "task", "provider", "count", "time", "harnesses",
+            "account", "task", "provider", "tool", "count", "time", "harnesses",
             "action", "agent", "amount", "assumption", "cancelled", "choice", "description", "project", "verb", "when", "who",
         ]
         let regex = try NSRegularExpression(pattern: #"\{(\w+)\}"#)

@@ -57,6 +57,29 @@ struct SubprocessTests {
         #expect(result.endedBy == nil)
     }
 
+    @Test("default standard input is a closed pipe (S_IFIFO), never /dev/null (S_IFCHR), and has no controlling terminal")
+    func standardInputIsClosedPipeWithoutControllingTTY() async throws {
+        let pipeCheck = try await Subprocess.run(.init(
+            executable: "/bin/sh",
+            arguments: ["-c", "test -p /dev/fd/0 && ! test -c /dev/fd/0 && echo pipe"],
+            environment: ["PATH": "/usr/bin:/bin"],
+            timeLimit: .seconds(10)))
+        #expect(pipeCheck.termination == .exited(0))
+        #expect(String(decoding: pipeCheck.standardOutput, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines) == "pipe")
+
+        #if canImport(Darwin)
+        let ttyCheck = try await Subprocess.run(.init(
+            executable: "/bin/sh",
+            arguments: ["-c", "if (exec < /dev/tty) 2>/dev/null; then echo has-tty; else echo no-tty; fi"],
+            environment: ["PATH": "/usr/bin:/bin"],
+            timeLimit: .seconds(10)))
+        #expect(ttyCheck.termination == .exited(0))
+        #expect(String(decoding: ttyCheck.standardOutput, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines) == "no-tty")
+        #endif
+    }
+
     @Test("bytes given at the start are the child's whole standard input, then end of file")
     func inputOnceThenClosed() async throws {
         let bytes = Data("LVRG-TOKEN-0a1b2c3d4e5f\n".utf8)

@@ -181,7 +181,7 @@ private struct SignInForm: View {
 /// The three checks as the helper reports them, and what each one waits for.
 private struct SignInChecks: View {
     let model: SetupAssistantModel
-    let attempt: AddCredentialModel
+    @Bindable var attempt: AddCredentialModel
 
     var body: some View {
         let login = "\(attempt.selection?.name ?? ""), \(attempt.name.trimmingCharacters(in: .whitespacesAndNewlines))"
@@ -192,11 +192,20 @@ private struct SignInChecks: View {
             AssistantList(items: attempt.checks, label: SetupAssistantCopy.checking.filled(["login": login])) { line in
                 HStack(alignment: .top, spacing: 10) {
                     CheckMark(state: line.state)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 6) {
                         Text(line.text)
                             .font(.system(size: Tokens.FontSize.body))
                         if line.check == .signedIn, let note = attempt.signInNote {
                             AssistantMuted(text: note)
+                        }
+                        if line.check == .signedIn, attempt.showsSignInCodeInput {
+                            SignInCodeEntryView(
+                                code: $attempt.signInCodeInput,
+                                canSubmit: attempt.canSubmitSignInCode,
+                                error: attempt.signInCodeFailure,
+                                onSubmit: { Task { await attempt.submitSignInCode() } },
+                                onDisappearDiscard: { attempt.discardSignInCodeInput() }
+                            )
                         }
                     }
                     Spacer(minLength: 0)

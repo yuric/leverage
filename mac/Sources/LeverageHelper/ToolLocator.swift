@@ -70,6 +70,16 @@ struct ToolLocator: Sendable {
             toolDir: settings.toolDir)
     }
 
+    /// The sign-in command's environment (`toolEnvironment` plus any
+    /// `signIn.setEnvironment`, never given to prompt/check runs).
+    func signInEnvironment(_ entry: ProviderEntry, toolPath: String, accountFolder: URL?) -> [String: String] {
+        ProviderCatalog.signInEnvironment(
+            for: entry, from: settings.environment,
+            toolFolder: URL(fileURLWithPath: toolPath).deletingLastPathComponent().path,
+            accountFolder: accountFolder?.path, supportFolder: settings.supportFolder.path,
+            toolDir: settings.toolDir)
+    }
+
     /// The first line the version command printed, on standard output or
     /// else standard error; "unknown" when it printed none.
     static func version(from result: SubprocessResult) -> String {

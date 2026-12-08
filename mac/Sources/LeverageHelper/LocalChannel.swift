@@ -122,6 +122,10 @@ struct LocalChannel: Sendable {
             await cleanup.acceptToken(ProviderToken(provider: provider, value: token), credentialID: id)
         case .forget(let id):
             await cleanup.forget(id)
+        case .cancelRequest(let requestID):
+            await cleanup.cancelRequest(requestID)
+        case .signInCode(let id, let code):
+            await cleanup.acceptSignInCode(code, credentialID: id)
         case .hostedSession(let token):
             hostedSession.set(token)
             log.info("received the hosted session")

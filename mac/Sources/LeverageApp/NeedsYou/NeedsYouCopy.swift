@@ -10,7 +10,7 @@ enum NeedsYouCopy: OwnerFacingCopy {
     case title, empty, loading
 
     // Account signed out.
-    case signedOutHeading, signedOutBody, signInAgain, signInWaiting, signInWaitingGemini
+    case signedOutHeading, signedOutBody, signInAgain, signInWaiting, signInWaitingCode
     // Token stopped working (FR-065).
     case tokenStoppedHeading, tokenStoppedBody, itsProvider, verify, remove, verifyAccount, removeAccount
     // Limit with no reset time.
@@ -100,7 +100,7 @@ enum NeedsYouCopy: OwnerFacingCopy {
             "{task} stopped because {account} is signed out and no other account can take over. Sign in again to continue."
         case .signInAgain: "Sign in again"
         case .signInWaiting: "Waiting for you to sign in in the window that opened"
-        case .signInWaitingGemini: "Sign in to Antigravity on this Mac. Leverage continues on its own."
+        case .signInWaitingCode: "Finish signing in to {tool} in your browser, then paste the authorization code here."
 
         case .tokenStoppedHeading: "{account} stopped working"
         case .tokenStoppedBody:

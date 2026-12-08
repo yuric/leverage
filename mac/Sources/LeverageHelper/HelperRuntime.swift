@@ -29,7 +29,9 @@ final class HelperRuntime: Sendable {
     init(
         api: any HelperAPI, settings: HelperSettings, timings: HelperTimings, log: Log,
         prober: (any TestPrompting)? = nil, fetch: ToolInstaller.Fetch? = nil,
-        pending: PendingTokens = PendingTokens(), vault: any TokenVault = MemoryTokenVault(),
+        pending: PendingTokens = PendingTokens(),
+        pendingSignInCodes: PendingSignInCodes = PendingSignInCodes(),
+        vault: any TokenVault = MemoryTokenVault(),
         http: ProviderHTTP = ProviderHTTP(), usageReaders: @escaping UsageReaders.Lookup = UsageReaders.reader(for:),
         testedVersions: @escaping @Sendable (Provider) -> [String] = { $0.testedToolVersions },
         hosting: (any HostingAPI)?? = nil, hostedTimings: HostedTimings = .standard
@@ -41,8 +43,8 @@ final class HelperRuntime: Sendable {
         launcher = Launcher(api: api, settings: settings, timings: timings, log: log, vault: vault)
         let prober = prober ?? RunnerProbe(timings: timings)
         cleanup = CredentialCleanup(
-            folders: AccountFolders(supportFolder: settings.supportFolder), pending: pending, vault: vault,
-            requests: RunningRequests(), log: log)
+            folders: AccountFolders(supportFolder: settings.supportFolder), pending: pending,
+            pendingSignInCodes: pendingSignInCodes, vault: vault, requests: RunningRequests(), log: log)
         checks = AddChecks(
             api: api, settings: settings, timings: timings, prober: prober, log: log, cleanup: cleanup,
             tokens: TokenChecks(pending: pending, vault: vault, http: http, timeout: timings.readLimit, cleanup: cleanup))
@@ -84,6 +86,9 @@ final class HelperRuntime: Sendable {
             result = answered
         }
         if Task.isCancelled {
+            if cleanup.requests.isRequestCancelled(request.id), result.outcome == .failed {
+                return result
+            }
             // Nothing is reported for it, so nothing it saved may stay.
             await resultNotAccepted(request, result)
             return nil

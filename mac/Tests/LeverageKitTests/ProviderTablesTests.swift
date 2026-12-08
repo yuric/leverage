@@ -66,9 +66,10 @@ struct ProviderTablesTests {
         #expect(Provider.allCases.filter(tables.canReview) == [.claude, .codex, .grok] + tokens)
     }
 
-    @Test("only Antigravity has no sign-in command")
+    @Test("every login has a sign-in command and only Antigravity reads a pasted sign-in code from standard input")
     func signInCommand() {
-        #expect(logins.filter { !tables.hasSignInCommand($0) } == [.gemini])
+        #expect(logins.filter { !tables.hasSignInCommand($0) }.isEmpty)
+        #expect(logins.filter(tables.readsSignInCodeFromTerminal) == [.gemini])
     }
 
     @Test("a choice starts on the first provider that runs work")

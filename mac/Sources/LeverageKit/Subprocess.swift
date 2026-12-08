@@ -8,14 +8,16 @@ import Glibc
 
 // The one way the Mac side runs a child process (plan CL-10, CL-23): the
 // environment is exactly the one given, built from an allow-list and never
-// the parent's. Standard input is /dev/null unless started as a session or
-// with bytes to read once. The child inherits no other descriptor than
-// its standard input, output and error.
-// The child leads a process group of its own. Both outputs are read while
-// it runs, so output larger than a pipe's buffer cannot stall it. A time
-// limit or a stop ends the group, first asking (SIGTERM) and then forcing
-// (SIGKILL). When the child
-// exits, whatever it left running in its group is ended the same way.
+// the parent's. Standard input is an immediate-EOF pipe unless started as a
+// session or with bytes to read once, so CLI tools detect non-TTY input
+// (`S_IFIFO`, not `/dev/null` `S_IFCHR`). The child inherits no other
+// descriptor than its standard input, output and error.
+// On Darwin, the child starts its own session and process group without a
+// controlling terminal (`POSIX_SPAWN_SETSID`), so interactive tools never read
+// or open `/dev/tty`. Both outputs are read while it runs, so output larger
+// than a pipe's buffer cannot stall it. A time limit or a stop ends the group,
+// first asking (SIGTERM) and then forcing (SIGKILL). When the child exits,
+// whatever it left running in its group is ended the same way.
 //
 // Built on posix_spawn, which exists on macOS and Linux, so the helper and
 // the runner build for the Linux end-to-end job too. A process that leaves
@@ -295,18 +297,28 @@ public final class RunningSubprocess: @unchecked Sendable {
         }
         let spawned: pid_t
         var inputPair: (parent: Int32, child: Int32)?
+        var closedInputRead: Int32?
         do {
-            if keepsInputOpen { inputPair = try makeInputPair() }
-            spawned = try spawn(request, stdin: inputPair?.child, stdout: outPipe.write, stderr: errPipe.write)
+            if keepsInputOpen {
+                inputPair = try makeInputPair()
+            } else {
+                let pipe = try makePipe()
+                close(pipe.write)
+                closedInputRead = pipe.read
+            }
+            let stdinFD = inputPair?.child ?? closedInputRead!
+            spawned = try spawn(request, stdin: stdinFD, stdout: outPipe.write, stderr: errPipe.write)
         } catch {
             if let inputPair {
                 close(inputPair.parent)
                 close(inputPair.child)
             }
+            if let closedInputRead { close(closedInputRead) }
             for fd in [outPipe.read, outPipe.write, errPipe.read, errPipe.write] { close(fd) }
             throw error
         }
         if let inputPair { close(inputPair.child) }
+        if let closedInputRead { close(closedInputRead) }
         close(outPipe.write)
         close(errPipe.write)
         processID = spawned
@@ -828,13 +840,18 @@ private func spawn(
     }
     #endif
 
-    var flags = Int32(POSIX_SPAWN_SETPGROUP) | Int32(POSIX_SPAWN_SETSIGMASK) | Int32(POSIX_SPAWN_SETSIGDEF)
     #if canImport(Darwin)
-    // Every descriptor the file actions do not name is closed in the child.
-    flags |= Int32(POSIX_SPAWN_CLOEXEC_DEFAULT)
-    #endif
+    // Detach any controlling terminal (/dev/tty) and place the child in a
+    // session and process group of its own (pgid == pid == sid). Do not set
+    // POSIX_SPAWN_SETPGROUP alongside POSIX_SPAWN_SETSID, which returns EPERM.
+    let flags = Int32(POSIX_SPAWN_SETSID) | Int32(POSIX_SPAWN_SETSIGMASK)
+        | Int32(POSIX_SPAWN_SETSIGDEF) | Int32(POSIX_SPAWN_CLOEXEC_DEFAULT)
+    posix_spawnattr_setflags(&attributes, Int16(flags))
+    #else
+    let flags = Int32(POSIX_SPAWN_SETPGROUP) | Int32(POSIX_SPAWN_SETSIGMASK) | Int32(POSIX_SPAWN_SETSIGDEF)
     posix_spawnattr_setflags(&attributes, Int16(flags))
     posix_spawnattr_setpgroup(&attributes, 0)
+    #endif
     var noSignals = sigset_t()
     sigemptyset(&noSignals)
     posix_spawnattr_setsigmask(&attributes, &noSignals)

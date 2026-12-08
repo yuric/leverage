@@ -306,20 +306,21 @@ extension NeedsYouModel {
     }
 
     private func followCredentialChoice(_ choice: InboxChoice, id: UUID, credential: UUID, request: UUID) async {
-        let provider = names.provider(of: credential) ?? ProviderTables.generated.defaultProvider
-        if choice == .verify { verifying.insert(id) }
-        else { waitingForSignIn.insert(id); waitingProviders[id] = provider }
-        defer { verifying.remove(id); waitingForSignIn.remove(id); waitingProviders[id] = nil }
-        do {
-            if let result = try await HelperRequestFollower(api: api, timing: timing)
-                .follow(request, giveUpAfter: timing.giveUpAfter), !result.succeeded {
-                if choice == .verify {
+        let provider = names.provider(of: credential) ?? tables.defaultProvider
+        if choice == .verify {
+            verifying.insert(id)
+            defer { verifying.remove(id) }
+            do {
+                if let result = try await HelperRequestFollower(api: api, timing: timing)
+                    .follow(request, giveUpAfter: timing.giveUpAfter), !result.succeeded {
                     failures[id] = AddTokenCopy.verifyFailureLine(for: result.failedCheck?.failure, provider: ProviderNames.name(provider))
-                } else {
-                    failures[id] = CredentialsCopy.failureLine(for: result, provider: provider)
                 }
-            }
-        } catch { failures[id] = ShellCopy.sentence(for: error).text }
+            } catch { failures[id] = ShellCopy.sentence(for: error).text }
+        } else {
+            do {
+                try await followSignInRequest(request, rowID: id, credentialID: credential, provider: provider)
+            } catch { failures[id] = ShellCopy.sentence(for: error).text }
+        }
     }
 
     /// Maps each numbered option to the same contract operation its individual screen uses.

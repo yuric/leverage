@@ -203,6 +203,15 @@ struct AddCredentialForm: View {
             if let note = model.signInNote {
                 aside(note)
             }
+            if model.showsSignInCodeInput {
+                SignInCodeEntryView(
+                    code: $model.signInCodeInput,
+                    canSubmit: model.canSubmitSignInCode,
+                    error: model.signInCodeFailure,
+                    onSubmit: { Task { await model.submitSignInCode() } },
+                    onDisappearDiscard: { model.discardSignInCodeInput() }
+                )
+            }
             if let ask = model.installAsk {
                 VStack(alignment: .leading, spacing: 8) {
                     aside(ask.text)

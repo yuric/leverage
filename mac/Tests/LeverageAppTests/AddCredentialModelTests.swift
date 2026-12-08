@@ -335,17 +335,57 @@ struct AddCredentialModelTests {
         #expect(model.signInNote == nil)
     }
 
-    @Test("Gemini says to sign in to Antigravity on this Mac, and that Leverage continues on its own")
-    func geminiNote() async {
+    @Test("Gemini says to finish signing in in browser then paste the authorization code, submits it locally, and clears the field")
+    func geminiNote() async throws {
+        let runtime = FakeAppRuntime()
         let owner = owner(answers: [
             Fixtures.request(requestID, progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1),
             Fixtures.request(requestID, progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1),
         ])
-        let model = makeModel(owner)
+        let model = makeModel(owner, runtime: runtime)
         await start(model, .gemini)
         let task = Task { await model.signIn() }
         #expect(await ShellFixtures.eventually { model.signInNote != nil })
-        #expect(model.signInNote == "Sign in to Antigravity on this Mac. Leverage continues on its own.")
+        #expect(model.signInNote == "Finish signing in to Antigravity in your browser, then paste the authorization code here.")
+        #expect(model.showsSignInCodeInput)
+        #expect(!model.canSubmitSignInCode)
+
+        model.signInCodeInput = "  \n  "
+        #expect(!model.canSubmitSignInCode)
+        model.signInCodeInput = "  4/0AeanS0madeUpCode  "
+        #expect(model.canSubmitSignInCode)
+
+        await model.submitSignInCode()
+        #expect(model.signInCodeInput.isEmpty)
+        #expect(!model.canSubmitSignInCode)
+        #expect(model.signInCodeFailure == nil)
+        let messages = runtime.fakeHelper.messages.value
+        #expect(messages.count == 1)
+        if case .signInCode(let id, let code)? = messages.first {
+            #expect(id == model.currentLoginID && code == "4/0AeanS0madeUpCode")
+        } else {
+            Issue.record("expected .signInCode local message")
+        }
+        model.cancel()
+        await task.value
+        #expect(!model.showsSignInCodeInput)
+    }
+
+    @Test("submitting a sign-in code clears the field even when the helper is not running and shows a failure line")
+    func geminiCodeHelperDown() async {
+        let runtime = FakeAppRuntime()
+        runtime.fakeHelper.sendFailure.value = HelperSendError.notRunning
+        let owner = owner(answers: [
+            Fixtures.request(requestID, progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1),
+        ])
+        let model = makeModel(owner, runtime: runtime)
+        await start(model, .gemini)
+        let task = Task { await model.signIn() }
+        #expect(await ShellFixtures.eventually { model.showsSignInCodeInput })
+        model.signInCodeInput = "4/0AeanS0madeUpCode"
+        await model.submitSignInCode()
+        #expect(model.signInCodeInput.isEmpty)
+        #expect(model.signInCodeFailure == CredentialsCopy.signInCodeHelperDown.text)
         model.cancel()
         await task.value
     }
@@ -1345,20 +1385,30 @@ struct AddCredentialModelTests {
         #expect(model.step == .done)
     }
 
-    @Test("Cancel stops following and does not add")
-    func cancel() async {
+    @Test("Cancel stops following, does not add, and sends cancel_request once without forgetting the credential")
+    func cancel() async throws {
         let added = Locked(0)
+        let runtime = FakeAppRuntime()
         let owner = owner(answers: [Fixtures.request(requestID, progress: [Fixtures.progress(.toolInstalled, .running)], updated: 1)])
-        let model = makeModel(owner, added: added)
+        let model = makeModel(owner, added: added, runtime: runtime)
         await start(model)
         let task = Task { await model.signIn() }
         #expect(await ShellFixtures.eventually { !Fixtures.calls(owner, .getHelperRequest).isEmpty })
+        model.cancel()
         model.cancel()
         await task.value
         let asked = Fixtures.calls(owner, .getHelperRequest).count
         try? await Task.sleep(for: .milliseconds(40))
         #expect(Fixtures.calls(owner, .getHelperRequest).count == asked)
         #expect(added.value == 0)
+        #expect(await ShellFixtures.eventually { !runtime.fakeHelper.messages.value.isEmpty })
+        let messages = runtime.fakeHelper.messages.value
+        #expect(messages.count == 1)
+        if case .cancelRequest(let id)? = messages.first {
+            #expect(id == requestID)
+        } else {
+            Issue.record("expected .cancelRequest")
+        }
     }
 
     // MARK: API tokens
@@ -1834,6 +1884,16 @@ struct AddCredentialModelTests {
         #expect(draw(asking, false))
         asking.cancel()
         await task.value
+
+        let gemini = makeModel(owner(answers: [
+            Fixtures.request(requestID, progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1)
+        ]))
+        await start(gemini, .gemini)
+        let pasteTask = Task { await gemini.signIn() }
+        #expect(await ShellFixtures.eventually { gemini.showsSignInCodeInput })
+        #expect(draw(gemini, false))
+        gemini.cancel()
+        await pasteTask.value
     }
 }
 

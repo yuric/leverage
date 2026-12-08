@@ -1095,9 +1095,20 @@ def harness_swift(descriptor):
         reading = ".testPrompt"
     status_text = "StatusCheck(arguments: " + swift_optional_strings(status["arguments"]) + ", reading: " + reading + ")"
     sign_in = tool["sign_in"]
-    sign_in_text = ("SignIn(arguments: " + swift_optional_strings(sign_in["arguments"])
-                    + ", opensBrowserItself: ." + sign_in["opens_browser_itself"]
-                    + ", readsFromTerminal: ." + sign_in["reads_from_terminal"] + ")")
+    sign_in_fields = [
+        ("arguments", swift_optional_strings(sign_in["arguments"])),
+        ("opensBrowserItself", "." + sign_in["opens_browser_itself"]),
+        ("readsFromTerminal", "." + sign_in["reads_from_terminal"]),
+    ]
+    if "set_environment" in sign_in:
+        sign_in_fields.append((
+            "setEnvironment",
+            "[" + ", ".join(f"{swift_string(name)}: {swift_string(value)}"
+                            for name, value in sorted(sign_in["set_environment"].items())) + "]",
+        ))
+    if "url_hosts" in sign_in:
+        sign_in_fields.append(("urlHosts", swift_strings(sign_in["url_hosts"])))
+    sign_in_text = "SignIn(" + ", ".join(f"{label}: {value}" for label, value in sign_in_fields) + ")"
     installer = tool["installer"]
     if installer is None:
         installer_text = "nil"

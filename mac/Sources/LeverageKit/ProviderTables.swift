@@ -62,6 +62,12 @@ public struct ProviderTables: Sendable {
         harness(for: provider)?.tool?.signIn.value.arguments != nil
     }
 
+    /// Whether the provider's sign-in asks the owner for a pasted
+    /// authorization code after opening the browser (`reads_from_terminal`).
+    public func readsSignInCodeFromTerminal(_ provider: Provider) -> Bool {
+        harness(for: provider)?.tool?.signIn.value.readsFromTerminal == .yes
+    }
+
     /// The provider a choice starts on before the owner makes one: the first,
     /// in registry order, whose credentials carry out work.
     public var defaultProvider: Provider {

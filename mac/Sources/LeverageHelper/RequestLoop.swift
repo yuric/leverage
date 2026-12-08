@@ -71,8 +71,31 @@ struct RequestLoop: Sendable {
             guard let request = next.request else { continue }
             running.start(request) {
                 guard !Task.isCancelled else { return }
+                if running.takePendingCancel(request.id) {
+                    log.info("cancelled queued \(request.kind.rawValue) request \(request.id.contractString)")
+                    if let cancelled = Self.cancelledResult(for: request) {
+                        await deliver(KeptResults.Entry(request: request, result: cancelled, key: IdempotencyKey()))
+                    }
+                    return
+                }
                 log.info("doing \(request.kind.rawValue) request \(request.id.contractString)")
-                guard let result = await handle(request) else { return }
+                let work = Task { [handle] in await handle(request) }
+                running.attachWork(work, for: request.id)
+                let result = await work.value
+                if Task.isCancelled {
+                    if let result { await onUnaccepted(request, result) }
+                    return
+                }
+                if running.wasCancelledByRequest(request.id) {
+                    if let result, result.outcome == .finished {
+                        await onUnaccepted(request, result)
+                    }
+                    if let report = (result?.outcome == .failed ? result : nil) ?? Self.cancelledResult(for: request) {
+                        await deliver(KeptResults.Entry(request: request, result: report, key: IdempotencyKey()))
+                    }
+                    return
+                }
+                guard let result else { return }
                 await deliver(KeptResults.Entry(request: request, result: result, key: IdempotencyKey()))
             }
         }
@@ -86,6 +109,15 @@ struct RequestLoop: Sendable {
     /// change it knows the helper took up (FR-187): thrown away, the card
     /// would wait until a new helper token.
     static func isKept(_ kind: HelperRequestKind) -> Bool { kind == .setShare || kind == .removeApp }
+
+    static func cancelledResult(for request: HelperRequest) -> HelperRequestResult? {
+        switch request.kind {
+        case .snapshotWork, .buildImage, .deployApp:
+            return nil
+        default:
+            return HelperRequestResult(outcome: .failed, checks: [], toolVersion: nil)
+        }
+    }
 
     private func deliver(_ entry: KeptResults.Entry) async {
         guard !Task.isCancelled else {
@@ -247,11 +279,14 @@ final class RunningRequests: @unchecked Sendable {
     private struct Running {
         let credentialID: UUID?
         let task: Task<Void, Never>
+        var workTask: Task<HelperRequestResult?, Never>?
     }
 
     private let lock = NSLock()
     private var tasks: [UUID: Running] = [:]
     private var forgotten: Set<UUID> = []
+    private var cancelledRequests: Set<UUID> = []
+    private var pendingCancels: Set<UUID> = []
 
     func start(_ request: HelperRequest, _ work: @escaping @Sendable () async -> Void) {
         lock.withLock {
@@ -262,28 +297,77 @@ final class RunningRequests: @unchecked Sendable {
             }
             // Stopping a run is seat work even when the request carries a credential ID.
             let credentialID = request.kind == .stopSeat ? nil : request.credentialID
-            tasks[request.id] = Running(credentialID: credentialID, task: task)
+            tasks[request.id] = Running(credentialID: credentialID, task: task, workTask: nil)
         }
     }
 
+    func attachWork(_ workTask: Task<HelperRequestResult?, Never>, for requestID: UUID) {
+        let shouldCancel = lock.withLock { () -> Bool in
+            if cancelledRequests.contains(requestID) { return true }
+            tasks[requestID]?.workTask = workTask
+            return false
+        }
+        if shouldCancel { workTask.cancel() }
+    }
+
     private func finish(_ id: UUID) {
-        lock.withLock { _ = tasks.removeValue(forKey: id) }
+        lock.withLock {
+            _ = tasks.removeValue(forKey: id)
+            cancelledRequests.remove(id)
+        }
     }
 
     func isForgotten(_ credentialID: UUID) -> Bool {
         lock.withLock { forgotten.contains(credentialID) }
     }
 
+    func isRequestCancelled(_ requestID: UUID) -> Bool {
+        lock.withLock { cancelledRequests.contains(requestID) }
+    }
+
+    func wasCancelledByRequest(_ requestID: UUID) -> Bool {
+        lock.withLock { cancelledRequests.contains(requestID) }
+    }
+
+    func takePendingCancel(_ requestID: UUID) -> Bool {
+        lock.withLock { pendingCancels.remove(requestID) != nil }
+    }
+
+    /// Cancels a single running request without forgetting its credential,
+    /// returning the credential ID and task to await so resources reap cleanly.
+    func cancelRequest(_ requestID: UUID) -> (credentialID: UUID?, awaitWork: (@Sendable () async -> Void)?) {
+        lock.withLock {
+            guard let running = tasks[requestID] else {
+                if pendingCancels.count >= 1024 { pendingCancels.removeAll() }
+                pendingCancels.insert(requestID)
+                return (nil, nil)
+            }
+            cancelledRequests.insert(requestID)
+            if let workTask = running.workTask {
+                workTask.cancel()
+                return (running.credentialID, { _ = await workTask.value })
+            } else {
+                running.task.cancel()
+                return (running.credentialID, { await running.task.value })
+            }
+        }
+    }
+
     func forget(_ credentialID: UUID) -> [Task<Void, Never>] {
         lock.withLock {
             guard forgotten.insert(credentialID).inserted else { return [] }
-            return tasks.values.filter { $0.credentialID == credentialID }.map(\.task)
+            let matching = tasks.values.filter { $0.credentialID == credentialID }
+            for entry in matching { entry.workTask?.cancel() }
+            return matching.map(\.task)
         }
     }
 
     func cancelAll() async {
-        let all = lock.withLock { tasks.values.map(\.task) }
-        for task in all { task.cancel() }
-        for task in all { await task.value }
+        let all = lock.withLock { Array(tasks.values) }
+        for entry in all {
+            entry.workTask?.cancel()
+            entry.task.cancel()
+        }
+        for entry in all { await entry.task.value }
     }
 }

@@ -853,38 +853,118 @@ struct NeedsYouModelTests {
         #expect(NeedsYouCopy.signInWaiting.text == "Waiting for you to sign in in the window that opened")
     }
 
-    // Review: Antigravity has no sign-in command, so no window opens; the
-    // owner signs in on this Mac and Leverage continues on its own.
-    @Test("while Sign in again waits for a Gemini account the row says to sign in to Antigravity, not to a window")
+    @Test("Sign in again on a Gemini inbox item prompts for the pasted authorization code and sends it locally")
     func signInAgainGemini() async throws {
         let gemini = CredentialsList(credentials: [
             CredentialWithReading(credential: Credential(
                 id: Fixtures.credentialID, provider: .gemini, name: "Work", state: .signedOut, position: 1))
         ], asOfSeq: 31)
         let owner = Fixtures.owner(open: Locked([Fixtures.signedOut(seq: 5)]), credentials: gemini)
+        let runtime = FakeAppRuntime()
         let request = Fixtures.requestID
-        let lines = Locked<[String?]>([])
-        let box = Locked<NeedsYouModel?>(nil)
+        let polls = Locked(0)
+        let finishGate = Locked(false)
         owner.script {
             $0.signInAgain = { _, key in AgentFixtures.plain(.signInAgain, key: key, helperRequest: request) }
             $0.helperRequest = { _, _, _ in
-                let line = await MainActor.run { () -> String? in
-                    guard let model = box.value, let id = model.rows.first?.id else { return nil }
-                    return model.signInWaitingLine(id)
+                let poll = polls.update { $0 += 1; return $0 }
+                if poll == 1 {
+                    return AgentFixtures.request(
+                        request, kind: .openSignIn, state: .pickedUp,
+                        progress: [AgentFixtures.progress(.signedIn, .waitingForSignIn)], updated: 1,
+                        credential: Fixtures.credentialID)
                 }
-                lines.update { $0.append(line) }
+                while !finishGate.value { try? await Task.sleep(for: .milliseconds(10)) }
                 return AgentFixtures.request(
                     request, kind: .openSignIn, state: .finished, result: AgentFixtures.finished(), updated: 2,
                     credential: Fixtures.credentialID)
             }
         }
-        let model = makeModel(owner)
-        box.value = model
+        let model = NeedsYouModel(
+            api: owner, noteRead: { _ in }, openTask: { _, _ in }, timing: .quick, helper: runtime.helper)
         await model.load()
         let id = try #require(model.rows.first?.id)
-        await model.perform(.signInAgain, on: id)
-        #expect(lines.value == ["Sign in to Antigravity on this Mac. Leverage continues on its own."])
+        let task = Task { await model.perform(.signInAgain, on: id) }
+        #expect(await ShellFixtures.eventually { model.isWaitingForSignInCode(id) })
+        #expect(model.signInWaitingLine(id)
+            == "Finish signing in to Antigravity in your browser, then paste the authorization code here.")
+        #expect(!model.canSubmitSignInCode(id))
+
+        model.setSignInCodeInput("4/0AeanS0needsYouCode", for: id)
+        #expect(model.canSubmitSignInCode(id))
+        await model.submitSignInCode(for: id)
+        #expect(model.signInCodeInput(for: id).isEmpty)
+
+        finishGate.value = true
+        await task.value
         #expect(model.signInWaitingLine(id) == nil)
+        #expect(!model.isWaitingForSignInCode(id))
+        let messages = runtime.fakeHelper.messages.value
+        #expect(messages.count == 1)
+        if case .signInCode(let cred, let code)? = messages.first {
+            #expect(cred == Fixtures.credentialID && code == "4/0AeanS0needsYouCode")
+        } else {
+            Issue.record("expected .signInCode local message")
+        }
+    }
+
+    @Test("numbered Sign in again on Gemini prompts for and submits the pasted code locally")
+    func numberedSignInAgainGemini() async throws {
+        let gemini = CredentialsList(credentials: [
+            CredentialWithReading(credential: Credential(
+                id: Fixtures.credentialID, provider: .gemini, name: "Work", state: .signedOut, position: 1))
+        ], asOfSeq: 31)
+        var numbered = Fixtures.signedOut(seq: 6)
+        numbered.solutions = [InboxSolution(choice: .signInAgain, text: "Sign in again.")]
+        numbered.revision = 1
+        let owner = Fixtures.owner(open: Locked([numbered]), credentials: gemini)
+        let runtime = FakeAppRuntime()
+        let request = Fixtures.requestID
+        let polls = Locked(0)
+        let finishGate = Locked(false)
+        let sentOperation = Locked<ContractOperation?>(nil)
+        owner.script {
+            $0.submitSolution = { command, key in
+                sentOperation.value = command.operation
+                return AgentFixtures.plain(.signInAgain, key: key, helperRequest: request)
+            }
+            $0.helperRequest = { _, _, _ in
+                let poll = polls.update { $0 += 1; return $0 }
+                if poll == 1 {
+                    return AgentFixtures.request(
+                        request, kind: .openSignIn, state: .pickedUp,
+                        progress: [AgentFixtures.progress(.signedIn, .waitingForSignIn)], updated: 1,
+                        credential: Fixtures.credentialID)
+                }
+                while !finishGate.value { try? await Task.sleep(for: .milliseconds(10)) }
+                return AgentFixtures.request(
+                    request, kind: .openSignIn, state: .finished, result: AgentFixtures.finished(), updated: 2,
+                    credential: Fixtures.credentialID)
+            }
+        }
+        let model = NeedsYouModel(
+            api: owner, noteRead: { _ in }, openTask: { _, _ in }, timing: .quick, helper: runtime.helper)
+        await model.load()
+        let row = model.rows[0]
+        let task = Task { await model.pick(number: 1, on: row) }
+        #expect(await ShellFixtures.eventually { model.isWaitingForSignInCode(row.id) })
+        #expect(sentOperation.value == .signInAgain)
+        #expect(model.signInWaitingLine(row.id)
+            == "Finish signing in to Antigravity in your browser, then paste the authorization code here.")
+        model.setSignInCodeInput("4/0AeanS0numberedCode", for: row.id)
+        await model.submitSignInCode(for: row.id)
+        #expect(model.signInCodeInput(for: row.id).isEmpty)
+
+        finishGate.value = true
+        await task.value
+        #expect(!model.isWaitingForSignInCode(row.id))
+        let messages = runtime.fakeHelper.messages.value
+        #expect(messages.count == 1)
+        if case .signInCode(let cred, let code)? = messages.first {
+            #expect(cred == Fixtures.credentialID && code == "4/0AeanS0numberedCode")
+        } else {
+            Issue.record("expected .signInCode local message")
+        }
     }
 
     @Test("a sign-in that fails says which tool and what it did not do, in one line on that row")

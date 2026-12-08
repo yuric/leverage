@@ -153,6 +153,10 @@ struct AddAndReadEndToEndTests {
             call.argv == ["auth", "login"] || call.argv.first == "login" && call.argv != ["login", "status"]
         }
         #expect(signIns.map(\.tool).sorted() == ["claude", "claude", "claude", "codex", "codex", "grok"])
+        let agyLogins = calls.filter {
+            $0.tool == "agy" && $0.argv.isEmpty && $0.env["AGY_CLI_CDE_AUTH_ACTION"] == "login"
+        }
+        #expect(agyLogins.count == 1)
         #expect(!calls.contains { $0.argv.contains("logout") || $0.argv.contains("signout") })
         let appServer = rig.tools.state.appendingPathComponent("app-server.jsonl")
         if hasCodex {
@@ -215,7 +219,7 @@ struct AddAndReadEndToEndTests {
             }
             let request = try await rig.owner.helperRequest(id: id, wait: 10, changedAfter: changed).request
             if request.progress.contains(where: { $0.check == .signedIn && $0.state == .waitingForSignIn }) {
-                try rig.tools.signIn("agy")
+                try await rig.helper.send(.signInCode(credentialID: login.id, code: "standin-e2e-code"))
                 break
             }
             changed = request.updatedAt

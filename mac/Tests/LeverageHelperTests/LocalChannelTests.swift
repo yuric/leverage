@@ -117,4 +117,36 @@ struct LocalChannelTests {
             #expect(!failure.description.contains(MadeUp.helperToken))
         }
     }
+
+    @Test("sign_in_code delivers codes to PendingSignInCodes without logging and zeroes bytes on consumption")
+    func signInCodeDeliveryAndRedaction() async throws {
+        let rig = try HelperRig()
+        let pendingCodes = PendingSignInCodes()
+        let log = CapturedLog()
+        let runtime = HelperRuntime(
+            api: rig.api, settings: rig.settings, timings: fastTimings, log: log.log,
+            pendingSignInCodes: pendingCodes)
+        let credentialID = UUID()
+        let secretCode = "4/0AeanS0madeUpAuthorizationCodeForChannelTest"
+        var dumped = ""
+        dump(pendingCodes, to: &dumped)
+        #expect(!dumped.contains(secretCode))
+
+        let pipe = Pipe()
+        var bytes = try LocalHelperMessage.signInCode(credentialID: credentialID, code: secretCode).encodeLine()
+        bytes.append(Data("\nmalformed line with \(secretCode)\n".utf8))
+        try pipe.fileHandleForWriting.write(contentsOf: bytes)
+        try pipe.fileHandleForWriting.close()
+
+        await LocalChannel(cleanup: runtime.cleanup, log: log.log).run(input: pipe.fileHandleForReading)
+
+        let code = try #require(await pendingCodes.take(credentialID: credentialID, atMost: .seconds(5)))
+        let consumed = code.takeData()
+        #expect(String(decoding: consumed, as: UTF8.self) == secretCode)
+        // Taking or zeroing wipes the stored bytes so a second take returns empty data.
+        #expect(code.takeData().isEmpty)
+        #expect(!String(describing: code).contains(secretCode))
+        #expect(!log.text.contains(secretCode))
+        #expect(log.text.contains("invalid local message"))
+    }
 }
