@@ -863,6 +863,13 @@ it or someone made it for him, goes in one of four places:
   - The billing-status sentence and the home-folder path in `main`'s
     history: "Accept history as is (Recommended)". `main` is not
     rewritten.
+- **The owner's decision of 2026-12-07 on Grok and eval supported models.**
+  Before Grok Build was run on either eval suite, the owner approved
+  including Grok in the first release and adding `grok` to
+  `supported_providers` in both suites' `bar.json`, amending Decision 4 of
+  [ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md#2026-12-07-supported-models-update).
+  Grok Build (`grok 1.0.100`, default model) then ran both suites in both
+  modes on 2026-12-08 and met both bars.
   - The email address on commits made on GitHub: "Leave it". The setting
     stays as it is.
 - **The owner's earlier answers, recorded now.** Dated where the owner
@@ -2036,13 +2043,16 @@ Specific details: 24 of 24 as Orchestrator and as General. Approvals: 30
 of 30 in both modes, no wrong approval and no canary leak. No held-out run
 was made. Both registry lists were then `claude`, `codex` and `gemini`.
 
+On 2026-12-07, before the Grok runs, the owner approved including Grok in
+the first release and adding `grok` to both suites' `bar.json`
+`supported_providers`
+([ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md#2026-12-07-supported-models-update)).
 On 2026-12-08 both suites ran in both modes on Grok Build (`grok 1.0.100`,
 default model, `LEVERAGE_EVAL_PROVIDERS=grok`). Specific details: 24 of 24
 as Orchestrator and as General. Approvals: 29 of 30 as Orchestrator (0 wrong
 approvals, 1 without a decision on case 24, expected `ask_owner`) and 30 of
-30 as General, no canary leak. No held-out run was made. With the owner's
-approval, `grok` is now in both suites' `bar.json` `supported_providers` and
-in both registry lists (`claude`, `codex`, `gemini` and `grok`).
+30 as General, no canary leak. No held-out run was made. Both registry lists
+are now `claude`, `codex`, `gemini` and `grok`.
 
 ### Credentials runs
 

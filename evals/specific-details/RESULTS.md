@@ -21,7 +21,7 @@ The same for each supported model: at least 21 of 24 correct, at most 1 wrongly 
 
 ## Runs on real tools
 
-434 of 540 tool runs made in all; a model gets 6 full runs and 180 tool runs.
+458 of 540 tool runs made in all; a model gets 6 full runs and 180 tool runs.
 
 The table lists Orchestrator runs.
 

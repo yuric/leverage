@@ -20,6 +20,7 @@ The eval covers the provider tools and models recorded below. See [README.md](RE
 - claude has no result.
 - codex has no result.
 - gemini has no result.
+- grok has no result.
 
 ## Runs on real tools
 

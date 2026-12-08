@@ -118,12 +118,18 @@ until the suite is run again. This replaces the consequence above that a
 change to the prompt's frame does not fail CI. The parser and a tool's
 check-mode flags are still outside the check.
 
-## 2026-12-08 supported models update
+## 2026-12-07 supported models update
 
-After Grok Build (`grok 1.0.100`, default model) met both suites' bars in
-Orchestrator and General mode on 2026-12-08 (no held-out run), the owner
-approved adding `grok` to `supported_providers` in both suites' `bar.json`
-and to `orchestrator_tested_providers` and `general_tested_providers` in
-`api/contract/registry.json`. The four supported models are now Claude Code,
-Codex, Antigravity (Gemini) and Grok Build, replacing the consequence above
-that Grok is not covered.
+On 2026-12-07, before Grok Build was run on either eval suite, the owner
+approved including Grok in the first release and adding `grok` to
+`supported_providers` in both suites' `bar.json`. This amends Decision 4:
+the four supported models are now the default models of Claude Code,
+Codex, Antigravity (Gemini) and Grok Build, keeping Decision 4's rule
+that supported models are fixed before any run and no result changes the
+list. It also replaces the consequence above that Grok is not covered.
+Budget ceilings in the 2026-11-24 update remain unchanged.
+
+On 2026-12-08 Grok Build (`grok 1.0.100`, default model) ran both suites
+in Orchestrator and General mode (no held-out run) and met both bars, so
+`grok` is listed in `orchestrator_tested_providers` and
+`general_tested_providers` in `api/contract/registry.json`.
