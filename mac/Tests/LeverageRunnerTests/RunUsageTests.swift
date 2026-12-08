@@ -56,7 +56,8 @@ struct RunUsageTests {
             {"type":"turn.completed","usage":{"input_tokens":200,"output_tokens":40}}
             {"type":"turn.completed","usage":{"input_tokens":5,"output_tokens":1}}
             """, RunUsage(inputTokens: 205, outputTokens: 41)),
-        (.grok, "ready", RunUsage.none),
+        (.grok, #"{"text":"ready","usage":{"input_tokens":70,"cache_read_input_tokens":5,"output_tokens":15}}"#,
+         RunUsage(inputTokens: 70, outputTokens: 15, cacheReadTokens: 5)),
     ])
     func answerUsage(harness: LeverageKit.Harness, output: String, usage: RunUsage) throws {
         let answer = try HarnessTranslations.translation(for: harness)

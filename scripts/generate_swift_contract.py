@@ -847,11 +847,15 @@ public struct HarnessTool: Equatable, Sendable {
     /// The one variable of the tool's environment that holds a provider
     /// token (FR-069); nil for a tool that runs no token.
     public let keyVariable: Evidenced<String>?
+    /// Variables every run of the tool is given with these values, such as
+    /// one that turns the tool's own updater off; nil for none.
+    public let setEnvironment: Evidenced<[String: String]>?
 
     public init(
         name: String, accountFolderVariable: Evidenced<String?>, version: Evidenced<[String]>,
         status: Evidenced<StatusCheck>, signIn: Evidenced<SignIn>, installer: Evidenced<Installer?>,
-        environment: Evidenced<[String]>, extraSearchFolders: Evidenced<[String]>, keyVariable: Evidenced<String>? = nil
+        environment: Evidenced<[String]>, extraSearchFolders: Evidenced<[String]>, keyVariable: Evidenced<String>? = nil,
+        setEnvironment: Evidenced<[String: String]>? = nil
     ) {
         self.name = name
         self.accountFolderVariable = accountFolderVariable
@@ -862,6 +866,7 @@ public struct HarnessTool: Equatable, Sendable {
         self.environment = environment
         self.extraSearchFolders = extraSearchFolders
         self.keyVariable = keyVariable
+        self.setEnvironment = setEnvironment
     }
 }
 
@@ -1097,8 +1102,15 @@ def harness_swift(descriptor):
     if installer is None:
         installer_text = "nil"
     else:
-        kind = (".script(shell: " + swift_string(installer["shell"]) + ")" if installer["kind"] == "script"
-                else ".archive(program: " + swift_string(installer["program"]) + ")")
+        if installer["kind"] == "script":
+            kind = ".script(shell: " + swift_string(installer["shell"]) + ")"
+        elif installer["kind"] == "binary":
+            kind = (".binary(binaryURL: " + swift_string(installer["binary_url"])
+                    + ", installFolder: " + swift_string(installer["install_folder"])
+                    + ", signingTeam: " + swift_string(installer["signing_team"])
+                    + ", manualScript: " + swift_url(installer["manual_script"]) + ")")
+        else:
+            kind = ".archive(program: " + swift_string(installer["program"]) + ")"
         installer_text = ("Installer(kind: " + kind + ", url: " + swift_url(installer["url"])
                           + ", allowedHosts: " + swift_strings(installer["allowed_hosts"]) + ")")
     variable = tool["account_folder_variable"]
@@ -1115,6 +1127,10 @@ def harness_swift(descriptor):
                                                "tool.extra_search_folders")),
         ("keyVariable", "nil" if "key_variable" not in tool
          else swift_evidenced(swift_string(tool["key_variable"]), descriptor, "tool.key_variable")),
+        ("setEnvironment", "nil" if "set_environment" not in tool
+         else swift_evidenced("[" + ", ".join(f"{swift_string(name)}: {swift_string(value)}"
+                                              for name, value in sorted(tool["set_environment"].items())) + "]",
+                              descriptor, "tool.set_environment")),
     ]
     tool_text = "HarnessTool(" + ", ".join(f"{label}: {value}" for label, value in tool_fields) + ")"
     return swift_call("HarnessDescriptor", fields + [("tool", tool_text), key_hidden_swift(descriptor),

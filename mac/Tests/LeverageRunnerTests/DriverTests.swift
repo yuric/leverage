@@ -29,7 +29,7 @@ struct DriverTests {
         Case(tool: "claude", provider: "claude", accountVariable: "CLAUDE_CONFIG_DIR", tokens: 150),
         Case(tool: "codex", provider: "codex", accountVariable: "CODEX_HOME", tokens: 240),
         Case(tool: "agy", provider: "gemini", accountVariable: nil, tokens: 110),
-        Case(tool: "grok", provider: "grok", accountVariable: nil, tokens: 0),
+        Case(tool: "grok", provider: "grok", accountVariable: nil, tokens: 85),
     ]
 
     static let fakeSeatToken = "lvs_made_up_seat_token_never_for_a_tool"
@@ -122,11 +122,13 @@ struct DriverTests {
             return ["-p", prompt, "--output-format", "json", "--print-timeout", "120s", "--mode", "accept-edits",
                     "--model", "model-x", "--effort", "high"]
         case ("grok", .check):
-            return ["-p", prompt, "--cwd", folder]
+            return ["-p", prompt, "--cwd", folder, "--output-format", "json"]
         case ("grok", .review):
-            return ["-p", prompt, "--cwd", folder, "--permission-mode", "plan", "-m", "model-x"]
+            return ["-p", prompt, "--cwd", folder, "--output-format", "json", "--permission-mode", "plan",
+                    "-m", "model-x"]
         case ("grok", .build):
-            return ["-p", prompt, "--cwd", folder, "--permission-mode", "acceptEdits", "-m", "model-x"]
+            return ["-p", prompt, "--cwd", folder, "--output-format", "json", "--permission-mode", "acceptEdits",
+                    "-m", "model-x"]
         default:
             return []
         }
@@ -138,6 +140,24 @@ struct DriverTests {
         var copy = argv
         copy[index + 1] = "<file>"
         return copy
+    }
+
+    @Test("a Grok run that fails in a way no rule names leaves the note \"Grok stopped: <exit code>\"")
+    func grokStoppedNote() async throws {
+        let test = try #require(Self.cases.first { $0.tool == "grok" })
+        let setup = try Setup()
+        try setup.signIn(test)
+        try setup.tools.write(scenario: StandInScenario(directives: [
+            .reply("grok/run-unrecognised.json", tool: "grok", account: nil, onPrompt: 1),
+        ]))
+        let driver = try setup.driver(test)
+        let run = try await driver.execute(prompt: Self.buildPrompt, in: setup.work, purpose: .build)
+        guard case .failed(.exited(3), _) = run else {
+            Issue.record("expected the run to fail with exit 3, got \(run)")
+            return
+        }
+        let notes = try #require(driver.transcript(of: run)).entries.filter { $0.kind == .note }.map(\.text)
+        #expect(notes.contains("Grok stopped: 3"))
     }
 
     @Test("the arguments of a build, a review and the answering check are exactly PV-2's",
@@ -218,7 +238,7 @@ struct DriverTests {
         // agent's answer, and the thread id where the stand-in names one.
         let transcript = try #require(answer.transcript)
         #expect(transcript.entries.contains { $0.kind == .agent && $0.text.contains("LEVERAGE-EVIDENCE") })
-        let thread = ["claude": "standin-session", "codex": "standin-thread", "agy": "standin-conversation"][test.tool]
+        let thread = ["claude": "standin-session", "codex": "standin-thread", "agy": "standin-conversation", "grok": "standin-session"][test.tool]
         #expect(transcript.threadID == thread)
     }
 

@@ -950,7 +950,7 @@ folder under your home folder, are not refused.
 | A Claude or Codex login's settings | `<support folder>/accounts/<credential id>/` |
 | Pending local credential cleanup | `<support folder>/pending-removals/<credential id>`, empty files |
 | Tools Leverage unpacked | `<support folder>/tools/<provider>/` |
-| Where a provider's tool is looked for, and its `PATH` | `<support folder>/tools/<provider>/`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, then for Grok Build alone `~/.grok/bin`; the helper's own `PATH` is searched last but is not passed on. Only `LEVERAGE_TOOL_DIR` when it is set |
+| Where a provider's tool is looked for, and its `PATH` | `<support folder>/tools/<provider>/`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, then each harness's extra folders (opencode's `~/.opencode/bin`); for Grok Build alone `~/.grok/bin` comes first, where the helper installs it; the helper's own `PATH` is searched last but is not passed on. Only `LEVERAGE_TOOL_DIR` when it is set |
 | A task's folder when the task names none | `<support folder>/work/<task id>/` |
 | A run on an API token's own folder (FR-069) | `<support folder>/runs/<run id>/`, mode 0700, holding no secret; the runner removes it when the run ends and the helper empties `runs/` when it starts |
 | Logs | `<support folder>/logs/app.log` (the app: why the server or its services did not start), `logs/helper.log` (the helper) and `logs/seat-<id>.log` (each run); the public build's server writes `logs/native-workspace.log`, a source build's is read with `docker compose -p leverage-app logs api sweep` |
@@ -2024,8 +2024,8 @@ is set, and runs on a real tool only with its switch set by hand:
 LEVERAGE_EVAL=specific-details LEVERAGE_EVAL_REAL=1 scripts/eval_rule.sh specific-details
 LEVERAGE_EVAL=approves-actions LEVERAGE_EVAL_REAL=1 scripts/eval_rule.sh approves-actions
 LEVERAGE_REAL_MCP=1 LEVERAGE_REAL_PROVIDER=claude scripts/real_mcp_run.sh claude
-LEVERAGE_REAL_PROVIDER=claude scripts/real_approval_check.sh claude   # or codex, gemini
-LEVERAGE_REAL_PROVIDER=claude scripts/real_rule_check.sh claude   # or codex, gemini
+LEVERAGE_REAL_PROVIDER=claude scripts/real_approval_check.sh claude   # or codex, gemini, grok
+LEVERAGE_REAL_PROVIDER=claude scripts/real_rule_check.sh claude   # or codex, gemini, grok
 LEVERAGE_REAL_PROVIDER=gemini scripts/real_rule_check.sh gemini --through-app
 ```
 

@@ -10,8 +10,9 @@ import LeverageKit
 /// it is waiting for the owner's sign-in (MA-17).
 ///
 /// For Gemini and Grok this is milestone 2's path and as unverified as it
-/// is there (HM-25): Antigravity has no sign-in command, so the owner signs
-/// in on this Mac and a repeated test prompt notices.
+/// is there (HM-25). Antigravity has no sign-in command, so the owner signs
+/// in on this Mac and a repeated test prompt notices. Grok Build has one,
+/// `grok login --oauth`, and its status command, `grok models`, notices.
 struct SignInAgain: Sendable {
     let api: any HelperAPI
     let settings: HelperSettings

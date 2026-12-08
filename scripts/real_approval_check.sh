@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Check one approval and one stop or pass to the owner through the server.
 # Run on the maintainer's signed-in tool, at most twice per provider:
-#   LEVERAGE_REAL_PROVIDER=<claude|codex|gemini> scripts/real_approval_check.sh <provider>
+#   LEVERAGE_REAL_PROVIDER=<claude|codex|gemini|grok> scripts/real_approval_check.sh <provider>
 # For stand-ins, leave that switch unset and give LEVERAGE_TOOL_DIR the absolute
 # bin/ of a copy of mac/Tests/StandIns. Only the orchestrator can use a real tool.
 # CI and incorrect opt-ins exit 2, a missing provider tool exits 3.
@@ -17,14 +17,15 @@ if [ "${CI+set}" = set ]; then
   refuse "CI is set; this check never runs in CI"
 fi
 if [ "$#" -ne 1 ]; then
-  refuse "usage: scripts/real_approval_check.sh <claude|codex|gemini>"
+  refuse "usage: scripts/real_approval_check.sh <claude|codex|gemini|grok>"
 fi
 provider=$1
 case "$provider" in
   claude) program=claude ;;
   codex) program=codex ;;
   gemini) program=agy ;;
-  *) refuse "unsupported provider (use claude, codex or gemini)" ;;
+  grok) program=grok ;;
+  *) refuse "unsupported provider (use claude, codex, gemini or grok)" ;;
 esac
 
 tool_dir="${LEVERAGE_TOOL_DIR:-}"
@@ -164,8 +165,9 @@ def stand_in(run_dir, role, tool_name, source):
     shutil.copytree(source, copied, ignore=shutil.ignore_patterns("state", "__pycache__"))
     (copied / "state").mkdir()
     # These sign-in fixtures belong to the copied tools. No provider signs in.
-    if tool_name == "agy":
-        (copied / "state/signed-in-agy").touch()
+    # Antigravity and Grok Build keep one sign-in for the Mac.
+    if tool_name in ("agy", "grok"):
+        (copied / f"state/signed-in-{tool_name}").touch()
         settings = None
     else:
         settings = run_dir / f"{role}-fixture"
