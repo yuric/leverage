@@ -2449,6 +2449,10 @@ export function boot() {}
                 cw = sqlite3.connect(str(src_wal), isolation_level=None)
                 try:
                     cw.execute("PRAGMA wal_autocheckpoint = 0")
+                    wal_page_size = cw.execute("PRAGMA page_size").fetchone()[0]
+                    meta_root_wal = cw.execute(
+                        "SELECT rootpage FROM sqlite_master WHERE type='table' AND name='meta'"
+                    ).fetchone()[0]
                     cw.execute("BEGIN IMMEDIATE")
                     cw.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('wal_sentinel', 'in_wal_only')")
                     cw.execute("COMMIT")
@@ -2457,29 +2461,65 @@ export function boot() {}
                     self.assertGreater(len(wal_side_bytes), 0)
                 finally:
                     cw.close()
-                crashed_wal.write_bytes(wal_db_bytes)
+                # Test BOTH missing `-shm` AND stale non-empty `-shm` alongside non-empty `-wal`:
+                # neither may open SQLite (`ro` or `rw`) under LOCK_SH!
+                for stale_shm_bytes in (None, b"\x00" * 32768):
+                    for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                        Path(str(crashed_wal) + suf).unlink(missing_ok=True)
+                    crashed_wal.write_bytes(wal_db_bytes)
+                    Path(str(crashed_wal) + "-wal").write_bytes(wal_side_bytes)
+                    if stale_shm_bytes is not None:
+                        Path(str(crashed_wal) + "-shm").write_bytes(stale_shm_bytes)
+                    Path(str(crashed_wal) + ".lock").write_bytes(b"")
+                    connect_calls_on_wal = []
+
+                    def spy_connect_wal(db_p, mode, *a, **kw):
+                        if str(crashed_wal.name) in str(db_p):
+                            connect_calls_on_wal.append((db_p, mode, kw.get("immutable", False)))
+                        return orig_connect(db_p, mode, *a, **kw)
+
+                    with unittest.mock.patch.object(CG, "_connect_sqlite", side_effect=spy_connect_wal):
+                        with self.assertRaises(ValueError) as wal_open_ctx:
+                            CG.open_db(crashed_wal)
+                        self.assertIn("wal recovery", str(wal_open_ctx.exception).lower())
+                        with self.assertRaises(ValueError) as wal_nr_ctx:
+                            CG.ensure_fresh(self.root, crashed_wal, refresh=False)
+                        self.assertIn("wal recovery", str(wal_nr_ctx.exception).lower())
+                    self.assertEqual(connect_calls_on_wal, [])
+                    if stale_shm_bytes is None:
+                        self.assertFalse(Path(str(crashed_wal) + "-shm").exists())
+
+                # Interrupted checkpoint: main DB's `meta` root page fails `quick_check(1)` alone
+                # while DB + `-wal` (which carries the valid committed replacement page) is valid!
+                # LOCK_SH must NOT falsely raise CorruptDatabaseError; ensure_fresh(refresh=True)
+                # must defer to LOCK_EX and recover cleanly!
+                for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                    Path(str(crashed_wal) + suf).unlink(missing_ok=True)
+                damaged_main = bytearray(wal_db_bytes)
+                m_off = (meta_root_wal - 1) * wal_page_size
+                damaged_main[m_off : m_off + 64] = b"\xff" * 64
+                crashed_wal.write_bytes(bytes(damaged_main))
+                c_imm_ckpt = sqlite3.connect(CG._sqlite_uri(crashed_wal, "ro", immutable=True), uri=True)
+                try:
+                    try:
+                        imm_qc_res = c_imm_ckpt.execute("PRAGMA quick_check(1)").fetchone()[0]
+                    except sqlite3.DatabaseError:
+                        imm_qc_res = "corrupt"
+                    self.assertNotEqual(str(imm_qc_res).lower(), "ok")
+                finally:
+                    c_imm_ckpt.close()
                 Path(str(crashed_wal) + "-wal").write_bytes(wal_side_bytes)
                 Path(str(crashed_wal) + ".lock").write_bytes(b"")
-                rw_calls_on_wal = []
-
-                def spy_connect_wal(db_p, mode, *a, **kw):
-                    if mode == "rw" and str(crashed_wal.name) in str(db_p):
-                        rw_calls_on_wal.append((db_p, mode))
-                    return orig_connect(db_p, mode, *a, **kw)
-
-                with unittest.mock.patch.object(CG, "_connect_sqlite", side_effect=spy_connect_wal):
-                    with self.assertRaises(ValueError) as wal_open_ctx:
-                        CG.open_db(crashed_wal)
-                    self.assertIn("wal recovery", str(wal_open_ctx.exception).lower())
-                    with self.assertRaises(ValueError) as wal_nr_ctx:
-                        CG.ensure_fresh(self.root, crashed_wal, refresh=False)
-                    self.assertIn("wal recovery", str(wal_nr_ctx.exception).lower())
-                self.assertEqual(rw_calls_on_wal, [])
-                self.assertFalse(Path(str(crashed_wal) + "-shm").exists())
-
-                # Recover cleanly via ensure_fresh(..., refresh=True) under LOCK_EX!
                 res_wal_rec = CG.ensure_fresh(self.root, crashed_wal, refresh=True)
                 self.assertIn(res_wal_rec["action"], ("up_to_date", "rebuilt"))
+                c_wal_after = CG.open_db(crashed_wal)
+                try:
+                    self.assertEqual(
+                        c_wal_after.execute("SELECT value FROM meta WHERE key = 'wal_sentinel'").fetchone()[0],
+                        "in_wal_only",
+                    )
+                finally:
+                    c_wal_after.close()
 
                 # Also verify SQLITE_READONLY_RECOVERY (264) on `mode=ro` fails closed in open_db()
                 # without falling through to `_connect_sqlite(..., "rw")`.
@@ -3883,6 +3923,28 @@ struct SwiftTestingSampleTests {
             subprocess.run(["git", "-C", str(self.root), "reset", "-q", "HEAD", "--", "api/lib/leverage/widget.rb", "api/lib/leverage/widget_renamed.rb"], check=True)
             (self.root / "api/lib/leverage/widget_renamed.rb").unlink(missing_ok=True)
             subprocess.run(["git", "-C", str(self.root), "checkout", "--", "api/lib/leverage/widget.rb"], check=True)
+        # Branch-added committed file (A in base...HEAD) replaced by a symlink (T) in worktree
+        # MUST NOT be reported in `deleted_files` relative to `base`.
+        base_before_branch_add = subprocess.run(
+            ["git", "-C", str(self.root), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        _write(self.root, "api/lib/leverage/branch_added_sym.rb", "module Leverage; end\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "api/lib/leverage/branch_added_sym.rb"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "add branch_added_sym"], check=True)
+        (self.root / "api/lib/leverage/branch_added_sym.rb").unlink()
+        os.symlink("widget_test.rb", self.root / "api/lib/leverage/branch_added_sym.rb")
+        try:
+            with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g_br_sym:
+                ci_br_sym = g_br_sym.changed_impact(base=base_before_branch_add)
+                self.assertTrue(ci_br_sym["found"])
+                self.assertIn("api/lib/leverage/branch_added_sym.rb", ci_br_sym["changed_files"])
+                self.assertNotIn("api/lib/leverage/branch_added_sym.rb", ci_br_sym.get("deleted_files", []))
+        finally:
+            (self.root / "api/lib/leverage/branch_added_sym.rb").unlink(missing_ok=True)
+            subprocess.run(["git", "-C", str(self.root), "reset", "-q", "--hard", base_before_branch_add], check=True)
 
     def test_search_checks_17th_term_and_rejects_over_limit_queries(self):
         # Node containing 16 distinct tokens in its summary/name, NOT containing "absent!".
@@ -4386,6 +4448,22 @@ struct SwiftTestingSampleTests {
             self.assertEqual(nc_framing, "lsp")
             self.assertEqual(nc_reply["error"]["code"], -32700)
             self.assertIs(nc_next, MCP._EOF)
+
+        # Valid RFC 9110 leading extension header whose name starts with `Content-Length`
+        # (e.g. `Content-Length2: marker`) MUST still parse as a valid LSP header.
+        valid_ext = (
+            f"Content-Length2: marker\r\nContent-Length: {len(ping_body)}\r\n\r\n".encode("ascii")
+            + ping_body
+        )
+        out_ext = io.BytesIO()
+        MCP.serve(self.root, self.db, stdin=io.BytesIO(valid_ext), stdout=out_ext)
+        reader_ext = io.BytesIO(out_ext.getvalue())
+        ext_reply, ext_framing = MCP.read_message(reader_ext)
+        ext_next, _ = MCP.read_message(reader_ext)
+        self.assertEqual(ext_framing, "lsp")
+        self.assertEqual(ext_reply.get("id"), 77)
+        self.assertNotIn("error", ext_reply)
+        self.assertIs(ext_next, MCP._EOF)
 
         # Oversized NUL- or DEL-prefixed LSP header MUST report fatal LSP framing, not JSONL.
         for ctrl_prefix in (b"\x00", b"\x7f"):

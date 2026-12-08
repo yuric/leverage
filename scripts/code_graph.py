@@ -3789,6 +3789,35 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
                     imm_conn.close()
             return None
 
+        def _check_no_unexpected_tables_immutable():
+            if _has_graph_app_id_pinned(dst_fd, db_name, leaf_inode):
+                return None
+            imm_conn = None
+            try:
+                imm_conn = _connect_sqlite(pinned_path, "ro", immutable=True)
+                objs = imm_conn.execute("SELECT type, name FROM sqlite_master").fetchall()
+                tbls = {r[1] for r in objs if r[0] == "table"}
+                unexpected = {
+                    t for t in tbls
+                    if t not in KNOWN_GRAPH_TABLES and not t.startswith(("sqlite_", "nodes_fts_"))
+                }
+                if unexpected:
+                    return DbInspection(
+                        "foreign",
+                        None,
+                        False,
+                        "",
+                        f"Refusing to overwrite SQLite database with unexpected tables ({', '.join(sorted(unexpected))}): {db_path}",
+                        leaf_inode,
+                    )
+            except sqlite3.DatabaseError:
+                # Unrecovered catalog pages may fail immutable reads until recovered; defer.
+                pass
+            finally:
+                if imm_conn is not None:
+                    imm_conn.close()
+            return None
+
         def _has_nonempty_wal():
             try:
                 w_st = os.stat(db_name + "-wal", dir_fd=dst_fd, follow_symlinks=False)
@@ -3796,26 +3825,28 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
             except FileNotFoundError:
                 return False
 
-        def _has_nonempty_shm():
-            try:
-                s_st = os.stat(db_name + "-shm", dir_fd=dst_fd, follow_symlinks=False)
-                return stat.S_ISREG(s_st.st_mode) and s_st.st_size > 0
-            except FileNotFoundError:
-                return False
-
         conn = None
         try:
-            # Under LOCK_SH, never trigger WAL index recovery when a non-empty `-wal`
-            # exists without a live `-shm` (e.g. after a cooperative writer crash).
+            # Under LOCK_SH, never open SQLite (which can rebuild a stale non-empty `-shm`
+            # during `mode=ro`) and never run `quick_check(1)` on the main file alone (which
+            # can falsely flag an interrupted checkpoint) when a non-empty `-wal` exists.
+            # Verify SQLite header magic only and defer WAL recovery + validation to LOCK_EX.
             if not allow_rw_fallback:
                 try:
-                    needs_wal_rec = _has_nonempty_wal() and not _has_nonempty_shm()
+                    has_wal_data = _has_nonempty_wal()
                 except OSError as wal_exc:
                     return DbInspection("foreign", None, False, "", str(wal_exc), None)
-                if needs_wal_rec:
-                    probe_err = _probe_immutable_code_graph()
-                    if probe_err is not None:
-                        return probe_err
+                if has_wal_data:
+                    if not _has_sqlite_magic_header_pinned(dst_fd, db_name, leaf_inode):
+                        return DbInspection(
+                            "foreign",
+                            None,
+                            False,
+                            "",
+                            f"Refusing non-SQLite file at {db_path}. "
+                            f"Verify the `--db` path and preserve the file unless you confirm it is a disposable cache.",
+                            leaf_inode,
+                        )
                     return DbInspection(
                         "retry_under_lock",
                         None,
@@ -3861,32 +3892,9 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
                             # and unexpected non-graph tables), otherwise defer to LOCK_EX
                             # exclusive private-copy recovery so interrupted legacy schema
                             # migrations (e.g. spilled DROP TABLE) can recover cleanly.
-                            if not _has_graph_app_id_pinned(dst_fd, db_name, leaf_inode):
-                                imm_conn = None
-                                try:
-                                    imm_conn = _connect_sqlite(pinned_path, "ro", immutable=True)
-                                    objs = imm_conn.execute("SELECT type, name FROM sqlite_master").fetchall()
-                                    tbls = {r[1] for r in objs if r[0] == "table"}
-                                    unexpected = {
-                                        t for t in tbls
-                                        if t not in KNOWN_GRAPH_TABLES and not t.startswith(("sqlite_", "nodes_fts_"))
-                                    }
-                                    if unexpected:
-                                        return DbInspection(
-                                            "foreign",
-                                            None,
-                                            False,
-                                            "",
-                                            f"Refusing to overwrite SQLite database with unexpected tables ({', '.join(sorted(unexpected))}): {db_path}",
-                                            leaf_inode,
-                                        )
-                                except sqlite3.DatabaseError:
-                                    # Unrecovered hot-journal catalog pages may fail immutable
-                                    # reads until rolled back; defer to LOCK_EX private-copy recovery.
-                                    pass
-                                finally:
-                                    if imm_conn is not None:
-                                        imm_conn.close()
+                            foreign_err = _check_no_unexpected_tables_immutable()
+                            if foreign_err is not None:
+                                return foreign_err
                             return DbInspection("retry_under_lock", None, False, "hot_journal", str(exc), leaf_inode)
                         # Under LOCK_EX: verify ownership + full integrity_check(1) on a
                         # streamed private copy BEFORE opening the live DB read-write.
@@ -3902,24 +3910,40 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
                         ) as copy_exc:
                             return _classify_exc(copy_exc)
                     else:
-                        # No hot journal (e.g. cleanly-closed WAL without `-shm`, or
-                        # SQLITE_READONLY_RECOVERY on a WAL needing recovery): verify
-                        # ownership and quick_check(1) via immutable probe first.
-                        probe_err = _probe_immutable_code_graph()
-                        if probe_err is not None:
-                            return probe_err
-                        if not allow_rw_fallback:
-                            exc_code = getattr(exc, "sqlite_errorcode", None)
-                            is_ro_recovery = (
-                                (isinstance(exc_code, int) and (exc_code & 0xFF) == 8)
-                                or "readonly" in str(exc).lower()
-                            )
-                            try:
-                                has_wal_data = _has_nonempty_wal()
-                            except OSError as wal_exc:
-                                return DbInspection("foreign", None, False, "", str(wal_exc), None)
-                            mode_tag = "wal_recovery" if (is_ro_recovery or has_wal_data) else "wal_no_shm"
-                            return DbInspection("retry_under_lock", None, False, mode_tag, str(exc), leaf_inode)
+                        # No hot journal: distinguish SQLITE_READONLY_RECOVERY / non-empty `-wal`
+                        # (which must defer integrity checks until DB + WAL are validated together
+                        # under LOCK_EX) from a cleanly-closed WAL DB without `-shm` or `-wal`.
+                        exc_code = getattr(exc, "sqlite_errorcode", None)
+                        is_ro_recovery = (
+                            (isinstance(exc_code, int) and (exc_code & 0xFF) == 8)
+                            or "readonly" in str(exc).lower()
+                        )
+                        try:
+                            has_wal_data = _has_nonempty_wal()
+                        except OSError as wal_exc:
+                            return DbInspection("foreign", None, False, "", str(wal_exc), None)
+                        if is_ro_recovery or has_wal_data:
+                            if not _has_sqlite_magic_header_pinned(dst_fd, db_name, leaf_inode):
+                                return DbInspection(
+                                    "foreign",
+                                    None,
+                                    False,
+                                    "",
+                                    f"Refusing non-SQLite file at {db_path}: {exc}. "
+                                    f"Verify the `--db` path and preserve the file unless you confirm it is a disposable cache.",
+                                    leaf_inode,
+                                )
+                            foreign_err = _check_no_unexpected_tables_immutable()
+                            if foreign_err is not None:
+                                return foreign_err
+                            if not allow_rw_fallback:
+                                return DbInspection("retry_under_lock", None, False, "wal_recovery", str(exc), leaf_inode)
+                        else:
+                            probe_err = _probe_immutable_code_graph()
+                            if probe_err is not None:
+                                return probe_err
+                            if not allow_rw_fallback:
+                                return DbInspection("retry_under_lock", None, False, "wal_no_shm", str(exc), leaf_inode)
 
                     # Ownership and copy-recovery verified under LOCK_EX: retry `?mode=rw`.
                     try:
@@ -5088,7 +5112,13 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
             and existing_meta.get("files_fingerprint") == files_fp
         ):
             if existing_meta.get("git_head") == head_sha and existing_meta.get("fingerprint") == full_fp:
-                if journal_mode != "wal":
+                has_uncheckpointed_wal = False
+                try:
+                    w_st = os.stat(db_name + "-wal", dir_fd=dst_fd, follow_symlinks=False)
+                    has_uncheckpointed_wal = stat.S_ISREG(w_st.st_mode) and w_st.st_size > 0
+                except FileNotFoundError:
+                    pass
+                if journal_mode != "wal" or has_uncheckpointed_wal:
                     _promote_existing_db_to_wal(db_path, dst_fd=dst_fd, expected_inode=existing_inode)
                 return {"action": "up_to_date", "db": str(db_path), "meta": existing_meta}
             new_meta = _update_existing_db_head(
@@ -5724,6 +5754,7 @@ class CodeGraphQuery:
             changed = set()
             git_deleted = set()
             git_typechanged = set()
+            committed_added = set()
             committed_deleted = set()
             staged_added = set()
             for idx_diff, git_args in enumerate((
@@ -5740,10 +5771,11 @@ class CodeGraphQuery:
                 git_deleted.update(dl)
                 git_typechanged.update(tc)
                 if idx_diff == 0:
+                    committed_added.update(add)
                     committed_deleted.update(dl)
                 elif idx_diff == 1:
                     staged_added.update(add)
-            newly_added_in_index = staged_added - committed_deleted
+            newly_added_since_base = committed_added | (staged_added - committed_deleted)
 
             if not changed:
                 return {"found": True, "base": base, "base_sha": base_sha, "changed_files": [], "impact": None}
@@ -5814,7 +5846,7 @@ class CodeGraphQuery:
                     rel in git_deleted and (rel not in tracked_now or disk_states.get(rel) != "regular")
                 ) or (
                     rel in git_typechanged
-                    and rel not in newly_added_in_index
+                    and rel not in newly_added_since_base
                     and disk_states.get(rel) == "excluded"
                 ):
                     deleted_files.append(rel)

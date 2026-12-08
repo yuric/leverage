@@ -604,13 +604,14 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
         if not stripped:
             continue
 
-        if _MALFORMED_LSP_HEADER_RE.match(line_no_eol) or _MALFORMED_CL_NO_COLON_RE.match(line_no_eol):
-            raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
-        lead_stripped = line_no_eol.lstrip(_CTRL_AND_SPACE)
-        if line_no_eol and (line_no_eol[0] <= 0x20 or line_no_eol[0] == 0x7F) and _is_lsp_header_like(lead_stripped):
-            raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
-
         first_hdr = _LSP_HEADER_RE.match(line_no_eol)
+        if not first_hdr:
+            if _MALFORMED_LSP_HEADER_RE.match(line_no_eol) or _MALFORMED_CL_NO_COLON_RE.match(line_no_eol):
+                raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
+            lead_stripped = line_no_eol.lstrip(_CTRL_AND_SPACE)
+            if line_no_eol and (line_no_eol[0] <= 0x20 or line_no_eol[0] == 0x7F) and _is_lsp_header_like(lead_stripped):
+                raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
+
         if first_hdr:
             if len(line) > MAX_HEADER_LINE_BYTES:
                 raise FrameError("Header line exceeds maximum size", code=-32700, framing="lsp", fatal=True)
