@@ -516,7 +516,7 @@ struct ToolInstallerTests {
     @Test("the signature check asks codesign for xAI's team and Apple's notarization, and refuses what it cannot check")
     func signatureRequirement() async throws {
         #expect(CodeSignature.arguments(program: URL(fileURLWithPath: "/tmp/grok"), team: "5Y6N3AJ54S") == [
-            "--verify", "--strict", "--all-architectures",
+            "--verify", "--strict", "--all-architectures", "--check-notarization",
             "-R=anchor apple generic and certificate leaf[subject.OU] = \"5Y6N3AJ54S\" and notarized", "/tmp/grok",
         ])
         let rig = try HelperRig()
@@ -534,6 +534,28 @@ struct ToolInstallerTests {
         let injected = await CodeSignature.verify(
             URL(fileURLWithPath: "/usr/bin/true"), team: "x\" or anchor apple or certificate leaf[subject.OU] = \"y")
         #expect(!injected)
+    }
+
+    @Test("the signature check with --check-notarization still refuses an ad-hoc signed Mach-O binary and Apple's own binary")
+    func refusesAdHocAndWrongTeamSignatures() async throws {
+        let rig = try HelperRig()
+        let adhoc = rig.folder.path("adhoc-true")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: adhoc)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: adhoc.path)
+        func runCodesign(_ arguments: [String]) async throws -> SubprocessResult {
+            try await Subprocess.run(SubprocessRequest(
+                executable: CodeSignature.codesign, arguments: arguments,
+                environment: ["PATH": "/usr/bin:/bin"], timeLimit: .seconds(30)))
+        }
+        try #require(await runCodesign(["--remove-signature", adhoc.path]).succeeded)
+        try #require(await runCodesign(["-s", "-", adhoc.path]).succeeded)
+        // Confirm the binary is validly ad-hoc signed before verifying refusal.
+        try #require(await runCodesign(["--verify", "--strict", "--all-architectures", adhoc.path]).succeeded)
+
+        let adhocAccepted = await CodeSignature.verify(adhoc, team: "5Y6N3AJ54S")
+        #expect(!adhocAccepted, "an ad-hoc signed Mach-O binary is not Developer ID signed or notarized")
+        let appleAccepted = await CodeSignature.verify(URL(fileURLWithPath: "/usr/bin/true"), team: "5Y6N3AJ54S")
+        #expect(!appleAccepted, "Apple's own signature does not satisfy xAI's team or notarization requirement")
     }
 
     #if canImport(Darwin)
