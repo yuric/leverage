@@ -7,8 +7,8 @@ description: Query Leverage's local code and contract graph before scanning file
 
 Leverage has a zero-dependency local code and contract graph built by
 `scripts/code_graph.py` and cached in gitignored `.code-graph/graph.sqlite`.
-Every query checks tracked-file freshness automatically and updates the index
-incrementally when needed.
+Every query checks tracked-file freshness automatically and rebuilds the index
+atomically in place when needed.
 
 Use the graph **first** when orienting in the repository, tracing a feature
 across the Ruby API and Swift Mac app, checking what a requirement or table

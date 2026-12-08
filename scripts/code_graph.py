@@ -41,33 +41,28 @@ sys.path[:] = [
 import argparse  # noqa: E402
 import ast  # noqa: E402
 import collections  # noqa: E402
+import contextlib  # noqa: E402
 import datetime  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import posixpath  # noqa: E402
 import re  # noqa: E402
 import sqlite3  # noqa: E402
+import stat  # noqa: E402
 import subprocess  # noqa: E402
-import tempfile  # noqa: E402
+import urllib.parse  # noqa: E402
 from pathlib import Path, PurePosixPath  # noqa: E402
 
-SCHEMA_VERSION = "1"
-DEFAULT_DB_REL = ".code-graph/graph.sqlite"
+try:
+    import fcntl  # noqa: E402
+except ImportError:  # pragma: no cover
+    fcntl = None
 
-# Structural authority files whose modification triggers a full graph rebuild
-# rather than an incremental per-file update.
-STRUCTURAL_AUTHORITY_PREFIXES = (
-    "api/contract/",
-)
-STRUCTURAL_AUTHORITY_FILES = {
-    "docs/ARCHITECTURE.md",
-    "docs/PRD.md",
-    "api/db/structure.sql",
-    "accounts/db/schema.rb",
-    "api/lib/leverage/http/route_table.rb",
-    "api/lib/leverage/transitions/table.rb",
-    "accounts/config/routes.rb",
-}
+SCHEMA_VERSION = "2"
+GRAPH_MAGIC = "leverage-code-graph"
+SQLITE_MAGIC = b"SQLite format 3\x00"
+MAX_TEXT_FILE_BYTES = 2_500_000
+DEFAULT_DB_REL = ".code-graph/graph.sqlite"
 
 A = re.ASCII
 CODE_SPAN = re.compile(r"`([^`]+)`")
@@ -86,7 +81,7 @@ RUBY_MODULE_RE = re.compile(r"^(\s*)module\s+([A-Z][A-Za-z0-9_:]*)\b")
 RUBY_CLASS_RE = re.compile(
     r"^(\s*)class\s+([A-Z][A-Za-z0-9_:]*)(?:\s*<\s*([A-Z][A-Za-z0-9_:]*))?\b"
 )
-RUBY_DEF_RE = re.compile(r"^(\s*)def\s+(self\.)?([A-Za-z_][A-Za-z0-9_]*[!?=]?)\b")
+RUBY_DEF_RE = re.compile(r"^(\s*)def\s+(self\.)?([A-Za-z_][A-Za-z0-9_]*[!?=]?)(?=\s|\(|;|#|$)")
 RUBY_MIXIN_RE = re.compile(r"^\s*(include|extend|prepend)\s+([A-Z][A-Za-z0-9_:]*)\b")
 RUBY_LOAD_RE = re.compile(
     r"""(?:^|;)\s*(require_relative|require|load|autoload\s*\(?\s*:\w+\s*,)"""
@@ -116,7 +111,7 @@ SWIFT_TYPE_RE = re.compile(
     r"(struct|class|actor|enum|protocol|extension)\s+"
     r"([A-Za-z_][A-Za-z0-9_.]*)"
     r"(?:<[^>{]+>)?"
-    r"(?:\s*:\s*([^{where]+))?"
+    r"(?:\s*:\s*((?:(?!\bwhere\b)[^{])+))?"
 )
 SWIFT_FUNC_RE = re.compile(
     r"^\s*(?:@\w+(?:\([^)]*\))?\s*)*"
@@ -132,7 +127,7 @@ SWIFT_DOT_OP_RE = re.compile(r"\.([a-z][A-Za-z0-9]{2,})\b")
 SH_FUNC_RE = re.compile(r"^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)\s*\{")
 JS_FUNC_RE = re.compile(r"^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)")
 JS_CLASS_RE = re.compile(r"^\s*(?:export\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)")
-JS_IMPORT_RE = re.compile(r"""(?:from|require\s*\()\s*["']([^"']+)["']""")
+JS_IMPORT_RE = re.compile(r"""(?:(?:^|;)\s*import|from|(?:require|import)\s*\()\s*["']([^"']+)["']""")
 
 # SQL patterns
 SQL_CREATE_TABLE_RE = re.compile(r"^CREATE TABLE\s+(?:public\.)?([a-z_][a-z0-9_]*)\s*\(", re.IGNORECASE)
@@ -144,58 +139,56 @@ SQL_FK_RE = re.compile(
 SCHEMA_RB_TABLE_RE = re.compile(r"""^\s*create_table\s+["']([a-z_][a-z0-9_]*)["']""")
 SCHEMA_RB_FK_RE = re.compile(r"""^\s*add_foreign_key\s+["']([a-z_][a-z0-9_]*)["']\s*,\s*["']([a-z_][a-z0-9_]*)["']""")
 
-DB_SCHEMA_SQL = """
-CREATE TABLE meta (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
+DB_SCHEMA_STATEMENTS = (
+    """CREATE TABLE meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    )""",
+    """CREATE TABLE files (
+        path TEXT PRIMARY KEY,
+        language TEXT NOT NULL,
+        unit TEXT NOT NULL,
+        role TEXT NOT NULL,
+        mtime_ns INTEGER NOT NULL,
+        size INTEGER NOT NULL,
+        line_count INTEGER NOT NULL
+    )""",
+    """CREATE TABLE nodes (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        name TEXT NOT NULL,
+        qualified_name TEXT NOT NULL,
+        file TEXT,
+        line INTEGER,
+        end_line INTEGER,
+        unit TEXT,
+        summary TEXT,
+        metadata_json TEXT NOT NULL DEFAULT '{}'
+    )""",
+    """CREATE TABLE edges (
+        src TEXT NOT NULL,
+        dst TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        discriminator TEXT NOT NULL DEFAULT '',
+        file TEXT,
+        line INTEGER,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        PRIMARY KEY (src, dst, kind, discriminator)
+    )""",
+    "CREATE INDEX idx_nodes_kind ON nodes(kind)",
+    "CREATE INDEX idx_nodes_name ON nodes(name)",
+    "CREATE INDEX idx_nodes_qname ON nodes(qualified_name)",
+    "CREATE INDEX idx_nodes_file ON nodes(file)",
+    "CREATE INDEX idx_nodes_unit ON nodes(unit)",
+    "CREATE INDEX idx_edges_src ON edges(src)",
+    "CREATE INDEX idx_edges_dst ON edges(dst)",
+    "CREATE INDEX idx_edges_kind ON edges(kind)",
+    "CREATE INDEX idx_edges_file ON edges(file)",
+)
 
-CREATE TABLE files (
-    path TEXT PRIMARY KEY,
-    language TEXT NOT NULL,
-    unit TEXT NOT NULL,
-    role TEXT NOT NULL,
-    mtime_ns INTEGER NOT NULL,
-    size INTEGER NOT NULL,
-    line_count INTEGER NOT NULL
-);
+DB_SCHEMA_SQL = ";\n".join(DB_SCHEMA_STATEMENTS) + ";"
 
-CREATE TABLE nodes (
-    id TEXT PRIMARY KEY,
-    kind TEXT NOT NULL,
-    name TEXT NOT NULL,
-    qualified_name TEXT NOT NULL,
-    file TEXT,
-    line INTEGER,
-    end_line INTEGER,
-    unit TEXT,
-    summary TEXT,
-    metadata_json TEXT NOT NULL DEFAULT '{}'
-);
-
-CREATE TABLE edges (
-    src TEXT NOT NULL,
-    dst TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    file TEXT,
-    line INTEGER,
-    metadata_json TEXT NOT NULL DEFAULT '{}',
-    PRIMARY KEY (src, dst, kind)
-);
-
-CREATE INDEX idx_nodes_kind ON nodes(kind);
-CREATE INDEX idx_nodes_name ON nodes(name);
-CREATE INDEX idx_nodes_qname ON nodes(qualified_name);
-CREATE INDEX idx_nodes_file ON nodes(file);
-CREATE INDEX idx_nodes_unit ON nodes(unit);
-CREATE INDEX idx_edges_src ON edges(src);
-CREATE INDEX idx_edges_dst ON edges(dst);
-CREATE INDEX idx_edges_kind ON edges(kind);
-CREATE INDEX idx_edges_file ON edges(file);
-"""
-
-FTS_SCHEMA_SQL = """
-CREATE VIRTUAL TABLE nodes_fts USING fts5(
+FTS_SCHEMA_SQL = """CREATE VIRTUAL TABLE nodes_fts USING fts5(
     id UNINDEXED,
     name,
     qualified_name,
@@ -203,8 +196,7 @@ CREATE VIRTUAL TABLE nodes_fts USING fts5(
     file,
     kind UNINDEXED,
     unit UNINDEXED
-);
-"""
+)"""
 
 
 # ---------------------------------------------------------------------------
@@ -342,27 +334,130 @@ def git_head_sha(root):
     return proc.stdout.decode("utf-8").strip()
 
 
-def compute_file_stats(root, tracked):
+def resolve_repo_file(repo_root, rel_path):
+    """Resolve a repository-relative POSIX path without following symlinks.
+
+    Returns (Path, stat_result) if `rel_path` is a regular file strictly inside
+    `repo_root` with no symlinked ancestor directories or leaf symlink.
+    Returns (None, None) otherwise.
+    """
+    if not isinstance(rel_path, str) or not rel_path:
+        return None, None
+    if rel_path.startswith("/") or "\\" in rel_path or "\x00" in rel_path:
+        return None, None
+    parts = PurePosixPath(rel_path).parts
+    if not parts or any(p in ("", ".", "..") for p in parts):
+        return None, None
+
+    try:
+        root_resolved = Path(repo_root).resolve()
+    except OSError:
+        return None, None
+
+    cur = root_resolved
+    st = None
+    for part in parts:
+        cur = cur / part
+        try:
+            st = os.lstat(cur)
+        except OSError:
+            return None, None
+        if stat.S_ISLNK(st.st_mode):
+            return None, None
+
+    if st is None or not stat.S_ISREG(st.st_mode):
+        return None, None
+
+    try:
+        if not cur.resolve().is_relative_to(root_resolved):
+            return None, None
+    except OSError:
+        return None, None
+
+    return cur, st
+
+
+def read_repo_bytes(repo_root, rel_path, max_bytes=MAX_TEXT_FILE_BYTES, tracked_set=None):
+    """Read raw bytes of a tracked, root-confined, non-symlink regular file."""
+    if tracked_set is not None and rel_path not in tracked_set:
+        return None
+    full, st = resolve_repo_file(repo_root, rel_path)
+    if full is None or st.st_size > max_bytes:
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(str(full), flags)
+    except OSError:
+        return None
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode) or fst.st_size > max_bytes:
+            return None
+        chunks = []
+        remaining = max_bytes + 1
+        while remaining > 0:
+            chunk = os.read(fd, min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        data = b"".join(chunks)
+        if len(data) > max_bytes:
+            return None
+        return data
+    except OSError:
+        return None
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def read_repo_file(repo_root, rel_path, max_bytes=MAX_TEXT_FILE_BYTES, tracked_set=None):
+    """Read UTF-8 text of a tracked, root-confined, non-symlink regular file."""
+    raw = read_repo_bytes(repo_root, rel_path, max_bytes=max_bytes, tracked_set=tracked_set)
+    if raw is None:
+        return None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def is_repo_file(repo_root, rel_path, tracked_set=None):
+    if tracked_set is not None and rel_path not in tracked_set:
+        return False
+    full, _ = resolve_repo_file(repo_root, rel_path)
+    return full is not None
+
+
+def compute_file_stats(root, tracked, git_head=None):
+    """Compute bounded content hashes and stats for valid tracked repo files.
+
+    Returns (stats, files_fingerprint, full_fingerprint) where `full_fingerprint`
+    binds both `git_head` and `files_fingerprint`.
+    """
     stats = {}
     h = hashlib.sha256()
     for rel in tracked:
-        full = root / rel
-        try:
-            st = full.stat()
-        except OSError:
+        full, st = resolve_repo_file(root, rel)
+        if full is None:
             continue
-        if not full.is_file() or full.is_symlink():
-            continue
-        stats[rel] = (st.st_mtime_ns, st.st_size)
-        h.update(f"{rel}\t{st.st_mtime_ns}\t{st.st_size}\n".encode("utf-8"))
-    return stats, h.hexdigest()
-
-
-def read_text_safe(path):
-    try:
-        return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
+        if st.st_size <= MAX_TEXT_FILE_BYTES:
+            raw = read_repo_bytes(root, rel, max_bytes=MAX_TEXT_FILE_BYTES)
+            if raw is None:
+                continue
+            stats[rel] = (st.st_mtime_ns, st.st_size)
+            digest = hashlib.sha256(raw).hexdigest()
+            h.update(f"{rel}\t{st.st_size}\t{digest}\n".encode("utf-8"))
+        else:
+            stats[rel] = (st.st_mtime_ns, st.st_size)
+            h.update(f"{rel}\t{st.st_size}\t{st.st_mtime_ns}\n".encode("utf-8"))
+    files_fp = h.hexdigest()
+    head = git_head if git_head is not None else git_head_sha(root)
+    full_fp = hashlib.sha256(f"{head}\n{files_fp}".encode("utf-8")).hexdigest()
+    return stats, files_fp, full_fp
 
 
 def swift_blanked_lines(text):
@@ -446,7 +541,8 @@ def markdown_section(text, heading, level=2):
 
 class GraphBuilder:
     def __init__(self, root):
-        self.root = Path(root)
+        self.root = Path(root).resolve()
+        self.tracked_set = set()
         self.nodes = {}
         self.edges = {}
         self.units = {}  # unit_name -> (folder, set(allowed))
@@ -509,15 +605,23 @@ class GraphBuilder:
             "metadata": meta_dict,
         }
 
-    def add_edge(self, src, dst, kind, file=None, line=None, metadata=None):
-        if src == dst:
+    def _read_repo_file(self, rel, max_bytes=MAX_TEXT_FILE_BYTES):
+        return read_repo_file(self.root, rel, max_bytes=max_bytes, tracked_set=self.tracked_set)
+
+    def _is_repo_file(self, rel):
+        return is_repo_file(self.root, rel, tracked_set=self.tracked_set)
+
+    def add_edge(self, src, dst, kind, file=None, line=None, metadata=None, discriminator="", allow_self=False):
+        if src == dst and not allow_self:
             return
-        key = (src, dst, kind)
+        disc = discriminator or ""
+        key = (src, dst, kind, disc)
         if key not in self.edges:
             self.edges[key] = {
                 "src": src,
                 "dst": dst,
                 "kind": kind,
+                "discriminator": disc,
                 "file": file,
                 "line": line,
                 "metadata": dict(metadata or {}),
@@ -547,7 +651,7 @@ class GraphBuilder:
 
     def extract_architecture(self):
         arch_rel = "docs/ARCHITECTURE.md"
-        text = read_text_safe(self.root / arch_rel)
+        text = self._read_repo_file(arch_rel)
         if not text:
             return
         # 1. Allowed dependency directions
@@ -623,7 +727,7 @@ class GraphBuilder:
     def extract_requirements(self, tracked):
         prd_files = [p for p in tracked if p == "docs/PRD.md" or (p.startswith("docs/") and p.endswith("/PRD.md"))]
         for rel in prd_files:
-            text = read_text_safe(self.root / rel)
+            text = self._read_repo_file(rel)
             if not text:
                 continue
             in_fence = False
@@ -658,10 +762,12 @@ class GraphBuilder:
             m = ADR_FILE_RE.match(rel)
             if not m:
                 continue
+            text = self._read_repo_file(rel)
+            if text is None:
+                continue
             num, slug = m.group(1), m.group(2)
             adr_id = f"ADR-{num}"
             self.known_adrs.add(adr_id)
-            text = read_text_safe(self.root / rel) or ""
             title = slug.replace("-", " ")
             status = "unknown"
             supersedes = []
@@ -695,7 +801,7 @@ class GraphBuilder:
 
     def extract_contract(self, tracked):
         reg_rel = "api/contract/registry.json"
-        reg_text = read_text_safe(self.root / reg_rel)
+        reg_text = self._read_repo_file(reg_rel)
         if not reg_text:
             return
         try:
@@ -727,13 +833,13 @@ class GraphBuilder:
             )
             for ver in ev.get("schema_versions", []):
                 payload_rel = f"api/contract/payloads/{ev_type}.v{ver}.json"
-                if (self.root / payload_rel).is_file():
+                if self._is_repo_file(payload_rel):
                     self.add_edge(f"event:{ev_type}", f"file:{payload_rel}", "schema_file", file=reg_rel)
 
         # Hooks
         hooks_rel = "api/contract/hooks.json"
         hooks_data = {}
-        hooks_text = read_text_safe(self.root / hooks_rel)
+        hooks_text = self._read_repo_file(hooks_rel)
         if hooks_text:
             try:
                 parsed = json.loads(hooks_text)
@@ -755,7 +861,7 @@ class GraphBuilder:
                 "hook",
                 hook_name,
                 hook_name,
-                file=hooks_rel if (self.root / hooks_rel).is_file() else reg_rel,
+                file=hooks_rel if self._is_repo_file(hooks_rel) else reg_rel,
                 unit="contract",
                 summary=info.get("moment_name") or info.get("description") or f"Hook {hook_name}",
                 metadata=info,
@@ -772,7 +878,7 @@ class GraphBuilder:
                 "needs_you",
                 ny_name,
                 ny_name,
-                file=ny_rel if (self.root / ny_rel).is_file() else reg_rel,
+                file=ny_rel if self._is_repo_file(ny_rel) else reg_rel,
                 unit="contract",
                 summary=f"Needs-you item {ny_name}",
             )
@@ -806,7 +912,7 @@ class GraphBuilder:
                 "job_kind",
                 jk_name,
                 jk_name,
-                file=jobs_rel if (self.root / jobs_rel).is_file() else reg_rel,
+                file=jobs_rel if self._is_repo_file(jobs_rel) else reg_rel,
                 unit="contract",
                 summary=f"Job kind {jk_name}",
                 metadata=jk if isinstance(jk, dict) else {},
@@ -858,7 +964,7 @@ class GraphBuilder:
 
         # State machine transitions: command -> events / hooks / holds
         sm_rel = "api/contract/state_machine.json"
-        sm_text = read_text_safe(self.root / sm_rel)
+        sm_text = self._read_repo_file(sm_rel)
         if sm_text:
             try:
                 sm = json.loads(sm_text)
@@ -873,25 +979,23 @@ class GraphBuilder:
                             self.add_node(cmd_node, "command", cmd, cmd, file=sm_rel, unit="contract")
                         if row.get("hook"):
                             self.add_edge(cmd_node, f"hook:{row['hook']}", "triggers_hook", file=sm_rel)
-                        for ev_name in row.get("events", []):
-                            if isinstance(ev_name, str):
-                                self.add_edge(cmd_node, f"event:{ev_name}", "emits_event", file=sm_rel)
-                        for cev in row.get("conditional_events", []):
-                            if isinstance(cev, dict) and cev.get("event"):
-                                self.add_edge(cmd_node, f"event:{cev['event']}", "emits_event", file=sm_rel)
-                        for sev in row.get("side_events", []):
-                            if isinstance(sev, str):
-                                self.add_edge(cmd_node, f"event:{sev}", "emits_event", file=sm_rel)
+                        for field in ("events", "conditional_events", "side_events"):
+                            for entry in row.get(field, []):
+                                ev_name = entry if isinstance(entry, str) else (entry.get("event") if isinstance(entry, dict) else None)
+                                if isinstance(ev_name, str) and ev_name:
+                                    self.add_edge(cmd_node, f"event:{ev_name}", "emits_event", file=sm_rel)
                         for hold in row.get("holds_opened", []):
-                            self.add_edge(cmd_node, f"hold:{hold}", "opens_hold", file=sm_rel)
+                            if isinstance(hold, str) and hold:
+                                self.add_edge(cmd_node, f"hold:{hold}", "opens_hold", file=sm_rel)
                         for hold in row.get("holds_closed", []):
-                            self.add_edge(cmd_node, f"hold:{hold}", "closes_hold", file=sm_rel)
+                            if isinstance(hold, str) and hold:
+                                self.add_edge(cmd_node, f"hold:{hold}", "closes_hold", file=sm_rel)
             except json.JSONDecodeError:
                 pass
 
         # OpenAPI schemas & operation -> schema edges
         oa_rel = "api/contract/openapi.json"
-        oa_text = read_text_safe(self.root / oa_rel)
+        oa_text = self._read_repo_file(oa_rel)
         if oa_text:
             try:
                 oa = json.loads(oa_text)
@@ -928,17 +1032,25 @@ class GraphBuilder:
             except json.JSONDecodeError:
                 pass
 
-        # Providers and harnesses
+        # Providers first, then harnesses (so wire-family lookups see all providers)
+        providers_by_wire_family = collections.defaultdict(list)
         for rel in tracked:
             if rel.startswith("api/contract/providers/") and rel.endswith(".json"):
-                text = read_text_safe(self.root / rel)
+                text = self._read_repo_file(rel)
                 if not text:
                     continue
                 try:
                     data = json.loads(text)
                 except json.JSONDecodeError:
                     continue
-                pid = data.get("id") or PurePosixPath(rel).stem
+                if not isinstance(data, dict):
+                    continue
+                pid = data.get("provider") or data.get("id") or PurePosixPath(rel).stem
+                api_cfg = data.get("api") if isinstance(data.get("api"), dict) else {}
+                wire_families = [wf for wf in api_cfg.get("wire_families", []) if isinstance(wf, str)]
+                for wf in wire_families:
+                    providers_by_wire_family[wf].append(pid)
+                pkind = data.get("kind") or ("api_token" if api_cfg else "login")
                 self.add_node(
                     f"provider:{pid}",
                     "provider",
@@ -946,18 +1058,38 @@ class GraphBuilder:
                     data.get("display_name") or pid,
                     file=rel,
                     unit="contract",
-                    summary=f"Provider {data.get('display_name', pid)} ({data.get('kind', '')})",
-                    metadata={"kind": data.get("kind"), "provider_group": data.get("provider_group")},
+                    summary=f"Provider {data.get('display_name', pid)} ({pkind})",
+                    metadata={
+                        "kind": pkind,
+                        "provider_group": data.get("provider_group"),
+                        "wire_families": wire_families,
+                    },
                 )
-            elif rel.startswith("api/contract/harnesses/") and rel.endswith(".json"):
-                text = read_text_safe(self.root / rel)
+
+        for rel in tracked:
+            if rel.startswith("api/contract/harnesses/") and rel.endswith(".json"):
+                text = self._read_repo_file(rel)
                 if not text:
                     continue
                 try:
                     data = json.loads(text)
                 except json.JSONDecodeError:
                     continue
-                hid = data.get("id") or PurePosixPath(rel).stem
+                if not isinstance(data, dict):
+                    continue
+                hid = data.get("harness") or data.get("id") or PurePosixPath(rel).stem
+                accepts = data.get("accepts") if isinstance(data.get("accepts"), dict) else {}
+                logins = accepts.get("logins") if isinstance(accepts.get("logins"), list) else (
+                    data.get("accepts_logins") if isinstance(data.get("accepts_logins"), list) else []
+                )
+                tokens = accepts.get("tokens") if isinstance(accepts.get("tokens"), list) else (
+                    data.get("accepts_tokens") if isinstance(data.get("accepts_tokens"), list) else []
+                )
+                wire_families = (
+                    accepts.get("api_token_wire_families")
+                    if isinstance(accepts.get("api_token_wire_families"), list)
+                    else []
+                )
                 self.add_node(
                     f"harness:{hid}",
                     "harness",
@@ -966,15 +1098,27 @@ class GraphBuilder:
                     file=rel,
                     unit="contract",
                     summary=f"Harness {data.get('display_name', hid)}",
-                    metadata={"runtime": data.get("runtime"), "accepts_logins": data.get("accepts_logins", [])},
+                    metadata={
+                        "runtime": data.get("runtime"),
+                        "accepts_logins": [p for p in logins if isinstance(p, str)],
+                        "accepts_tokens": [p for p in tokens if isinstance(p, str)],
+                        "accepts_wire_families": [wf for wf in wire_families if isinstance(wf, str)],
+                    },
                 )
-                for prov in data.get("accepts_logins", []):
-                    if isinstance(prov, str):
+                for prov in logins:
+                    if isinstance(prov, str) and prov:
                         self.add_edge(f"harness:{hid}", f"provider:{prov}", "accepts_provider", file=rel)
+                for prov in tokens:
+                    if isinstance(prov, str) and prov:
+                        self.add_edge(f"harness:{hid}", f"provider:{prov}", "accepts_provider", file=rel)
+                for wf in wire_families:
+                    if isinstance(wf, str):
+                        for prov in providers_by_wire_family.get(wf, []):
+                            self.add_edge(f"harness:{hid}", f"provider:{prov}", "accepts_provider", file=rel)
 
         # Generated Swift contract files
         gen_script = "scripts/generate_swift_contract.py"
-        if (self.root / gen_script).is_file():
+        if self._is_repo_file(gen_script):
             for rel in tracked:
                 if rel.startswith("mac/Sources/LeverageKit/Generated/") or rel == "mac/Tests/StandIns/providers.json":
                     self.add_edge(f"file:{gen_script}", f"file:{rel}", "generates", file=gen_script)
@@ -997,7 +1141,7 @@ class GraphBuilder:
     def extract_schemas(self):
         # 1. api/db/structure.sql
         api_sql = "api/db/structure.sql"
-        text = read_text_safe(self.root / api_sql)
+        text = self._read_repo_file(api_sql)
         if text:
             current_table = None
             current_cols = []
@@ -1052,13 +1196,15 @@ class GraphBuilder:
                             file=api_sql,
                             line=lineno,
                             metadata={"column": col, "ref_column": ref_col},
+                            discriminator=f"{col}->{ref_col}",
+                            allow_self=True,
                         )
                     if ";" in line:
                         alter_table = None
 
         # 2. accounts/db/schema.rb
         acc_schema = "accounts/db/schema.rb"
-        text = read_text_safe(self.root / acc_schema)
+        text = self._read_repo_file(acc_schema)
         if text:
             current_table = None
             current_cols = []
@@ -1097,18 +1243,25 @@ class GraphBuilder:
                 m_fk = SCHEMA_RB_FK_RE.match(line)
                 if m_fk:
                     src_t, dst_t = m_fk.group(1), m_fk.group(2)
+                    col_m = re.search(r"""column:\s*["']([a-z_][a-z0-9_]*)["']""", line)
+                    pk_m = re.search(r"""primary_key:\s*["']([a-z_][a-z0-9_]*)["']""", line)
+                    col = col_m.group(1) if col_m else f"{singularize_simple(dst_t)}_id"
+                    ref_col = pk_m.group(1) if pk_m else "id"
                     self.add_edge(
                         f"table:accounts:{src_t}",
                         f"table:accounts:{dst_t}",
                         "foreign_key",
                         file=acc_schema,
                         line=lineno,
+                        metadata={"column": col, "ref_column": ref_col},
+                        discriminator=f"{col}->{ref_col}",
+                        allow_self=True,
                     )
 
     def extract_routes_and_transitions(self):
         # 1. api/lib/leverage/http/route_table.rb
         rt_rel = "api/lib/leverage/http/route_table.rb"
-        text = read_text_safe(self.root / rt_rel)
+        text = self._read_repo_file(rt_rel)
         if text:
             route_re = re.compile(r"""["']([a-z0-9_]+)["']\s*=>\s*["']([a-z0-9_/]+)#([a-z0-9_]+)["']""")
             for lineno, line in enumerate(text.splitlines(), start=1):
@@ -1130,22 +1283,22 @@ class GraphBuilder:
                     metadata={"operation_id": op_id, "controller": ctrl_path, "action": action},
                 )
                 self.add_edge(f"op:{op_id}", route_id, "routed_to", file=rt_rel, line=lineno)
-                if (self.root / ctrl_file).is_file():
+                if self._is_repo_file(ctrl_file):
                     self.add_edge(route_id, f"file:{ctrl_file}", "handled_by", file=rt_rel, line=lineno)
                     self.add_edge(f"op:{op_id}", f"file:{ctrl_file}", "handled_by", file=rt_rel, line=lineno)
 
         # 2. api/lib/leverage/transitions/table.rb -> entries/<command>.rb
         tt_rel = "api/lib/leverage/transitions/table.rb"
-        text = read_text_safe(self.root / tt_rel)
+        text = self._read_repo_file(tt_rel)
         if text:
             for cmd in sorted(self.known_commands):
                 entry_rel = f"api/lib/leverage/transitions/entries/{cmd}.rb"
-                if (self.root / entry_rel).is_file():
+                if self._is_repo_file(entry_rel):
                     self.add_edge(f"command:{cmd}", f"file:{entry_rel}", "handled_by", file=tt_rel)
 
         # 3. accounts/config/routes.rb (basic controller references)
         acc_routes = "accounts/config/routes.rb"
-        text = read_text_safe(self.root / acc_routes)
+        text = self._read_repo_file(acc_routes)
         if text:
             to_re = re.compile(r"""(?:get|post|put|patch|delete|root)\s+["']([^"']+)["'](?:\s*,\s*to:\s*["']([a-z0-9_/]+)#([a-z0-9_]+)["'])?""")
             for lineno, line in enumerate(text.splitlines(), start=1):
@@ -1164,7 +1317,7 @@ class GraphBuilder:
                         summary=f"Accounts route {path_str} -> {ctrl}#{act}",
                     )
                     ctrl_file = f"accounts/app/controllers/{ctrl}_controller.rb"
-                    if (self.root / ctrl_file).is_file():
+                    if self._is_repo_file(ctrl_file):
                         self.add_edge(route_id, f"file:{ctrl_file}", "handled_by", file=acc_routes, line=lineno)
 
     # --- Per-file extraction -----------------------------------------------
@@ -1278,7 +1431,7 @@ class GraphBuilder:
                         resolved_rb = resolved + ".rb"
                     else:
                         resolved_rb = resolved
-                    if (self.root / resolved_rb).is_file():
+                    if self._is_repo_file(resolved_rb):
                         self.add_edge(file_node, f"file:{resolved_rb}", "imports", file=rel, line=lineno)
 
             # module
@@ -1588,7 +1741,7 @@ class GraphBuilder:
                     arg0 = node.args[0]
                     if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
                         sib = posixpath.normpath(posixpath.join(posixpath.dirname(rel), arg0.value + ".py"))
-                        if (self.root / sib).is_file():
+                        if self._is_repo_file(sib):
                             self.add_edge(file_node, f"file:{sib}", "imports", file=rel, line=node.lineno)
             elif isinstance(node, (ast.Import, ast.ImportFrom)):
                 mod_names = []
@@ -1598,12 +1751,12 @@ class GraphBuilder:
                     mod_names = [node.module]
                 for mod in mod_names:
                     cand = posixpath.normpath(posixpath.join(posixpath.dirname(rel), mod.replace(".", "/") + ".py"))
-                    if (self.root / cand).is_file():
+                    if self._is_repo_file(cand):
                         self.add_edge(file_node, f"file:{cand}", "imports", file=rel, line=node.lineno)
 
         # Repo file path references in scripts (e.g. api/contract/registry.json, docs/PRD.md)
         for ref_path in set(REPO_PATH_RE.findall(text)):
-            if ref_path != rel and (self.root / ref_path).is_file():
+            if ref_path != rel and self._is_repo_file(ref_path):
                 self.add_edge(file_node, f"file:{ref_path}", "references_file", file=rel)
 
     def _extract_shell(self, file_node, rel, text, unit, role):
@@ -1615,11 +1768,13 @@ class GraphBuilder:
                 self.add_node(sym_id, "symbol", fn, f"{rel}:{fn}", file=rel, line=lineno, unit=unit, summary=f"Shell function {fn}", metadata={"symbol_kind": "function", "language": "shell"})
                 self.add_edge(sym_id, file_node, "defined_in", file=rel, line=lineno)
         for ref_path in set(REPO_PATH_RE.findall(text)):
-            if ref_path != rel and (self.root / ref_path).is_file():
+            if ref_path != rel and self._is_repo_file(ref_path):
                 self.add_edge(file_node, f"file:{ref_path}", "references_file", file=rel)
 
     def _extract_js(self, file_node, rel, text, unit, role):
         for lineno, line in enumerate(text.splitlines(), start=1):
+            if line.strip().startswith("//"):
+                continue
             for rx, sk in ((JS_CLASS_RE, "class"), (JS_FUNC_RE, "function")):
                 m = rx.match(line)
                 if m:
@@ -1632,7 +1787,7 @@ class GraphBuilder:
                 if target.startswith("."):
                     resolved = posixpath.normpath(posixpath.join(posixpath.dirname(rel), target))
                     for ext in ("", ".js", ".mjs", ".cjs"):
-                        if (self.root / (resolved + ext)).is_file():
+                        if self._is_repo_file(resolved + ext):
                             self.add_edge(file_node, f"file:{resolved + ext}", "imports", file=rel, line=lineno)
                             break
 
@@ -1644,7 +1799,7 @@ class GraphBuilder:
             if "://" in target or target.startswith(("mailto:", "#")):
                 continue
             resolved = posixpath.normpath(posixpath.join(parent, target)) if parent else posixpath.normpath(target)
-            if resolved != rel and (self.root / resolved).is_file():
+            if resolved != rel and self._is_repo_file(resolved):
                 self.add_edge(file_node, f"file:{resolved}", "links_to", file=rel)
 
     # --- Pass 2: cross-file symbol, inheritance, and test resolution -------
@@ -1764,31 +1919,48 @@ class GraphBuilder:
 
     # --- Build & Persist ---------------------------------------------------
 
-    def build_full(self):
-        tracked = git_tracked_files(self.root)
-        file_stats, fingerprint = compute_file_stats(self.root, tracked)
+    def build_full(self, tracked=None, file_stats=None, files_fp=None, full_fp=None, head_sha=None):
+        if tracked is None:
+            tracked = git_tracked_files(self.root)
+        if head_sha is None:
+            head_sha = git_head_sha(self.root)
+        if file_stats is None or files_fp is None or full_fp is None:
+            file_stats, files_fp, full_fp = compute_file_stats(self.root, tracked, git_head=head_sha)
+
+        valid_tracked = sorted(file_stats.keys())
+        self.tracked_set = set(valid_tracked)
 
         self.extract_architecture()
-        self.extract_requirements(tracked)
-        self.extract_adrs(tracked)
-        self.extract_contract(tracked)
+        self.extract_requirements(valid_tracked)
+        self.extract_adrs(valid_tracked)
+        self.extract_contract(valid_tracked)
         self.extract_schemas()
         self.extract_routes_and_transitions()
 
         file_rows = []
-        for rel in tracked:
-            if rel not in file_stats:
-                continue
+        for rel in valid_tracked:
             mtime_ns, size = file_stats[rel]
             lang = detect_language(rel)
             unit = self.unit_for_path(rel)
             role = detect_role(rel)
             line_count = 0
-            if is_text_indexable(lang) and size <= 2_500_000:
-                text = read_text_safe(self.root / rel)
+            if is_text_indexable(lang) and size <= MAX_TEXT_FILE_BYTES:
+                text = self._read_repo_file(rel, max_bytes=MAX_TEXT_FILE_BYTES)
                 if text is not None:
                     line_count = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
                     self.extract_file(rel, text, unit, lang, role)
+                else:
+                    self.add_node(
+                        f"file:{rel}",
+                        "file",
+                        PurePosixPath(rel).name,
+                        rel,
+                        file=rel,
+                        unit=unit,
+                        summary=f"{role} ({lang}, unreadable)",
+                        metadata={"language": lang, "role": role, "size": size},
+                    )
+                    self.add_edge(f"file:{rel}", f"unit:{unit}", "belongs_to", file=rel)
             else:
                 self.add_node(
                     f"file:{rel}",
@@ -1803,7 +1975,7 @@ class GraphBuilder:
                 self.add_edge(f"file:{rel}", f"unit:{unit}", "belongs_to", file=rel)
             file_rows.append((rel, lang, unit, role, mtime_ns, size, line_count))
 
-        self.resolve_cross_links(tracked)
+        self.resolve_cross_links(valid_tracked)
 
         # Drop any dangling edges whose endpoints were never created as nodes
         valid_edges = [
@@ -1811,9 +1983,11 @@ class GraphBuilder:
             if e["src"] in self.nodes and e["dst"] in self.nodes
         ]
         meta = {
+            "graph_magic": GRAPH_MAGIC,
             "schema_version": SCHEMA_VERSION,
-            "git_head": git_head_sha(self.root),
-            "fingerprint": fingerprint,
+            "git_head": head_sha,
+            "files_fingerprint": files_fp,
+            "fingerprint": full_fp,
             "built_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "file_count": str(len(file_rows)),
             "node_count": str(len(self.nodes)),
@@ -1822,25 +1996,230 @@ class GraphBuilder:
         return meta, file_rows, list(self.nodes.values()), valid_edges
 
 
-def write_sqlite_atomic(db_path, meta, file_rows, nodes, edges):
+def _validate_db_path(root, db_path):
+    """Reject symlinked DB paths, symlinked cache directories, and symlinked sidecars."""
+    root = Path(root)
     db_path = Path(db_path)
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".graph-", suffix=".sqlite", dir=str(db_path.parent))
-    os.close(fd)
-    tmp_path = Path(tmp_name)
-    try:
-        conn = sqlite3.connect(str(tmp_path))
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conn.executescript(DB_SCHEMA_SQL)
-        has_fts = True
-        try:
-            conn.executescript(FTS_SCHEMA_SQL)
-        except sqlite3.OperationalError:
-            has_fts = False
-        meta["has_fts"] = "1" if has_fts else "0"
 
-        with conn:
+    # 1. Never allow a symlinked DB file, parent directory, or SQLite/lock sidecar.
+    if os.path.islink(db_path):
+        raise ValueError(f"Refusing symlinked graph database path: {db_path}")
+    if os.path.lexists(db_path):
+        st = os.lstat(db_path)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"Refusing non-regular file at graph database path: {db_path}")
+
+    parent = db_path.parent
+    if os.path.islink(parent):
+        raise ValueError(f"Refusing symlinked directory for graph database: {parent}")
+    if os.path.lexists(parent):
+        pst = os.lstat(parent)
+        if not stat.S_ISDIR(pst.st_mode):
+            raise ValueError(f"Graph database parent is not a directory: {parent}")
+    else:
+        # Check nearest existing ancestor of parent so mkdir cannot follow a symlinked dir.
+        anc = parent
+        while True:
+            next_anc = anc.parent
+            if next_anc == anc:
+                break
+            anc = next_anc
+            if os.path.lexists(anc):
+                if os.path.islink(anc):
+                    raise ValueError(f"Refusing symlinked ancestor directory for graph database: {anc}")
+                break
+
+    for suffix in ("-wal", "-shm", "-journal", ".lock"):
+        sidecar = Path(str(db_path) + suffix)
+        if os.path.islink(sidecar):
+            raise ValueError(f"Refusing symlinked database sidecar: {sidecar}")
+
+    # 2. If db_path sits under root (including the default .code-graph cache),
+    # verify no intermediate component under root is a symlink and that parent
+    # stays confined inside root.
+    abs_db = Path(os.path.abspath(str(db_path)))
+    root_resolved = root.resolve()
+    checked_roots = [Path(os.path.abspath(str(root))), root_resolved]
+    for base in checked_roots:
+        try:
+            rel_parts = abs_db.relative_to(base).parts
+        except ValueError:
+            continue
+        cur = base
+        for part in rel_parts:
+            cur = cur / part
+            if os.path.islink(cur):
+                raise ValueError(f"Refusing symlinked component in graph database path: {cur}")
+        if os.path.lexists(parent):
+            if not parent.resolve().is_relative_to(root_resolved):
+                raise ValueError(f"Graph database directory escapes repository root: {parent}")
+        break
+
+
+def _ensure_db_parent_dir(root, db_path):
+    """Create db_path.parent safely after checking no symlinked components exist."""
+    db_path = Path(db_path)
+    _validate_db_path(root, db_path)
+    if not os.path.lexists(db_path.parent):
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+    _validate_db_path(root, db_path)
+
+
+def _verify_existing_db_is_code_graph(db_path):
+    """Verify an existing file at db_path is a recognized Leverage code-graph SQLite DB.
+
+    Returns False if db_path does not exist yet.
+    Returns True if db_path is a recognized Leverage code-graph SQLite database.
+    Raises ValueError if an unrelated/unrecognized file exists at db_path.
+    """
+    db_path = Path(db_path)
+    try:
+        st = os.lstat(db_path)
+    except FileNotFoundError:
+        return False
+
+    if stat.S_ISLNK(st.st_mode):
+        raise ValueError(f"Refusing symlinked graph database path: {db_path}")
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"Refusing non-regular file at graph database path: {db_path}")
+
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(str(db_path), flags)
+    except OSError as exc:
+        raise ValueError(f"Cannot inspect existing file at graph database path: {db_path}: {exc}") from exc
+    try:
+        header = os.read(fd, len(SQLITE_MAGIC))
+    finally:
+        os.close(fd)
+
+    if header != SQLITE_MAGIC:
+        raise ValueError(
+            f"Refusing to overwrite existing file that is not a Leverage code-graph database: {db_path}"
+        )
+
+    uri = f"file:{urllib.parse.quote(os.path.abspath(str(db_path)), safe='/:')}?mode=ro"
+    conn = None
+    try:
+        conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+        tables = {
+            row[0]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        if not {"meta", "files", "nodes", "edges"}.issubset(tables):
+            raise ValueError(
+                f"Refusing to overwrite existing SQLite database without code-graph schema: {db_path}"
+            )
+        meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+        if meta.get("graph_magic") == GRAPH_MAGIC:
+            return True
+        # Recognize prior schema v1 code-graph caches created before graph_magic was added
+        if (
+            meta.get("schema_version") == "1"
+            and "fingerprint" in meta
+            and "built_at" in meta
+            and "file_count" in meta
+            and "node_count" in meta
+            and "edge_count" in meta
+        ):
+            return True
+        raise ValueError(
+            f"Refusing to overwrite existing SQLite database that is not a Leverage code-graph cache: {db_path}"
+        )
+    except sqlite3.DatabaseError as exc:
+        raise ValueError(
+            f"Refusing to overwrite unrecognized or corrupted database at {db_path}: {exc}"
+        ) from exc
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+@contextlib.contextmanager
+def _acquire_db_lock(root, db_path):
+    """Serialize graph rebuilds using a non-symlink advisory lock file."""
+    _ensure_db_parent_dir(root, db_path)
+    lock_path = Path(str(db_path) + ".lock")
+    if os.path.islink(lock_path):
+        raise ValueError(f"Refusing symlinked lock file: {lock_path}")
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(lock_path), flags, 0o600)
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode):
+            raise ValueError(f"Refusing non-regular lock file: {lock_path}")
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def _db_has_current_schema(conn):
+    tables = {
+        row[0]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    if not {"meta", "files", "nodes", "edges"}.issubset(tables):
+        return False
+    edge_cols = {row[1] for row in conn.execute("PRAGMA table_info(edges)")}
+    return "discriminator" in edge_cols
+
+
+def _db_has_fts_table(conn):
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='nodes_fts'"
+    ).fetchone()
+    return row is not None
+
+
+def write_sqlite_live(root, db_path, meta, file_rows, nodes, edges):
+    """Atomically rebuild the graph inside a single BEGIN IMMEDIATE transaction on the live DB."""
+    db_path = Path(db_path)
+    _validate_db_path(root, db_path)
+    if os.path.lexists(db_path):
+        _verify_existing_db_is_code_graph(db_path)
+
+    conn = sqlite3.connect(str(db_path), timeout=30.0, isolation_level=None)
+    try:
+        conn.execute("PRAGMA busy_timeout = 30000")
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA synchronous = NORMAL")
+
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if not _db_has_current_schema(conn):
+                for tbl in ("nodes_fts", "edges", "nodes", "files", "meta"):
+                    conn.execute(f"DROP TABLE IF EXISTS {tbl}")
+                for stmt in DB_SCHEMA_STATEMENTS:
+                    conn.execute(stmt)
+                has_fts = True
+                try:
+                    conn.execute(FTS_SCHEMA_SQL)
+                except sqlite3.OperationalError:
+                    has_fts = False
+            else:
+                has_fts = _db_has_fts_table(conn)
+                if not has_fts:
+                    try:
+                        conn.execute(FTS_SCHEMA_SQL)
+                        has_fts = True
+                    except sqlite3.OperationalError:
+                        has_fts = False
+                conn.execute("DELETE FROM edges")
+                conn.execute("DELETE FROM nodes")
+                conn.execute("DELETE FROM files")
+                conn.execute("DELETE FROM meta")
+                if has_fts:
+                    conn.execute("DELETE FROM nodes_fts")
+
+            meta["has_fts"] = "1" if has_fts else "0"
+            meta["graph_magic"] = GRAPH_MAGIC
+
             conn.executemany(
                 "INSERT INTO meta (key, value) VALUES (?, ?)",
                 list(meta.items()),
@@ -1873,195 +2252,164 @@ def write_sqlite_atomic(db_path, meta, file_rows, nodes, edges):
                     ],
                 )
             conn.executemany(
-                "INSERT INTO edges (src, dst, kind, file, line, metadata_json) VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO edges (src, dst, kind, discriminator, file, line, metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 [
                     (
-                        e["src"], e["dst"], e["kind"], e["file"], e["line"],
-                        json.dumps(e["metadata"], sort_keys=True),
+                        e["src"], e["dst"], e["kind"], e.get("discriminator", ""),
+                        e["file"], e["line"], json.dumps(e["metadata"], sort_keys=True),
                     )
                     for e in edges
                 ],
             )
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            conn.execute("COMMIT")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.DatabaseError:
+                pass
+            raise
+    finally:
         conn.close()
-        os.replace(tmp_path, db_path)
-    except Exception:
-        try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
-
-
-def is_structural_file(rel):
-    if rel in STRUCTURAL_AUTHORITY_FILES:
-        return True
-    if rel.endswith("/PRD.md") and rel.startswith("docs/"):
-        return True
-    if rel.startswith("docs/adr/"):
-        return True
-    return any(rel.startswith(p) for p in STRUCTURAL_AUTHORITY_PREFIXES)
 
 
 def open_db(db_path):
-    conn = sqlite3.connect(str(db_path), timeout=5.0)
+    conn = sqlite3.connect(str(db_path), timeout=30.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute("PRAGMA busy_timeout = 30000")
     return conn
 
 
+def _update_head_meta(db_path, head_sha, full_fp):
+    conn = sqlite3.connect(str(db_path), timeout=30.0, isolation_level=None)
+    try:
+        conn.execute("PRAGMA busy_timeout = 30000")
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('git_head', ?)", (head_sha,))
+            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('fingerprint', ?)", (full_fp,))
+            conn.execute("COMMIT")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.DatabaseError:
+                pass
+            raise
+        return dict(conn.execute("SELECT key, value FROM meta").fetchall())
+    finally:
+        conn.close()
+
+
 def ensure_fresh(root, db_path, force=False, refresh=True):
-    """Ensure the SQLite graph exists and matches current tracked files."""
+    """Ensure the SQLite graph exists and matches current tracked files and HEAD."""
     root = Path(root)
     db_path = Path(db_path)
 
-    if not force and db_path.is_file():
-        if not refresh:
-            return {"action": "skipped", "db": str(db_path)}
-        try:
-            conn = open_db(db_path)
-            meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
-            if meta.get("schema_version") == SCHEMA_VERSION:
-                tracked = git_tracked_files(root)
-                current_stats, current_fp = compute_file_stats(root, tracked)
-                if meta.get("fingerprint") == current_fp:
-                    conn.close()
-                    return {"action": "up_to_date", "db": str(db_path), "meta": meta}
-
-                # Check if incremental update is possible (no structural authority changed)
-                old_files = {
-                    row["path"]: (row["mtime_ns"], row["size"])
-                    for row in conn.execute("SELECT path, mtime_ns, size FROM files")
-                }
-                changed = [p for p, st in current_stats.items() if old_files.get(p) != st]
-                removed = [p for p in old_files if p not in current_stats]
-                touched = changed + removed
-                if touched and len(touched) <= 40 and not any(is_structural_file(p) for p in touched):
-                    res = _apply_incremental(conn, root, touched, changed, removed, current_stats, current_fp, meta)
-                    conn.close()
-                    if res is not None:
-                        return {"action": "incremental", "updated_files": len(touched), "db": str(db_path), "meta": res}
-            conn.close()
-        except sqlite3.DatabaseError:
-            pass
-
-    builder = GraphBuilder(root)
-    meta, file_rows, nodes, edges = builder.build_full()
-    write_sqlite_atomic(db_path, meta, file_rows, nodes, edges)
-    return {"action": "rebuilt", "db": str(db_path), "meta": meta}
-
-
-def _apply_incremental(conn, root, touched, changed, removed, current_stats, current_fp, meta):
-    """Incrementally re-extract a small set of non-structural files in place."""
-    builder = GraphBuilder(root)
-    # Seed builder lookup tables from existing DB so citations/events/ops/tables resolve
-    for row in conn.execute("SELECT id, kind, name, metadata_json FROM nodes WHERE kind IN ('unit','event','operation','command','table','requirement','adr','rule')"):
-        k, name = row["kind"], row["name"]
-        m = json.loads(row["metadata_json"])
-        if k == "unit" and m.get("declared"):
-            builder.units[name] = (m.get("folder", ""), set(m.get("allowed_imports", [])))
-        elif k == "event":
-            builder.known_events.add(name)
-            builder.camel_to_event[event_to_swift_case(name)] = name
-        elif k == "operation":
-            builder.known_operations[name] = m
-            builder.camel_to_op[snake_to_camel(name)] = name
-        elif k == "command":
-            builder.known_commands.add(name)
-        elif k == "table":
-            svc = m.get("service", "api")
-            builder.known_tables[(svc, name)] = row["id"]
-            builder.table_by_name[name].append(row["id"])
-        elif k == "requirement":
-            builder.known_reqs.add(name)
-        elif k == "adr":
-            builder.known_adrs.add(name)
-        elif k == "rule":
-            builder.known_rules.add(name)
-
-    has_fts = meta.get("has_fts") == "1"
-    file_rows = []
-    for rel in changed:
-        if rel not in current_stats:
-            continue
-        mtime_ns, size = current_stats[rel]
-        lang = detect_language(rel)
-        unit = builder.unit_for_path(rel)
-        role = detect_role(rel)
-        line_count = 0
-        if is_text_indexable(lang) and size <= 2_500_000:
-            text = read_text_safe(root / rel)
-            if text is not None:
-                line_count = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
-                builder.extract_file(rel, text, unit, lang, role)
+    _validate_db_path(root, db_path)
+    lock_path = Path(str(db_path) + ".lock")
+    try:
+        existed = _verify_existing_db_is_code_graph(db_path)
+    except ValueError:
+        # Allow a concurrent initial creator holding the lock to finish writing
+        # the SQLite header before rejecting a 0-byte file.
+        if (
+            os.path.lexists(db_path)
+            and os.lstat(db_path).st_size == 0
+            and os.path.lexists(lock_path)
+            and not os.path.islink(lock_path)
+        ):
+            existed = False
         else:
-            builder.add_node(f"file:{rel}", "file", PurePosixPath(rel).name, rel, file=rel, unit=unit, summary=f"{role} ({lang})", metadata={"language": lang, "role": role, "size": size})
-            builder.add_edge(f"file:{rel}", f"unit:{unit}", "belongs_to", file=rel)
-        file_rows.append((rel, lang, unit, role, mtime_ns, size, line_count))
+            raise
 
-    # Strip temporary token metadata
-    for n in builder.nodes.values():
-        n["metadata"].pop("_swift_tokens", None)
-        n["metadata"].pop("ruby_refs", None)
+    if not force and existed and not refresh:
+        return {"action": "skipped", "db": str(db_path)}
 
-    with conn:
-        for rel in touched:
-            old_node_ids = [r[0] for r in conn.execute("SELECT id FROM nodes WHERE file = ? AND kind IN ('file','symbol')", (rel,))]
-            conn.execute("DELETE FROM files WHERE path = ?", (rel,))
-            conn.execute("DELETE FROM edges WHERE file = ?", (rel,))
-            if old_node_ids:
-                placeholders = ",".join("?" * len(old_node_ids))
-                conn.execute(f"DELETE FROM edges WHERE src IN ({placeholders}) OR dst IN ({placeholders})", old_node_ids + old_node_ids)
-                conn.execute(f"DELETE FROM nodes WHERE id IN ({placeholders})", old_node_ids)
-                if has_fts:
-                    conn.execute(f"DELETE FROM nodes_fts WHERE id IN ({placeholders})", old_node_ids)
+    # Fast read-only freshness check without taking the write lock when already up to date.
+    if not force and existed:
+        tracked = git_tracked_files(root)
+        head_sha = git_head_sha(root)
+        file_stats, files_fp, full_fp = compute_file_stats(root, tracked, git_head=head_sha)
+        conn = open_db(db_path)
+        try:
+            meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+        finally:
+            conn.close()
+        if (
+            meta.get("graph_magic") == GRAPH_MAGIC
+            and meta.get("schema_version") == SCHEMA_VERSION
+            and meta.get("files_fingerprint") == files_fp
+            and meta.get("git_head") == head_sha
+            and meta.get("fingerprint") == full_fp
+        ):
+            return {"action": "up_to_date", "db": str(db_path), "meta": meta}
 
-        conn.executemany(
-            "INSERT OR REPLACE INTO files (path, language, unit, role, mtime_ns, size, line_count) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            file_rows,
+    with _acquire_db_lock(root, db_path):
+        _validate_db_path(root, db_path)
+        existed = _verify_existing_db_is_code_graph(db_path)
+
+        tracked = git_tracked_files(root)
+        head_sha = git_head_sha(root)
+        file_stats, files_fp, full_fp = compute_file_stats(root, tracked, git_head=head_sha)
+
+        if not force and existed:
+            conn = open_db(db_path)
+            try:
+                meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+            finally:
+                conn.close()
+            if (
+                meta.get("graph_magic") == GRAPH_MAGIC
+                and meta.get("schema_version") == SCHEMA_VERSION
+                and meta.get("files_fingerprint") == files_fp
+            ):
+                if meta.get("git_head") == head_sha and meta.get("fingerprint") == full_fp:
+                    return {"action": "up_to_date", "db": str(db_path), "meta": meta}
+                # Only HEAD changed; tracked file contents are byte-for-byte identical.
+                new_meta = _update_head_meta(db_path, head_sha, full_fp)
+                return {"action": "updated_head", "db": str(db_path), "meta": new_meta}
+
+        builder = GraphBuilder(root)
+        meta, file_rows, nodes, edges = builder.build_full(
+            tracked=tracked,
+            file_stats=file_stats,
+            files_fp=files_fp,
+            full_fp=full_fp,
+            head_sha=head_sha,
         )
-        new_nodes = [n for n in builder.nodes.values() if n["file"] in set(changed)]
-        conn.executemany(
-            "INSERT OR REPLACE INTO nodes (id, kind, name, qualified_name, file, line, end_line, unit, summary, metadata_json) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [
-                (
-                    n["id"], n["kind"], n["name"], n["qualified_name"],
-                    n["file"], n["line"], n["end_line"], n["unit"],
-                    n["summary"], json.dumps(n["metadata"], sort_keys=True),
-                )
-                for n in new_nodes
-            ],
-        )
-        if has_fts:
-            conn.executemany(
-                "INSERT INTO nodes_fts (id, name, qualified_name, summary, file, kind, unit) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                [
-                    (n["id"], n["name"], n["qualified_name"], n["summary"], n["file"] or "", n["kind"], n["unit"] or "")
-                    for n in new_nodes
-                ],
-            )
-        existing_ids = {r[0] for r in conn.execute("SELECT id FROM nodes")}
-        valid_edges = [e for e in builder.edges.values() if e["src"] in existing_ids and e["dst"] in existing_ids]
-        conn.executemany(
-            "INSERT OR IGNORE INTO edges (src, dst, kind, file, line, metadata_json) VALUES (?, ?, ?, ?, ?, ?)",
-            [(e["src"], e["dst"], e["kind"], e["file"], e["line"], json.dumps(e["metadata"], sort_keys=True)) for e in valid_edges],
-        )
-
-        new_meta = dict(meta)
-        new_meta["git_head"] = git_head_sha(root)
-        new_meta["fingerprint"] = current_fp
-        new_meta["built_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-        new_meta["file_count"] = str(conn.execute("SELECT COUNT(*) FROM files").fetchone()[0])
-        new_meta["node_count"] = str(conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0])
-        new_meta["edge_count"] = str(conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0])
-        conn.executemany("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", list(new_meta.items()))
-    return new_meta
+        write_sqlite_live(root, db_path, meta, file_rows, nodes, edges)
+        return {"action": "rebuilt", "db": str(db_path), "meta": meta}
 
 
 # ---------------------------------------------------------------------------
 # Query Engine
 # ---------------------------------------------------------------------------
+
+def _escape_like(value):
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+_GIT_SHA_RE = re.compile(r"^[0-9a-f]{40,64}$")
+
+
+def _resolve_git_commit(root, rev):
+    """Safely resolve a git revision to a verified hex commit SHA."""
+    if not isinstance(rev, str) or not rev or rev != rev.strip():
+        return None, f"Invalid git revision: {rev!r}"
+    if rev.startswith("-") or any(ch in rev for ch in ("\x00", "\n", "\r")):
+        return None, f"Refusing unsafe git revision: {rev!r}"
+    proc = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--verify", "--end-of-options", f"{rev}^{{commit}}"],
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip() or f"Could not resolve revision: {rev}"
+        return None, err
+    sha = proc.stdout.decode("utf-8", errors="replace").strip()
+    if not _GIT_SHA_RE.fullmatch(sha):
+        return None, f"Unexpected git revision resolution output for {rev!r}"
+    return sha, None
+
 
 class CodeGraphQuery:
     def __init__(self, root, db_path=None, refresh=True):
@@ -2154,18 +2502,24 @@ class CodeGraphQuery:
 
     def search(self, query, kind=None, unit=None, limit=20):
         q = query.strip()
-        if not q:
+        if not q or limit <= 0:
             return []
         results = []
         seen = set()
 
+        filter_clauses = []
+        filter_params = []
+        if kind:
+            filter_clauses.append("n.kind = ?")
+            filter_params.append(kind)
+        if unit:
+            filter_clauses.append("n.unit = ?")
+            filter_params.append(unit)
+        filter_sql = (" AND " + " AND ".join(filter_clauses)) if filter_clauses else ""
+
         def add_rows(rows):
             for row in rows:
                 if row["id"] in seen:
-                    continue
-                if kind and row["kind"] != kind:
-                    continue
-                if unit and row["unit"] != unit:
                     continue
                 seen.add(row["id"])
                 results.append(self._row_to_node(row))
@@ -2175,36 +2529,42 @@ class CodeGraphQuery:
 
         # 1. Exact ID / name / qualified_name
         exact = self.conn.execute(
-            "SELECT * FROM nodes WHERE id = ? OR name = ? OR qualified_name = ? LIMIT ?",
-            (q, q, q, limit * 2),
+            f"SELECT n.* FROM nodes n WHERE (n.id = ? OR n.name = ? OR n.qualified_name = ?){filter_sql} LIMIT ?",
+            (q, q, q, *filter_params, limit),
         ).fetchall()
         if add_rows(exact):
             return results
 
-        # 2. FTS5 search if available
+        # 2. FTS5 search if available (skip FTS when query contains LIKE wildcards/escapes
+        # that FTS tokenization would discard, so literal substring search runs accurately)
         has_fts = self.conn.execute("SELECT value FROM meta WHERE key = 'has_fts'").fetchone()
-        if has_fts and has_fts[0] == "1":
+        if has_fts and has_fts[0] == "1" and not any(ch in q for ch in ("%", "\\")):
             fts_tokens = [f'"{tok}"*' for tok in re.findall(r"[A-Za-z0-9_.-]+", q) if tok]
             if fts_tokens:
                 fts_q = " AND ".join(fts_tokens)
                 try:
                     fts_rows = self.conn.execute(
                         "SELECT n.* FROM nodes_fts f JOIN nodes n ON n.id = f.id "
-                        "WHERE nodes_fts MATCH ? LIMIT ?",
-                        (fts_q, limit * 3),
+                        f"WHERE nodes_fts MATCH ?{filter_sql} LIMIT ?",
+                        (fts_q, *filter_params, limit + len(seen)),
                     ).fetchall()
                     if add_rows(fts_rows):
                         return results
                 except sqlite3.OperationalError:
                     pass
 
-        # 3. Substring LIKE fallback
-        like = f"%{q}%"
+        # 3. Substring LIKE fallback with explicit escaping for %, _, and \
+        escaped_q = _escape_like(q)
+        like = f"%{escaped_q}%"
+        prefix = f"{escaped_q}%"
         like_rows = self.conn.execute(
-            "SELECT * FROM nodes WHERE name LIKE ? OR qualified_name LIKE ? OR file LIKE ? OR summary LIKE ? "
-            "ORDER BY CASE WHEN name LIKE ? THEN 0 WHEN qualified_name LIKE ? THEN 1 ELSE 2 END, length(qualified_name) "
+            "SELECT n.* FROM nodes n "
+            "WHERE (n.name LIKE ? ESCAPE '\\' OR n.qualified_name LIKE ? ESCAPE '\\' "
+            f"OR n.file LIKE ? ESCAPE '\\' OR n.summary LIKE ? ESCAPE '\\'){filter_sql} "
+            "ORDER BY CASE WHEN n.name LIKE ? ESCAPE '\\' THEN 0 "
+            "WHEN n.qualified_name LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END, length(n.qualified_name) "
             "LIMIT ?",
-            (like, like, like, like, f"{q}%", f"{q}%", limit * 3),
+            (like, like, like, like, *filter_params, prefix, prefix, limit + len(seen)),
         ).fetchall()
         add_rows(like_rows)
         return results
@@ -2261,8 +2621,8 @@ class CodeGraphQuery:
         # Path match for operations (e.g. /v1/board)
         if t.startswith("/"):
             op_rows = self.conn.execute(
-                "SELECT id FROM nodes WHERE kind = 'operation' AND qualified_name LIKE ? LIMIT 10",
-                (f"% {t} %",),
+                "SELECT id FROM nodes WHERE kind = 'operation' AND qualified_name LIKE ? ESCAPE '\\' LIMIT 10",
+                (f"% {_escape_like(t)} %",),
             ).fetchall()
             if op_rows:
                 return [r["id"] for r in op_rows]
@@ -2483,21 +2843,31 @@ class CodeGraphQuery:
         }
 
     def changed_impact(self, base="origin/main", depth=2):
+        base_sha, err = _resolve_git_commit(self.root, base)
+        if err is not None:
+            return {"found": False, "base": base, "error": err, "changed_files": [], "impact": None}
+        head_sha, head_err = _resolve_git_commit(self.root, "HEAD")
+        if head_err is not None:
+            return {"found": False, "base": base, "error": head_err, "changed_files": [], "impact": None}
+
         changed = set()
         for cmd in (
-            ["git", "-C", str(self.root), "diff", "--name-only", f"{base}...HEAD"],
-            ["git", "-C", str(self.root), "diff", "--name-only"],
-            ["git", "-C", str(self.root), "diff", "--name-only", "--cached"],
+            ["git", "-C", str(self.root), "diff", "--name-only", "-z", f"{base_sha}...{head_sha}", "--"],
+            ["git", "-C", str(self.root), "diff", "--name-only", "-z", "--"],
+            ["git", "-C", str(self.root), "diff", "--name-only", "-z", "--cached", "--"],
         ):
             proc = subprocess.run(cmd, capture_output=True, check=False)
-            if proc.returncode == 0:
-                for line in proc.stdout.decode("utf-8").splitlines():
-                    if line.strip():
-                        changed.add(line.strip())
+            if proc.returncode != 0:
+                git_err = proc.stderr.decode("utf-8", errors="replace").strip() or f"git diff exited with {proc.returncode}"
+                return {"found": False, "base": base, "error": git_err, "changed_files": [], "impact": None}
+            for raw_path in proc.stdout.split(b"\x00"):
+                if raw_path:
+                    changed.add(raw_path.decode("utf-8", errors="replace"))
+
         if not changed:
-            return {"found": True, "base": base, "changed_files": [], "impact": None}
+            return {"found": True, "base": base, "base_sha": base_sha, "changed_files": [], "impact": None}
         res = self.impact(sorted(changed), depth=depth)
-        return {"found": True, "base": base, "changed_files": sorted(changed), "impact": res}
+        return {"found": True, "base": base, "base_sha": base_sha, "changed_files": sorted(changed), "impact": res}
 
     def trace_operation(self, target):
         ids = self.resolve_target(target, preferred_kinds={"operation"})
@@ -2643,11 +3013,17 @@ class CodeGraphQuery:
             node = self._row_to_node(self.conn.execute("SELECT * FROM nodes WHERE id = ?", (tid,)).fetchone())
             fk_out = [
                 {"table": r["dst"], "metadata": json.loads(r["metadata_json"] or "{}")}
-                for r in self.conn.execute("SELECT dst, metadata_json FROM edges WHERE src = ? AND kind = 'foreign_key'", (tid,))
+                for r in self.conn.execute(
+                    "SELECT dst, metadata_json FROM edges WHERE src = ? AND kind = 'foreign_key' ORDER BY dst, discriminator",
+                    (tid,),
+                )
             ]
             fk_in = [
                 {"table": r["src"], "metadata": json.loads(r["metadata_json"] or "{}")}
-                for r in self.conn.execute("SELECT src, metadata_json FROM edges WHERE dst = ? AND kind = 'foreign_key'", (tid,))
+                for r in self.conn.execute(
+                    "SELECT src, metadata_json FROM edges WHERE dst = ? AND kind = 'foreign_key' ORDER BY src, discriminator",
+                    (tid,),
+                )
             ]
             models = [r["src"] for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'maps_table'", (tid,))]
             refs = [r["src"] for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'references_table'", (tid,))]
@@ -2667,7 +3043,7 @@ class CodeGraphQuery:
             return {"found": False, "source": source, "target": target, "resolved_source": s_ids, "resolved_target": t_ids}
         start, goal = s_ids[0], t_ids[0]
         if start == goal:
-            return {"found": True, "path": [start], "hops": []}
+            return {"found": True, "source": start, "target": goal, "length": 0, "path": [start], "hops": []}
 
         # Undirected BFS avoiding noisy unit hubs
         parent = {start: None}
@@ -2864,6 +3240,8 @@ def format_text(command, data):
         return "\n".join(lines)
 
     if command == "changed-impact":
+        if not data.get("found", True):
+            return f"Error comparing against {data.get('base')}: {data.get('error', 'git comparison failed')}"
         if not data["changed_files"]:
             return f"No changed files relative to {data['base']}."
         head = f"Changed files vs {data['base']} ({len(data['changed_files'])}): {', '.join(data['changed_files'][:15])}\n"
@@ -2947,8 +3325,12 @@ def format_text(command, data):
     if command == "path":
         if not data.get("found"):
             return f"No path found between {data.get('source')} and {data.get('target')}."
-        lines = [f"Shortest path ({data['length']} hops): {data['source']} <-> {data['target']}"]
-        for h in data["hops"]:
+        hops = data.get("hops", [])
+        length = data.get("length", len(hops))
+        src = data.get("source") or (data.get("path") or [""])[0]
+        dst = data.get("target") or (data.get("path") or [""])[-1]
+        lines = [f"Shortest path ({length} hops): {src} <-> {dst}"]
+        for h in hops:
             lines.append(f"  {h['src']} --[{h['kind']}]--> {h['dst']}")
         return "\n".join(lines)
 
@@ -3038,41 +3420,45 @@ def main(argv=None):
     root = Path(args.root).resolve()
     db_path = Path(args.db) if args.db else (root / DEFAULT_DB_REL)
 
-    if args.command == "build":
-        res = ensure_fresh(root, db_path, force=args.force, refresh=True)
-        print(json.dumps(res, indent=2) if args.as_json else format_text("build", res))
-        return 0
+    try:
+        if args.command == "build":
+            res = ensure_fresh(root, db_path, force=args.force, refresh=True)
+            print(json.dumps(res, indent=2) if args.as_json else format_text("build", res))
+            return 0
 
-    with CodeGraphQuery(root, db_path=db_path, refresh=not args.no_refresh) as g:
-        if args.command == "status":
-            data = g.status()
-        elif args.command == "summary":
-            data = g.summary()
-        elif args.command == "search":
-            data = g.search(args.query, kind=args.kind, unit=args.unit, limit=args.limit)
-        elif args.command == "inspect":
-            data = g.inspect(args.target)
-        elif args.command == "neighbors":
-            data = g.neighbors(args.target, depth=args.depth, direction=args.direction, edge_kind=args.edge_kind, limit=args.limit)
-        elif args.command == "impact":
-            data = g.impact(args.targets, depth=args.depth)
-        elif args.command == "changed-impact":
-            data = g.changed_impact(base=args.base, depth=args.depth)
-        elif args.command == "trace-op":
-            data = g.trace_operation(args.target)
-        elif args.command == "trace-req":
-            data = g.trace_requirement(args.target)
-        elif args.command == "trace-event":
-            data = g.trace_event(args.target)
-        elif args.command == "trace-table":
-            data = g.trace_table(args.target)
-        elif args.command == "path":
-            data = g.shortest_path(args.source, args.target, max_depth=args.max_depth)
-        elif args.command == "unit-deps":
-            data = g.unit_deps(unit_filter=args.unit)
-        else:
-            parser.error(f"Unknown command: {args.command}")
-            return 2
+        with CodeGraphQuery(root, db_path=db_path, refresh=not args.no_refresh) as g:
+            if args.command == "status":
+                data = g.status()
+            elif args.command == "summary":
+                data = g.summary()
+            elif args.command == "search":
+                data = g.search(args.query, kind=args.kind, unit=args.unit, limit=args.limit)
+            elif args.command == "inspect":
+                data = g.inspect(args.target)
+            elif args.command == "neighbors":
+                data = g.neighbors(args.target, depth=args.depth, direction=args.direction, edge_kind=args.edge_kind, limit=args.limit)
+            elif args.command == "impact":
+                data = g.impact(args.targets, depth=args.depth)
+            elif args.command == "changed-impact":
+                data = g.changed_impact(base=args.base, depth=args.depth)
+            elif args.command == "trace-op":
+                data = g.trace_operation(args.target)
+            elif args.command == "trace-req":
+                data = g.trace_requirement(args.target)
+            elif args.command == "trace-event":
+                data = g.trace_event(args.target)
+            elif args.command == "trace-table":
+                data = g.trace_table(args.target)
+            elif args.command == "path":
+                data = g.shortest_path(args.source, args.target, max_depth=args.max_depth)
+            elif args.command == "unit-deps":
+                data = g.unit_deps(unit_filter=args.unit)
+            else:
+                parser.error(f"Unknown command: {args.command}")
+                return 2
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
 
     print(json.dumps(data, indent=2) if args.as_json else format_text(args.command, data))
     if isinstance(data, dict) and data.get("found") is False:

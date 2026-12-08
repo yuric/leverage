@@ -2,7 +2,7 @@
 """Self-tests for scripts/code_graph.py and scripts/code_graph_mcp.py.
 
 Runs synthetic multi-language fixture tests (Ruby, Swift, Python, SQL, contract
-JSON, incremental refresh, CLI output, and MCP stdio JSON-RPC framing) plus
+JSON, transactional live-DB refresh, CLI output, and MCP stdio JSON-RPC framing) plus
 live-repository invariant checks against a temporary SQLite database.
 
 Usage:
@@ -22,8 +22,10 @@ sys.path[:] = [
 import importlib.util  # noqa: E402
 import io  # noqa: E402
 import json  # noqa: E402
+import sqlite3  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
+import threading  # noqa: E402
 import time  # noqa: E402
 import unittest  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -108,7 +110,14 @@ Implements FR-001 and follows AR-005.
                         "subject_kinds": [None],
                         "schema_versions": [1],
                         "written_as_side_event": False,
-                    }
+                    },
+                    {
+                        "type": "hold.opened",
+                        "group": "Hold",
+                        "subject_kinds": [None],
+                        "schema_versions": [1],
+                        "written_as_side_event": True,
+                    },
                 ],
                 "hooks": ["task.before_claim"],
                 "hold_reasons": [
@@ -156,6 +165,13 @@ Implements FR-001 and follows AR-005.
                                 "command": "claim",
                                 "hook": "task.before_claim",
                                 "events": ["task.claimed"],
+                                "side_events": [
+                                    {
+                                        "event": "hold.opened",
+                                        "when": "claim_gate_failed",
+                                        "note": "Object-shaped side_events entry matching live contract.",
+                                    }
+                                ],
                                 "holds_opened": ["claim_gate_failed"],
                             }
                         ]
@@ -200,15 +216,78 @@ Implements FR-001 and follows AR-005.
     )
     _write(
         root,
+        "api/contract/providers/codex.json",
+        json.dumps(
+            {
+                "schema_version": 1,
+                "provider": "codex",
+                "display_name": "Codex",
+                "runs_work": True,
+            }
+        ),
+    )
+    _write(
+        root,
+        "api/contract/providers/openai_api.json",
+        json.dumps(
+            {
+                "schema_version": 1,
+                "provider": "openai_api",
+                "display_name": "OpenAI API",
+                "api": {"wire_families": ["openai_chat"]},
+            }
+        ),
+    )
+    _write(
+        root,
+        "api/contract/harnesses/codex.json",
+        json.dumps(
+            {
+                "schema_version": 1,
+                "harness": "codex",
+                "display_name": "Codex",
+                "runtime": "cli_tool",
+                "accepts": {"logins": ["codex"], "api_token_wire_families": []},
+            }
+        ),
+    )
+    _write(
+        root,
+        "api/contract/harnesses/opencode.json",
+        json.dumps(
+            {
+                "schema_version": 1,
+                "harness": "opencode",
+                "display_name": "OpenCode",
+                "runtime": "cli_tool",
+                "accepts": {"logins": [], "api_token_wire_families": ["openai_chat"]},
+            }
+        ),
+    )
+    _write(
+        root,
         "api/db/structure.sql",
         """CREATE TABLE public.workspaces (
     id uuid NOT NULL
 );
 
+CREATE TABLE public.seats (
+    id uuid NOT NULL,
+    added_by_seat_id uuid
+);
+
 CREATE TABLE public.tasks (
     id uuid NOT NULL,
     workspace_id uuid NOT NULL,
+    builder_seat_id uuid,
+    holder_seat_id uuid,
+    delegate_seat_id uuid,
     state text NOT NULL
+);
+
+CREATE TABLE public.events (
+    id uuid NOT NULL,
+    cause_id uuid
 );
 
 CREATE TABLE public.criteria (
@@ -218,6 +297,21 @@ CREATE TABLE public.criteria (
 
 ALTER TABLE ONLY public.tasks
     ADD CONSTRAINT fk_tasks_workspace FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id);
+
+ALTER TABLE ONLY public.tasks
+    ADD CONSTRAINT fk_tasks_builder_seat FOREIGN KEY (builder_seat_id) REFERENCES public.seats(id);
+
+ALTER TABLE ONLY public.tasks
+    ADD CONSTRAINT fk_tasks_holder_seat FOREIGN KEY (holder_seat_id) REFERENCES public.seats(id);
+
+ALTER TABLE ONLY public.tasks
+    ADD CONSTRAINT fk_tasks_delegate_seat FOREIGN KEY (delegate_seat_id) REFERENCES public.seats(id);
+
+ALTER TABLE ONLY public.events
+    ADD CONSTRAINT fk_events_cause FOREIGN KEY (cause_id) REFERENCES public.events(id);
+
+ALTER TABLE ONLY public.seats
+    ADD CONSTRAINT fk_seats_added_by FOREIGN KEY (added_by_seat_id) REFERENCES public.seats(id);
 """,
     )
     _write(
@@ -414,6 +508,7 @@ class FixtureCodeGraphTests(unittest.TestCase):
             self.assertIn("command:claim", tr["commands"])
             self.assertIn("file:api/lib/leverage/transitions/entries/claim.rb", tr["transition_entries"])
             self.assertIn("event:task.claimed", tr["events"])
+            self.assertIn("event:hold.opened", tr["events"])
             self.assertIn("hook:task.before_claim", tr["hooks"])
             self.assertIn("table:api:tasks", tr["tables"])
             self.assertIn("table:api:criteria", tr["tables"])
@@ -442,8 +537,40 @@ class FixtureCodeGraphTests(unittest.TestCase):
             self.assertTrue(tbl["found"])
             t0 = tbl["tables"][0]
             self.assertIn("table:api:workspaces", [fk["table"] for fk in t0["foreign_keys_out"]])
+            seat_fk_cols = sorted(
+                fk["metadata"].get("column")
+                for fk in t0["foreign_keys_out"]
+                if fk["table"] == "table:api:seats"
+            )
+            self.assertEqual(seat_fk_cols, ["builder_seat_id", "delegate_seat_id", "holder_seat_id"])
             self.assertIn("file:api/app/models/task.rb", t0["models"])
             self.assertIn("file:api/lib/leverage/transitions/entries/claim.rb", t0["referenced_by"])
+
+            ev_tbl = g.trace_table("events")
+            self.assertTrue(ev_tbl["found"])
+            ev_t0 = ev_tbl["tables"][0]
+            self.assertIn(
+                ("table:api:events", "cause_id"),
+                [(fk["table"], fk["metadata"].get("column")) for fk in ev_t0["foreign_keys_out"]],
+            )
+            self.assertIn(
+                ("table:api:events", "cause_id"),
+                [(fk["table"], fk["metadata"].get("column")) for fk in ev_t0["foreign_keys_in"]],
+            )
+
+            # Harness -> provider edges from nested accepts.logins and api_token_wire_families
+            codex_ins = g.inspect("harness:codex")
+            self.assertTrue(codex_ins["found"])
+            self.assertIn(
+                "provider:codex",
+                [e["id"] for e in codex_ins["outbound"].get("accepts_provider", [])],
+            )
+            opencode_ins = g.inspect("harness:opencode")
+            self.assertTrue(opencode_ins["found"])
+            self.assertIn(
+                "provider:openai_api",
+                [e["id"] for e in opencode_ins["outbound"].get("accepts_provider", [])],
+            )
 
     def test_surgical_impact_avoids_unrelated_controller_fanout(self):
         with CG.CodeGraphQuery(self.root, db_path=self.db) as g:
@@ -457,27 +584,61 @@ class FixtureCodeGraphTests(unittest.TestCase):
             self.assertIn("api/test/engine/entries/claim_test.rb", imp["tests_to_run"])
             self.assertIn("mac/Tests/LeverageKitTests/AgentClientTests.swift", imp["tests_to_run"])
 
-    def test_incremental_refresh_and_structural_rebuild(self):
+    def test_refresh_preserves_all_edges_and_tests_after_single_file_edit(self):
         CG.ensure_fresh(self.root, self.db)
 
-        # Modify a single non-structural file -> incremental update
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+            before_trace = g.trace_operation("claim_next_task")
+            self.assertIn("file:api/lib/leverage/transitions/entries/claim.rb", before_trace["transition_entries"])
+            self.assertIn("file:api/test/engine/entries/claim_test.rb", before_trace["tests"])
+            self.assertIn("file:mac/Tests/LeverageKitTests/AgentClientTests.swift", before_trace["tests"])
+
+        # Edit claim.rb itself: refresh must preserve ALL incoming edges and tests!
+        claim_path = self.root / "api/lib/leverage/transitions/entries/claim.rb"
+        claim_path.write_text(
+            claim_path.read_text(encoding="utf-8") + "\n# minor comment edit\n",
+            encoding="utf-8",
+        )
+        res_claim = CG.ensure_fresh(self.root, self.db)
+        self.assertEqual(res_claim["action"], "rebuilt")
+
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+            after_trace = g.trace_operation("claim_next_task")
+            self.assertEqual(after_trace["transition_entries"], before_trace["transition_entries"])
+            self.assertEqual(after_trace["tests"], before_trace["tests"])
+            self.assertEqual(after_trace["events"], before_trace["events"])
+            self.assertEqual(after_trace["tables"], before_trace["tables"])
+
+        # Modify a single Swift file -> new symbol indexed cleanly
         target = self.root / "mac/Sources/LeverageApp/TaskBoardView.swift"
-        time.sleep(0.02)
         target.write_text(
             target.read_text(encoding="utf-8") + "\npublic struct AddedBannerView {}\n",
             encoding="utf-8",
         )
         res = CG.ensure_fresh(self.root, self.db)
-        self.assertEqual(res["action"], "incremental")
-        self.assertEqual(res["updated_files"], 1)
+        self.assertEqual(res["action"], "rebuilt")
 
         with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
             hits = g.search("AddedBannerView")
             self.assertTrue(any(h["name"] == "AddedBannerView" for h in hits))
 
-        # Modify a structural authority -> full rebuild
+        # Compare refreshed DB against a clean build into a separate DB: must match identically.
+        clean_db = self.root / ".code-graph" / "clean-compare.sqlite"
+        CG.ensure_fresh(self.root, clean_db, force=True)
+        c1, c2 = CG.open_db(self.db), CG.open_db(clean_db)
+        try:
+            nodes1 = c1.execute("SELECT id, kind, name, qualified_name, file, line, unit FROM nodes ORDER BY id").fetchall()
+            nodes2 = c2.execute("SELECT id, kind, name, qualified_name, file, line, unit FROM nodes ORDER BY id").fetchall()
+            edges1 = c1.execute("SELECT src, dst, kind, discriminator, file, line FROM edges ORDER BY src, dst, kind, discriminator").fetchall()
+            edges2 = c2.execute("SELECT src, dst, kind, discriminator, file, line FROM edges ORDER BY src, dst, kind, discriminator").fetchall()
+            self.assertEqual([tuple(r) for r in nodes1], [tuple(r) for r in nodes2])
+            self.assertEqual([tuple(r) for r in edges1], [tuple(r) for r in edges2])
+        finally:
+            c1.close()
+            c2.close()
+
+        # Modify a structural authority -> rebuilt with new hook
         reg_path = self.root / "api/contract/registry.json"
-        time.sleep(0.02)
         reg = json.loads(reg_path.read_text(encoding="utf-8"))
         reg["hooks"].append("task.after_claim")
         reg_path.write_text(json.dumps(reg, indent=2), encoding="utf-8")
@@ -485,6 +646,467 @@ class FixtureCodeGraphTests(unittest.TestCase):
         self.assertEqual(res2["action"], "rebuilt")
         with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
             self.assertTrue(g.inspect("hook:task.after_claim")["found"])
+
+    def test_refuses_to_overwrite_unrelated_file_or_symlinked_cache(self):
+        # 1. Existing non-empty unrelated text file must NEVER be overwritten
+        unrelated = self.root / "important.txt"
+        unrelated.write_text("do not overwrite me\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            CG.ensure_fresh(self.root, unrelated)
+        with self.assertRaises(ValueError):
+            CG.ensure_fresh(self.root, unrelated, force=True)
+        with self.assertRaises(ValueError):
+            CG.CodeGraphQuery(self.root, db_path=unrelated)
+        cli_proc = subprocess.run(
+            [sys.executable, "-I", str(REPO_ROOT / "scripts/code_graph.py"), "summary", "--root", str(self.root), "--db", str(unrelated)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(cli_proc.returncode, 0)
+        self.assertEqual(unrelated.read_text(encoding="utf-8"), "do not overwrite me\n")
+        self.assertFalse(Path(str(unrelated) + ".lock").exists())
+
+        # 2. Existing 0-byte file must also be refused
+        empty_file = self.root / "empty.dat"
+        empty_file.write_bytes(b"")
+        with self.assertRaises(ValueError):
+            CG.ensure_fresh(self.root, empty_file)
+        self.assertEqual(empty_file.read_bytes(), b"")
+
+        # 3. Existing unrelated SQLite database (even with a meta table!) must be refused
+        other_db = self.root / "other_app.sqlite"
+        conn = sqlite3.connect(str(other_db))
+        conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+        conn.execute("INSERT INTO meta VALUES ('app', 'unrelated')")
+        conn.commit()
+        conn.close()
+        with self.assertRaises(ValueError):
+            CG.ensure_fresh(self.root, other_db)
+        conn = sqlite3.connect(str(other_db))
+        self.assertEqual(conn.execute("SELECT value FROM meta WHERE key = 'app'").fetchone()[0], "unrelated")
+        conn.close()
+
+        # 4. Symlinked .code-graph cache directory must be refused
+        with tempfile.TemporaryDirectory() as outside_tmp:
+            outside = Path(outside_tmp)
+            cache_dir = self.root / ".code-graph"
+            if cache_dir.exists():
+                for child in cache_dir.iterdir():
+                    child.unlink()
+                cache_dir.rmdir()
+            os.symlink(str(outside), str(cache_dir))
+            with self.assertRaises(ValueError):
+                CG.ensure_fresh(self.root, cache_dir / "graph.sqlite")
+            self.assertEqual(list(outside.iterdir()), [])
+            cache_dir.unlink()
+
+            # 5. Symlinked DB file inside real .code-graph directory must be refused
+            cache_dir.mkdir()
+            target_file = outside / "victim.sqlite"
+            target_file.write_text("victim", encoding="utf-8")
+            os.symlink(str(target_file), str(cache_dir / "graph.sqlite"))
+            with self.assertRaises(ValueError):
+                CG.ensure_fresh(self.root, cache_dir / "graph.sqlite")
+            self.assertEqual(target_file.read_text(encoding="utf-8"), "victim")
+            (cache_dir / "graph.sqlite").unlink()
+
+    def test_structural_and_source_extractors_enforce_repo_boundary(self):
+        with tempfile.TemporaryDirectory() as outside_tmp:
+            outside = Path(outside_tmp)
+            secret_adr = outside / "secret-adr.md"
+            secret_adr.write_text("# ADR 0002: TOP_SECRET_OUTSIDE_HEADING\n\nStatus: Accepted\n", encoding="utf-8")
+            secret_dir = outside / "ext_dir"
+            secret_dir.mkdir()
+            (secret_dir / "0003-dir-escape.md").write_text("# ADR 0003: DIR_ESCAPE_SECRET\n", encoding="utf-8")
+            (secret_dir / "leak.rb").write_text("class OutsideSecretLeak; end\n", encoding="utf-8")
+            secret_harness = outside / "evil_harness.json"
+            secret_harness.write_text(
+                json.dumps({"harness": "evil_outside", "display_name": "EVIL_OUTSIDE", "accepts": {"logins": ["codex"]}}),
+                encoding="utf-8",
+            )
+
+            # Track leaf symlinks AND simulate a working-tree symlinked ancestor directory
+            # (where git ls-files still lists a path underneath a directory replaced by a symlink!)
+            _write(self.root, "api/lib/submod/leak.rb", "class BenignTracked; end\n")
+            subprocess.run(["git", "-C", str(self.root), "add", "api/lib/submod/leak.rb"], check=True)
+            subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "track submod"], check=True)
+            (self.root / "api/lib/submod/leak.rb").unlink()
+            (self.root / "api/lib/submod").rmdir()
+            os.symlink(str(secret_dir), str(self.root / "api/lib/submod"))
+
+            os.symlink(str(secret_adr), str(self.root / "docs/adr/0002-secret-leak.md"))
+            os.symlink(str(secret_harness), str(self.root / "api/contract/harnesses/evil.json"))
+            os.symlink(str(secret_dir), str(self.root / "docs/linked_dir"))
+            subprocess.run(["git", "-C", str(self.root), "add", "docs/adr/0002-secret-leak.md", "api/contract/harnesses/evil.json", "docs/linked_dir"], check=True)
+
+            # Also verify read_repo_file rejects ancestor symlink, leaf symlink, traversal, and oversized file
+            self.assertIsNone(CG.read_repo_file(self.root, "docs/adr/0002-secret-leak.md"))
+            self.assertIsNone(CG.read_repo_file(self.root, "docs/linked_dir/0003-dir-escape.md"))
+            self.assertIsNone(CG.read_repo_file(self.root, "api/lib/submod/leak.rb"))
+            self.assertIsNone(CG.read_repo_file(self.root, "../outside"))
+            self.assertIsNone(CG.read_repo_file(self.root, "docs/PRD.md", max_bytes=10))
+
+            # Build and verify none of the outside content leaked into the graph
+            CG.ensure_fresh(self.root, self.db, force=True)
+            with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+                self.assertEqual(g.search("TOP_SECRET_OUTSIDE_HEADING"), [])
+                self.assertEqual(g.search("DIR_ESCAPE_SECRET"), [])
+                self.assertEqual(g.search("OutsideSecretLeak"), [])
+                self.assertEqual(g.search("EVIL_OUTSIDE"), [])
+                self.assertFalse(g.inspect("adr:ADR-0002")["found"])
+                self.assertFalse(g.inspect("harness:evil_outside")["found"])
+
+    def test_concurrent_reader_survives_live_wal_rebuild(self):
+        CG.ensure_fresh(self.root, self.db)
+
+        # Hold an active read transaction open across a live rebuild (no os.replace!)
+        reader = CG.open_db(self.db)
+        try:
+            reader.execute("BEGIN")
+            initial_count = reader.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
+            self.assertGreater(initial_count, 0)
+
+            target = self.root / "mac/Sources/LeverageApp/TaskBoardView.swift"
+            target.write_text(
+                target.read_text(encoding="utf-8") + "\npublic struct ConcurrentRebuildMarker {}\n",
+                encoding="utf-8",
+            )
+            res = CG.ensure_fresh(self.root, self.db)
+            self.assertEqual(res["action"], "rebuilt")
+
+            # Reader still sees its consistent snapshot without error
+            snap_count = reader.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
+            self.assertEqual(snap_count, initial_count)
+            reader.commit()
+
+            # After ending its snapshot, the same open connection sees the new data
+            marker = reader.execute("SELECT id FROM nodes WHERE name = 'ConcurrentRebuildMarker'").fetchone()
+            self.assertIsNotNone(marker)
+            self.assertEqual(reader.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        finally:
+            reader.close()
+
+        # Concurrent reader thread while main thread rebuilds repeatedly
+        errors = []
+        stop = threading.Event()
+
+        def reader_loop():
+            conn = CG.open_db(self.db)
+            try:
+                while not stop.is_set():
+                    cnt = conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0]
+                    if cnt == 0:
+                        errors.append(RuntimeError("Saw empty edges mid-rebuild"))
+                        break
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                conn.close()
+
+        t = threading.Thread(target=reader_loop)
+        t.start()
+        try:
+            for _ in range(4):
+                CG.ensure_fresh(self.root, self.db, force=True)
+        finally:
+            stop.set()
+            t.join(timeout=10)
+        self.assertEqual(errors, [])
+
+    def test_changed_impact_blocks_git_option_injection_and_surfaces_errors_and_quoted_paths(self):
+        CG.ensure_fresh(self.root, self.db)
+
+        with tempfile.TemporaryDirectory() as evil_dir:
+            evil_file = Path(evil_dir) / "pwned.txt"
+            bad_base = f"--output={evil_file}"
+
+            # 1. Python API refuses leading-dash base and creates no file
+            with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+                res = g.changed_impact(base=bad_base)
+                self.assertFalse(res["found"])
+                self.assertIn("error", res)
+                self.assertFalse(evil_file.exists())
+
+                # 2. Missing git ref returns found=False + error (never clean branch!)
+                missing_ref = g.changed_impact(base="nonexistent-base-ref-xyz")
+                self.assertFalse(missing_ref["found"])
+                self.assertTrue(missing_ref.get("error"))
+                self.assertIn("Error comparing", CG.format_text("changed-impact", missing_ref))
+
+            # 3. MCP rejects leading-dash base with -32602 and creates no file
+            reply = MCP.handle_request(
+                self.root,
+                self.db,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 42,
+                    "method": "tools/call",
+                    "params": {"name": "graph_changed_impact", "arguments": {"base": bad_base}},
+                },
+            )
+            self.assertEqual(reply["error"]["code"], -32602)
+            self.assertFalse(evil_file.exists())
+
+            # 4. CLI exits non-zero on missing ref or unsafe base
+            cli_bad = subprocess.run(
+                [sys.executable, "-I", str(REPO_ROOT / "scripts/code_graph.py"), "changed-impact", f"--base={bad_base}", "--root", str(self.root), "--db", str(self.db)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(cli_bad.returncode, 1)
+            self.assertFalse(evil_file.exists())
+
+        # 5. Filenames with spaces, quotes, and non-ASCII are preserved via git diff -z
+        tricky_rel = 'docs/space "quoted" café.md'
+        _write(self.root, tricky_rel, "# Tricky doc\nMentions FR-001.\n")
+        subprocess.run(["git", "-C", str(self.root), "add", tricky_rel], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "add tricky filename"], check=True)
+
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=True) as g:
+            ci = g.changed_impact(base="HEAD~1")
+            self.assertTrue(ci["found"])
+            self.assertIn(tricky_rel, ci["changed_files"])
+
+    def test_filtered_search_applies_filters_before_limit_and_escapes_like(self):
+        # Add many files/symbols containing "task" plus LIKE metacharacter lookalikes
+        _write(
+            self.root,
+            "scripts/task_like_probe.py",
+            """def alphaXbeta():
+    return 1
+
+def rate1000():
+    return 2
+
+def task_helper_one():
+    return 3
+
+def task_helper_two():
+    return 4
+
+def task_helper_three():
+    return 5
+
+def task_helper_four():
+    return 6
+""",
+        )
+        subprocess.run(["git", "-C", str(self.root), "add", "scripts/task_like_probe.py"], check=True)
+
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=True) as g:
+            # Filtered search must apply kind='operation' BEFORE LIMIT
+            ops = g.search("task", kind="operation", limit=2)
+            self.assertEqual(len(ops), 2)
+            self.assertTrue(all(h["kind"] == "operation" for h in ops))
+
+            # Escaped LIKE: "_" must NOT match "X" in alphaXbeta; "%" must NOT match "0" in rate1000; "\" handled cleanly
+            self.assertEqual(g.search("alpha_beta"), [])
+            self.assertEqual(g.search("rate100%"), [])
+            self.assertEqual(g.search("alpha\\beta"), [])
+            self.assertTrue(any(h["name"] == "alphaXbeta" for h in g.search("alphaXbeta")))
+
+    def test_language_regex_edge_cases(self):
+        _write(
+            self.root,
+            "api/lib/leverage/predicate_sample.rb",
+            """module Leverage
+  class PredicateSample
+    def refused?
+      true
+    end
+
+    def save!(validate: false)
+      validate
+    end
+
+    def title=(val)
+      @title = val
+    end
+  end
+end
+""",
+        )
+        _write(
+            self.root,
+            "mac/Sources/LeverageKit/SetupState.swift",
+            """import Foundation
+
+public struct SetupState: Codable, Equatable, Sendable {
+    public let ready: Bool
+}
+
+public extension Array: CustomStringConvertible where Element: Equatable {
+    var description: String { "" }
+}
+""",
+        )
+        _write(
+            self.root,
+            "marketing-page/polyfill.js",
+            "export function installPolyfill() {}\n",
+        )
+        _write(
+            self.root,
+            "marketing-page/entry.js",
+            """import './polyfill.js';
+// import './commented_out.js';
+export function boot() {}
+""",
+        )
+        subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
+
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=True) as g:
+            # Ruby ?, !, = methods
+            rb_syms = {
+                r["name"]
+                for r in g.conn.execute(
+                    "SELECT name FROM nodes WHERE file = 'api/lib/leverage/predicate_sample.rb' AND kind = 'symbol'"
+                )
+            }
+            self.assertIn("refused?", rb_syms)
+            self.assertIn("save!", rb_syms)
+            self.assertIn("title=", rb_syms)
+
+            # Swift Codable conformance not truncated to Codabl, and where-clause excluded
+            setup_row = g.conn.execute(
+                "SELECT metadata_json FROM nodes WHERE file = 'mac/Sources/LeverageKit/SetupState.swift' AND name = 'SetupState'"
+            ).fetchone()
+            self.assertIsNotNone(setup_row)
+            conformances = json.loads(setup_row["metadata_json"])["conformances"]
+            self.assertEqual(conformances, ["Codable", "Equatable", "Sendable"])
+
+            ext_row = g.conn.execute(
+                "SELECT metadata_json FROM nodes WHERE file = 'mac/Sources/LeverageKit/SetupState.swift' AND name = 'Array'"
+            ).fetchone()
+            self.assertIsNotNone(ext_row)
+            self.assertEqual(json.loads(ext_row["metadata_json"])["conformances"], ["CustomStringConvertible"])
+
+            # JS side-effect-only import
+            entry_ins = g.inspect("file:marketing-page/entry.js")
+            imported = [e["id"] for e in entry_ins["outbound"].get("imports", [])]
+            self.assertIn("file:marketing-page/polyfill.js", imported)
+
+    def test_zero_hop_path_text_and_cli_formatting(self):
+        with CG.CodeGraphQuery(self.root, db_path=self.db) as g:
+            sp = g.shortest_path("claim_next_task", "claim_next_task")
+            self.assertTrue(sp["found"])
+            self.assertEqual(sp["length"], 0)
+            self.assertEqual(sp["source"], "op:claim_next_task")
+            self.assertEqual(sp["target"], "op:claim_next_task")
+            self.assertEqual(sp["hops"], [])
+            formatted = CG.format_text("path", sp)
+            self.assertIn("0 hops", formatted)
+            self.assertIn("op:claim_next_task", formatted)
+
+        cli_zero = subprocess.run(
+            [sys.executable, "-I", str(REPO_ROOT / "scripts/code_graph.py"), "path", "claim_next_task", "claim_next_task", "--root", str(self.root), "--db", str(self.db)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn("0 hops", cli_zero.stdout)
+
+    def test_freshness_detects_same_size_same_mtime_edit_and_head_change(self):
+        CG.ensure_fresh(self.root, self.db)
+
+        # 1. Same-size edit with preserved mtime_ns must trigger rebuild
+        target = self.root / "scripts/helper_tool.py"
+        orig_text = target.read_text(encoding="utf-8")
+        orig_stat = target.stat()
+        new_text = orig_text.replace("run_helper", "run_helpr2")
+        self.assertEqual(len(new_text.encode("utf-8")), len(orig_text.encode("utf-8")))
+        target.write_text(new_text, encoding="utf-8")
+        os.utime(target, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+
+        res = CG.ensure_fresh(self.root, self.db)
+        self.assertEqual(res["action"], "rebuilt")
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+            self.assertTrue(any(h["name"] == "run_helpr2" for h in g.search("run_helpr2")))
+
+        # Commit current state so working tree is clean, rebuild, then make HEAD-only empty commit
+        subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "commit edit"], check=True)
+        CG.ensure_fresh(self.root, self.db)
+        old_head = CG.git_head_sha(self.root)
+
+        subprocess.run(["git", "-C", str(self.root), "commit", "--allow-empty", "-q", "-m", "head only bump"], check=True)
+        new_head = CG.git_head_sha(self.root)
+        self.assertNotEqual(old_head, new_head)
+
+        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=True) as g:
+            st = g.status()
+            self.assertEqual(st["meta"]["git_head"], new_head)
+
+    def test_mcp_malformed_and_oversized_frames_do_not_crash_server(self):
+        # 1. JSON null (not EOF!), array, primitive, non-dict params, invalid UTF-8, invalid JSON,
+        # oversized JSONL line — followed by a valid ping that MUST still succeed.
+        raw_stream = (
+            b"null\n"
+            b"[1, 2, 3]\n"
+            b"42\n"
+            b'{"jsonrpc":"2.0","id":10,"method":"ping","params":[1,2]}\n'
+            b"\xff\xfe\n"
+            b"{bad json\n"
+            + (b"{" + b"a" * 512 + b"}\n")
+            + b"Content-Length: notanumber\r\n\r\n"
+            + b'{"jsonrpc":"2.0","id":99,"method":"ping"}\n'
+        )
+        out_buf = io.BytesIO()
+        MCP.serve(self.root, self.db, stdin=io.BytesIO(raw_stream), stdout=out_buf, max_frame_bytes=256)
+        raw_out = out_buf.getvalue()
+        # Parse both JSONL and LSP replies from output stream
+        parsed = []
+        stream_out = io.BytesIO(raw_out)
+        while True:
+            msg, _ = MCP.read_message(stream_out)
+            if msg is MCP._EOF:
+                break
+            parsed.append(msg)
+
+        codes = [m["error"]["code"] for m in parsed[:-1]]
+        self.assertEqual(codes, [-32600, -32600, -32600, -32602, -32700, -32700, -32600, -32700])
+        self.assertEqual(parsed[-1], {"jsonrpc": "2.0", "id": 99, "result": {}})
+
+        # 2. Oversized Content-Length header rejected BEFORE allocating body
+        huge_hdr = b"Content-Length: 999999999999\r\n\r\n"
+        out_huge = io.BytesIO()
+        MCP.serve(self.root, self.db, stdin=io.BytesIO(huge_hdr), stdout=out_huge, max_frame_bytes=1024)
+        huge_reply, framing = MCP.read_message(io.BytesIO(out_huge.getvalue()))
+        self.assertEqual(framing, "lsp")
+        self.assertEqual(huge_reply["error"]["code"], -32600)
+
+    def test_mcp_validates_tool_name_types_and_bounds_before_opening_sqlite(self):
+        # Use a DB path that does NOT exist yet; every rejected call must NOT create or open it!
+        unused_db = self.root / ".code-graph" / "must-never-be-created.sqlite"
+        bad_calls = [
+            {"name": "no_such_tool", "arguments": {}},
+            {"name": "graph_search", "arguments": {"query": "task", "limit": True}},
+            {"name": "graph_search", "arguments": {"query": "task", "limit": 0}},
+            {"name": "graph_search", "arguments": {"query": "task", "limit": 101}},
+            {"name": "graph_search", "arguments": {"query": "task", "unknown_arg": 1}},
+            {"name": "graph_search", "arguments": {"query": "   "}},
+            {"name": "graph_neighbors", "arguments": {"target": "claim", "depth": 5}},
+            {"name": "graph_neighbors", "arguments": {"target": "claim", "limit": 201}},
+            {"name": "graph_neighbors", "arguments": {"target": "claim", "direction": "sideways"}},
+            {"name": "graph_impact", "arguments": {"targets": []}},
+            {"name": "graph_impact", "arguments": {"targets": ["t"] * (MCP.MAX_IMPACT_TARGETS + 1)}},
+            {"name": "graph_impact", "arguments": {"targets": [123]}},
+            {"name": "graph_path", "arguments": {"source": "a", "target": "b", "max_depth": 11}},
+            {"name": "graph_changed_impact", "arguments": {"base": "--output=/tmp/never"}},
+            {"name": "graph_summary", "arguments": {"format": "xml"}},
+            {"name": "graph_summary", "arguments": ["not-an-object"]},
+        ]
+        for idx, params in enumerate(bad_calls, start=1):
+            reply = MCP.handle_request(
+                self.root,
+                unused_db,
+                {"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": params},
+            )
+            self.assertIn("error", reply, f"Expected error for params={params}")
+            self.assertEqual(reply["error"]["code"], -32602, f"Expected -32602 for params={params}")
+            self.assertFalse(unused_db.exists(), f"SQLite DB was touched for invalid params={params}")
 
     def test_unit_deps_path_and_cli(self):
         with CG.CodeGraphQuery(self.root, db_path=self.db) as g:
@@ -604,6 +1226,28 @@ class LiveRepositoryCodeGraphTests(unittest.TestCase):
         api_tasks = next(t for t in tbl["tables"] if t["table"]["id"] == "table:api:tasks")
         self.assertIn("file:api/app/models/task.rb", api_tasks["models"])
         self.assertGreaterEqual(len(api_tasks["foreign_keys_in"]), 10)
+        seat_fk_cols = sorted(
+            fk["metadata"].get("column")
+            for fk in api_tasks["foreign_keys_out"]
+            if fk["table"] == "table:api:seats"
+        )
+        self.assertEqual(seat_fk_cols, ["builder_seat_id", "delegate_seat_id", "holder_seat_id"])
+
+        # Self-referential FKs on events.cause_id and seats.added_by_seat_id
+        ev_tbl = self.graph.trace_table("events")
+        self.assertTrue(ev_tbl["found"])
+        api_events = next(t for t in ev_tbl["tables"] if t["table"]["id"] == "table:api:events")
+        self.assertIn(
+            ("table:api:events", "cause_id"),
+            [(fk["table"], fk["metadata"].get("column")) for fk in api_events["foreign_keys_out"]],
+        )
+        seats_tbl = self.graph.trace_table("seats")
+        self.assertTrue(seats_tbl["found"])
+        api_seats = next(t for t in seats_tbl["tables"] if t["table"]["id"] == "table:api:seats")
+        self.assertIn(
+            ("table:api:seats", "added_by_seat_id"),
+            [(fk["table"], fk["metadata"].get("column")) for fk in api_seats["foreign_keys_out"]],
+        )
 
         # Verify %w[...] event arrays, Swift .camelCase event enums, and irregular criteria plural
         ev = self.graph.trace_event("review.failed")
@@ -613,6 +1257,43 @@ class LiveRepositoryCodeGraphTests(unittest.TestCase):
         self.assertIn("file:mac/Sources/LeverageApp/TaskPage/TaskLog.swift", ref_ids)
         gv = self.graph.trace_operation("give_verdict")
         self.assertIn("table:api:criteria", gv["tables"])
+
+    def test_live_side_events_harnesses_filtered_search_and_regexes(self):
+        # 1. Object-shaped side_events: add_task -> hold.opened
+        add_task_ins = self.graph.inspect("command:add_task")
+        self.assertTrue(add_task_ins["found"])
+        emitted = {e["id"] for e in add_task_ins["outbound"].get("emits_event", [])}
+        self.assertIn("event:hold.opened", emitted)
+
+        # 2. Filtered search applies kind filter before LIMIT
+        ops = self.graph.search("task", kind="operation", limit=5)
+        self.assertEqual(len(ops), 5)
+        self.assertTrue(all(h["kind"] == "operation" for h in ops))
+
+        # 3. Harness -> provider edges from nested accepts.logins & wire families
+        st = self.graph.status()
+        self.assertGreaterEqual(st["edges_by_kind"].get("accepts_provider", 0), 5)
+        for hid, expected_prov in (
+            ("codex", "provider:codex"),
+            ("claude_code", "provider:claude"),
+            ("agy", "provider:gemini"),
+            ("grok", "provider:grok"),
+            ("opencode", "provider:openai_api"),
+        ):
+            h_ins = self.graph.inspect(f"harness:{hid}")
+            self.assertTrue(h_ins["found"], f"Missing harness:{hid}")
+            accepted = {e["id"] for e in h_ins["outbound"].get("accepts_provider", [])}
+            self.assertIn(expected_prov, accepted)
+
+        # 4. Ruby ?-suffix methods and Swift Codable conformance on live repo
+        refused = self.graph.conn.execute(
+            "SELECT name FROM nodes WHERE kind = 'symbol' AND name = 'refused?'"
+        ).fetchall()
+        self.assertGreater(len(refused), 0)
+        codabl = self.graph.conn.execute(
+            "SELECT id FROM nodes WHERE kind = 'symbol' AND metadata_json LIKE '%\"Codabl\"%'"
+        ).fetchall()
+        self.assertEqual(codabl, [])
 
 
 if __name__ == "__main__":
