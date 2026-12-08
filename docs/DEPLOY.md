@@ -1867,7 +1867,7 @@ tool failures to stop the runner, lets the sweep restart it, and follows
 all three attempts through the opening of Needs you. It advances the last
 two deadlines in its test database. The script checks the log and each
 recovery time against a working bar of 900 seconds
-(not the owner's ceiling, which is not set), scans for secrets and the
+(the value of the owner's ceiling, set on 2026-12-08), scans for secrets and the
 reply files' text, and runs the restore drill on the last interruption
 case's log.
 `scripts/e2e_rule_checks.sh` runs eleven tests, each in a compose project of

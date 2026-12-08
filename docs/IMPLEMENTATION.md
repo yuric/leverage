@@ -768,7 +768,7 @@ the PRD's milestone list. How the build is run locally is in
 | 0 | Skeleton | Merged | #10 | Not a PRD milestone; it gives the others a place to land. Adds the first product source file, so it activates AR-006 and AR-007: it names the mechanisms and adds the AR-007 check. It lists a second component, so it activates AR-005 too. Its versions and test tools are in [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | 1 | Contract | Merged | #12 | Adds `api/contract/`, the migrations and the gating interface, and the eleven PRD changes P-1 to P-11. The format is [ADR 0003](adr/0003-contract-format.md); the choices made for the owner are question 7 |
 | 2 | Core loop | Merged | [#13](https://github.com/yuric/leverage/pull/13) | With account setup and the part that starts agents. The first milestone usable without a terminal. Built on `feat/core-loop`; the PRD changes Q-1 to Q-15 and ADRs 0004 to 0007; the choices made for the owner are question 10 |
-| 3 | Handoff | Merged | [#14](https://github.com/yuric/leverage/pull/14) | With the owner commands Q-2 moved in and the daily backup (Q-14). Built on `feat/handoff`; the PRD changes R-1 to R-10 and ADRs 0008 to 0010; the choices made for the owner are question 11. Every interruption is shown with stand-in tools only. Not called done until the owner has set the recovery time ceiling (PRD, Build order and tracks) |
+| 3 | Handoff | Merged | [#14](https://github.com/yuric/leverage/pull/14) | With the owner commands Q-2 moved in and the daily backup (Q-14). Built on `feat/handoff`; the PRD changes R-1 to R-10 and ADRs 0008 to 0010; the choices made for the owner are question 11. Every interruption is shown with stand-in tools only. Called done at 900 seconds once the owner set the recovery time ceiling to 15 minutes on 2026-12-08 (PRD, Build order and tracks) |
 | 4 | Rule checks | Merged | [#15](https://github.com/yuric/leverage/pull/15) | With the planner and Draft contract, "No reviewer is eligible", the health line's orchestrator half and a job's limit and sign-out reports, which earlier milestones left to it. Built on `feat/rule-checks`; the PRD changes S-1 to S-14 and ADRs 0011 to 0013; the choices made for the owner are question 12. The eval suite was met by all three supported models. Model checks on real tools ran only in the eval and the real checks; no real builder, reviewer or planner has run through it |
 | 5 | Questions and approvals | Merged | [#16](https://github.com/yuric/leverage/pull/16) | Both shipped eval bars were met by all three supported tools. The scripted and Claude Code MCP checks reached Done on the integrated baseline. The owner's MCP run is ahead. See question 13 and [Measurements](#measurements). |
 | 6 | Credentials | Merged | [#17](https://github.com/yuric/leverage/pull/17) | Token Add, usage readings, row actions and reordering. Real provider and Keychain acceptance await the owner. See [reader evidence](#credentials-readers-and-recordings), [measurements](#credentials-runs) and question 14. |
@@ -824,9 +824,9 @@ it or someone made it for him, goes in one of four places:
 - **The owner's answers of 2026-12-03.** Each replaces a row that waited
   for the owner. Where an answer needs a code change, a separate pull
   request makes it.
-  - Recovery time ceiling: "15 minutes (Recommended)". Handoff may be
-    called done at 900 seconds once the owner sets it in Rules > Workspace
-    settings.
+  - Recovery time ceiling: "15 minutes (Recommended)". The owner set it
+    in Rules > Workspace settings on 2026-12-08, and Handoff is called done
+    at 900 seconds.
   - Local secrets the server does not list: "Yes, with guards". The helper
     deletes a Keychain item or accounts folder the server does not list at
     start-up only when the database is the same workspace and holds at
@@ -1618,8 +1618,7 @@ configuration and sandbox checks.
   the run then fails as in milestone 2 and the agent stops after three
   failures. PRD test 9 and the recorded-limit-replies release line are not
   met. Recorded sign-outs are of a tool that never held a login.
-- **Unverified:** the recovery ceiling (not set,
-  [Measurements](#measurements)), macOS notifications (fake notifier), the
+- **Unverified:** macOS notifications (fake notifier), the
   Linux `e2e` job (not yet run; uid 1000, x86_64 detectors).
 - **Until the Rule checks milestone** a reviewer's handoff may land on an
   account of the builder's provider (HE-41), and a handoff onto a Codex or
@@ -1900,10 +1899,9 @@ next event" means the work waited.
 | `SignedOutEndToEndTests.testHeldUntilSignIn` | A login found signed out, no other; Sign in again | The seat's next event | 4 | 4 | 4 |
 | `LimitThenSignedOutEndToEndTests.testHeldUntilTheNextSignsIn` | A limit while the next login is signed out; Sign in again | The seat's next event | 4 | 4 | 4 |
 
-- **Against what.** The recovery time ceiling is not set; it is the
-  owner's to set before the milestone is called done
-  ([Waiting for the owner](#waiting-for-the-owner)). Every interval is
-  within the 900-second working bar chosen for this check alone.
+- **Against what.** The owner set the recovery time ceiling to 900
+  seconds on 2026-12-08. Every interval is within it, and within the
+  900-second working bar the check used before it was set.
 - **Caveat.** The runs are scripted: they prove the time is recorded and
   read from the log, not how long the owner will wait.
 
@@ -2235,8 +2233,8 @@ skeleton's pull request description, as rule AR-004 asks.
     owner's standing instruction for this run is to decide, record and
     continue. The plan's IDs are listed under
     [The Handoff milestone](#the-handoff-milestone). The fourth open PRD
-    decision, the recovery time ceiling, is not answered: it is the
-    owner's, under [Waiting for the owner](#waiting-for-the-owner).
+    decision, the recovery time ceiling, was the owner's: he chose 15
+    minutes on 2026-12-03 and set it on 2026-12-08.
 
     | ID | Chosen meanwhile | Alternative |
     | --- | --- | --- |
@@ -4195,7 +4193,6 @@ run is also listed here until the owner has read it.
 | A real probe of opencode's `subagent` deny rule | A precondition of FR-221 for opencode ([question 63](#questions-for-the-owner)), run by the maintainer once the owner accepts it: on the pinned opencode version, run a token build with the rule in `leverage-build`'s inline configuration and a prompt that asks for a subagent, and record whether a subagent started. It runs on opencode 2.4.3, the descriptor's version; the runner today accepts any opencode 2 or later (`OpenCodeTranslation.swift:167-177`). If a subagent started, `subagent_off` is recorded as none and token runs keep going as today until the owner accepts a reduced ceiling or a refusal. The rule is read from opencode's documentation only, not its source; until the probe passes, the runner does not rely on it. |
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
-| The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |
 | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) | Records the owner's decisions; the owner has not read its text. Two points in it are the agent's: the directory names `api/` and `mac/`, and the helper written in Swift |
 | The eval suite of "Every task needs specific details" | The 24 cases and their labels, the instruction's wording, the bar and the list of supported models (RV-2 to RV-5), all chosen by agents. On the case set of 2026-11-20 no supported model missed the bar: Claude Code, Codex and Antigravity each scored 24 of 24 at their default model. On the current case set, run on 2026-11-24 (Codex and Antigravity) and 2026-12-04 (Claude Code), all three met the bar, each 24 of 24 as Orchestrator and as General ([Measurements](#measurements)) |
 | The orchestrator's and the planner's role files | `api/config/role_files/orchestrator.md` and `planner.md`, written in the delegated run (RD-61) |
