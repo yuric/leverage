@@ -125,10 +125,12 @@ _SQLITE_REGISTRY_LOCK = threading.Lock()
 _ACTIVE_DB_PATH_COUNTS = collections.Counter()
 _ACTIVE_DB_INODE_COUNTS = collections.Counter()
 _DEFERRED_CLOSE_FDS = collections.defaultdict(list)
+_PENDING_GC_RELEASES = collections.deque()
 
 
 def _flush_deferred_close_fds_all():
     with _SQLITE_REGISTRY_LOCK:
+        _drain_pending_gc_releases_locked()
         fds = [fd for fd_list in _DEFERRED_CLOSE_FDS.values() for fd in fd_list]
         _DEFERRED_CLOSE_FDS.clear()
         for fd in fds:
@@ -604,23 +606,44 @@ def git_head_sha(root, root_fd=None):
 
 
 def _open_root_dir_fd(repo_root):
-    """Open the repository root directory once without following a symlinked root or symlink/.. component."""
+    """Open the repository root directory by walking each component with O_NOFOLLOW.
+
+    Walks from `/` (prepending cwd parts for relative paths) segment-by-segment
+    via `os.open(..., dir_fd=cur_fd)` with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW`
+    (allowing only macOS OS root aliases `/tmp`, `/var`, `/etc`), closing any
+    TOCTOU window where an ancestor directory is swapped to a symlink.
+    """
+    p = Path(os.fspath(repo_root))
+    raw_parts = p.parts if p.is_absolute() else (Path.cwd().parts + p.parts)
+    if not raw_parts:
+        raise OSError(errno.ENOENT, f"Empty repository root path: {repo_root!r}")
+    base_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    step_flags = base_flags | getattr(os, "O_NOFOLLOW", 0)
+    cur_fd = os.open(raw_parts[0], base_flags)
+    cur_path = Path(raw_parts[0])
     try:
-        _check_raw_path_no_symlinks(repo_root)
-    except ValueError as exc:
-        raise OSError(errno.ELOOP, str(exc)) from exc
-    root_str = os.fspath(repo_root)
-    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(root_str, dir_flags)
-    try:
-        fst = os.fstat(fd)
+        for seg in raw_parts[1:]:
+            if seg == ".":
+                continue
+            cur_path = cur_path / seg
+            if seg == "..":
+                # Every prior segment was opened with O_NOFOLLOW, so `..` never crosses a symlink.
+                next_fd = os.open("..", base_flags, dir_fd=cur_fd)
+            else:
+                flags = base_flags if cur_path in _DARWIN_OS_ROOT_SYMLINKS else step_flags
+                next_fd = os.open(seg, flags, dir_fd=cur_fd)
+            try:
+                os.close(cur_fd)
+            except OSError:
+                pass
+            cur_fd = next_fd
+        fst = os.fstat(cur_fd)
         if not stat.S_ISDIR(fst.st_mode):
-            os.close(fd)
-            raise NotADirectoryError(f"Repository root is not a directory: {root_str}")
-        return fd
+            raise NotADirectoryError(f"Repository root is not a directory: {repo_root}")
+        return cur_fd
     except Exception:
         try:
-            os.close(fd)
+            os.close(cur_fd)
         except OSError:
             pass
         raise
@@ -634,12 +657,12 @@ def _canonical_db_path(db_path):
 
 
 def _db_and_sidecar_inodes(db_path):
-    """Return {(st_dev, st_ino)} for an existing SQLite DB and its sidecars via lstat only."""
+    """Return {(st_dev, st_ino)} for an existing SQLite DB and its SQLite sidecars via lstat only."""
     inodes = set()
     if db_path is None:
         return inodes
     base = str(db_path)
-    for candidate in (base, base + "-wal", base + "-shm", base + "-journal", base + ".lock"):
+    for candidate in (base, base + "-wal", base + "-shm", base + "-journal"):
         try:
             st = os.lstat(candidate)
         except OSError:
@@ -648,8 +671,48 @@ def _db_and_sidecar_inodes(db_path):
     return inodes
 
 
+def _apply_release_state_locked(state):
+    """Decrement active counts for `state`. Caller MUST hold `_SQLITE_REGISTRY_LOCK`."""
+    if state["released"] or state["abs_path"] is None:
+        return False
+    state["released"] = True
+    abs_path = state["abs_path"]
+    tracked_inodes = state["inodes"]
+    if _ACTIVE_DB_PATH_COUNTS.get(abs_path, 0) > 1:
+        _ACTIVE_DB_PATH_COUNTS[abs_path] -= 1
+    else:
+        _ACTIVE_DB_PATH_COUNTS.pop(abs_path, None)
+    for ino in tracked_inodes:
+        if _ACTIVE_DB_INODE_COUNTS.get(ino, 0) > 1:
+            _ACTIVE_DB_INODE_COUNTS[ino] -= 1
+        else:
+            _ACTIVE_DB_INODE_COUNTS.pop(ino, None)
+    return True
+
+
+def _drain_pending_gc_releases_locked():
+    """Apply any GC-queued connection releases and drain unreferenced parked fds.
+
+    Caller MUST hold `_SQLITE_REGISTRY_LOCK`. Because `_gc_release_tracking_state`
+    only appends to `_PENDING_GC_RELEASES` without acquiring the mutex or closing
+    fds during GC, cyclic collection can neither deadlock the registry lock nor
+    drain parked fds before CPython's `tp_dealloc` closes the native SQLite handle.
+    """
+    released_any = False
+    while True:
+        try:
+            state = _PENDING_GC_RELEASES.popleft()
+        except IndexError:
+            break
+        if _apply_release_state_locked(state):
+            released_any = True
+    if released_any:
+        _drain_deferred_fds_locked()
+
+
 def _active_sqlite_inodes_locked():
     """Return all currently active in-process SQLite DB/sidecar inodes. Caller holds `_SQLITE_REGISTRY_LOCK`."""
+    _drain_pending_gc_releases_locked()
     inodes = set(_ACTIVE_DB_INODE_COUNTS.keys())
     for p in _ACTIVE_DB_PATH_COUNTS:
         inodes |= _db_and_sidecar_inodes(p)
@@ -674,7 +737,12 @@ def _safe_close_repo_fd(fd, inode):
     from registering a connection and acquiring locks between check and close.
     """
     with _SQLITE_REGISTRY_LOCK:
-        if inode in _active_sqlite_inodes_locked():
+        if inode is None:
+            _drain_pending_gc_releases_locked()
+            if _ACTIVE_DB_PATH_COUNTS or _ACTIVE_DB_INODE_COUNTS:
+                _DEFERRED_CLOSE_FDS[None].append(fd)
+                return False
+        elif inode in _active_sqlite_inodes_locked():
             _DEFERRED_CLOSE_FDS[inode].append(fd)
             return False
         try:
@@ -684,47 +752,46 @@ def _safe_close_repo_fd(fd, inode):
         return True
 
 
-def _drain_deferred_fds_locked(candidate_inodes):
+def _drain_deferred_fds_locked():
     """Close any parked fds for inodes no longer referenced by any active connection.
 
-    Also closes unidentified descriptors parked under sentinel key `None` once no
-    active SQLite connections remain in this process. Caller MUST hold `_SQLITE_REGISTRY_LOCK`.
+    Inspects every parked inode bucket in `_DEFERRED_CLOSE_FDS` (including
+    transient WAL/SHM inodes that disappeared on close and the sentinel `None`
+    bucket once no active connections remain). Caller MUST hold `_SQLITE_REGISTRY_LOCK`.
     """
-    still_referenced = _active_sqlite_inodes_locked()
-    for ino in candidate_inodes:
-        if ino not in still_referenced and ino in _DEFERRED_CLOSE_FDS:
+    if not _DEFERRED_CLOSE_FDS:
+        return
+    still_referenced = set(_ACTIVE_DB_INODE_COUNTS.keys())
+    for p in _ACTIVE_DB_PATH_COUNTS:
+        still_referenced |= _db_and_sidecar_inodes(p)
+    no_active_conns = not _ACTIVE_DB_PATH_COUNTS and not _ACTIVE_DB_INODE_COUNTS
+    for ino in list(_DEFERRED_CLOSE_FDS.keys()):
+        if ino is None:
+            if no_active_conns:
+                for fd in _DEFERRED_CLOSE_FDS.pop(None, ()):
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+        elif ino not in still_referenced:
             for fd in _DEFERRED_CLOSE_FDS.pop(ino, ()):
                 try:
                     os.close(fd)
                 except OSError:
                     pass
-    if not _ACTIVE_DB_PATH_COUNTS and not _ACTIVE_DB_INODE_COUNTS and None in _DEFERRED_CLOSE_FDS:
-        for fd in _DEFERRED_CLOSE_FDS.pop(None, ()):
-            try:
-                os.close(fd)
-            except OSError:
-                pass
+
+
+def _gc_release_tracking_state(state):
+    """Lock-free GC finalizer callback: defers cleanup until after GC teardown."""
+    _PENDING_GC_RELEASES.append(state)
 
 
 def _release_tracking_state(state):
     """Release tracked path/inode refcounts and drain deferred closes atomically."""
     with _SQLITE_REGISTRY_LOCK:
-        if state["released"] or state["abs_path"] is None:
-            return
-        state["released"] = True
-        abs_path = state["abs_path"]
-        tracked_inodes = state["inodes"]
-        extra_now = _db_and_sidecar_inodes(abs_path)
-        if _ACTIVE_DB_PATH_COUNTS.get(abs_path, 0) > 1:
-            _ACTIVE_DB_PATH_COUNTS[abs_path] -= 1
-        else:
-            _ACTIVE_DB_PATH_COUNTS.pop(abs_path, None)
-        for ino in tracked_inodes:
-            if _ACTIVE_DB_INODE_COUNTS.get(ino, 0) > 1:
-                _ACTIVE_DB_INODE_COUNTS[ino] -= 1
-            else:
-                _ACTIVE_DB_INODE_COUNTS.pop(ino, None)
-        _drain_deferred_fds_locked(tracked_inodes | extra_now)
+        _drain_pending_gc_releases_locked()
+        if _apply_release_state_locked(state):
+            _drain_deferred_fds_locked()
 
 
 class _TrackedSQLiteCursor(sqlite3.Cursor):
@@ -763,18 +830,18 @@ class _TrackedSQLiteConnection(sqlite3.Connection):
 
     def _register_tracking(self, canonical_path, initial_inodes):
         with _SQLITE_REGISTRY_LOCK:
+            _drain_pending_gc_releases_locked()
             post_inodes = _db_and_sidecar_inodes(canonical_path)
             all_inodes = set(initial_inodes) | post_inodes
             self._tracking_state["abs_path"] = canonical_path
             self._tracking_state["inodes"] = all_inodes
             for ino in post_inodes - set(initial_inodes):
                 _ACTIVE_DB_INODE_COUNTS[ino] += 1
-            # Attach finalizer so garbage collection (even from another thread, where
-            # CPython's tp_dealloc closes the C sqlite3 handle unconditionally) always
-            # releases tracking without leaving leaked registrations behind.
-            self._tracking_finalizer = weakref.finalize(
-                self, _release_tracking_state, self._tracking_state
-            )
+        # Allocate finalizer OUTSIDE _SQLITE_REGISTRY_LOCK so GC triggered during
+        # allocation cannot re-enter the lock; callback only queues into a deque.
+        self._tracking_finalizer = weakref.finalize(
+            self, _gc_release_tracking_state, self._tracking_state
+        )
 
     def _release_tracking(self):
         fin = self._tracking_finalizer
@@ -805,6 +872,7 @@ def _connect_sqlite(db_path, mode, timeout=None):
     """Open a tracked SQLite connection via URI and register its inodes in-process."""
     canonical_path = _canonical_db_path(db_path)
     with _SQLITE_REGISTRY_LOCK:
+        _drain_pending_gc_releases_locked()
         initial_inodes = _db_and_sidecar_inodes(canonical_path)
         _ACTIVE_DB_PATH_COUNTS[canonical_path] += 1
         for ino in initial_inodes:
@@ -819,7 +887,6 @@ def _connect_sqlite(db_path, mode, timeout=None):
         )
     except Exception:
         with _SQLITE_REGISTRY_LOCK:
-            extra_now = _db_and_sidecar_inodes(canonical_path)
             if _ACTIVE_DB_PATH_COUNTS.get(canonical_path, 0) > 1:
                 _ACTIVE_DB_PATH_COUNTS[canonical_path] -= 1
             else:
@@ -829,7 +896,7 @@ def _connect_sqlite(db_path, mode, timeout=None):
                     _ACTIVE_DB_INODE_COUNTS[ino] -= 1
                 else:
                     _ACTIVE_DB_INODE_COUNTS.pop(ino, None)
-            _drain_deferred_fds_locked(initial_inodes | extra_now)
+            _drain_deferred_fds_locked()
         raise
     conn._register_tracking(canonical_path, initial_inodes)
     return conn
@@ -1390,7 +1457,7 @@ def markdown_section(text, heading, level=2):
 
 class GraphBuilder:
     def __init__(self, root):
-        self.root = Path(os.path.abspath(os.fspath(root)))
+        self.root = Path(os.fspath(root))
         self.tracked_set = set()
         self.file_bytes = None  # build-scoped snapshot: rel_path -> raw bytes
         self.nodes = {}
@@ -3022,34 +3089,42 @@ def _is_recoverable_corrupt_sqlite_pinned(dst_fd, db_name, expected_inode):
 
 
 def _restore_quarantined_entries(dst_fd, quarantined):
-    """Best-effort lossless restoration of quarantined `(orig_name, q_name, q_inode)` entries."""
+    """Best-effort lossless restoration of quarantined `(orig_name, q_name, q_inode)` entries.
+
+    Uses `os.rename` when `orig_name` is vacant so regular files, symlinks, and
+    directories alike are restored without losing replacement data.
+    """
     for orig_name, q_name, q_inode in reversed(quarantined):
         try:
             q_st = os.stat(q_name, dir_fd=dst_fd, follow_symlinks=False)
         except OSError:
             continue
-        if not stat.S_ISREG(q_st.st_mode) or (q_st.st_dev, q_st.st_ino) != q_inode:
+        if q_inode is not None and (q_st.st_dev, q_st.st_ino) != q_inode:
             continue
         try:
-            os.link(q_name, orig_name, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
-        except OSError:
-            continue
-        try:
-            cur_q = os.stat(q_name, dir_fd=dst_fd, follow_symlinks=False)
-            if stat.S_ISREG(cur_q.st_mode) and (cur_q.st_dev, cur_q.st_ino) == q_inode:
-                os.unlink(q_name, dir_fd=dst_fd)
-        except OSError:
+            os.stat(orig_name, dir_fd=dst_fd, follow_symlinks=False)
+        except FileNotFoundError:
             pass
+        except OSError:
+            continue
+        else:
+            # Never clobber an entry that already exists at orig_name.
+            continue
+        try:
+            os.rename(q_name, orig_name, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+        except OSError:
+            continue
 
 
 def _unlink_corrupt_cache_and_sidecars_pinned(dst_fd, db_name, expected_inode, db_path_display):
-    """Quarantine-rename, verify inode, and remove a corrupt DB and its sidecars via `dst_fd`.
+    """Quarantine-rename, verify inodes, and remove a corrupt DB and its sidecars via `dst_fd`.
 
-    Moves `db_name` into a private quarantine name first and verifies the moved
-    entry's `(st_dev, st_ino)` equals `expected_inode` before removing anything,
-    restoring it losslessly if a concurrent replacement raced in. Then quarantines
-    all existing regular sidecars; any rename or main-DB unlink failure restores
-    the full set so no orphan sidecars strand subsequent `--force` attempts.
+    Quarantines existing regular sidecars first (verifying each post-rename inode
+    against its pre-rename inode), then quarantines `db_name` (verifying its
+    post-rename inode equals `expected_inode`). Any error or inode mismatch
+    losslessly restores every quarantined entry (including replacement symlinks or
+    directories) so replacement data is never lost and no interruption leaves an
+    orphan sidecar stranding subsequent `--force` attempts.
     """
     if expected_inode is None:
         raise ValueError(f"Refusing recovery without verified database inode: {db_path_display}")
@@ -3071,41 +3146,10 @@ def _unlink_corrupt_cache_and_sidecars_pinned(dst_fd, db_name, expected_inode, d
         )
 
     token = secrets.token_hex(8)
-    q_main = f".{db_name}.recover-{token}"
-    try:
-        os.stat(q_main, dir_fd=dst_fd, follow_symlinks=False)
-    except FileNotFoundError:
-        pass
-    else:
-        raise RuntimeError(f"Recovery quarantine name collision for {db_path_display}")
-
-    try:
-        os.rename(db_name, q_main, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
-    except OSError as exc:
-        raise OSError(
-            exc.errno,
-            f"Failed to quarantine corrupt database {db_path_display}: {exc.strerror}",
-            str(db_path_display),
-        ) from exc
-
-    try:
-        q_st = os.stat(q_main, dir_fd=dst_fd, follow_symlinks=False)
-    except OSError as exc:
-        raise OSError(
-            exc.errno,
-            f"Failed to verify quarantined database {db_path_display}: {exc.strerror}",
-            str(db_path_display),
-        ) from exc
-    q_main_inode = (q_st.st_dev, q_st.st_ino)
-    if not stat.S_ISREG(q_st.st_mode) or q_main_inode != expected_inode:
-        # A concurrent replacement raced between pre-stat and rename; restore it losslessly.
-        _restore_quarantined_entries(dst_fd, [(db_name, q_main, q_main_inode)])
-        raise ValueError(
-            f"Refusing recovery: database at {db_path_display} changed identity after inspection"
-        )
-
-    quarantined = [(db_name, q_main, q_main_inode)]
+    quarantined = []
     sidecar_quarantined = []
+
+    # Step 1: Quarantine all existing regular sidecars first and verify every moved inode.
     for suffix in ("-wal", "-shm", "-journal"):
         sidecar_name = db_name + suffix
         sidecar_display = str(db_path_display) + suffix
@@ -3123,9 +3167,19 @@ def _unlink_corrupt_cache_and_sidecars_pinned(dst_fd, db_name, expected_inode, d
         if not stat.S_ISREG(sst.st_mode):
             _restore_quarantined_entries(dst_fd, quarantined)
             raise ValueError(f"Refusing to unlink non-regular sidecar during recovery: {sidecar_display}")
+        expected_s_inode = (sst.st_dev, sst.st_ino)
         q_sidecar = f".{sidecar_name}.recover-{token}"
         try:
+            os.stat(q_sidecar, dir_fd=dst_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            _restore_quarantined_entries(dst_fd, quarantined)
+            raise RuntimeError(f"Recovery quarantine name collision for {sidecar_display}")
+        try:
             os.rename(sidecar_name, q_sidecar, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+        except FileNotFoundError:
+            continue
         except OSError as exc:
             _restore_quarantined_entries(dst_fd, quarantined)
             raise OSError(
@@ -3135,13 +3189,61 @@ def _unlink_corrupt_cache_and_sidecars_pinned(dst_fd, db_name, expected_inode, d
             ) from exc
         try:
             qs_st = os.stat(q_sidecar, dir_fd=dst_fd, follow_symlinks=False)
-            qs_inode = (qs_st.st_dev, qs_st.st_ino)
-        except OSError:
-            qs_inode = (sst.st_dev, sst.st_ino)
-        entry = (sidecar_name, q_sidecar, qs_inode)
-        quarantined.append(entry)
+        except OSError as exc:
+            _restore_quarantined_entries(dst_fd, quarantined + [(sidecar_name, q_sidecar, None)])
+            raise OSError(
+                exc.errno,
+                f"Failed to verify quarantined sidecar {sidecar_display}: {exc.strerror}",
+                sidecar_display,
+            ) from exc
+        qs_inode = (qs_st.st_dev, qs_st.st_ino)
+        if not stat.S_ISREG(qs_st.st_mode) or qs_inode != expected_s_inode:
+            _restore_quarantined_entries(dst_fd, quarantined + [(sidecar_name, q_sidecar, qs_inode)])
+            raise ValueError(
+                f"Refusing recovery: sidecar at {sidecar_display} changed identity during quarantine"
+            )
+        quarantined.append((sidecar_name, q_sidecar, qs_inode))
         sidecar_quarantined.append((sidecar_display, q_sidecar, qs_inode))
 
+    # Step 2: Quarantine main DB and verify its moved inode still matches expected_inode.
+    q_main = f".{db_name}.recover-{token}"
+    try:
+        os.stat(q_main, dir_fd=dst_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        pass
+    else:
+        _restore_quarantined_entries(dst_fd, quarantined)
+        raise RuntimeError(f"Recovery quarantine name collision for {db_path_display}")
+
+    try:
+        os.rename(db_name, q_main, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+    except OSError as exc:
+        _restore_quarantined_entries(dst_fd, quarantined)
+        raise OSError(
+            exc.errno,
+            f"Failed to quarantine corrupt database {db_path_display}: {exc.strerror}",
+            str(db_path_display),
+        ) from exc
+
+    try:
+        q_st = os.stat(q_main, dir_fd=dst_fd, follow_symlinks=False)
+    except OSError as exc:
+        _restore_quarantined_entries(dst_fd, quarantined + [(db_name, q_main, None)])
+        raise OSError(
+            exc.errno,
+            f"Failed to verify quarantined database {db_path_display}: {exc.strerror}",
+            str(db_path_display),
+        ) from exc
+    q_main_inode = (q_st.st_dev, q_st.st_ino)
+    if not stat.S_ISREG(q_st.st_mode) or q_main_inode != expected_inode:
+        # A concurrent replacement raced between pre-stat and rename; restore everything losslessly.
+        _restore_quarantined_entries(dst_fd, quarantined + [(db_name, q_main, q_main_inode)])
+        raise ValueError(
+            f"Refusing recovery: database at {db_path_display} changed identity after inspection"
+        )
+    quarantined.append((db_name, q_main, q_main_inode))
+
+    # Step 3: Unlink quarantined main DB first; restore full set if unlink fails.
     try:
         os.unlink(q_main, dir_fd=dst_fd)
     except OSError as exc:
@@ -3152,7 +3254,22 @@ def _unlink_corrupt_cache_and_sidecars_pinned(dst_fd, db_name, expected_inode, d
             str(db_path_display),
         ) from exc
 
-    for sidecar_display, q_sidecar, _qs_inode in sidecar_quarantined:
+    # Step 4: Unlink each verified quarantined sidecar (already off public sidecar names).
+    for sidecar_display, q_sidecar, expected_s_inode in sidecar_quarantined:
+        try:
+            cur_qs = os.stat(q_sidecar, dir_fd=dst_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise OSError(
+                exc.errno,
+                f"Failed to verify quarantined sidecar {sidecar_display} before unlink: {exc.strerror}",
+                sidecar_display,
+            ) from exc
+        if not stat.S_ISREG(cur_qs.st_mode) or (cur_qs.st_dev, cur_qs.st_ino) != expected_s_inode:
+            raise ValueError(
+                f"Refusing to unlink quarantined sidecar {sidecar_display}: unexpected inode"
+            )
         try:
             os.unlink(q_sidecar, dir_fd=dst_fd)
         except FileNotFoundError:
@@ -3527,46 +3644,78 @@ def _lock_file_exists(lock_path):
     return stat.S_ISREG(lst.st_mode)
 
 
+def _dir_sqlite_inodes(dst_fd, db_name):
+    """Return {(st_dev, st_ino)} for `db_name` and its SQLite sidecars inside `dst_fd`."""
+    inodes = set()
+    for suf in ("", "-wal", "-shm", "-journal"):
+        try:
+            st = os.stat(db_name + suf, dir_fd=dst_fd, follow_symlinks=False)
+        except OSError:
+            continue
+        inodes.add((st.st_dev, st.st_ino))
+    return inodes
+
+
 @contextlib.contextmanager
 def _acquire_db_shared_lock_if_present(db_path, require_db_exists=True):
-    """Acquire a shared `LOCK_SH` on `<db_path>.lock` if it exists, yielding `(dst_fd, locked, db_exists)`.
+    """Acquire a shared `LOCK_SH` on `<db_path>.lock` if it exists, yielding `(dst_fd, parent_real, locked, db_exists)`.
 
     Checks `db_name` existence BEFORE opening `.lock` so a direct reader cannot
-    miss a lock created by a concurrent first-build publisher (publishers always
-    create `.lock` and hold `LOCK_EX` BEFORE linking `db_name`). Never treats
-    `EACCES`/`EPERM` on an existing `.lock` as absent — propagates the error so
-    uncoordinated reads cannot bypass an unreadable lock. Works on read-only
-    cache directories because `flock(LOCK_SH)` succeeds on an `O_RDONLY` fd.
+    miss a lock created by a concurrent first-build publisher. Opens `.lock` with
+    `O_NOFOLLOW | O_NONBLOCK` (so a FIFO never hangs), refuses any `.lock`
+    hard-linked to an active SQLite DB/sidecar inode, closes `lock_fd` via
+    `_safe_close_repo_fd` so closing can never cancel an in-process SQLite POSIX
+    lock, and propagates `EACCES`/`EPERM` instead of treating unreadable locks as
+    absent.
     """
     db_path = Path(db_path)
     try:
-        dst_fd, _, db_name = _open_pinned_db_parent(db_path)
+        dst_fd, parent_real, db_name = _open_pinned_db_parent(db_path)
     except FileNotFoundError:
-        yield None, False, False
+        yield None, None, False, False
         return
     lock_name = db_name + ".lock"
     lock_display = str(db_path) + ".lock"
     lock_fd = None
+    lock_inode = None
     locked = False
     try:
         if require_db_exists:
             try:
                 os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
             except FileNotFoundError:
-                yield dst_fd, False, False
+                yield dst_fd, parent_real, False, False
                 return
+        # Pre-check lock entry before opening so a hard-linked DB inode or non-regular file
+        # is rejected without ever opening/closing an active SQLite inode.
         try:
-            lock_fd = os.open(lock_name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=dst_fd)
+            pre_lst = os.stat(lock_name, dir_fd=dst_fd, follow_symlinks=False)
         except FileNotFoundError:
-            lock_fd = None
-        except OSError as exc:
-            if exc.errno == errno.ELOOP:
-                raise ValueError(f"Refusing symlinked lock file: {lock_display}") from exc
-            raise
+            pre_lst = None
+        if pre_lst is not None:
+            if stat.S_ISLNK(pre_lst.st_mode):
+                raise ValueError(f"Refusing symlinked lock file: {lock_display}")
+            if not stat.S_ISREG(pre_lst.st_mode):
+                raise ValueError(f"Refusing non-regular lock file: {lock_display}")
+            pre_ino = (pre_lst.st_dev, pre_lst.st_ino)
+            if pre_ino in (_active_sqlite_inodes() | _dir_sqlite_inodes(dst_fd, db_name)):
+                raise ValueError(f"Refusing lock file hard-linked to a SQLite database inode: {lock_display}")
+            open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            try:
+                lock_fd = os.open(lock_name, open_flags, dir_fd=dst_fd)
+            except FileNotFoundError:
+                lock_fd = None
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    raise ValueError(f"Refusing symlinked lock file: {lock_display}") from exc
+                raise
         if lock_fd is not None:
             fst = os.fstat(lock_fd)
+            lock_inode = (fst.st_dev, fst.st_ino)
             if not stat.S_ISREG(fst.st_mode):
                 raise ValueError(f"Refusing non-regular lock file: {lock_display}")
+            if lock_inode in (_active_sqlite_inodes() | _dir_sqlite_inodes(dst_fd, db_name)):
+                raise ValueError(f"Refusing lock file hard-linked to a SQLite database inode: {lock_display}")
             if fcntl is not None:
                 fcntl.flock(lock_fd, fcntl.LOCK_SH)
             locked = True
@@ -3576,16 +3725,13 @@ def _acquire_db_shared_lock_if_present(db_path, require_db_exists=True):
                 db_exists = True
             except FileNotFoundError:
                 db_exists = False
-            yield dst_fd, locked, db_exists
+            yield dst_fd, parent_real, locked, db_exists
         finally:
             if locked and lock_fd is not None and fcntl is not None:
                 fcntl.flock(lock_fd, fcntl.LOCK_UN)
     finally:
         if lock_fd is not None:
-            try:
-                os.close(lock_fd)
-            except OSError:
-                pass
+            _safe_close_repo_fd(lock_fd, lock_inode)
         try:
             os.close(dst_fd)
         except OSError:
@@ -3601,8 +3747,21 @@ def _acquire_db_lock(root, db_path):
     lock_name = db_name + ".lock"
     lock_display = str(db_path) + ".lock"
     lock_fd = None
+    lock_inode = None
     try:
-        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            pre_lst = os.stat(lock_name, dir_fd=dst_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            pre_lst = None
+        if pre_lst is not None:
+            if stat.S_ISLNK(pre_lst.st_mode):
+                raise ValueError(f"Refusing symlinked lock file: {lock_display}")
+            if not stat.S_ISREG(pre_lst.st_mode):
+                raise ValueError(f"Refusing non-regular lock file: {lock_display}")
+            pre_ino = (pre_lst.st_dev, pre_lst.st_ino)
+            if pre_ino in (_active_sqlite_inodes() | _dir_sqlite_inodes(dst_fd, db_name)):
+                raise ValueError(f"Refusing lock file hard-linked to a SQLite database inode: {lock_display}")
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         try:
             lock_fd = os.open(lock_name, flags, 0o600, dir_fd=dst_fd)
         except OSError as exc:
@@ -3610,8 +3769,11 @@ def _acquire_db_lock(root, db_path):
                 raise ValueError(f"Refusing symlinked lock file: {lock_display}") from exc
             raise
         fst = os.fstat(lock_fd)
+        lock_inode = (fst.st_dev, fst.st_ino)
         if not stat.S_ISREG(fst.st_mode):
             raise ValueError(f"Refusing non-regular lock file: {lock_display}")
+        if lock_inode in (_active_sqlite_inodes() | _dir_sqlite_inodes(dst_fd, db_name)):
+            raise ValueError(f"Refusing lock file hard-linked to a SQLite database inode: {lock_display}")
         if fcntl is not None:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
         try:
@@ -3621,10 +3783,7 @@ def _acquire_db_lock(root, db_path):
                 fcntl.flock(lock_fd, fcntl.LOCK_UN)
     finally:
         if lock_fd is not None:
-            try:
-                os.close(lock_fd)
-            except OSError:
-                pass
+            _safe_close_repo_fd(lock_fd, lock_inode)
         try:
             os.close(dst_fd)
         except OSError:
@@ -3895,21 +4054,32 @@ def _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_f
             raise ValueError(f"Published graph database inode verification failed at {db_path}")
 
         # Post-link sidecar verification under LOCK_EX: if an external sidecar appeared
-        # between the pre-link check and os.link, roll back ONLY our newly linked inode.
+        # between the pre-link check and os.link, quarantine-rename db_name first and
+        # verify the moved inode equals tmp_inode before unlinking so a concurrent
+        # replacement database can NEVER be deleted.
         for suffix in ("-wal", "-shm", "-journal"):
             try:
                 os.stat(db_name + suffix, dir_fd=dst_fd, follow_symlinks=False)
             except FileNotFoundError:
                 continue
+            rb_name = f".{db_name}.rollback-{secrets.token_hex(8)}"
             try:
-                rb_st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
-                if stat.S_ISREG(rb_st.st_mode) and (rb_st.st_dev, rb_st.st_ino) == tmp_inode:
-                    os.unlink(db_name, dir_fd=dst_fd)
+                os.rename(db_name, rb_name, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+                try:
+                    rb_st = os.stat(rb_name, dir_fd=dst_fd, follow_symlinks=False)
+                except OSError:
+                    _restore_quarantined_entries(dst_fd, [(db_name, rb_name, None)])
+                    raise
+                rb_inode = (rb_st.st_dev, rb_st.st_ino)
+                if stat.S_ISREG(rb_st.st_mode) and rb_inode == tmp_inode:
+                    os.unlink(rb_name, dir_fd=dst_fd)
                     try:
                         os.fsync(dst_fd)
                     except OSError as fs_exc:
                         if fs_exc.errno not in (errno.EINVAL, errno.EBADF, errno.EROFS):
                             raise
+                else:
+                    _restore_quarantined_entries(dst_fd, [(db_name, rb_name, rb_inode)])
             except FileNotFoundError:
                 pass
             except OSError as rb_exc:
@@ -3994,25 +4164,55 @@ def write_sqlite_live(root, db_path, meta, file_rows, nodes, edges):
 
 def open_db(db_path):
     db_path = Path(db_path)
-    with _acquire_db_shared_lock_if_present(db_path, require_db_exists=True) as (dst_fd, _has_lock, db_exists):
-        if dst_fd is None or not db_exists:
+    with _acquire_db_shared_lock_if_present(db_path, require_db_exists=True) as (
+        dst_fd,
+        parent_real,
+        _has_lock,
+        db_exists,
+    ):
+        if dst_fd is None or parent_real is None or not db_exists:
             raise sqlite3.OperationalError(f"unable to open database file: {db_path}")
+        db_name = db_path.name
+        try:
+            leaf_st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
+        except OSError as exc:
+            raise sqlite3.OperationalError(f"unable to open database file: {db_path}") from exc
+        if not stat.S_ISREG(leaf_st.st_mode):
+            raise ValueError(f"Refusing non-regular file at graph database path: {db_path}")
+        leaf_inode = (leaf_st.st_dev, leaf_st.st_ino)
+        # Verify parent_real still identifies the exact locked dst_fd before opening SQLite.
+        dst_st = os.fstat(dst_fd)
+        real_st = os.stat(parent_real)
+        if (real_st.st_dev, real_st.st_ino) != (dst_st.st_dev, dst_st.st_ino):
+            raise ValueError(f"Graph database parent directory changed concurrently: {db_path.parent}")
+        pinned_path = os.path.join(parent_real, db_name)
         conn = None
         try:
-            conn = _connect_sqlite(db_path, "rw")
+            conn = _connect_sqlite(pinned_path, "rw")
             conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
             conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
         except sqlite3.OperationalError:
             if conn is not None:
                 conn.close()
                 conn = None
-            conn = _connect_sqlite(db_path, "ro")
+            conn = _connect_sqlite(pinned_path, "ro")
             conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
             try:
                 conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
             except sqlite3.OperationalError:
                 conn.close()
                 raise
+        try:
+            post_dir_st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
+            post_path_st = os.lstat(pinned_path)
+            if (
+                (post_dir_st.st_dev, post_dir_st.st_ino) != leaf_inode
+                or (post_path_st.st_dev, post_path_st.st_ino) != leaf_inode
+            ):
+                raise ValueError(f"Graph database identity changed during open: {db_path}")
+        except Exception:
+            conn.close()
+            raise
         conn.row_factory = sqlite3.Row
         return conn
 
@@ -4073,6 +4273,7 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
     if os.path.lexists(db_path):
         with _acquire_db_shared_lock_if_present(db_path, require_db_exists=True) as (
             shared_dst_fd,
+            _shared_parent_real,
             has_shared_lock,
             shared_db_exists,
         ):
@@ -4467,16 +4668,16 @@ class CodeGraphQuery:
             t = target.strip()
             # Check exact unstripped `file:{target}` first so that when a filename
             # with leading/trailing whitespace exists, we do NOT also seed the
-            # different trimmed file `file:{t}` (while still ranking typed matches
-            # via `preferred_kinds` ahead of colliding filenames).
+            # different trimmed file `file:{t}` (while still allowing explicit trimmed
+            # non-file node IDs like `op:claim_next_task` and typed shorthand ranking).
             raw_file_row = self.conn.execute("SELECT id, kind FROM nodes WHERE id = ?", (f"file:{target}",)).fetchone()
             candidates = []
             if raw_file_row is not None:
                 candidates.append(raw_file_row["id"])
             if t:
-                if t != target and raw_file_row is None:
+                if t != target:
                     row = self.conn.execute("SELECT id FROM nodes WHERE id = ?", (t,)).fetchone()
-                    if row:
+                    if row and (raw_file_row is None or row["id"] != f"file:{t}"):
                         candidates.append(row["id"])
                 if raw_file_row is None:
                     candidates.append(f"file:{t}")

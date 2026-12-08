@@ -1321,17 +1321,18 @@ export function boot() {}
             self.assertIsNotNone(data)
             self.assertTrue(CG.is_repo_file(self.root, "api/lib/leverage/transitions/entries/claim.rb"))
 
-        # First call opens repo root (O_DIRECTORY | O_NOFOLLOW); every subsequent segment uses dir_fd + O_NOFOLLOW
+        # Root walk starts at `/` (O_DIRECTORY) and walks every subsequent segment via dir_fd + O_NOFOLLOW
+        # (allowing only macOS OS root aliases `/var`, `/tmp`, `/etc`). No full pathname is ever opened.
         self.assertGreaterEqual(len(seen_calls), 6)
-        root_abs = os.path.abspath(str(self.root))
+        darwin_alias_names = {p.name for p in CG._DARWIN_OS_ROOT_SYMLINKS}
         for path, flags, dir_fd in seen_calls:
             if dir_fd is None:
-                self.assertEqual(path, root_abs)
+                self.assertEqual(path, "/")
                 self.assertTrue(flags & os.O_DIRECTORY)
-                self.assertTrue(flags & os.O_NOFOLLOW)
             else:
                 self.assertNotIn("/", str(path))
-                self.assertTrue(flags & os.O_NOFOLLOW)
+                if str(path) not in darwin_alias_names:
+                    self.assertTrue(flags & os.O_NOFOLLOW)
 
         # Reject symlinked repository root cleanly (never follow replacement)
         with tempfile.TemporaryDirectory() as link_parent:
@@ -2182,7 +2183,8 @@ struct SwiftTestingSampleTests {
             for suf in ("", "-wal", "-shm", "-journal", ".lock"):
                 Path(str(priv_db) + suf).unlink(missing_ok=True)
 
-        # Rollback unlink failure after concurrent sidecar MUST raise RuntimeError (never swallow).
+        # Rollback unlink failure after concurrent sidecar MUST raise RuntimeError (never swallow),
+        # and a concurrent DB replacement during rollback MUST be restored losslessly.
         rb_fail_db = self.root / ".code-graph" / "rollback_fail.sqlite"
         rb_fail_db.parent.mkdir(parents=True, exist_ok=True)
         rb_sidecar = Path(str(rb_fail_db) + "-wal")
@@ -2194,7 +2196,7 @@ struct SwiftTestingSampleTests {
             return orig_link_rb(src, dst, *args, **kwargs)
 
         def fail_rb_unlink(name, *args, **kwargs):
-            if name == rb_fail_db.name:
+            if str(name).startswith(f".{rb_fail_db.name}.rollback-"):
                 raise OSError(errno.EACCES, "Permission denied")
             return orig_unlink_rb(name, *args, **kwargs)
 
@@ -2209,21 +2211,60 @@ struct SwiftTestingSampleTests {
         finally:
             rb_fail_db.unlink(missing_ok=True)
             rb_sidecar.unlink(missing_ok=True)
+            for leftover in rb_fail_db.parent.glob(f".{rb_fail_db.name}.rollback-*"):
+                leftover.unlink(missing_ok=True)
             Path(str(rb_fail_db) + ".lock").unlink(missing_ok=True)
+
+        # Publication rollback with a concurrent replacement DB: replacement MUST be restored intact.
+        rb_swap_db = self.root / ".code-graph" / "rollback_swap.sqlite"
+        rb_swap_sidecar = Path(str(rb_swap_db) + "-wal")
+        orig_rename_rb = os.rename
+
+        def link_inject_swap_sidecar(src, dst, *args, **kwargs):
+            rb_swap_sidecar.write_text("unrelated sidecar\n", encoding="utf-8")
+            return orig_link_rb(src, dst, *args, **kwargs)
+
+        def swap_before_rb_rename(src, dst, *args, **kwargs):
+            if src == rb_swap_db.name and str(dst).startswith(f".{rb_swap_db.name}.rollback-"):
+                alt = rb_swap_db.parent / "rb_alt_replacement.sqlite"
+                alt.write_bytes(b"precious replacement db\n")
+                os.replace(alt, rb_swap_db)
+            return orig_rename_rb(src, dst, *args, **kwargs)
+
+        try:
+            with (
+                unittest.mock.patch.object(os, "link", side_effect=link_inject_swap_sidecar),
+                unittest.mock.patch.object(os, "rename", side_effect=swap_before_rb_rename),
+            ):
+                with self.assertRaises(ValueError):
+                    CG.ensure_fresh(self.root, rb_swap_db)
+            self.assertTrue(rb_swap_db.exists())
+            self.assertEqual(rb_swap_db.read_bytes(), b"precious replacement db\n")
+        finally:
+            rb_swap_db.unlink(missing_ok=True)
+            rb_swap_sidecar.unlink(missing_ok=True)
+            for leftover in rb_swap_db.parent.glob(f".{rb_swap_db.name}.rollback-*"):
+                leftover.unlink(missing_ok=True)
+            Path(str(rb_swap_db) + ".lock").unlink(missing_ok=True)
 
         # Read-only cache directory works cleanly with --no-refresh using genuine mode=ro
         # (never immutable=1 on a writable filesystem), both with `.lock` present (via
-        # O_RDONLY LOCK_SH) and without `.lock`. An unreadable `.lock` raises PermissionError.
+        # O_RDONLY LOCK_SH) and without `.lock`. Uses DELETE mode so the test never depends
+        # on platform-specific WAL -shm persistence after connection close.
+        # Also verifies unreadable `.lock` raises PermissionError, FIFO `.lock` never hangs,
+        # and hard-linked `.lock` aliasing the DB inode is rejected.
         ro_dir = self.root / ".code-graph" / "ro_cache_dir"
         ro_dir.mkdir(parents=True, exist_ok=True)
         ro_db = ro_dir / "graph.sqlite"
         CG.ensure_fresh(self.root, ro_db)
-        # Open once in writable mode so SQLite initializes WAL -shm cleanly before chmod 0o500.
-        with CG.CodeGraphQuery(self.root, db_path=ro_db, refresh=False) as g_init:
-            self.assertGreater(len(g_init.search("claim_next_task")), 0)
+        c_del = sqlite3.connect(str(ro_db), isolation_level=None)
+        try:
+            self.assertEqual(c_del.execute("PRAGMA journal_mode = DELETE").fetchone()[0].lower(), "delete")
+        finally:
+            c_del.close()
+        ro_lock = Path(str(ro_db) + ".lock")
         try:
             # Unreadable existing `.lock` must raise PermissionError, never bypass LOCK_SH.
-            ro_lock = Path(str(ro_db) + ".lock")
             os.chmod(ro_lock, 0o000)
             try:
                 if hasattr(os, "geteuid") and os.geteuid() != 0:
@@ -2232,6 +2273,25 @@ struct SwiftTestingSampleTests {
             finally:
                 os.chmod(ro_lock, 0o600)
 
+            # FIFO at `.lock` must be rejected immediately (O_NONBLOCK), never hang.
+            ro_lock.unlink(missing_ok=True)
+            os.mkfifo(str(ro_lock))
+            try:
+                with self.assertRaises(ValueError):
+                    CG.open_db(ro_db)
+            finally:
+                ro_lock.unlink(missing_ok=True)
+
+            # Hard-linked `.lock` aliasing the DB inode must be refused without touching DB locks.
+            os.link(str(ro_db), str(ro_lock))
+            try:
+                with self.assertRaises(ValueError):
+                    CG.open_db(ro_db)
+            finally:
+                ro_lock.unlink(missing_ok=True)
+
+            # Restore normal regular `.lock` and test read-only dir with and without `.lock`.
+            ro_lock.write_bytes(b"")
             os.chmod(ro_dir, 0o500)
             res_ro = CG.ensure_fresh(self.root, ro_db, refresh=False)
             self.assertEqual(res_ro["action"], "skipped")
@@ -2251,12 +2311,14 @@ struct SwiftTestingSampleTests {
             ro_dir.rmdir()
 
     def test_pinned_root_anchors_git_and_direct_builder_rejects_symlink_root(self):
-        # Direct GraphBuilder must reject a symlinked root instead of resolving it first.
+        # Direct GraphBuilder must reject both a symlinked root and a `symlink/..` root.
         with tempfile.TemporaryDirectory() as link_parent:
             sym_root = Path(link_parent) / "sym_repo"
             os.symlink(str(self.root), str(sym_root))
             with self.assertRaises(ValueError):
                 CG.GraphBuilder(sym_root).build_full()
+            with self.assertRaises(ValueError):
+                CG.GraphBuilder(sym_root / "docs" / "..").build_full()
 
         # Pinning root_fd anchors both git and the scanner to the exact open directory inode
         # even if the root pathname is swapped to a different repo and restored.
@@ -2862,6 +2924,35 @@ struct SwiftTestingSampleTests {
         self.assertEqual(self.db.read_bytes(), replacement_bytes)
         self.db.unlink()
 
+        # Concurrent sidecar replacement racing between pre-stat and sidecar quarantine MUST
+        # restore the replacement WAL losslessly and refuse recovery!
+        self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
+        corrupt_st2 = os.lstat(self.db)
+        corrupt_inode2 = (corrupt_st2.st_dev, corrupt_st2.st_ino)
+        wal_path2 = Path(str(self.db) + "-wal")
+        wal_path2.write_bytes(b"old stale wal")
+        replacement_wal = self.root / ".code-graph" / "replacement_wal.tmp"
+        replacement_wal.write_bytes(b"committed replacement wal data")
+
+        def race_replace_wal_before_rename(src, dst, *args, **kwargs):
+            if src == self.db.name + "-wal" and str(dst).startswith(f".{self.db.name}-wal.recover-"):
+                os.replace(replacement_wal, wal_path2)
+            return orig_rename(src, dst, *args, **kwargs)
+
+        dst_fd2 = CG._open_parent_dir_fd(self.db.parent)
+        try:
+            with unittest.mock.patch.object(os, "rename", side_effect=race_replace_wal_before_rename):
+                with self.assertRaises(ValueError):
+                    CG._unlink_corrupt_cache_and_sidecars_pinned(dst_fd2, self.db.name, corrupt_inode2, self.db)
+        finally:
+            os.close(dst_fd2)
+        self.assertTrue(wal_path2.exists())
+        self.assertEqual(wal_path2.read_bytes(), b"committed replacement wal data")
+        self.assertTrue(self.db.exists())
+        wal_path2.unlink(missing_ok=True)
+        replacement_wal.unlink(missing_ok=True)
+        self.db.unlink(missing_ok=True)
+
         # (b) Explicit non-corruption sqlite_errorcode (e.g. SQLITE_ERROR=1) with "malformed"
         # in message text MUST NOT be classified as corrupt or deleted by --force.
         fake_err = sqlite3.DatabaseError("malformed database schema (bad_view)")
@@ -2946,11 +3037,14 @@ struct SwiftTestingSampleTests {
         _write(self.root, "claim_next_task", "plain file sharing operation name\n")
         # 2. Tracked root files `" edge_space.md "` AND `"edge_space.md"` must NOT collide:
         # requesting `" edge_space.md "` must seed ONLY `file: edge_space.md `, NOT `file:edge_space.md`.
+        # Also a file named `" op:claim_next_task "` must NOT hide `trace_operation(" op:claim_next_task ")`.
         endpoint_ws = " edge_space.md "
         trimmed_name = "edge_space.md"
+        op_ws_file = " op:claim_next_task "
         _write(self.root, endpoint_ws, "# Edge whitespace\nMentions FR-001.\n")
         _write(self.root, trimmed_name, "# Trimmed sibling\n")
-        subprocess.run(["git", "-C", str(self.root), "add", "claim_next_task", endpoint_ws, trimmed_name], check=True)
+        _write(self.root, op_ws_file, "file colliding with trimmed explicit op id\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "claim_next_task", endpoint_ws, trimmed_name, op_ws_file], check=True)
         subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "add colliding and endpoint-ws files"], check=True)
         CG.ensure_fresh(self.root, self.db, force=True)
 
@@ -2958,6 +3052,9 @@ struct SwiftTestingSampleTests {
             tr = g.trace_operation("claim_next_task")
             self.assertTrue(tr["found"])
             self.assertEqual(tr["operation"]["id"], "op:claim_next_task")
+            tr_ws = g.trace_operation(" op:claim_next_task ")
+            self.assertTrue(tr_ws["found"])
+            self.assertEqual(tr_ws["operation"]["id"], "op:claim_next_task")
             f_ins = g.inspect("file:claim_next_task")
             self.assertTrue(f_ins["found"])
             self.assertEqual(f_ins["node"]["kind"], "file")
