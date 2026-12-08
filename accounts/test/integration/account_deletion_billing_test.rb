@@ -1328,4 +1328,50 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     assert_equal :subscription_pending, AdminChange.delete!(session, @user, EMAIL)
     assert User.exists?(@user.id)
   end
+
+  test "a concurrent switch entering pending_update after the first list forces a re-list and refuses deletion" do
+    subscribe(cancel_at_period_end: true)
+    ending = subscription_object("sub_test_false", customer: "cus_test_false", plan: "plus",
+      cancel_at_period_end: true, period_end: PERIOD_END)
+    pending = ending.merge(pending_update: {
+      expires_at: 23.hours.from_now.to_i,
+      subscription_items: [{ id: "si_test_1", price: { id: StripeStub::PRICES.fetch("pro") } }]
+    })
+    calls = 0
+    list = stub_request(:get, %r{\A#{Regexp.escape(StripeStub::API)}/subscriptions\?.*\z}).to_return do
+      calls += 1
+      if calls == 1
+        # A concurrent switch commits Sync.apply! while the first list is
+        # running: sync_version advances while the local row still looks ending.
+        Billing::Sync.apply!(Stripe::Subscription.construct_from(pending))
+        stripe_json({ object: "list", url: "/v1/subscriptions", has_more: false, data: [ending] })
+      else
+        stripe_json({ object: "list", url: "/v1/subscriptions", has_more: false, data: [pending] })
+      end
+    end
+
+    delete_natively
+    assert_requested list, times: 2
+    assert_refused_as_running
+    assert_equal User::SUBSCRIPTION_RUNNING, response.parsed_body.fetch("error")
+    assert_equal 1, Subscription.sole.sync_version
+    assert_kept
+  end
+
+  test "repeated concurrent subscription syncs bound deletion retries and answer billing_unavailable" do
+    subscribe(cancel_at_period_end: true)
+    ending = subscription_object("sub_test_false", customer: "cus_test_false", plan: "plus",
+      cancel_at_period_end: true, period_end: PERIOD_END)
+    list = stub_request(:get, %r{\A#{Regexp.escape(StripeStub::API)}/subscriptions\?.*\z}).to_return do
+      Billing::Sync.apply!(Stripe::Subscription.construct_from(ending))
+      stripe_json({ object: "list", url: "/v1/subscriptions", has_more: false, data: [ending] })
+    end
+
+    delete_natively
+    assert_requested list, times: User::SUBSCRIPTION_LISTS
+    assert_response :service_unavailable
+    assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+    assert_equal User::BILLING_UNAVAILABLE, response.parsed_body.fetch("error")
+    assert_kept
+  end
 end

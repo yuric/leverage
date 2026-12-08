@@ -378,7 +378,7 @@ require a native session bearer of a verified, enabled account.
 | `POST /subscription/review` | Native bearer, operation and optional offered plan | 200 with the quoted price, effective date, proration, `charged_now` and review token |
 | `POST /subscription/confirm` | Native bearer and review token | 200 with the refreshed subscription, 402 when an upgrade's charge did not go through, or 409 if the reviewed terms changed |
 | `POST /subscription/plan` | `plan`: an offered catalog key | 200 with `subscription`, on the new plan, or 402 when an upgrade's charge did not go through |
-| `POST /subscription/cancel` | Native session bearer | 200 with `subscription`, set to end with its paid period |
+| `POST /subscription/cancel` | Native session bearer | 200 with `subscription`, set to end with its paid period, or 409 `upgrade_pending` while an unpaid upgrade is pending |
 | `POST /stripe/webhook` | Stripe's signed event | 200 |
 | `GET /subscription/return` | None | The page Stripe sends the browser back to |
 

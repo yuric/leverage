@@ -1231,6 +1231,7 @@ struct SubscriptionPageModelTests {
             (true, SubscriptionCopy.upgradeNeedsAuthenticationNoInvoice),
         ] {
             let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+            rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
             let terms = try Self.resumeReview()
             rig.service.reviewAnswer.value = { _, _ in terms }
             rig.service.confirmAnswer.value = { _ in
@@ -1248,6 +1249,7 @@ struct SubscriptionPageModelTests {
         // payInvoice does nothing after sign-out, and clears invoiceURL if the browser fails to open.
         let invoice = URL(string: "https://invoice.stripe.com/i/made_up_4")!
         let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
         let terms = try Self.resumeReview()
         rig.service.reviewAnswer.value = { _, _ in terms }
         rig.service.confirmAnswer.value = { _ in
@@ -1267,6 +1269,71 @@ struct SubscriptionPageModelTests {
         await rig.page.retry()
         #expect(rig.opened.value == [invoice, invoice])
         #expect(rig.page.failure == nil)
+    }
+
+    @Test("an unpaid upgrade banner clears on loadOnOpen after the subscription changes while the view is unmounted")
+    func upgradeNotPaidClearsOnLoadOnOpen() async throws {
+        let invoice = URL(string: "https://invoice.stripe.com/i/made_up_5")!
+        let terms = try Self.resumeReview()
+
+        // Case 1: background refresh updated the snapshot to Pro while unmounted;
+        // loadOnOpen clears the failure immediately even if its own refresh fails.
+        do {
+            let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+            rig.service.reviewAnswer.value = { _, _ in terms }
+            rig.service.confirmAnswer.value = { _ in
+                throw SubscriptionServiceError.upgradeNotPaid(needsAuthentication: false, invoice: invoice)
+            }
+            rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+            await rig.page.review(.change, plan: .pro)
+            await rig.page.confirmReview()
+            #expect(rig.page.failure == .upgradeDeclined && rig.page.invoiceURL == invoice)
+
+            // Snapshot updates to Pro while SubscriptionView is unmounted (no onChange/noteSubscription).
+            rig.service.answer(.active(plan: .pro, renewsOn: Self.renews))
+            await rig.subscription.refresh()
+            #expect(rig.page.failure == .upgradeDeclined && rig.page.invoiceURL == invoice)
+
+            rig.service.answer.value = .failure(SubscriptionServiceError.unreachable)
+            await rig.page.loadOnOpen()
+            #expect(rig.page.failure == nil && rig.page.invoiceURL == nil && !rig.page.offersPaymentFix)
+        }
+
+        // Case 2: subscription was still Plus on mount, and loadOnOpen's refresh brings Pro.
+        do {
+            let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+            rig.service.reviewAnswer.value = { _, _ in terms }
+            rig.service.confirmAnswer.value = { _ in
+                throw SubscriptionServiceError.upgradeNotPaid(needsAuthentication: true, invoice: invoice)
+            }
+            rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+            await rig.page.review(.change, plan: .pro)
+            await rig.page.confirmReview()
+            #expect(rig.page.failure == .upgradeNeedsAuthentication && rig.page.invoiceURL == invoice)
+
+            rig.service.answer(.active(plan: .pro, renewsOn: Self.renews))
+            await rig.page.loadOnOpen()
+            #expect(rig.page.failure == nil && rig.page.invoiceURL == nil && !rig.page.offersPaymentFix)
+        }
+    }
+
+    @Test("an unpaid upgrade whose immediate post-402 refresh already shows the upgraded plan clears failure and invoiceURL")
+    func upgradeNotPaidClearsWhenImmediateRefreshShowsNewState() async throws {
+        let invoice = URL(string: "https://invoice.stripe.com/i/made_up_6")!
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        let terms = try Self.resumeReview()
+        rig.service.reviewAnswer.value = { _, _ in terms }
+        rig.service.confirmAnswer.value = { _ in
+            throw SubscriptionServiceError.upgradeNotPaid(needsAuthentication: false, invoice: invoice)
+        }
+        // The refresh immediately after 402 already returns the upgraded Pro state.
+        rig.service.answer(.active(plan: .pro, renewsOn: Self.renews))
+
+        await rig.page.review(.change, plan: .pro)
+        await rig.page.confirmReview()
+        #expect(rig.subscription.state == .active(plan: .pro, renewsOn: Self.renews))
+        #expect(rig.page.sheet == nil)
+        #expect(rig.page.failure == nil && rig.page.invoiceURL == nil && !rig.page.offersPaymentFix)
     }
 
     @Test("an ending plan reviews the actual price and requires confirmation to restart renewal")

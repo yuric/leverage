@@ -235,7 +235,7 @@ available.
 - [x] A client of the service at the account host with the native session
   bearer: the state read with the payment method summary of FR-016, kept
   in `subscription-accounts-v3.json`; Checkout, Cancel and the portal; each refusal
-  told apart (401, 409, the service's own 502 and 503, a proxy's 5xx).
+  told apart (401, 402, 409, the service's own 502 and 503, a proxy's 5xx).
   Stripe's page URLs go to the browser and into no log.
 - [x] The plans, the Subscribe sheet, Checkout in the default browser, the
   waiting sheet with Open checkout again and Cancel, and "You're on
@@ -253,7 +253,8 @@ available.
   plan, Paid and View, which opens Stripe's invoice page (FR-012, FR-013).
   When they cannot be read, View receipts opens the portal's own list.
 - [x] A plan change applied from the plan the owner chose (FR-014), with
-  no Stripe page.
+  no Stripe page; an upgrade whose payment fails or needs authentication
+  links to Stripe's invoice page (ADR 0053).
 - [x] Cancel at the end of the period from the app's own question (FR-015),
   with no Stripe page.
 - [ ] Checked by a person in the running app, and the sandbox checks below.

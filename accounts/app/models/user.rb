@@ -117,8 +117,8 @@ class User < ApplicationRecord
   # when the password changed or the session ended since.
   def self.delete_confirmed(user_session, digest)
     user = user_session.user
-    deleting(user) do |listed|
-      delete_now(user, listed: listed) do |locked|
+    deleting(user) do |listed_snapshot|
+      delete_now(user, listed_snapshot: listed_snapshot) do |locked|
         next false unless locked.password_digest == digest && UserSession.exists?(user_session.id)
         locked.last_usable_admin? ? :last_admin : true
       end
@@ -128,32 +128,40 @@ class User < ApplicationRecord
   end
 
   CHECKOUT_CLOSES = 2
+  SUBSCRIPTION_LISTS = 3
+  SubscriptionsUnlisted = Data.define(:snapshot)
 
   # Runs a deletion step until it no longer finds an open Checkout Session
-  # and Stripe has listed the owner's subscriptions. The step is given
-  # whether Stripe has listed them in this deletion, and passes it to
-  # delete_now. Between steps the session is expired, or the subscriptions
-  # listed, in Stripe with no lock held, so a slow Stripe never holds up
-  # admin actions, other deletions or the account's own row. A payment that
-  # won the race shows as a subscription, which the next step refuses.
+  # and Stripe has listed the owner's subscriptions for the current local
+  # subscription snapshot. The step is given the last listed subscription
+  # snapshot, and passes it to delete_now. Between steps the session is
+  # expired, or the subscriptions listed, in Stripe with no lock held, so a
+  # slow Stripe never holds up admin actions, other deletions or the
+  # account's own row. A payment or concurrent upgrade that won the race
+  # either shows in Stripe or changes the subscription snapshot so Stripe
+  # is listed again, up to SUBSCRIPTION_LISTS times.
   # Returns the step's outcome, :subscription_running when Stripe lists a
   # subscription it would still charge, or :billing_unavailable when Stripe
-  # fails or a session is still open after CHECKOUT_CLOSES expiries, or
+  # fails, a session is still open after CHECKOUT_CLOSES expiries, or the
+  # subscription snapshot keeps changing after SUBSCRIPTION_LISTS lists, or
   # :checkout_live when that session is a live one this service's sandbox
   # key cannot expire.
   def self.deleting(user)
-    listed = false
+    listed_snapshot = nil
     closes = 0
+    lists = 0
     loop do
-      outcome = yield(listed)
+      outcome = yield(listed_snapshot)
       if outcome == :checkout_open && closes < CHECKOUT_CLOSES
         closes += 1
         Billing::Checkout.close(user)
-      elsif outcome == :subscriptions_unlisted && !listed
+        listed_snapshot = nil
+      elsif outcome.is_a?(SubscriptionsUnlisted) && lists < SUBSCRIPTION_LISTS
+        lists += 1
         Billing::Checkout.refuse_billed!(user)
-        listed = true
+        listed_snapshot = outcome.snapshot
       else
-        return %i[checkout_open subscriptions_unlisted].include?(outcome) ? unavailable(user) : outcome
+        return outcome == :checkout_open || outcome.is_a?(SubscriptionsUnlisted) ? unavailable(user) : outcome
       end
     end
   rescue Billing::Checkout::Running
@@ -174,42 +182,48 @@ class User < ApplicationRecord
   # is open, for deleting to expire it and try again, and
   # :checkout_elsewhere while one of the sandbox, which a live service
   # cannot expire, may still be paid. The account's row records one
-  # subscription per environment, so unless Stripe has listed every
-  # subscription of the owner's Customer in this deletion (listed, by
-  # deleting), it returns :subscriptions_unlisted for deleting to list them.
-  def self.delete_now(user, by_admin: false, listed: false)
+  # subscription per environment (and does not store pending_update), so
+  # unless Stripe has listed every subscription of the owner's Customer for
+  # this exact subscription snapshot (listed_snapshot, by deleting), it
+  # returns SubscriptionsUnlisted for deleting to list them.
+  def self.delete_now(user, by_admin: false, listed_snapshot: nil)
     with_admin_access_lock do
       user.with_lock do
-        precondition = yield(user)
-        next precondition unless precondition == true
-        # Billing sync takes the same row lock, so no subscription changes
-        # between this check and the delete.
-        # A row that is only incomplete answers :subscription_pending, the
-        # same refusal with words for a first payment not yet made.
-        billed = user.billed_subscriptions
-        next billed.all? { |row| row.status == "incomplete" } ? :subscription_pending : :subscription_running if billed.any?
-        # A service not on live keys cannot list a live Customer's
-        # subscriptions, so the deletion waits for live keys, as for a live
-        # Checkout it cannot close.
-        next :checkout_live if !Billing.livemode? && StripeCustomer.exists?(user_id: user.id, livemode: true)
-        # Checkout creation also takes the row lock, so no session opens
-        # between this check and the delete: none can start a subscription
-        # that no account here knows of. A request Stripe may have answered
-        # with a session counts as one.
-        next :checkout_open if Billing::Checkout.unsettled?(user)
-        # A live service cannot expire a sandbox session, so its rows are
-        # kept until Stripe has ended it.
-        next :checkout_elsewhere if Billing::Checkout.sandbox_open_until(user)
-        next :subscriptions_unlisted if !listed && StripeCustomer.current_environment.exists?(user_id: user.id)
+        uncached do
+          precondition = yield(user)
+          next precondition unless precondition == true
+          # Billing sync takes the same row lock, so no subscription changes
+          # between this check and the delete.
+          # A row that is only incomplete answers :subscription_pending, the
+          # same refusal with words for a first payment not yet made.
+          billed = user.billed_subscriptions
+          next billed.all? { |row| row.status == "incomplete" } ? :subscription_pending : :subscription_running if billed.any?
+          # A service not on live keys cannot list a live Customer's
+          # subscriptions, so the deletion waits for live keys, as for a live
+          # Checkout it cannot close.
+          next :checkout_live if !Billing.livemode? && StripeCustomer.exists?(user_id: user.id, livemode: true)
+          # Checkout creation also takes the row lock, so no session opens
+          # between this check and the delete: none can start a subscription
+          # that no account here knows of. A request Stripe may have answered
+          # with a session counts as one.
+          next :checkout_open if Billing::Checkout.unsettled?(user)
+          # A live service cannot expire a sandbox session, so its rows are
+          # kept until Stripe has ended it.
+          next :checkout_elsewhere if Billing::Checkout.sandbox_open_until(user)
+          if StripeCustomer.current_environment.exists?(user_id: user.id)
+            snapshot = user.subscriptions.order(:id).pluck(:id, :sync_version, :updated_at)
+            next SubscriptionsUnlisted.new(snapshot: snapshot) unless listed_snapshot == snapshot
+          end
 
-        AccountDeletionNotice.create!(email_address: user.email_address, available_at: Time.current, by_admin: by_admin)
-        # The account's apps go too: the worker sends this teardown request
-        # until the hosting service confirms it (FR-185).
-        HostingRequest.teardown(user)
-        user.destroy!
-        # The record a database restore cannot take back.
-        AccountDeletionLog.record(user.id)
-        :deleted
+          AccountDeletionNotice.create!(email_address: user.email_address, available_at: Time.current, by_admin: by_admin)
+          # The account's apps go too: the worker sends this teardown request
+          # until the hosting service confirms it (FR-185).
+          HostingRequest.teardown(user)
+          user.destroy!
+          # The record a database restore cannot take back.
+          AccountDeletionLog.record(user.id)
+          :deleted
+        end
       end
     end
   rescue ActiveRecord::RecordNotFound

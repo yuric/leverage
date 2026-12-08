@@ -256,7 +256,9 @@ final class SubscriptionPageModel {
     /// What the page reads when it opens: the subscription and the plans,
     /// so a change of plan features shows there at once (FR-197).
     func loadOnOpen() async {
+        noteSubscription()
         await subscription.refresh()
+        noteSubscription()
         await loadPlans()
     }
 
@@ -599,6 +601,7 @@ final class SubscriptionPageModel {
         isWorking = true
         defer { isWorking = false }
         clearFailure()
+        let stateBefore = subscription.state
         do {
             let client = try client ?? session()
             // Its place among the requests is where it was sent.
@@ -623,8 +626,9 @@ final class SubscriptionPageModel {
             sheet = nil
             failure = SubscriptionCopy.failure(.upgradeNotPaid(needsAuthentication: needsAuthentication, invoice: invoice))
             invoiceURL = invoice
+            unpaidUpgradeState = stateBefore
             await subscription.refresh()
-            if offersPaymentFix { unpaidUpgradeState = subscription.state }
+            noteSubscription()
         } catch {
             fail(error, retry: call)
         }

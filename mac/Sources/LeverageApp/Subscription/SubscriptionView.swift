@@ -48,7 +48,7 @@ struct SubscriptionContent: View {
         .task(id: isWaiting) {
             if isWaiting { await model.waitForPayment() }
         }
-        .onChange(of: model.subscription.snapshot) { _, _ in model.noteSubscription() }
+        .onChange(of: model.subscription.snapshot, initial: true) { _, _ in model.noteSubscription() }
         .task(id: model.receiptsKey) { await model.loadReceipts() }
     }
 
