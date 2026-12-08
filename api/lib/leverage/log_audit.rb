@@ -946,6 +946,8 @@ module Leverage
           InboxItem.exists?(workspace_id: event.workspace_id, about_kind: "task", about_id: event.task_id,
             id: opener.subject_id, kind: opener.payload["kind"])
       end
+      return wait_cancelled_revision?(event, events) if event.type == "inbox.revised"
+      return wait_cancelled_withdrawal?(event, events) if event.type == "job.withdrawn" && wait_cancelled_job?(event)
       return Directing.automatic_resolution?(event, events, states) if Directing.automatic_resolution_event?(event)
       return project_pause_hold?(event, events) if event.type == "hold.opened"
 
@@ -964,6 +966,32 @@ module Leverage
         hold.task_id == event.task_id && hold.project_id == event.project_id && event.seq < hold.seq &&
           project_pause_hold?(hold, events, before: withdrawal.seq)
       end
+    end
+
+    # A cancel revises the waiting task's wait_cancelled item (ADR 0047). Only
+    # that item, and only when this group's task.cancelled caused the revision.
+    def wait_cancelled_revision?(event, events)
+      return false unless event.subject_kind == "inbox_item" && event.subject_id
+
+      cause = events.find { |other| other.id == event.cause_id }
+      cause&.type == "task.cancelled" && cause.command_id == event.command_id && cause.seq < event.seq &&
+        InboxItem.exists?(workspace_id: event.workspace_id, id: event.subject_id, about_kind: "task",
+          about_id: event.task_id, kind: WaitCancelled::ITEM)
+    end
+
+    def wait_cancelled_job?(event)
+      event.subject_kind == "job" && event.subject_id &&
+        Job.exists?(workspace_id: event.workspace_id, id: event.subject_id, kind: SolutionJobs::KIND,
+          target_kind: "inbox_item", task_id: event.task_id)
+    end
+
+    # The withdrawal of that item's solution job, caused by the revision.
+    def wait_cancelled_withdrawal?(event, events)
+      revision = events.find { |other| other.id == event.cause_id }
+      return false unless revision&.type == "inbox.revised" && revision.seq < event.seq &&
+        wait_cancelled_revision?(revision, events)
+
+      Job.exists?(workspace_id: event.workspace_id, id: event.subject_id, target_id: revision.subject_id)
     end
 
     def claim_withdrawal?(event)

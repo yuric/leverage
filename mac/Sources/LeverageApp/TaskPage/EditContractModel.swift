@@ -128,6 +128,18 @@ final class EditContractModel {
     }
 
     var allowsBlockedTag: Bool { TagDraft.allowsBlocked(page.task.state) }
+    var allowsWaitTag: Bool { TagDraft.allowsWait(page) }
+
+    /// The kinds the picker of a tag in the form offers; its own kind stays one.
+    func kindChoices(for tag: TagDraft) -> [TagKind] {
+        TagDraft.kindChoices(
+            current: tag.input.kind, namesTask: tag.title != nil, allowsBlocked: allowsBlockedTag, allowsWait: allowsWaitTag)
+    }
+
+    /// The kinds offered for a tag about to be added.
+    func newTagKindChoices(namingTask: Bool) -> [TagKind] {
+        TagDraft.kindChoices(current: nil, namesTask: namingTask, allowsBlocked: allowsBlockedTag, allowsWait: allowsWaitTag)
+    }
 
     var isBusy: Bool { state == .saving }
 

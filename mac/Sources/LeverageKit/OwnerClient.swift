@@ -362,6 +362,10 @@ extension OwnerClient {
         try await transport.command(action.operation, path: action.path(taskID: taskID), body: action, key: key)
     }
 
+    public func removeWait(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(.removeWait, path: ["id": taskID.contractString], key: key)
+    }
+
     public func offerTaskAgain(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
         try await transport.command(.offerTaskAgain, path: ["id": taskID.contractString], key: key)
     }

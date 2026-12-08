@@ -187,7 +187,7 @@ struct AddTaskFields: View {
                             .disabled(!model.canChooseLabels)
                     }
                 }
-                ContractTagFields(tags: $model.tags, api: model.api)
+                ContractTagFields(tags: $model.tags, api: model.api, allowsWait: model.waitTagsOffered)
                 WorkReferenceField(reference: $model.workReference, projectID: model.projectID)
         }
         .onChange(of: projects, initial: true) { _, projects in model.updateProjects(projects) }

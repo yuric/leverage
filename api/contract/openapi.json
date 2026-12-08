@@ -10527,6 +10527,85 @@
         }
       }
     },
+    "/v1/owner/tasks/{id}/remove-wait": {
+      "post": {
+        "operationId": "remove_wait",
+        "summary": "Removes the open Wait tags of a task that name a cancelled task (FR-224).",
+        "tags": [
+          "owner"
+        ],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": [
+          "remove_wait"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "security": [
+          {
+            "ownerSession": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletedOutcome"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusedOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}
+          }
+        }
+      }
+    },
     "/v1/helper/tasks/{id}/snapshot": {
       "post": {
         "operationId": "record_work_snapshot",
@@ -12669,7 +12748,8 @@
               "reply",
               "dismiss",
               "other",
-              "try_again"
+              "try_again",
+              "remove_wait"
             ]
           },
           "shown_values": {"$ref": "#/components/schemas/SolutionValues"}
@@ -12723,7 +12803,8 @@
               "reply",
               "dismiss",
               "other",
-              "try_again"
+              "try_again",
+              "remove_wait"
             ]
           },
           "text": {"type": "string", "minLength": 1, "pattern": "\\S"},
@@ -12798,7 +12879,8 @@
               "build_unavailable",
               "deploy_failed",
               "app_change_failed",
-              "no_image_tool"
+              "no_image_tool",
+              "wait_cancelled"
             ]
           },
           "detail": {"anyOf": [{"type": "string"}, {"type": "null"}]},
@@ -12936,7 +13018,8 @@
               "reply",
               "dismiss",
               "other",
-              "try_again"
+              "try_again",
+              "remove_wait"
             ]
           },
           "reason": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 500},
@@ -12949,7 +13032,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "kind": {"type": "string", "enum": ["blocked", "warning"]},
+          "kind": {"type": "string", "enum": ["blocked", "warning", "wait"]},
           "target_task_id": {"type": "string", "format": "uuid"},
           "statement": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 200}
         },
@@ -12963,7 +13046,7 @@
         "properties": {
           "id": {"type": "string", "format": "uuid"},
           "task_id": {"type": "string", "format": "uuid"},
-          "kind": {"type": "string", "enum": ["blocked", "warning"]},
+          "kind": {"type": "string", "enum": ["blocked", "warning", "wait"]},
           "target_task_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
           "statement": {
             "anyOf": [
@@ -13924,7 +14007,7 @@
         "additionalProperties": false,
         "properties": {
           "revision": {"type": "integer", "minimum": 1},
-          "kind": {"type": "string", "enum": ["blocked", "warning"]}
+          "kind": {"type": "string", "enum": ["blocked", "warning", "wait"]}
         },
         "required": ["revision", "kind"],
         "examples": [{"revision": 1, "kind": "blocked"}]
@@ -14306,7 +14389,7 @@
                   "properties": {
                     "id": {"type": "string", "format": "uuid"},
                     "revision": {"type": "integer", "minimum": 1},
-                    "kind": {"type": "string", "enum": ["blocked", "warning"]}
+                    "kind": {"type": "string", "enum": ["blocked", "warning", "wait"]}
                   }
                 }
               ]
@@ -14485,6 +14568,7 @@
           "save_view",
           "remove_view",
           "offer_blocked_task_again",
+          "remove_wait",
           "install_default_views",
           "mark_access_response_read",
           "report_mention_limit",
@@ -21259,7 +21343,8 @@
               "build_unavailable",
               "deploy_failed",
               "app_change_failed",
-              "no_image_tool"
+              "no_image_tool",
+              "wait_cancelled"
             ]
           },
           "about_kind": {
@@ -21324,7 +21409,8 @@
                 "reply",
                 "dismiss",
                 "other",
-                "try_again"
+                "try_again",
+                "remove_wait"
               ]
             }
           },
@@ -21416,7 +21502,8 @@
                   "reply",
                   "dismiss",
                   "other",
-                  "try_again"
+                  "try_again",
+                  "remove_wait"
                 ]
               },
               {"type": "null"}
@@ -22728,6 +22815,10 @@
           "blocked_release_seat_ids": {
             "type": "array", "uniqueItems": true, "items": {"type": "string", "format": "uuid"},
             "description": "The complete current set of agents excluded by blocked releases, for the owner's Offer again command."
+          },
+          "wait_tags_offered": {
+            "type": "boolean",
+            "description": "Present and true only while this server accepts new Wait tags (FR-222); open Wait tags show whatever it says."
           },
           "inverse_tags": {"type": "array", "items": {"$ref": "#/components/schemas/OwnerTaskTag"}},
           "labels": {
@@ -24336,6 +24427,10 @@
             "items": {
               "$ref": "#/components/schemas/RuleWithVersion"
             }
+          },
+          "wait_tags_offered": {
+            "type": "boolean",
+            "description": "Present and true only while this server accepts new Wait tags (FR-222); Add task reads it."
           }
         },
         "required": [
@@ -29600,7 +29695,8 @@
               "build_unavailable",
               "deploy_failed",
               "app_change_failed",
-              "no_image_tool"
+              "no_image_tool",
+              "wait_cancelled"
             ]
           },
           "opened": {

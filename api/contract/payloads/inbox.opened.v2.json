@@ -33,7 +33,8 @@
         "build_unavailable",
         "deploy_failed",
         "app_change_failed",
-        "no_image_tool"
+        "no_image_tool",
+        "wait_cancelled"
       ]
     }
   },

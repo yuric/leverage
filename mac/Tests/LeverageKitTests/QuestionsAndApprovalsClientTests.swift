@@ -92,6 +92,7 @@ struct QuestionsAndApprovalsClientTests {
                 key: key)
         },
         .owner("offer_task_again") { _ = try await $0.offerTaskAgain(taskID: taskID, key: key) },
+        .owner("remove_wait") { _ = try await $0.removeWait(taskID: taskID, key: key) },
         .owner("grant_access") { _ = try await $0.grantAccess(taskID: taskID, key: key) },
         .owner("delete_task_content") { _ = try await $0.deleteTaskContent(taskID: taskID, key: key) },
         .owner("answer_question") {

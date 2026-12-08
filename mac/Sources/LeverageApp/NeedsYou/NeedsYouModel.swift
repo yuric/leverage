@@ -510,6 +510,9 @@ final class NeedsYouModel {
         case .waive(let id):
             await run(on: rowID, command: .waiveAction, subject: id) { try await self.api.waiveAction(actionID: id, key: $0) }
         case .tryAgain: await tryAgain(row)
+        case .removeWait:
+            guard let id = row.taskID else { return }
+            await run(on: rowID, command: .removeWait, subject: id) { try await self.api.removeWait(taskID: id, key: $0) }
         case .offerAgain:
             guard let id = row.taskID else { return }
             await run(on: rowID, command: .offerTaskAgain, subject: id) { try await self.api.offerTaskAgain(taskID: id, key: $0) }

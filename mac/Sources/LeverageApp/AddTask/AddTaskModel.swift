@@ -96,6 +96,8 @@ final class AddTaskModel {
 
     private(set) var acceptanceCriteriaRuleOn = false
     private(set) var providerRuleOn = false
+    /// Whether the server accepts new Wait tags (FR-222), read with the rules.
+    private(set) var waitTagsOffered = false
 
     private var selectedProjectID: UUID?
     @ObservationIgnored private var projects: [Project] = []
@@ -199,6 +201,7 @@ final class AddTaskModel {
         acceptanceCriteriaRuleOn = list.rules.contains { $0.rule.key == Self.acceptanceCriteriaKey && $0.rule.enabled }
         providerRuleOn = list.rules.contains { $0.rule.key == Self.providerRuleKey && $0.rule.enabled }
         agentActionsEnabled = list.agentActionsEnabled == true
+        waitTagsOffered = list.waitTagsOffered
     }
 
     /// Whether the server's agent actions switch is on, from the rules read;

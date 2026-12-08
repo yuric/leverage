@@ -56,6 +56,11 @@ ACCEPTED_THROUGH = "b7085327cb17b6c9f6f29891354c55d585dd5fb6"
 # after the newer migrations already on main; add a removal only after checking
 # what a database that ran it needs.
 ACCEPTED_STEPS = (
+    # #458 merged main into its branch: main's board read migration arrives in
+    # that merge, and the Wait migration, which never reached main, moved to
+    # 20261207130000 above it (it creates no table the board read touches).
+    ("api/db/migrate/20261207120000_add_board_read_to_seats.rb", "c9f4f20105e7e32925a0a8f6645f35fe745117cc"),
+    ("api/db/migrate/20261207120000_allow_wait_task_tags.rb", "c9f4f20105e7e32925a0a8f6645f35fe745117cc"),
     # PR #470 renumbered its own migration above #472's while merging main into
     # its branch; the old version never reached main, so no database built from
     # main ran it.

@@ -22,7 +22,7 @@ module Leverage
         snapshot_failed deploy_failed app_change_failed reclaimed_task_waiting
         account_signed_out token_stopped limit_with_no_reset_time task_budget_reached
         project_budget_reached orchestrator_offline agent_tasks_at_limit agent_restart_failed
-        subscription_payment_failed agent_mentioned_you
+        subscription_payment_failed agent_mentioned_you wait_cancelled
       ].freeze
 
       PAGE_SIZE = 500

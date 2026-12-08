@@ -230,6 +230,12 @@ public struct TaskPage: Codable, Equatable, Sendable {
     public var tags: [OwnerTaskTag]?
     public let delegation: TaskDelegation?
     public var blockedReleaseSeatIDs: [UUID]?
+    /// Whether the server offers new Wait tags (FR-222). An older server omits it.
+    public var waitTagsOffered: Bool {
+        get { storedWaitTagsOffered ?? false }
+        set { storedWaitTagsOffered = newValue }
+    }
+    private var storedWaitTagsOffered: Bool?
     public var inverseTags: [OwnerTaskTag]?
     public let task: TaskSummary
     public let criteria: [Criterion]
@@ -286,8 +292,9 @@ public struct TaskPage: Codable, Equatable, Sendable {
         ruleChecks: [RuleCheckRow] = [], pending: PendingState? = nil, draft: DraftState = .none,
         anyActionStarted: Bool = false, comments: [TaskComment] = [], liveApp: LiveApp? = nil,
         mentions: [OwnerMentionStatus] = [], delegation: TaskDelegation? = nil, labels: [WorkspaceLabel] = [],
-        runs: [TaskRun] = []
+        runs: [TaskRun] = [], waitTagsOffered: Bool = false
     ) {
+        self.storedWaitTagsOffered = waitTagsOffered
         self.task = task
         self.storedRuns = runs
         self.storedLabels = labels
@@ -321,6 +328,7 @@ public struct TaskPage: Codable, Equatable, Sendable {
         case tags, delegation
         case storedLabels = "labels"
         case blockedReleaseSeatIDs = "blocked_release_seat_ids"
+        case storedWaitTagsOffered = "wait_tags_offered"
         case inverseTags = "inverse_tags"
         case task, criteria, actions, questions, holds, reviews, events, names, steps, pending, draft
         case liveApp = "live_app"

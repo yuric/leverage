@@ -45,6 +45,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
     case itemAgentTaskIncomplete, itemAgentTasksAtLimit, itemAgentRestartFailed, itemReclaimedTask
     case itemSubscription, itemSnapshotFailed, itemBuildUnavailable, itemDeployFailed, itemAppChangeFailed, itemAgentMentionedYou
     case itemNoImageTool
+    case itemWaitCancelled
 
     // Criteria (FR-160).
     case criteria, onCriterion, unattributed, byAgent, agentBuild, reviewCriterion, reworkHeading, reworkTry
@@ -246,6 +247,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .itemDeployFailed: "Deploys that failed"
         case .itemAppChangeFailed: "Live app changes that failed"
         case .itemNoImageTool: "Picture tasks waiting for an image tool"
+        case .itemWaitCancelled: "Tasks waiting for a cancelled task"
 
         case .criteria: "Criteria"
         case .onCriterion: "Building on a criterion"
@@ -485,6 +487,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .deployFailed: .itemDeployFailed
         case .appChangeFailed: .itemAppChangeFailed
         case .noImageTool: .itemNoImageTool
+        case .waitCancelled: .itemWaitCancelled
         }
     }
 

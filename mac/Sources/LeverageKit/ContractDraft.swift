@@ -225,6 +225,25 @@ public struct TagDraft: Identifiable, Equatable, Sendable {
     public static func allowsBlocked(_ state: TaskState) -> Bool {
         [.ideas, .backlog, .ready, .working].contains(state)
     }
+
+    /// Whether the editors offer the Wait kind for a new tag or a change: the
+    /// server offers it and the task is in Ideas, Backlog or Ready with no
+    /// holder (FR-222). Open Wait tags that already exist show either way.
+    public static func allowsWait(_ page: TaskPage) -> Bool {
+        page.waitTagsOffered && [.ideas, .backlog, .ready].contains(page.task.state) && page.task.holderSeatID == nil
+    }
+
+    /// The kinds a picker offers for a tag of `current` kind (nil for a new
+    /// tag). A tag's own kind always stays a choice, so a Wait tag that exists
+    /// is never hidden; Wait is offered otherwise only for a tag that names a task.
+    public static func kindChoices(
+        current: TagKind?, namesTask: Bool, allowsBlocked: Bool, allowsWait: Bool
+    ) -> [TagKind] {
+        var kinds: [TagKind] = [.warning]
+        if allowsBlocked || current == .blocked { kinds.append(.blocked) }
+        if current == .wait || (allowsWait && namesTask) { kinds.append(.wait) }
+        return kinds
+    }
 }
 
 extension CommandOutcome {
