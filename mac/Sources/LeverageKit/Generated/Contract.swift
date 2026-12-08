@@ -146,6 +146,7 @@ public enum CommandName: String, Codable, CaseIterable, Sendable {
     case saveView = "save_view"
     case removeView = "remove_view"
     case offerBlockedTaskAgain = "offer_blocked_task_again"
+    case removeWait = "remove_wait"
     case installDefaultViews = "install_default_views"
     case markAccessResponseRead = "mark_access_response_read"
     case reportMentionLimit = "report_mention_limit"
@@ -461,6 +462,7 @@ public enum NeedsYouItem: String, Codable, CaseIterable, Sendable {
     case deployFailed = "deploy_failed"
     case appChangeFailed = "app_change_failed"
     case noImageTool = "no_image_tool"
+    case waitCancelled = "wait_cancelled"
 }
 
 /// registry.json `credential_providers`.
@@ -762,6 +764,7 @@ public enum InboxChoice: String, Codable, CaseIterable, Sendable {
     case dismiss
     case other
     case tryAgain = "try_again"
+    case removeWait = "remove_wait"
 }
 
 /// registry.json `lists.inbox_states`.
@@ -1019,6 +1022,7 @@ public enum StepSubjectKind: String, Codable, CaseIterable, Sendable {
 public enum TagKind: String, Codable, CaseIterable, Sendable {
     case blocked
     case warning
+    case wait
 }
 
 /// registry.json `lists.tag_resolution_sources`.
@@ -1307,6 +1311,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case removeView = "remove_view"
     case getInboxNavigation = "get_inbox_navigation"
     case offerBlockedTaskAgain = "offer_blocked_task_again"
+    case removeWait = "remove_wait"
     case recordWorkSnapshot = "record_work_snapshot"
     case reportSnapshotFailed = "report_snapshot_failed"
     case recordImageDigest = "record_image_digest"
@@ -1488,6 +1493,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .removeView: return (.post, "/v1/owner/views/{id}/remove", .owner, .owner)
         case .getInboxNavigation: return (.get, "/v1/owner/inbox/{id}/navigation", .owner, .owner)
         case .offerBlockedTaskAgain: return (.post, "/v1/owner/tasks/{id}/offer-blocked-again", .owner, .owner)
+        case .removeWait: return (.post, "/v1/owner/tasks/{id}/remove-wait", .owner, .owner)
         case .recordWorkSnapshot: return (.post, "/v1/helper/tasks/{id}/snapshot", .helper, .helper)
         case .reportSnapshotFailed: return (.post, "/v1/helper/tasks/{id}/snapshot-failed", .helper, .helper)
         case .recordImageDigest: return (.post, "/v1/helper/actions/{id}/image", .helper, .helper)

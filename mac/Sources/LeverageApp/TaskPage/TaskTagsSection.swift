@@ -61,15 +61,21 @@ struct TaskTagSheet: View {
             Text(command.title).font(.headline)
             if command == .addTag {
                 TagComposer(api: context.owner, taskID: model.taskID, allowsBlocked: model.allowsBlockedTag,
-                            clearsAfterAdding: false) { draft in
+                            allowsWait: model.allowsWaitTag, clearsAfterAdding: false) { draft in
                     Task { await model.updateTag(.add(draft.input)) }
                 }
             } else {
                 ForEach(model.page?.tags ?? []) { entry in
-                    if let action = action(for: entry.tag) {
-                        let label = TaskTagCopy.label(kind: entry.tag.kind, title: entry.relatedTask?.title, statement: entry.tag.statement)
-                        let title = command == .changeTag ? TaskTagCopy.changeLabel(label, from: entry.tag.kind) : label
-                        Button(title) { Task { await model.updateTag(action) } }.accessibilityLabel(title)
+                    let label = TaskTagCopy.label(kind: entry.tag.kind, title: entry.relatedTask?.title, statement: entry.tag.statement)
+                    if command == .changeTag {
+                        ForEach(model.changeTargets(for: entry.tag), id: \.self) { kind in
+                            let title = TaskTagCopy.changeLabel(label, to: kind)
+                            Button(title) {
+                                Task { await model.updateTag(.change(entry.tag.id, revision: entry.tag.revision, kind: kind)) }
+                            }.accessibilityLabel(title)
+                        }
+                    } else if let action = action(for: entry.tag) {
+                        Button(label) { Task { await model.updateTag(action) } }.accessibilityLabel(label)
                     }
                 }
             }
@@ -82,9 +88,7 @@ struct TaskTagSheet: View {
     private func action(for tag: TaskTag) -> OwnerTagAction? {
         switch command {
         case .removeTag: .remove(tag.id, revision: tag.revision)
-        case .resolveTag: tag.blocksWork ? .resolve(tag.id, revision: tag.revision) : nil
-        case .changeTag: tag.kind == .blocked || model.allowsBlockedTag
-            ? .change(tag.id, revision: tag.revision, kind: tag.kind == .blocked ? .warning : .blocked) : nil
+        case .resolveTag: tag.blocksWork || tag.isWaiting ? .resolve(tag.id, revision: tag.revision) : nil
         default: nil
         }
     }

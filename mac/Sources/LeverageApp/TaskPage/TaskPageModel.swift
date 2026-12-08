@@ -102,6 +102,15 @@ final class TaskPageModel {
         return !isContentDeleted && ![.done, .cancelled].contains(page.task.state)
     }
     var allowsBlockedTag: Bool { page.map { TagDraft.allowsBlocked($0.task.state) } ?? false }
+    var allowsWaitTag: Bool { page.map(TagDraft.allowsWait) ?? false }
+
+    /// The kinds a tag can be changed to now. An open Wait tag can always be
+    /// changed away from Wait, whether or not new Wait tags are offered.
+    func changeTargets(for tag: TaskTag) -> [TagKind] {
+        TagDraft.kindChoices(
+            current: tag.kind, namesTask: tag.targetTaskID != nil, allowsBlocked: allowsBlockedTag, allowsWait: allowsWaitTag
+        ).filter { $0 != tag.kind }
+    }
 
     func updateTag(_ action: OwnerTagAction) async {
         guard canManageTags, !isBusy else { return }

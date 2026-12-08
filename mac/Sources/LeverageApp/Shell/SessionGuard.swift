@@ -356,6 +356,10 @@ struct SessionGuard: OwnerAPI {
         try await guarded { try await base.returnForRework(taskID: taskID, request, key: key) }
     }
 
+    func removeWait(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.removeWait(taskID: taskID, key: key) }
+    }
+
     func offerTaskAgain(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
         try await guarded { try await base.offerTaskAgain(taskID: taskID, key: key) }
     }

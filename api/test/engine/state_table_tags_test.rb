@@ -4,7 +4,7 @@ require_relative "entries/jobs_support"
 class StateTableTagsTest < ActiveSupport::TestCase
   include JobsSupport
 
-  COMMANDS = %w[add_tag change_tag remove_tag resolve_tag downgrade_tag offer_blocked_task_again].freeze
+  COMMANDS = %w[add_tag change_tag remove_tag resolve_tag downgrade_tag offer_blocked_task_again remove_wait].freeze
 
   StateTableCases.define(self, COMMANDS) do |kase|
     use_scenario
@@ -40,6 +40,11 @@ class StateTableTagsTest < ActiveSupport::TestCase
       owner_request(command, params.merge("kind" => "warning"))
     when "downgrade_tag"
       seat_request(seat, command, params.merge("reason" => "The example is available."))
+    when "remove_wait"
+      named = scenario.task(state: "cancelled")
+      TaskTag.create!(workspace_id: task.workspace_id, task_id: task.id, kind: "wait", target_task_id: named.id,
+        added_at: Time.current, added_by_kind: "owner")
+      owner_request(command, { "id" => task.id })
     when "offer_blocked_task_again"
       TagReleaseExclusion.create!(workspace_id: task.workspace_id, task_id: task.id, seat_id: seat.id,
         tag_revisions: { tag.id => tag.revision })

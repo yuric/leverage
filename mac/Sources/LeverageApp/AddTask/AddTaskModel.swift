@@ -96,6 +96,8 @@ final class AddTaskModel {
 
     private(set) var acceptanceCriteriaRuleOn = false
     private(set) var providerRuleOn = false
+    /// Whether the server accepts new Wait tags (FR-222), read with the rules.
+    private(set) var waitTagsOffered = false
 
     private var selectedProjectID: UUID?
     @ObservationIgnored private var projects: [Project] = []
@@ -198,6 +200,7 @@ final class AddTaskModel {
         guard let list = try? await api.listRules() else { return }
         acceptanceCriteriaRuleOn = list.rules.contains { $0.rule.key == Self.acceptanceCriteriaKey && $0.rule.enabled }
         providerRuleOn = list.rules.contains { $0.rule.key == Self.providerRuleKey && $0.rule.enabled }
+        waitTagsOffered = list.waitTagsOffered
     }
 
     /// The line under the criteria: while the acceptance-criteria rule is on it

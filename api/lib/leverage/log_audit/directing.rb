@@ -30,7 +30,8 @@ module Leverage
       # can have a newer revision or be removed by the time this is read.
       def self.automatic_resolution?(resolved, events, states)
         return false unless automatic_resolution_event?(resolved)
-        return false unless resolved.payload.values_at("kind", "state") == %w[blocked resolved] &&
+        kind, state = resolved.payload.values_at("kind", "state")
+        return false unless %w[blocked wait].include?(kind) && state == "resolved" &&
           resolved.subject_kind == "task_tag" && resolved.task_id && !%w[done cancelled].include?(states[resolved.task_id])
 
         done = events.find do |event|
