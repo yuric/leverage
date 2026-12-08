@@ -2705,6 +2705,7 @@ export function boot() {}
                         orig_flock = CG.fcntl.flock
                         pub_locked_ev = threading.Event()
                         reader_at_lock_ev = threading.Event()
+                        pub_waited_ok = [False]
                         injected_once = [False]
 
                         def _publisher_worker():
@@ -2714,7 +2715,7 @@ export function boot() {}
                                 race_pend_dir.mkdir(exist_ok=True)
                                 pub_locked_ev.set()
                                 # Wait deterministically until the reader enters LOCK_SH retry.
-                                reader_at_lock_ev.wait(timeout=5.0)
+                                pub_waited_ok[0] = reader_at_lock_ev.wait(timeout=5.0)
                                 # Install DB bytes BEFORE clearing `.publishing`, then release LOCK_EX.
                                 race_pub_db.write_bytes(wal_db_bytes)
                                 race_pend_dir.rmdir()
@@ -2744,6 +2745,7 @@ export function boot() {}
                         try:
                             self.assertTrue(injected_once[0])
                             self.assertTrue(reader_at_lock_ev.is_set())
+                            self.assertTrue(pub_waited_ok[0])
                             self.assertGreater(c_race.execute("SELECT COUNT(*) FROM nodes").fetchone()[0], 0)
                         finally:
                             c_race.close()
@@ -2779,6 +2781,17 @@ export function boot() {}
                             fake_verified[vino] -= 1
                         with CG._SQLITE_REGISTRY_LOCK:
                             CG._drain_pending_gc_releases_locked()
+                        self.assertEqual(fake_verified[conc_ino], 1)
+                        # Intermediate state with `verified_counter_tracked=False` MUST NOT decrement.
+                        intermediate_state = {
+                            "abs_path": str(conc_wal_db),
+                            "inodes": set(),
+                            "verified_inodes": {conc_ino},
+                            "verified_counter_tracked": False,
+                            "released": False,
+                        }
+                        with CG._SQLITE_REGISTRY_LOCK:
+                            CG._apply_release_state_locked(intermediate_state)
                         self.assertEqual(fake_verified[conc_ino], 1)
                         # Releasing a genuine legacy state (with `verified_inodes`) DOES decrement it.
                         legacy_state = {
@@ -4240,6 +4253,8 @@ struct SwiftTestingSampleTests {
             check=True,
         ).stdout.strip()
         try:
+            # Tracked `120000` symlinks MUST be excluded from `git_tracked_files` (even under core.symlinks=false).
+            self.assertNotIn("api/lib/leverage/base_link.rb", CG.git_tracked_files(self.root))
             (self.root / "api/lib/leverage/base_link.rb").unlink()
             _write(self.root, "api/lib/leverage/base_link.rb", "module Leverage; end\n")
             subprocess.run(["git", "-C", str(self.root), "add", "api/lib/leverage/base_link.rb"], check=True)
@@ -4349,9 +4364,9 @@ struct SwiftTestingSampleTests {
                 self.assertIn("ls-files failed", ci_lf_err.get("error", ""))
 
             # Default CLI path (`changed-impact --json`) MUST also handle `CalledProcessError`
-            # from auto-refresh `git ls-files -z` cleanly as JSON (exit code 1, no traceback).
+            # from auto-refresh `git ls-files` cleanly as JSON (exit code 1, no traceback).
             def fail_ls_files_refresh(root, git_args, root_fd=None, check=False):
-                if git_args[:2] == ["ls-files", "-z"]:
+                if git_args[:1] == ["ls-files"]:
                     raise subprocess.CalledProcessError(128, ["git"] + git_args, stderr=b"fatal: index unreadable")
                 return orig_run_git_lt(root, git_args, root_fd=root_fd, check=check)
 
@@ -4366,8 +4381,10 @@ struct SwiftTestingSampleTests {
 
             # Unset `PATH` MUST fall back to `os.defpath` (filtered to absolute entries) to find
             # `git`, while an explicitly empty `PATH=""` raises FileNotFoundError handled by main().
-            resolved_default_git = CG._resolve_git_executable({})
-            self.assertTrue(os.path.isabs(resolved_default_git))
+            real_git = CG._resolve_git_executable(dict(os.environ))
+            with unittest.mock.patch.object(os, "defpath", f".{os.pathsep}{os.path.dirname(real_git)}"):
+                resolved_default_git = CG._resolve_git_executable({})
+            self.assertEqual(os.path.realpath(resolved_default_git), os.path.realpath(real_git))
             cli_nogit_buf = io.StringIO()
             with unittest.mock.patch.dict(os.environ, {"PATH": ""}), \
                     contextlib.redirect_stdout(cli_nogit_buf):

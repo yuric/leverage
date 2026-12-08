@@ -653,9 +653,23 @@ def _run_git(root, git_args, root_fd=None, check=False):
                 pass
 
 
+def _parse_git_z_regular_entries(stdout_bytes):
+    """Parse NUL-delimited `git ls-files -s -z` or `git ls-tree -r -z` output into regular
+    blob (`100644`/`100755`) canonical repo paths, excluding symlinks (`120000`) and gitlinks."""
+    regular = set()
+    for entry in stdout_bytes.split(b"\x00"):
+        if not entry or b"\t" not in entry:
+            continue
+        header, raw_path = entry.split(b"\t", 1)
+        parts = header.split(b" ")
+        if parts and parts[0] in (b"100644", b"100755") and raw_path:
+            regular.add(_encode_git_path(raw_path))
+    return regular
+
+
 def git_tracked_files(root, root_fd=None):
-    proc = _run_git(root, ["ls-files", "-z"], root_fd=root_fd, check=True)
-    return sorted(_parse_git_z_paths(proc.stdout))
+    proc = _run_git(root, ["ls-files", "-s", "-z"], root_fd=root_fd, check=True)
+    return sorted(_parse_git_z_regular_entries(proc.stdout))
 
 
 def git_head_sha(root, root_fd=None):
@@ -757,7 +771,7 @@ def _apply_release_state_locked(state):
     # Backwards-compat cleanup if another loaded module version attached a shared counter
     # (legacy states record inodes under `verified_inodes`; current states use `verified_graph_inodes`).
     verified_counts = getattr(_SQLITE_REGISTRY, "verified_db_inode_counts", None)
-    if isinstance(verified_counts, dict):
+    if isinstance(verified_counts, dict) and state.get("verified_counter_tracked", True):
         for vino in state.get("verified_inodes", ()):
             if verified_counts.get(vino, 0) > 1:
                 verified_counts[vino] -= 1
@@ -5350,15 +5364,7 @@ def _git_tree_regular_files(root, rev_sha, root_fd=None):
     if proc.returncode != 0:
         err = proc.stderr.decode("utf-8", errors="replace").strip() or f"git ls-tree exited with {proc.returncode}"
         return None, err
-    regular = set()
-    for entry in proc.stdout.split(b"\x00"):
-        if not entry or b"\t" not in entry:
-            continue
-        header, raw_path = entry.split(b"\t", 1)
-        parts = header.split(b" ")
-        if parts and parts[0] in (b"100644", b"100755") and raw_path:
-            regular.add(_encode_git_path(raw_path))
-    return regular, None
+    return _parse_git_z_regular_entries(proc.stdout), None
 
 
 def _git_index_regular_files(root, root_fd=None):
@@ -5367,15 +5373,7 @@ def _git_index_regular_files(root, root_fd=None):
     if proc.returncode != 0:
         err = proc.stderr.decode("utf-8", errors="replace").strip() or f"git ls-files exited with {proc.returncode}"
         return None, err
-    regular = set()
-    for entry in proc.stdout.split(b"\x00"):
-        if not entry or b"\t" not in entry:
-            continue
-        header, raw_path = entry.split(b"\t", 1)
-        parts = header.split(b" ")
-        if parts and parts[0] in (b"100644", b"100755") and raw_path:
-            regular.add(_encode_git_path(raw_path))
-    return regular, None
+    return _parse_git_z_regular_entries(proc.stdout), None
 
 
 def _resolve_git_commit(root, rev, root_fd=None):
