@@ -1163,6 +1163,7 @@ export function boot() {}
         for indented_stream in (
             b"  Content-Length: " + str(len(ping_body)).encode("ascii") + b"\r\n\r\n" + ping_body + b'{"jsonrpc":"2.0","id":888,"method":"ping"}\n',
             b"Content-Type: application/json\r\n  Content-Length: " + str(len(ping_body)).encode("ascii") + b"\r\n\r\n" + ping_body + b'{"jsonrpc":"2.0","id":888,"method":"ping"}\n',
+            b"Content-Length: \x0b" + str(len(ping_body)).encode("ascii") + b"\x0b\r\n\r\n" + ping_body + b'{"jsonrpc":"2.0","id":888,"method":"ping"}\n',
         ):
             indented_out = io.BytesIO()
             MCP.serve(self.root, self.db, stdin=io.BytesIO(indented_stream), stdout=indented_out, max_frame_bytes=8192)
@@ -1497,6 +1498,29 @@ export function boot() {}
             CG.ensure_fresh(self.root, hardlink_db)
         with self.assertRaises(CG.ForeignDatabaseError):
             CG.open_db(hardlink_db)
+        # Direct open_db() MUST also reject hard-linked (-wal/-shm/-journal) sidecars BEFORE _connect_sqlite.
+        sc_test_db = self.root / ".code-graph" / "direct_open_sidecar.sqlite"
+        CG.ensure_fresh(self.root, sc_test_db, force=True)
+        extra_link = self.root / ".code-graph" / "sidecar_hardlink_extra"
+        try:
+            for suf in ("-wal", "-shm", "-journal"):
+                sc_p = Path(str(sc_test_db) + suf)
+                if not sc_p.exists():
+                    sc_p.write_bytes(b"sidecar")
+                os.link(str(sc_p), str(extra_link))
+                try:
+                    with unittest.mock.patch.object(
+                        CG, "_connect_sqlite", side_effect=AssertionError("_connect_sqlite must not run on hard-linked sidecar")
+                    ):
+                        with self.assertRaises(ValueError):
+                            CG.open_db(sc_test_db)
+                finally:
+                    extra_link.unlink(missing_ok=True)
+                    if suf == "-journal":
+                        sc_p.unlink(missing_ok=True)
+        finally:
+            for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                Path(str(sc_test_db) + suf).unlink(missing_ok=True)
 
     def test_concurrent_and_interrupted_first_build_recovery(self):
         # M2a: Concurrent callers racing on a brand-new DB must all succeed without false rejection
@@ -1540,15 +1564,15 @@ export function boot() {}
             "orig = cg._write_graph_in_transaction\n"
             "def die(*a, **kw):\n"
             "    orig(*a, **kw)\n"
-            "    os._exit(1)\n"
+            "    os._exit(42)\n"
             "cg._write_graph_in_transaction = die\n"
             f"cg.ensure_fresh({str(self.root)!r}, {str(crashed_db)!r})\n"
         )
         proc = subprocess.run([sys.executable, "-I", "-c", crash_script], check=False)
-        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(proc.returncode, 42)
         self.assertFalse(crashed_db.exists())
-        self.assertEqual(list(crashed_db.parent.glob(f".{crashed_db.name}.init-*")), [])
-        self.assertEqual(list(crashed_db.parent.glob(f".{crashed_db.name}.tmp-*")), [])
+        self.assertEqual(list(crashed_db.parent.glob(".cg-stage-*")), [])
+        self.assertFalse((crashed_db.parent / CG._pending_publication_name(crashed_db.name)).exists())
         recovered = CG.ensure_fresh(self.root, crashed_db)
         self.assertEqual(recovered["action"], "rebuilt")
         # Verify `_publish_serialized_sqlite_pinned` fsyncs both temp file fd and destination dir fd.
@@ -2157,17 +2181,23 @@ export function boot() {}
             self.assertEqual(insp_rec.status, "ok")
 
         # Real hot rollback-journal tests with genuine SQLite pre-transaction journal pages:
-        # (a) valid legacy cache restores pre-transaction sentinel value cleanly;
-        # (b) partially corrupt cache + hot journal refuses with CorruptDatabaseError and
+        # (a) valid legacy cache fails closed under LOCK_SH (open_db / refresh=False), and
+        #     recovers under LOCK_EX (ensure_fresh refresh=True), genuinely restoring
+        #     'before_crash' from the journal (proven by checking 'uncommitted_crash' first);
+        # (b) interrupted rebuild that spilled `meta` still recovers via header `LVCG` app_id;
+        # (c) partially corrupt cache + hot journal refuses with CorruptDatabaseError and
         #     preserves BOTH DB and `-journal` byte-for-byte untouched on disk;
-        # (c) foreign SQLite DB + hot journal is refused by BOTH ensure_fresh AND direct
+        # (d) foreign SQLite DB + hot journal is refused by BOTH ensure_fresh AND direct
         #     open_db without ever opening `?mode=rw` or touching `-journal`.
         src_hot = self.root / ".code-graph" / "src_hot.sqlite"
         valid_hot = self.root / ".code-graph" / "valid_hot.sqlite"
+        spilled_hot = self.root / ".code-graph" / "spilled_hot.sqlite"
         corrupt_hot = self.root / ".code-graph" / "corrupt_hot.sqlite"
         foreign_hot = self.root / ".code-graph" / "foreign_hot.sqlite"
         try:
             CG.ensure_fresh(self.root, src_hot, force=True)
+            # Confirm SQLite header carries PRAGMA application_id = 0x4C564347 (b"LVCG").
+            self.assertEqual(src_hot.read_bytes()[68:72], b"LVCG")
             ch = sqlite3.connect(str(src_hot), isolation_level=None)
             try:
                 ch.execute("PRAGMA journal_mode = DELETE")
@@ -2178,32 +2208,75 @@ export function boot() {}
                 edges_root_h = ch.execute(
                     "SELECT rootpage FROM sqlite_master WHERE type='table' AND name='edges'"
                 ).fetchone()[0]
-                # Start uncommitted write so SQLite writes real hot-journal pages.
+                # Start uncommitted write so SQLite genuinely spills dirty `meta` pages into
+                # the main DB file while the hot `-journal` holds the pre-transaction page.
                 ch.execute("PRAGMA cache_size = 1")
+                ch.execute("PRAGMA cache_spill = 1")
                 ch.execute("BEGIN EXCLUSIVE")
                 ch.execute("UPDATE meta SET value = 'uncommitted_crash' WHERE key = 'hot_sentinel'")
-                # Force dirty page flush into the DB file while journal stays hot.
-                ch.execute("UPDATE nodes SET summary = summary || '!' WHERE rowid <= 50")
+                ch.executemany(
+                    "INSERT INTO nodes (id, kind, name, qualified_name, file, line, end_line, unit, summary, metadata_json) "
+                    "VALUES (?, 'symbol', ?, ?, 'pad.py', 1, 1, 'pad', ?, '{}')",
+                    [(f"pad:{i}", f"p{i}", f"p{i}", "x" * 4000) for i in range(40)],
+                )
                 hot_db_bytes = src_hot.read_bytes()
                 hot_j_bytes = Path(str(src_hot) + "-journal").read_bytes()
                 self.assertGreater(len(hot_j_bytes), 0)
                 ch.execute("ROLLBACK")
+                # Second fixture: spill an uncommitted DELETE FROM meta (simulating interrupted rebuild).
+                ch.execute("BEGIN EXCLUSIVE")
+                ch.execute("DELETE FROM meta")
+                ch.executemany(
+                    "INSERT INTO nodes (id, kind, name, qualified_name, file, line, end_line, unit, summary, metadata_json) "
+                    "VALUES (?, 'symbol', ?, ?, 'pad.py', 1, 1, 'pad', ?, '{}')",
+                    [(f"pad2:{i}", f"q{i}", f"q{i}", "y" * 4000) for i in range(40)],
+                )
+                spilled_db_bytes = src_hot.read_bytes()
+                spilled_j_bytes = Path(str(src_hot) + "-journal").read_bytes()
+                ch.execute("ROLLBACK")
             finally:
                 ch.close()
 
-            # (a) Valid hot-journal cache recovers and restores 'before_crash'.
+            # (a) Verify captured main file actually holds 'uncommitted_crash' before recovery,
+            # confirm LOCK_SH callers (open_db / refresh=False) fail closed without mutating,
+            # and confirm LOCK_EX ensure_fresh recovers and restores 'before_crash'.
             valid_hot.write_bytes(hot_db_bytes)
-            Path(str(valid_hot) + "-journal").write_bytes(hot_j_bytes)
-            c_rec = CG.open_db(valid_hot)
+            c_imm_chk = sqlite3.connect(CG._sqlite_uri(valid_hot, "ro", immutable=True), uri=True)
             try:
-                sentinel = c_rec.execute(
+                raw_val = c_imm_chk.execute(
                     "SELECT value FROM meta WHERE key = 'hot_sentinel'"
                 ).fetchone()[0]
-                self.assertEqual(sentinel, "before_crash")
+                self.assertEqual(raw_val, "uncommitted_crash")
             finally:
-                c_rec.close()
+                c_imm_chk.close()
+            Path(str(valid_hot) + "-journal").write_bytes(hot_j_bytes)
+            with self.assertRaises(ValueError):
+                CG.open_db(valid_hot)
+            with self.assertRaises(ValueError):
+                CG.ensure_fresh(self.root, valid_hot, refresh=False)
+            self.assertEqual(valid_hot.read_bytes(), hot_db_bytes)
+            self.assertEqual(Path(str(valid_hot) + "-journal").read_bytes(), hot_j_bytes)
+            # Recover under LOCK_EX via _inspect_existing_db_readonly(allow_rw_fallback=True)
+            # and verify SQLite restored the pre-transaction sentinel 'before_crash'.
+            with CG._acquire_db_lock(self.root, valid_hot) as rec_dst_fd:
+                rec_insp = CG._inspect_existing_db_readonly(valid_hot, allow_rw_fallback=True, dst_fd=rec_dst_fd)
+                self.assertEqual(rec_insp.status, "ok")
+                self.assertEqual(rec_insp.meta.get("hot_sentinel"), "before_crash")
 
-            # (b) Partially corrupt cache (valid meta, corrupted edges page) + hot journal
+            # (b) Spilled uncommitted DELETE FROM meta still recovers cleanly via header `LVCG` app_id.
+            spilled_hot.write_bytes(spilled_db_bytes)
+            c_imm_sp = sqlite3.connect(CG._sqlite_uri(spilled_hot, "ro", immutable=True), uri=True)
+            try:
+                self.assertEqual(c_imm_sp.execute("SELECT COUNT(*) FROM meta").fetchone()[0], 0)
+            finally:
+                c_imm_sp.close()
+            Path(str(spilled_hot) + "-journal").write_bytes(spilled_j_bytes)
+            with CG._acquire_db_lock(self.root, spilled_hot) as sp_dst_fd:
+                sp_insp = CG._inspect_existing_db_readonly(spilled_hot, allow_rw_fallback=True, dst_fd=sp_dst_fd)
+                self.assertEqual(sp_insp.status, "ok")
+                self.assertEqual(sp_insp.meta.get("hot_sentinel"), "before_crash")
+
+            # (c) Partially corrupt cache (valid meta, corrupted edges page) + hot journal
             # MUST NOT mutate DB or journal on disk.
             bad_hot_bytes = bytearray(hot_db_bytes)
             ep_off = (edges_root_h - 1) * page_size_h
@@ -2215,12 +2288,12 @@ export function boot() {}
                 CG.ensure_fresh(self.root, corrupt_hot, force=True)
             self.assertEqual(corrupt_hot.read_bytes(), bad_hot_bytes)
             self.assertEqual(Path(str(corrupt_hot) + "-journal").read_bytes(), hot_j_bytes)
-            with self.assertRaises(CG.CorruptDatabaseError):
+            with self.assertRaises(ValueError):
                 CG.open_db(corrupt_hot)
             self.assertEqual(corrupt_hot.read_bytes(), bad_hot_bytes)
             self.assertEqual(Path(str(corrupt_hot) + "-journal").read_bytes(), hot_j_bytes)
 
-            # (c) Foreign SQLite DB + hot journal never opens `?mode=rw` via ensure_fresh or open_db.
+            # (d) Foreign SQLite DB + hot journal never opens `?mode=rw` via ensure_fresh or open_db.
             cf = sqlite3.connect(str(foreign_hot))
             cf.execute("CREATE TABLE other(id INTEGER PRIMARY KEY)")
             cf.commit()
@@ -2242,7 +2315,7 @@ export function boot() {}
             self.assertEqual(rw_calls_on_foreign, [])
             self.assertEqual(f_journal.read_bytes(), hot_j_bytes)
         finally:
-            for p in (src_hot, valid_hot, corrupt_hot, foreign_hot):
+            for p in (src_hot, valid_hot, spilled_hot, corrupt_hot, foreign_hot):
                 for suf in ("", "-wal", "-shm", "-journal", ".lock"):
                     Path(str(p) + suf).unlink(missing_ok=True)
 
@@ -2262,10 +2335,25 @@ export function boot() {}
             with self.assertRaises(ValueError):
                 CG.open_db(bad_p)
 
-        # Verify _sqlite_uri encodes non-UTF-8 filesystem byte paths without UnicodeEncodeError.
+        # Verify _sqlite_uri AND canonical_db_path metadata encoding handle non-UTF-8 byte paths cleanly.
         non_utf8_name = os.fsdecode(b"bad_\xff_cache.sqlite")
-        uri_non_utf8 = CG._sqlite_uri(self.root / ".code-graph" / non_utf8_name, "ro")
+        non_utf8_full = str(self.root / ".code-graph" / non_utf8_name)
+        uri_non_utf8 = CG._sqlite_uri(non_utf8_full, "ro")
         self.assertIn("%FF", uri_non_utf8)
+        enc_canon = CG._encode_canonical_db_path(non_utf8_full)
+        self.assertIn("%FF", enc_canon)
+        mem_nonutf8 = sqlite3.connect(":memory:", isolation_level=None)
+        try:
+            mem_nonutf8.execute("BEGIN IMMEDIATE")
+            CG._write_graph_in_transaction(
+                mem_nonutf8, {"schema_version": CG.SCHEMA_VERSION, "canonical_db_path": enc_canon}, [], [], []
+            )
+            stored_canon = mem_nonutf8.execute(
+                "SELECT value FROM meta WHERE key = 'canonical_db_path'"
+            ).fetchone()[0]
+            self.assertEqual(stored_canon, enc_canon)
+        finally:
+            mem_nonutf8.close()
 
         # Verify relative or empty PATH entries cannot execute a `git` binary inside an
         # inspected --root, even when the caller's cwd equals --root.
@@ -2727,10 +2815,23 @@ struct SwiftTestingSampleTests {
         conc_db.parent.mkdir(parents=True, exist_ok=True)
         linked_evt = threading.Event()
         release_pub_evt = threading.Event()
-        reader_started_evt = threading.Event()
+        reader_locking_evt = threading.Event()
         reader_finished_evt = threading.Event()
         reader_result = {}
         orig_link = os.link
+        orig_flock = CG.fcntl.flock if CG.fcntl is not None else None
+
+        def spy_flock(fd, op):
+            if CG.fcntl is not None and op == CG.fcntl.LOCK_SH and linked_evt.is_set():
+                # Verify real kernel LOCK_EX contention via LOCK_SH | LOCK_NB before blocking.
+                try:
+                    orig_flock(fd, CG.fcntl.LOCK_SH | CG.fcntl.LOCK_NB)
+                except BlockingIOError:
+                    reader_result["contended_on_lock_ex"] = True
+                else:
+                    orig_flock(fd, CG.fcntl.LOCK_UN)
+                reader_locking_evt.set()
+            return orig_flock(fd, op)
 
         def pause_after_link(src, dst, *args, **kwargs):
             res = orig_link(src, dst, *args, **kwargs)
@@ -2741,7 +2842,6 @@ struct SwiftTestingSampleTests {
 
         def reader_worker():
             linked_evt.wait(timeout=10)
-            reader_started_evt.set()
             try:
                 res = CG.ensure_fresh(self.root, conc_db, refresh=False)
                 with CG.CodeGraphQuery(self.root, db_path=conc_db, refresh=False) as g:
@@ -2757,15 +2857,23 @@ struct SwiftTestingSampleTests {
         t_reader.start()
         try:
             def release_after_reader_blocks():
-                reader_started_evt.wait(timeout=10)
-                time.sleep(0.15)
+                if CG.fcntl is not None:
+                    self.assertTrue(reader_locking_evt.wait(timeout=10))
                 # Reader must still be blocked on LOCK_SH while publisher holds LOCK_EX.
                 reader_result["blocked_during_pub"] = not reader_finished_evt.is_set()
                 release_pub_evt.set()
 
             t_rel = threading.Thread(target=release_after_reader_blocks)
             t_rel.start()
-            with unittest.mock.patch.object(os, "link", side_effect=pause_after_link):
+            flock_cm = (
+                unittest.mock.patch.object(CG.fcntl, "flock", side_effect=spy_flock)
+                if CG.fcntl is not None
+                else contextlib.nullcontext()
+            )
+            with (
+                flock_cm,
+                unittest.mock.patch.object(os, "link", side_effect=pause_after_link),
+            ):
                 pub_res = CG.ensure_fresh(self.root, conc_db)
             t_rel.join(timeout=10)
         finally:
@@ -2774,6 +2882,8 @@ struct SwiftTestingSampleTests {
         self.assertEqual(pub_res["action"], "rebuilt")
         self.assertNotIn("error", reader_result)
         self.assertTrue(reader_result.get("blocked_during_pub"))
+        if CG.fcntl is not None:
+            self.assertTrue(reader_result.get("contended_on_lock_ex"))
         self.assertEqual(reader_result.get("action"), "skipped")
         self.assertGreater(reader_result.get("hits", 0), 0)
         self.assertEqual(list(conc_db.parent.glob(".cg-stage-*")), [])
@@ -3447,6 +3557,15 @@ struct SwiftTestingSampleTests {
             self.assertIn("api/lib/leverage/widget.rb", ci_rb.get("deleted_files", []))
             self.assertIn("api/test/widget_test.rb", ci_rb["impact"]["tests_to_run"])
             self.assertNotIn("api/test/widgetXtest.rb", ci_rb["impact"]["tests_to_run"])
+        # Replacing the deleted tracked file with an unstaged directory must STILL infer its test!
+        (self.root / "api/lib/leverage/widget.rb").mkdir()
+        try:
+            with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=True) as g:
+                ci_dir_repl = g.changed_impact(base="HEAD")
+                self.assertIn("api/lib/leverage/widget.rb", ci_dir_repl.get("deleted_files", []))
+                self.assertIn("api/test/widget_test.rb", ci_dir_repl["impact"]["tests_to_run"])
+        finally:
+            (self.root / "api/lib/leverage/widget.rb").rmdir()
 
     def test_search_checks_17th_term_and_rejects_over_limit_queries(self):
         # Node containing 16 distinct tokens in its summary/name, NOT containing "absent!".

@@ -555,6 +555,22 @@ def _read_exact(stream, length):
     return bytes(buf)
 
 
+def _strip_single_eol(raw):
+    if raw.endswith(b"\r\n"):
+        return raw[:-2]
+    if raw.endswith(b"\n"):
+        return raw[:-1]
+    return raw
+
+
+def _parse_header_value(raw_val):
+    """Trim HTTP OWS (SP/HTAB) only and reject invalid control bytes (RFC 9110 §5.5)."""
+    val = raw_val.strip(b" \t")
+    if any((b < 0x20 and b != 0x09) or b == 0x7F for b in val):
+        raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
+    return val
+
+
 def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
     """Read one JSON-RPC message (newline-delimited JSON or Content-Length framed)."""
     while True:
@@ -570,7 +586,7 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
                 framing="lsp" if is_lsp_hdr else "jsonl",
                 fatal=True,
             )
-        line_no_eol = line.rstrip(b"\r\n")
+        line_no_eol = _strip_single_eol(line)
         stripped = line.strip()
         if not stripped:
             continue
@@ -586,7 +602,7 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
         if first_hdr:
             if len(line) > MAX_HEADER_LINE_BYTES:
                 raise FrameError("Header line exceeds maximum size", code=-32700, framing="lsp", fatal=True)
-            headers = [(first_hdr.group(1).lower(), line_no_eol[first_hdr.end():].strip())]
+            headers = [(first_hdr.group(1).lower(), _parse_header_value(line_no_eol[first_hdr.end():]))]
             for _ in range(MAX_HEADER_LINES):
                 hdr = stream.readline(MAX_HEADER_LINE_BYTES + 1)
                 if not hdr:
@@ -595,11 +611,11 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
                     raise FrameError("Header line exceeds maximum size", code=-32700, framing="lsp", fatal=True)
                 if hdr in (b"\r\n", b"\n"):
                     break
-                hdr_stripped = hdr.rstrip(b"\r\n")
+                hdr_stripped = _strip_single_eol(hdr)
                 hdr_match = _LSP_HEADER_RE.match(hdr_stripped)
                 if not hdr_match:
                     raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
-                headers.append((hdr_match.group(1).lower(), hdr_stripped[hdr_match.end():].strip()))
+                headers.append((hdr_match.group(1).lower(), _parse_header_value(hdr_stripped[hdr_match.end():])))
             else:
                 raise FrameError("Too many headers in frame", code=-32600, framing="lsp", fatal=True)
 
