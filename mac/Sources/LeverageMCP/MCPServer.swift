@@ -49,7 +49,20 @@ struct MCPServer: Sendable {
             } else if let reply = await dispatch(value) {
                 try stdio.write(reply)
             }
+            // FR-215: the agent's join instructions named other gated
+            // operations, so the tools gain or lose them.
+            if await caller.takeToolListChange() {
+                try stdio.write(["jsonrpc": "2.0", "method": "notifications/tools/list_changed"] as JSONRPC.Object)
+            }
         }
+    }
+
+    /// The tools as the agent's latest join instructions show them: the
+    /// catalog's, and a gated tool only while they name it. No call is made
+    /// to learn this.
+    private func currentCatalog() async -> ToolCatalog {
+        let gated = await caller.gatedOperations
+        return gated.isEmpty ? catalog : catalog.adding(gated: gated)
     }
 
     private func dispatch(_ value: Any) async -> JSONRPC.Object? {
@@ -69,9 +82,9 @@ struct MCPServer: Sendable {
         case "ping":
             return JSONRPC.result([:], id: id)
         case "tools/list":
-            return JSONRPC.result(["tools": catalog.tools.map(\.wireValue)], id: id)
+            return JSONRPC.result(["tools": await currentCatalog().tools.map(\.wireValue)], id: id)
         case "tools/call":
-            guard let name = params?["name"] as? String, let tool = catalog.tool(named: name),
+            guard let name = params?["name"] as? String, let tool = await currentCatalog().tool(named: name),
                   let arguments = Self.arguments(params?["arguments"]) else {
                 await caller.recordActivity()
                 return JSONRPC.error(.invalidParams, id: id)

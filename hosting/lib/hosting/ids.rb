@@ -38,28 +38,44 @@ module Hosting
       RESERVED_NAMES.include?(name)
     end
 
-    # The catalog entry's short name and four random letters and digits,
-    # within the 63 characters of a DNS label, and never a reserved name.
+    # The random characters after a name's prefix, the most a new app's
+    # name takes (SUFFIX_LENGTH and one more for each of the
+    # ControlApi::NAME_ATTEMPTS draws but the first, HA-30), and the most a
+    # name may hold: a DNS label's 63 characters.
+    SUFFIX_LENGTH = 4
+    MAX_SUFFIX_LENGTH = 11
+    NAME_LENGTH = 63
+
+    # The catalog entry's short name and four random letters and digits
+    # (more for a new app after a taken name, below), within the 63
+    # characters of a DNS label, and never a reserved name.
+    # length: more random characters, which a new app's name takes after
+    # names were found taken (ControlApi#new_app!, HA-30): at most
+    # MAX_SUFFIX_LENGTH, and never so many that the name passes 63
+    # characters.
     # The suffix keeps every name off the reserved list today; the check
     # keeps it so if the form ever changes. check_words: the name of a new
-    # app and of a rename (HA-28), whose four characters never complete a
+    # app and of a rename (HA-28), whose drawn characters never complete a
     # blocked word (blocked_name?, with a brand the admin allowed): that
     # draw is drawn again. The prefix is checked by the caller
     # (Check.new_short_name, rename_prefix?).
-    def app_name(short_name, random = SecureRandom, reserved: RESERVED_NAMES, check_words: false, allow_brand: false)
+    def app_name(short_name, random = SecureRandom, reserved: RESERVED_NAMES, check_words: false, allow_brand: false,
+                 length: SUFFIX_LENGTH)
       prefix = short_name || "app"
       raise ArgumentError, "bad short name" unless SHORT_NAME.match?(prefix)
+      raise ArgumentError, "bad suffix length" unless length.is_a?(Integer) && length >= SUFFIX_LENGTH
+      length = [length, MAX_SUFFIX_LENGTH, NAME_LENGTH - prefix.length - 1].min
       NAME_ATTEMPTS.times do
-        name = "#{prefix}-#{token(4, NAME_SUFFIX, random)}"
+        name = "#{prefix}-#{token(length, NAME_SUFFIX, random)}"
         return name unless reserved.include?(name) || (check_words && blocked_name?(name, allow_brand: allow_brand))
       end
       raise ArgumentError, "no free or allowed name drawn"
     end
 
     # The prefix of a name app_name made: the name without its hyphen and
-    # four drawn characters.
+    # its 4 to 11 drawn characters (HA-30).
     def prefix_of(name)
-      name.sub(/-[a-z0-9]{4}\z/, "")
+      name.sub(/-[a-z0-9]{4,11}\z/, "")
     end
 
     # Words no rename's prefix, and no new app's short name, may hold
@@ -78,17 +94,17 @@ module Hosting
     # rename allows it (allow_brand).
     BRANDS = %w[paypal apple google microsoft amazon stripe].freeze
     BLOCKED_WORDS = (LEVERAGE_NAMES + SIGN_IN_WORDS + BRANDS).freeze
-    # How a person may read a name. 1, i and l look alike, so all three
-    # read as l, in the name and in the blocked words alike ("1og1n",
-    # "iogin", "slgnin"). The hyphens are dropped, and the digits are read
-    # two ways: 0, 3, 4, 5, 7 and 8 as o, e, a, s, t and b ("p4ypal"), or
-    # only 0, 3 and 5 as letters ("log4in" reads "login"); the other digits
-    # are dropped. The same tables are the API's (HostedApps.prefix_problem):
-    # keep them equal.
-    ONE_LIKE = %w[1i ll].freeze
-    DIGIT_READINGS = [%w[034578 oeastb], %w[035 oes]].freeze
-    # rn reads as m and vv as w. Each blocked word is spelled every way
-    # these allow ("rnicrosoft"), and the name is read as it is written, so
+    # How a person may read a name. i and l read as one letter, in the name
+    # and in the blocked words alike ("iogin", "slgnin"), and the hyphens
+    # are dropped. Each 0, 1, 3, 4, 5, 7 and 8 reads as the letter it
+    # resembles, o, l, e, a, s, t and b, or is dropped, each one either way
+    # whatever the others are read as ("1og1n", "p4ypal", "log4in" reads
+    # "login"). The other digits are dropped. The same tables are
+    # the API's (HostedApps.prefix_problem): keep them equal.
+    ONE_LIKE = %w[i l].freeze
+    EITHER_DIGITS = %w[0134578 oleastb].freeze
+    # rn reads as m and vv as w. Each blocked word is searched for in every
+    # spelling these allow ("rnicrosoft"), in the name as it is written, so
     # a letter of the word is never paired with a neighbour of it
     # ("ageoflevern" is refused).
     LETTER_PAIRS = { "m" => %w[m rn], "w" => %w[w vv] }.freeze
@@ -99,13 +115,29 @@ module Hosting
       end
     end
 
-    BLOCKED_SPELLINGS = BLOCKED_WORDS.to_h { |word| [word, spellings(word)] }.freeze
+    # A blocked word as a read text may hold it: any of its spellings, with
+    # each of its letters that a digit of EITHER_DIGITS resembles also
+    # written as that digit, and any of those digits, dropped, before,
+    # between and after its letters.
+    def word_pattern(word)
+      digits, letters = EITHER_DIGITS
+      dropped = "[#{digits}]*"
+      either = letters.chars.zip(digits.chars).to_h { |letter, digit| [letter, "[#{letter}#{digit}]"] }
+      spelled = spellings(word).map { |spelling| spelling.chars.map { |char| either.fetch(char, char) }.join(dropped) }
+      "#{dropped}(?:#{spelled.join('|')})#{dropped}"
+    end
 
-    # The ways a person may read a text: in lower case, its hyphens
-    # dropped, read with each of DIGIT_READINGS.
-    def reads(text)
-      text = text.downcase.delete("-").tr(*ONE_LIKE)
-      DIGIT_READINGS.map { |from, to| text.tr(from, to).delete("0-9") }
+    # Each blocked word anywhere in a read text, as the whole of it, and at
+    # its start.
+    BLOCKED_ANYWHERE = BLOCKED_WORDS.to_h { |word| [word, /#{word_pattern(word)}/] }.freeze
+    BLOCKED_PART = BLOCKED_WORDS.to_h { |word| [word, /\A#{word_pattern(word)}\z/] }.freeze
+    BLOCKED_PART_START = BLOCKED_WORDS.to_h { |word| [word, /\A#{word_pattern(word)}/] }.freeze
+
+    # A text as a person may read it, its EITHER_DIGITS still to be read
+    # (word_pattern): in lower case, its hyphens dropped, with ONE_LIKE read
+    # and the other digits dropped.
+    def read(text)
+      text.downcase.delete("-").tr(*ONE_LIKE).delete("0-9", "^#{EITHER_DIGITS.first}")
     end
 
     # The blocked word a name holds, read as a person would read it, or nil:
@@ -123,20 +155,15 @@ module Hosting
     end
 
     def word_refusal_and_word(name, allow_brand: false)
-      whole = reads(name.to_s)
-      part_reads = name.to_s.split("-").flat_map { |part| reads(part) }
-      if (word = word_spelled(LEVERAGE_NAMES) { |spelling| whole.any? { |read| read.include?(spelling) } })
+      whole = read(name.to_s)
+      parts = name.to_s.split("-").map { |part| read(part) }
+      if (word = LEVERAGE_NAMES.find { |blocked| BLOCKED_ANYWHERE[blocked].match?(whole) })
         ["leverage", word]
-      elsif (word = word_spelled(SIGN_IN_WORDS) { |spelling| part_reads.include?(spelling) })
+      elsif (word = SIGN_IN_WORDS.find { |blocked| parts.any? { |part| BLOCKED_PART[blocked].match?(part) } })
         ["sign_in", word]
-      elsif !allow_brand && (word = word_spelled(BRANDS) { |spelling| part_reads.any? { |read| read.start_with?(spelling) } })
+      elsif !allow_brand && (word = BRANDS.find { |blocked| parts.any? { |part| BLOCKED_PART_START[blocked].match?(part) } })
         ["brand", word]
       end
-    end
-
-    # The first of words with a spelling the block accepts.
-    def word_spelled(words)
-      words.find { |word| BLOCKED_SPELLINGS[word].any? { |spelling| yield spelling } }
     end
 
     def blocked_name?(name, allow_brand: false)
@@ -147,7 +174,8 @@ module Hosting
     # name a new app's grant carries (HA-28): the
     # short name's form, with no two hyphens together (so no label reads as
     # an IDNA "xn--" one) and no blocked word (blocked_name?). Leverage adds
-    # the hyphen and the four random characters (app_name), so a renamed
+    # the hyphen and the random characters (app_name: four for a rename,
+    # up to MAX_SUFFIX_LENGTH for a new app), so a renamed
     # app's name, like a new one's, never equals a reserved name.
     def rename_prefix?(prefix, allow_brand: false)
       refusal(prefix, allow_brand: allow_brand).nil?

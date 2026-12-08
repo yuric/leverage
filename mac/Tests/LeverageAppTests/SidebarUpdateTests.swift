@@ -342,11 +342,9 @@ struct SidebarUpdateTests {
         ))
         bitmap.size = size
         host.cacheDisplay(in: host.bounds, to: bitmap)
-        let request = VNRecognizeTextRequest()
-        request.recognitionLanguages = ["en-US"]
-        try VNImageRequestHandler(cgImage: try #require(bitmap.cgImage)).perform([request])
+        let image = try #require(bitmap.cgImage)
         var labels: [String: CGRect] = [:]
-        for observation in try #require(request.results) {
+        for observation in try #require(try RecognizedText.observations(in: image)) {
             if let text = observation.topCandidates(1).first?.string {
                 labels[text] = observation.boundingBox
             }

@@ -26,7 +26,7 @@ final class BetaSetupHost {
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .aqua)
         window.contentView = host
-        window.orderBack(nil)
+        window.orderInWithoutAnimation()
         host.layoutSubtreeIfNeeded()
     }
 
@@ -50,11 +50,9 @@ final class BetaSetupHost {
             bytesPerRow: 0, bitsPerPixel: 0))
         bitmap.size = bounds.size
         view.cacheDisplay(in: bounds, to: bitmap)
-        let request = VNRecognizeTextRequest()
-        request.recognitionLanguages = ["en-US"]
-        request.usesLanguageCorrection = false
-        try VNImageRequestHandler(cgImage: try #require(bitmap.cgImage)).perform([request])
-        return (request.results ?? []).compactMap { observation in
+        let observations = try RecognizedText.observations(
+            in: try #require(bitmap.cgImage), languageCorrection: false)
+        return (observations ?? []).compactMap { observation in
             observation.topCandidates(1).first.map { ($0, observation.boundingBox) }
         }
     }

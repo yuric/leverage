@@ -352,14 +352,15 @@ module Leverage
 
     # HA-28: a prefix of 1 to 42 lowercase letters, digits and single
     # hyphens, starting and ending with a letter or digit, holding no
-    # blocked word as a person reads it: in lower case, with 1, i and l
-    # all read as l (in the blocked words too), the hyphens dropped, and
-    # the digits read two ways, 0, 3, 4, 5, 7 and 8 as o, e, a, s, t and
-    # b, or only 0, 3 and 5 as letters, the other digits dropped. rn reads
-    # as m and vv as w: each blocked word is spelled every way they allow
-    # and the prefix is read as it is written, so "ageoflevern" is
-    # refused. One of LEVERAGE_NAMES is refused anywhere in
-    # the prefix read whole; one of SIGN_IN_WORDS only as a whole part
+    # blocked word as a person reads it: in lower case, with i and l read
+    # as one letter (in the blocked words too), the hyphens dropped, each
+    # 0, 1, 3, 4, 5, 7 and 8 read as the letter it resembles, o, l, e, a,
+    # s, t and b, or dropped, each one either way whatever the others are
+    # read as, and the other digits dropped. rn reads as m and vv as w:
+    # each blocked word is searched for in every spelling these allow and
+    # the prefix is read as it is written, so "ageoflevern" is refused. One
+    # of LEVERAGE_NAMES is refused anywhere in the prefix read whole; one
+    # of SIGN_IN_WORDS only as a whole part
     # between hyphens, each part read the same way; one of BRANDS at the
     # start of a part (only an admin, on the admin page, may allow one).
     # The hosting service (hosting/lib/hosting/ids.rb) and the Mac app hold
@@ -370,8 +371,8 @@ module Leverage
     SIGN_IN_WORDS = %w[login signin verify account secure wallet bank].freeze
     BRANDS = %w[paypal apple google microsoft amazon stripe].freeze
     BLOCKED_WORDS = (LEVERAGE_NAMES + SIGN_IN_WORDS + BRANDS).freeze
-    ONE_LIKE = %w[1i ll].freeze
-    DIGIT_READINGS = [ %w[034578 oeastb], %w[035 oes] ].freeze
+    ONE_LIKE = %w[i l].freeze
+    EITHER_DIGITS = %w[0134578 oleastb].freeze
     LETTER_PAIRS = { "m" => %w[m rn], "w" => %w[w vv] }.freeze
 
     def spellings(word)
@@ -380,15 +381,26 @@ module Leverage
       end
     end
 
-    BLOCKED_SPELLINGS = BLOCKED_WORDS.to_h { |word| [ word, spellings(word) ] }.freeze
-
-    def name_reads(text)
-      text = text.delete("-").tr(*ONE_LIKE)
-      DIGIT_READINGS.map { |from, to| text.tr(from, to).delete("0-9") }
+    # A blocked word as a read prefix may hold it: any of its spellings,
+    # each of its letters that a digit of EITHER_DIGITS resembles also
+    # written as that digit, and any of those digits, dropped, before,
+    # between and after its letters.
+    def word_pattern(word)
+      digits, letters = EITHER_DIGITS
+      dropped = "[#{digits}]*"
+      either = letters.chars.zip(digits.chars).to_h { |letter, digit| [ letter, "[#{letter}#{digit}]" ] }
+      spelled = spellings(word).map { |spelling| spelling.chars.map { |char| either.fetch(char, char) }.join(dropped) }
+      "#{dropped}(?:#{spelled.join('|')})#{dropped}"
     end
 
-    def word_spelled(words)
-      words.find { |word| BLOCKED_SPELLINGS[word].any? { |spelling| yield spelling } }
+    BLOCKED_ANYWHERE = BLOCKED_WORDS.to_h { |word| [ word, /#{word_pattern(word)}/ ] }.freeze
+    BLOCKED_PART = BLOCKED_WORDS.to_h { |word| [ word, /\A#{word_pattern(word)}\z/ ] }.freeze
+    BLOCKED_PART_START = BLOCKED_WORDS.to_h { |word| [ word, /\A#{word_pattern(word)}/ ] }.freeze
+
+    # A prefix as a person may read it, its EITHER_DIGITS still to be read
+    # (word_pattern).
+    def name_read(text)
+      text.delete("-").tr(*ONE_LIKE).delete("0-9", "^#{EITHER_DIGITS.first}")
     end
 
     # The check that refuses a prefix, as app_names.json names it ("form",
@@ -396,13 +408,13 @@ module Leverage
     # the prefix is allowed.
     def prefix_refusal_and_word(prefix)
       return [ "form", nil ] unless prefix.is_a?(String) && PREFIX.match?(prefix) && !prefix.include?("--")
-      whole = name_reads(prefix)
-      part_reads = prefix.split("-").flat_map { |part| name_reads(part) }
-      if (word = word_spelled(LEVERAGE_NAMES) { |spelling| whole.any? { |read| read.include?(spelling) } })
+      whole = name_read(prefix)
+      parts = prefix.split("-").map { |part| name_read(part) }
+      if (word = LEVERAGE_NAMES.find { |blocked| BLOCKED_ANYWHERE[blocked].match?(whole) })
         [ "leverage", word ]
-      elsif (word = word_spelled(SIGN_IN_WORDS) { |spelling| part_reads.include?(spelling) })
+      elsif (word = SIGN_IN_WORDS.find { |blocked| parts.any? { |part| BLOCKED_PART[blocked].match?(part) } })
         [ "sign_in", word ]
-      elsif (word = word_spelled(BRANDS) { |spelling| part_reads.any? { |read| read.start_with?(spelling) } })
+      elsif (word = BRANDS.find { |blocked| parts.any? { |part| BLOCKED_PART_START[blocked].match?(part) } })
         [ "brand", word ]
       end
     end
@@ -421,8 +433,9 @@ module Leverage
     end
 
     # The prefix of a name the hosting service made: the name without its
-    # hyphen and four drawn characters (Hosting::Ids.prefix_of).
-    def prefix_of(name) = name.sub(/-[a-z0-9]{4}\z/, "")
+    # hyphen and its 4 to 11 drawn characters, four for a rename and up to
+    # eleven for a new app (HA-30, Hosting::Ids.prefix_of).
+    def prefix_of(name) = name.sub(/-[a-z0-9]{4,11}\z/, "")
 
     # An app's address as the helper reports it from the hosting service: a
     # web address with a host only, as the app.renamed payload takes it.
@@ -505,9 +518,12 @@ module Leverage
 
       # The hosting service refuses a new app whose short name a rename's
       # prefix would be refused for (prefix_problem), so such an id is named
-      # "app" instead of failing every deploy.
+      # "app" instead of failing every deploy; so is an id not in the task's
+      # published catalog revision (HA-30).
+      version = task.imaginarium_catalog_version
       short = id.downcase.gsub(/[^a-z0-9-]+/, "-")[0, 42].gsub(/\A-+|-+\z/, "")
-      { "id" => id, "version" => task.imaginarium_catalog_version, "short_name" => (short if short.match?(SHORT_NAME) && prefix_problem(short).nil?) || "app" }
+      known = short.match?(SHORT_NAME) && prefix_problem(short).nil? && ImaginariumCatalog.includes_entry?(version, id)
+      { "id" => id, "version" => version, "short_name" => (short if known) || "app" }
     end
 
     # --- the snapshot -------------------------------------------------------
@@ -587,13 +603,22 @@ module Leverage
     end
 
     # FR-187: a receipt named the app and no app.removed followed it.
-    def live_app?(action)
-      return false unless deploy?(action) && action.app_address.present?
+    def live_app?(action) = live_app_ids(action.workspace_id, [ action ]).include?(action.id)
 
-      receipt = Event.where(workspace_id: action.workspace_id, subject_id: action.id, type: "action.reported_done", actor_kind: "app")
-        .maximum(:seq)
-      removed = Event.where(workspace_id: action.workspace_id, subject_id: action.id, type: "app.removed").maximum(:seq)
-      receipt.present? && (removed.nil? || removed < receipt)
+    # live_app? for many actions of one workspace in one read (FR-085's
+    # export): the IDs of those whose app is live.
+    def live_app_ids(workspace_id, actions)
+      ids = actions.select { |action| deploy?(action) && action.app_address.present? }.map(&:id)
+      return Set.new if ids.empty?
+
+      last = Event.where(workspace_id: workspace_id, subject_id: ids)
+        .where("(type = 'action.reported_done' AND actor_kind = 'app') OR type = 'app.removed'")
+        .group(:subject_id, :type).maximum(:seq)
+      ids.select do |id|
+        receipt = last[[ id, "action.reported_done" ]]
+        removed = last[[ id, "app.removed" ]]
+        receipt.present? && (removed.nil? || removed < receipt)
+      end.to_set
     end
 
     # FR-178, FR-187: a started deploy held with deploy_failed whose

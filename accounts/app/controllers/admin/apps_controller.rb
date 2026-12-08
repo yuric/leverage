@@ -81,7 +81,7 @@ module Admin
     def confirm_rename
       return head :not_found unless @app["state"] == "live"
 
-      @prefix = params[:prefix].presence || @app["name"].to_s.sub(/-[a-z0-9]{4}\z/, "")
+      @prefix = params[:prefix].presence || @app["name"].to_s.sub(/-[a-z0-9]{4,11}\z/, "")
       @rename_id = SecureRandom.uuid
     end
 

@@ -23,8 +23,9 @@ require "test_helper"
 # every blocked word is refused. Whether a given lookalike ("p4ypal") is
 # refused is the rule's business, which app_names.json's cases state.
 class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
-  # The rename prefix's name suffix: the hyphen and four drawn characters.
-  SUFFIX_LITERAL = "/-[a-z0-9]{4}\\z/".freeze
+  # A name's suffix: the hyphen and its drawn characters, four for a
+  # rename and up to eleven for a new app (HA-30).
+  SUFFIX_LITERAL = "/-[a-z0-9]{4,11}\\z/".freeze
   # Letter pairs that read as one letter ("rn" as m, "vv" as w, "cl" as d,
   # "ii" as u), for folds of more than one character.
   PAIRS = %w[rn vv cl ii].freeze
@@ -50,7 +51,7 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
       assert_equal @names.fetch(key), @hosting.const_get(constant), "hosting's #{constant}"
       assert_equal @names.fetch(key), @api.const_get(constant), "the API's #{constant}"
     end
-    %w[ONE_LIKE DIGIT_READINGS LETTER_PAIRS].each do |table|
+    %w[ONE_LIKE EITHER_DIGITS LETTER_PAIRS].each do |table|
       assert_equal @hosting.const_get(table), @api.const_get(table), table
     end
   end
@@ -91,10 +92,34 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
   test "both services read a name's prefix the same way" do
     # The names with a newline tell \z from $ in the suffix pattern.
     names = ["shop-abcd", "my-app-0z9y", "a-b2c3", "shop-abc", "shop-abcde", "shop-ABCD", "abcd", "-abcd", "shop-ab_d", "",
-             "shop-abcd\n", "shop-abcd\nrest", "shop-abcd\n\n", "\nshop-abcd"]
+             "shop-abcd\n", "shop-abcd\nrest", "shop-abcd\n\n", "\nshop-abcd", "shop-abcdefghijk", "shop-abcdefghijkl",
+             "link-in-bio-page-x1y2z3"]
     (names + corpus.grep(String)).each do |name|
       assert_equal @hosting.prefix_of(name), @api.prefix_of(name), "prefix_of differs for #{name.inspect}"
     end
+    # A new app's suffix is 4 to 11 characters (HA-30).
+    { "shop-abcde" => "shop", "shop-abcdefghijk" => "shop", "shop-abcdefghijkl" => "shop-abcdefghijkl",
+      "link-in-bio-page-x1y2z3" => "link-in-bio-page", "shop-abc" => "shop-abc" }.each do |name, prefix|
+      assert_equal prefix, @hosting.prefix_of(name), name
+    end
+  end
+
+  # The hosting service's list of catalog short names (CatalogNames, HA-30)
+  # is the one list; its test image holds only hosting/, so it is checked
+  # here against the launch catalog the API publishes, whose entry ids are
+  # their own short names (HostedApps.catalog_entry). An entry missing from
+  # the list would deploy as "app-…".
+  test "the hosting service lists every launch catalog entry's short name" do
+    catalog = ENV["IMAGINARIUM_CATALOG"].presence
+    unless catalog
+      message = "IMAGINARIUM_CATALOG names the API's launch catalog (compose.test.yaml mounts it)"
+      ENV["CI"].present? ? flunk(message) : skip(message)
+    end
+    listed = load_into_sandbox(File.join(ENV.fetch("HOSTING_LIB"), "hosting/catalog_names.rb"))::Hosting::CatalogNames::SHORT_NAMES
+    ids = JSON.parse(File.read(catalog)).fetch("entries").map { |entry| entry.fetch("id") }
+    shorts = ids.map { |id| id.downcase.gsub(/[^a-z0-9-]+/, "-")[0, 42].gsub(/\A-+|-+\z/, "") }
+    assert_equal ids, shorts, "each launch entry's id is its own short name"
+    assert_equal shorts.sort, listed.sort
   end
 
   # A text tripwire, not a behavioural check: the accounts copies are inline
@@ -133,9 +158,10 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
   # Generated, so that a step of the rule changed on one side only shows:
   # for every blocked word of either copy, each letter replaced by each
   # digit (a lookalike digit added, or a digit no longer dropped) and by
-  # each letter pair, and each digit inserted at every position (digits
-  # dropped). Then every printable ASCII character before, between and
-  # after letters (the character class), and names at the rule's edges:
+  # each letter pair, and each digit inserted at every position of the
+  # word and of each of those forms with a digit (digits dropped). Then
+  # every printable ASCII character before, between and after letters
+  # (the character class), and names at the rule's edges:
   # each word alone, in a longer name, split by hyphens and digits, in
   # capitals; the hyphen, "xn--", anchor and length rules; ordinary names.
   # A few thousand names.
@@ -147,7 +173,9 @@ class HostedNameRulesCrossCheckTest < ActiveSupport::TestCase
         replaced = word.length.times.flat_map do |i|
           substitutes.map { |with| word[0...i] + with + word[(i + 1)..] }
         end
-        inserted = (0..word.length).flat_map { |i| ("0".."9").map { |digit| word.dup.insert(i, digit) } }
+        inserted = ([word] + replaced.grep(/\A[a-z]*[0-9][a-z]*\z/)).flat_map do |form|
+          (0..form.length).flat_map { |i| ("0".."9").map { |digit| form.dup.insert(i, digit) } }
+        end
         replaced + inserted + [
           word, word.upcase, "my-#{word}", "#{word}-shop", "x#{word}y", word.chars.join("-"), word.chars.join("1"),
           word.tr("oles", "0135"), word.tr("oles", "0135").upcase, word[0..-2], word[1..],

@@ -292,6 +292,23 @@ class BillingReleaseTest(unittest.TestCase):
         self.assertRegex(tasks, r"abort .* if left\.positive\?")
 
 
+class DeletionRecordTest(unittest.TestCase):
+    # A restored database can bring back an account deleted after its
+    # restore point. The deletion's log line is what re-deletes it, so the
+    # log must outlive every restore point the backups offer.
+    def test_the_log_outlives_every_backup(self):
+        logs = re.search(r"LogGroupName: /leverage/accounts/production, RetentionInDays: (\d+)", SERVICE.read_text())
+        backups = re.search(r"BackupRetentionPeriod: (\d+)", (HERE / "data.yaml").read_text())
+        self.assertGreater(int(logs.group(1)), int(backups.group(1)))
+
+    def test_the_restore_steps_reapply_logged_deletions(self):
+        readme = (HERE / "README.md").read_text()
+        restore = readme.split("## Backup and restore verification")[1]
+        self.assertIn("run-job.sh reapply-deletions", restore)
+        tasks = (HERE.parent.parent / "accounts" / "lib" / "tasks" / "admin.rake").read_text()
+        self.assertIn("task reapply_deletions: :environment", tasks)
+
+
 class ParserTest(unittest.TestCase):
     def test_the_parser_reads_resources(self):
         text = "Resources:\n  A:\n    Type: X\n  # note\n  B:\n    Type: Y\nOutputs:\n  C: {}\n"

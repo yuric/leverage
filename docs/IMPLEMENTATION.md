@@ -3895,6 +3895,37 @@ skeleton's pull request description, as rule AR-004 asks.
     sign-out or seat-pause hold ends. It cannot tell which. Whether that
     is acceptable is the owner's call.
 
+    *Built behind the switch* in
+    [#472](https://github.com/yuric/leverage/pull/472), on
+    2026-12-07: the read, the permission, Connect and Change, the join
+    instructions and the tests the ADR plans, all behind
+    `LEVERAGE_BOARD_READ_ENABLED`, which stays off. The ADR stays Proposed
+    and the requirements proposed. Chosen as the narrowest reading where
+    the ADR and the owner's condition of 2026-12-07 (nothing visible
+    changes while the switch is off) disagree: `seat.connected` and
+    `seat.changed` keep their empty version 1 payloads, so the log records
+    that a seat changed but not its board permission or projects, since a
+    version 2 would change every seat event and the owner's event reads
+    while the switch is off; the roster omits `board_read_offered` and
+    `board_read` while it is off instead of reporting false; a Connect or
+    Change that names Read the board while it is off is refused
+    `invalid_state`, also to turn it off; the operation is
+    `get_project_board`, because `get_board` names the owner's board; the
+    join instructions give the projects' ids, not their names; and task
+    titles are filtered for token-shaped text as seat names are. The MCP
+    server lists `get_project_board` for every role, as FR-215 says, only
+    while `GET /v1/join` names it in `gated_operations`, which it does only
+    while the switch is on, so the MCP tool catalog is unchanged while it
+    is off. The MCP server reads `gated_operations` from the agent's own
+    `get_join` result, makes no call of its own, and then sends
+    `notifications/tools/list_changed`. It does not advertise
+    `tools.listChanged` at `initialize`, which comes before the join
+    instructions and so cannot depend on the switch: advertising it would
+    change that answer in every build while the switch is off. The MCP join instructions tell an agent at the rate
+    limit to wait 60 seconds, since the MCP tool result does not carry
+    `Retry-After`. The count's rows are pruned by the seat's next read, at
+    most 30 per seat, not by the sweep.
+
 <!-- markdownlint-disable-next-line MD029 -->
 68. **Writes beside the transition function (ADR 0048).** ADR 0011 and
     "Who writes" say that no controller or read writes, but two writes on
@@ -4051,6 +4082,22 @@ skeleton's pull request description, as rule AR-004 asks.
     and the 300 GB threshold, or sets others.
 
 <!-- markdownlint-disable-next-line MD029 -->
+78. **Bounds on how a new hosted app's name is chosen (HA-30).** How
+    far should the hosting service bound the names it gives new apps?
+    *Chosen meanwhile, by an overnight ruling of the orchestrator under
+    the owner's delegation (2026-12-07):* a new app's name starts with a
+    short name from the hosting service's list of catalog short names,
+    or `app`; each account makes at most 50 new app names a UTC day,
+    refused over that with `403 name_limit_reached`; and a drawn name
+    found taken is drawn again with one more character, up to 8 draws,
+    so the suffix is 4 to 11 characters. Renames are outside both the
+    daily limit and the longer suffix by design, while renaming stays
+    off (`RENAMES_ENABLED`): a rename keeps four characters and is
+    capped at 20 per app (HA-28). The owner confirms that before turning
+    renames on. Open: the owner confirms or changes the limit of 50
+    ([HA-30](hosted-apps/PRD.md#requirements)).
+
+<!-- markdownlint-disable-next-line MD029 -->
 79. **HA-28's name check by whole part (tracker item D51b).** The check
     refused a name holding a blocked word anywhere, read with its hyphens
     dropped, so `blog-index` (b-login-dex), `bankside-cafe` and
@@ -4065,11 +4112,41 @@ skeleton's pull request description, as rule AR-004 asks.
     API, the hosting service and the Mac app share the word lists and
     test cases in `api/contract/app_names.json`. A word split by a hyphen,
     such as `sign-in` or `pay-pal`, now passes, as the whole-part rule
-    intends. So does a brand behind a leading `0`, `1`, `3`, `5`, `i` or
-    `l`, which are read as letters (`0paypal`, `1apple`), while a digit
-    that is dropped does not hide one (`2paypal` is refused). Renaming
-    stays off. Open: the owner confirms or reverses it
+    intends. A part's leading digits are read as question 80 says, so a
+    brand at the start of a part is found behind them. Renaming stays
+    off. Open: the owner confirms or reverses it
     ([HA-28](hosted-apps/PRD.md#requirements)).
+
+<!-- markdownlint-disable-next-line MD029 -->
+80. **Which digits the name check reads as dropped
+    ([HA-28](hosted-apps/PRD.md#requirements)).** Question 74 chose how
+    the check reads each digit. *Chosen
+    meanwhile, proposed by the orchestrator under the owner's delegation
+    (2026-12-07):* each digit in a name is read as the letter it
+    resembles (`0`, `1`, `3`, `4`, `5`, `7` and `8` as `o`, `l`, `e`,
+    `a`, `s`, `t` and `b`) or dropped, each one either way whatever the
+    others are read as, and a name refused under any such reading is
+    refused; the other digits are dropped. `2`, `6` and `9` are only
+    dropped, so the letters they are commonly read as are not read. The
+    API, the hosting service and the Mac app read names the same way.
+    Open: the owner confirms the rule or narrows it, and confirms that
+    `2`, `6` and `9` are only dropped or asks to add their letter
+    readings.
+
+<!-- markdownlint-disable-next-line MD029 -->
+76. **The two halves of ADR 0041.**
+    [ADR 0041](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md)
+    designs the eight findings the first review of #312 left, in two halves
+    that can be accepted separately. *Ruled overnight on 2026-12-07 by the
+    orchestrator under the owner's delegation:* the hosted-access half
+    (findings 1 to 3 and 8) is accepted on the owner's behalf, and the
+    owner may reverse it. Its guard had shipped with the proposal; a deletion
+    confirmed after the workspace locked now only sets a notice on Sign in,
+    keeping the mode, the fields and a sign-in in progress. The
+    invoice-identity half (findings 4 to 7) is not accepted: no code
+    changes for it, and the ADR records each finding as a residual with its
+    preconditions. Open: whether the owner confirms both parts of the
+    ruling, and whether any of findings 4 to 7 should be closed after all.
 
 ## Waiting for the owner
 
@@ -4101,7 +4178,7 @@ run is also listed here until the owner has read it.
 | Beta setup item 1: the native workspace's overruns; overnight ruling by the orchestrator under the owner's delegation; owner confirms | Ruled on 2026-12-07 ([question 70](#questions-for-the-owner)): both accepted as shipped, and the 6 December native figures are the [budgets](DEPLOY.md#native-runtime-budgets), flagged over 12 seconds or 700 MiB. Subtask 1.1 of the [beta setup brief](beta-setup/PRD.md) makes the beta's figures from the same Mac the budgets and has overruns recorded for the owner. The question was: accept the native workspace's 0.4 s longer first start (10.05 s against 9.67 s) and 428 MiB larger app (637 MiB against 208.6 MiB), against no Docker Desktop (2.10 GiB), or reject them. Measured on signed v0.1.0-beta.9 on a shared Mac on 2026-12-06 ([runtime evaluation](beta-setup/runtime-evaluation.md#native-workspace-resources-against-the-beta-december-6-2026)). Confirm it, and the budgets stand; reverse it, and the native runtime's size or first start is reworked before the next beta. |
 | [ADR 0039](adr/0039-seed-the-plans-of-an-empty-accounts-database.md), Proposed; overnight ruling by the orchestrator under the owner's delegation: accept as written; owner confirms | Claude proposed it in [#400](https://github.com/yuric/leverage/pull/400), in a delegated run. A new account service database now gets the three default plans from `STRIPE_PRICE_*` through `db/seeds.rb` and the release job's `accounts:seed_plans`. Accept it, and ADR 0037's "The seed" bullet is marked as superseded in that step; reject it, and reverting #400 brings back a database with no plans until an admin creates them. |
 | [ADR 0040](adr/0040-deletion-reads-every-subscription-from-stripe.md), Proposed; overnight ruling by the orchestrator under the owner's delegation: accept with changes; owner confirms | Claude proposed it in [#405](https://github.com/yuric/leverage/pull/405), in a delegated run, at the Master Orchestration Thread's request. The overnight ruling of 2026-12-07 accepted it with changes: an open Checkout whose session Stripe twice answers as missing is set aside and reads as expired, the Mac shows the service's running-subscription refusal with its billing portal route, the runbook's restricted key gets Accounts Read, and the ADR records two known limits (nothing reads Stripe again between the list and the delete; an unknown subscription status counts as not billed). The rule stays: refuse while billed, never cancel. Account deletion now lists the Customer's subscriptions in Stripe and refuses while any would still bill, settles each completed Checkout attempt on its own, and has a bounded way out for a session or Customer Stripe no longer finds. Accept it, and ADR 0023's sentence "That is the only Stripe call deletion makes" is marked as superseded in that step; reject it, and the deletion check goes back to the one subscription row, which can miss a second subscription that bills. |
-| [ADR 0041](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md), Proposed | Claude proposed it in [#411](https://github.com/yuric/leverage/pull/411), in a delegated run, at the Master Orchestration Thread's request (tracker item P65). A design for the eight findings the first review of #312 left. Findings 1 to 3 are recorded as practically unreachable while there is one hosted account per workspace and per running process, an invariant guarded where a granted lease is saved by a check that ships with it and logs a mismatch, stopping only debug builds. Its known exception, a declined beta import, leaves a residual of finding 3, which is stated. A late deletion confirmation no longer resets the Sign in form, and a failed payment keeps the invoice id it was given. Its two halves, hosted access and invoice identity, can be accepted separately. Accept one or both, and each is implemented in its own pull request; reject it, and the findings stay as they are on `main`. |
+| [ADR 0041](adr/0041-one-hosted-account-per-workspace-and-kept-invoice-identity.md), Accepted on the owner's behalf, the hosted-access half only; overnight ruling by the orchestrator under the owner's delegation; the owner may reverse it | Claude proposed it in [#411](https://github.com/yuric/leverage/pull/411), in a delegated run, at the Master Orchestration Thread's request (tracker item P65). A design for the eight findings the first review of #312 left. On 2026-12-07 the hosted-access half was accepted on the owner's behalf and the invoice-identity half was not ([question 76](#questions-for-the-owner)). Findings 1 to 3 are recorded as practically unreachable while there is one hosted account per workspace and per running process, an invariant guarded where a granted lease is saved by a check that shipped with the proposal and logs a mismatch, stopping only debug builds. Its known exception, a declined beta import, leaves a residual of finding 3, which is stated. A late deletion confirmation no longer resets the Sign in form (finding 8). Findings 4 to 7 change no code and are recorded as residuals, each with its preconditions. The owner confirms or reverses the ruling. |
 | [ADR 0042](adr/0042-agents-manage-agents-inside-the-owners-grant.md), Accepted on the owner's behalf; the owner may reverse it | The orchestrator proposed it under the owner's delegation on 2026-12-07 in [#419](https://github.com/yuric/leverage/pull/419), with FR-207 to FR-209 (#59, tracker item N3): a seat with Manage agents connects, changes, pauses and removes only the agents it added, within the owner's limits, and those agents only build. The overnight ruling of the same day accepted it on the owner's behalf: agents add builders only, and an orchestrator creating an orchestrator is not planned; a seat grants only Work on tasks, Deliver tasks and Create tasks; Remove offers a removed seat's agents without cascading; the cap stays 1 to 10 with no default; no per-agent approval ([question 65](#questions-for-the-owner)). The owner confirms one point: item 10 hands a token to the adding seat, beyond ADR 0006 decision 6. Phase 2 may continue; nothing sets `LEVERAGE_AGENT_MANAGEMENT_ENABLED`, and turning it on stays the owner's. |
 | [ADR 0043](adr/0043-outward-actions-an-agent-adds.md), Proposed | Claude proposed it in [#423](https://github.com/yuric/leverage/pull/423), under the owner's delegation, for item 2 of issue #59, with FR-210 to FR-212 ([question 66](#questions-for-the-owner)). Accept it, and phase 2 builds the Add outward actions permission, advisory conditions the builder reports on and owner-only approval of every action an agent adds, all behind a server switch that stays off until the owner turns it on; reject it, and an agent's Add task keeps taking no outward actions. |
 | [ADR 0044](adr/0044-a-project-scoped-board-read-for-seats.md), Proposed | Claude proposed it in [#420](https://github.com/yuric/leverage/pull/420), as the orchestrator under the owner's delegation of 2026-12-07, for issue #59 item N6, with FR-213 to FR-215 ([question 67](#questions-for-the-owner)). Behind the server setting `LEVERAGE_BOARD_READ_ENABLED`, off by default and with no app control, Read the board is a seat permission scoped to the projects the owner names, answered by a paged, rate-limited allowlist read. Accept it and phase 2 builds it; reject it and no seat reads the board. |
@@ -4216,10 +4293,19 @@ changes they need are separate pull requests.
   owner confirms. A new app's catalog short name follows a rename
   prefix's rule, and the rule reads more lookalike letters and digits
   ([question 74](#questions-for-the-owner)).
+- **Bounds on a new app's name (HA-30).** Proposed; overnight ruling by
+  the orchestrator under the owner's delegation; owner confirms. Catalog
+  short names come from a list, each account makes at most 50 new app
+  names a day, and a taken name is drawn again with a longer suffix
+  ([question 78](#questions-for-the-owner)).
 - **HA-28's name check by whole part.** Proposed; overnight ruling by the
   orchestrator under the owner's delegation; owner confirms. Sign-in
   words are refused only as a whole part and brands at the start of a
   part, with an admin's override ([question 79](#questions-for-the-owner)).
+- **Which digits HA-28's name check reads as dropped.** Proposed by the
+  orchestrator under the owner's delegation; owner confirms. Each digit is
+  read as the letter it resembles or dropped
+  ([question 80](#questions-for-the-owner)).
 
 1. **The PRD and ADR 0030.** [Hosted apps](hosted-apps/PRD.md#proposed-answers)
    and [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) were accepted on 2026-12-01 under the owner's

@@ -83,6 +83,12 @@ module ExpectedSchema
       indexes: [ idx("workspace_id"), idx("user_id"), idx("token_hash", unique: true) ],
       foreign_keys: [ fk("workspace_id", "workspaces"), fk("user_id", "users", on_delete: :cascade) ]
     },
+    # FR-214 (ADR 0044 decision 9, proposed): the board read's count.
+    "board_read_counts" => {
+      columns: OWNED.merge("seat_id" => uuid, "read_at" => time(null: false)),
+      indexes: [ idx("seat_id", "read_at") ],
+      foreign_keys: [ fk("workspace_id", "workspaces"), fk("seat_id", "seats") ]
+    },
     "hosted_adoption_attempts" => {
       columns: OWNED.merge(
         "hosted_account_id" => uuid(null: true),
@@ -175,7 +181,11 @@ module ExpectedSchema
         # App round 2 (UX-10): the seat's permissions, all on by default.
         "may_work" => bool("true"),
         "may_deliver" => bool("true"),
-        "may_create" => bool("true")
+        "may_create" => bool("true"),
+        # FR-213 (ADR 0044, proposed): Read the board, off by default, and
+        # the projects it may read.
+        "may_read_board" => bool("false"),
+        "board_project_ids" => col("uuid[]", default: "'{}'::uuid[]")
       ).merge(STAMPS),
       indexes: [ idx("workspace_id"), idx("credential_id"), idx("token_hash", unique: true) ],
       foreign_keys: [ fk("workspace_id", "workspaces"), fk("credential_id", "credentials") ]

@@ -25,6 +25,11 @@ final class SignInModel {
     private(set) var mode: Mode
     private(set) var state: State = .idle
     private(set) var verificationResent = false
+    /// A line that is not this form's own failure, such as a deletion
+    /// confirmed while the owner is at Sign in (FR-086, ADR 0041). It changes
+    /// neither the mode, the fields nor a submission in progress, and the
+    /// next submission, or a failure reported after it, clears it.
+    private(set) var notice: SignInCopy?
 
     var email = "" { didSet { if email != oldValue { forgetKey() } } }
     var password = "" { didSet { if password != oldValue { forgetKey() } } }
@@ -66,6 +71,7 @@ final class SignInModel {
     }
 
     private func reportFailure(_ error: any Error, submittingCredentials: Bool) {
+        notice = nil
         if error as? HostedSessionError == .localPasswordRequired {
             let retry = mode == .localPassword
             mode = .localPassword
@@ -82,13 +88,23 @@ final class SignInModel {
         }
     }
 
-    /// After Delete account in Settings (FR-086).
+    /// After Delete account in Settings ends the current session (FR-086).
     func showAccountDeleted() {
+        notice = nil
         mode = .hosted
         email = ""
         password = ""
         localPassword = ""
         state = .failed(.accountDeleted)
+    }
+
+    /// After Delete account in Settings is confirmed while the owner is
+    /// already at Sign in: says so, and keeps what they are doing (ADR 0041).
+    /// The notice takes priority over a failure set without `reportFailure`,
+    /// such as `showSignOutNotRecorded` from a sign-out still settling; the
+    /// next `submit()` clears it.
+    func noteAccountDeleted() {
+        notice = .accountDeleted
     }
 
     /// After a Sign out this Mac could not record, and the device API did not acknowledge.
@@ -151,13 +167,20 @@ final class SignInModel {
     var isBusy: Bool { state == .busy }
     var canRecoverHostedSession: Bool { mode == .hosted && !isBusy }
 
-    /// The line to show under the fields, if any.
+    /// The line to show under the fields, if any. A notice comes first: it
+    /// hides a failure set without `reportFailure` (for example
+    /// `showSignOutNotRecorded` during a pending sign-out) until the next
+    /// `submit()` clears it.
     var failure: SignInCopy? {
-        if case .failed(let copy, _) = state { copy } else { nil }
+        if let notice { return notice }
+        if case .failed(let copy, _) = state { return copy }
+        return nil
     }
 
     var failureText: String? {
-        if case .failed(_, let retryAfter?) = state { SignInCopy.localPasswordWait(seconds: retryAfter) } else { failure?.text }
+        if let notice { return notice.text }
+        if case .failed(_, let retryAfter?) = state { return SignInCopy.localPasswordWait(seconds: retryAfter) }
+        return failure?.text
     }
 
     private func forgetKey() { pendingKey = nil }
@@ -165,6 +188,7 @@ final class SignInModel {
     /// Sends Create sign-in or Sign in.
     func submit() async {
         guard canSubmit else { return }
+        notice = nil
         state = .busy
         if mode == .localPassword, case .hosted(_, let adopt, _) = backend {
             let proof = localPassword
@@ -250,7 +274,7 @@ final class SignInModel {
                 }
                 return .somethingWentWrong
             case .invalid: return .invalidDetails
-            case .malformed, .keyReused: return .somethingWentWrong
+            case .malformed, .keyReused, .boardReadLimit: return .somethingWentWrong
             }
         case HostedSessionError.onlineRequired: return .onlineRequired
         case HostedSessionError.rejected:
