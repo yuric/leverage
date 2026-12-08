@@ -273,10 +273,10 @@ journey of the Launch decision, so those still hold the first invitation.
   password cannot move a bound workspace to a same-email account with a
   new UUID), `api/test/interfaces/hosted_owner_session_test.rb` (adoption
   checks the earlier password and records only the two ids),
-  `api/test/integration/backup_restore_test.rb` (a restore keeps a hosted
-  owner's binding and drops its sessions) and `scripts/restore_drill.sh`.
-  No test restores a backup from before hosted accounts and then links it
-  with the earlier local password. Reinstalling over a task and exporting
+  `api/test/integration/backup_restore_test.rb` (a backup from before
+  hosted accounts restores, migrates and links with the earlier local
+  password; a restore keeps a hosted owner's binding and drops its
+  sessions) and `scripts/restore_drill.sh`. Reinstalling over a task and exporting
   readable content have no automated evidence here, and no manual receipt
   is recorded.
 - [x] Withdrawal rehearsal. Accepted by the release owner on 2026-12-07 as
@@ -292,8 +292,8 @@ journey of the Launch decision, so those still hold the first invitation.
   that the release process records are manual and cover installation to the
   hosted sign-in screen, not withdrawal. The installed app's Update
   required screen, the installed-app rehearsal of the newer-schema refusal
-  and pre-migration restore, and both operator alerts have no receipt and
-  no automated evidence, and no manual receipt is recorded.
+  and pre-migration restore, and both operator alerts have no automated
+  evidence, and no manual receipt is recorded.
 - [x] Private user help. Accepted by the release owner on 2026-12-07 as
   tested. CI evidence: `scripts/check_release_bundle_access.sh` with
   `scripts/test_check_release_bundle_access.sh` (the bundle carries the
@@ -303,8 +303,8 @@ journey of the Launch decision, so those still hold the first invitation.
   adopts the loopback listener that `runtime.rb` reserves),
   `accounts/test/integration/account_deletion_test.rb` (account deletion)
   and `scripts/e2e_credentials.sh` with `scripts/secret_scan.py` (secret
-  scans of stand-in runs, with no scan of exports). Opening the pages from the real signup entry,
-  help without GitHub and a verified deletion of a disposable identity end
+  scans of stand-in runs, with no scan of exports). Opening the pages
+  from the real signup entry, help without GitHub and a verified deletion of a disposable identity end
   to end have no automated evidence, and no manual receipt is recorded.
 
 The table above says these gates need evidence before the invitation. The
