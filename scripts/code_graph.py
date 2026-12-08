@@ -3391,7 +3391,7 @@ def _raise_typed_sqlite_error(db_path, exc, preserve_operational=False):
     ) from exc
 
 
-def _verify_open_db_is_code_graph(conn, db_path):
+def _verify_open_db_is_code_graph(conn, db_path, preserve_operational=False):
     """Verify an already-open SQLite connection points to a Leverage code-graph database.
 
     Inspects `sqlite_master`, `PRAGMA table_info(meta)`, and `meta` strictly via
@@ -3443,7 +3443,7 @@ def _verify_open_db_is_code_graph(conn, db_path):
     except (ForeignDatabaseError, LockedDatabaseError, CorruptDatabaseError):
         raise
     except sqlite3.DatabaseError as exc:
-        _raise_typed_sqlite_error(db_path, exc)
+        _raise_typed_sqlite_error(db_path, exc, preserve_operational=preserve_operational)
 
 
 def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
@@ -3816,7 +3816,9 @@ def _write_graph_in_transaction(conn, meta, file_rows, nodes, edges):
         has_fts = True
         try:
             conn.execute(FTS_SCHEMA_SQL)
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as exc:
+            if "no such module: fts5" not in str(exc).lower():
+                raise
             has_fts = False
     else:
         has_fts = _db_has_fts_table(conn)
@@ -3824,7 +3826,9 @@ def _write_graph_in_transaction(conn, meta, file_rows, nodes, edges):
             try:
                 conn.execute(FTS_SCHEMA_SQL)
                 has_fts = True
-            except sqlite3.OperationalError:
+            except sqlite3.OperationalError as exc:
+                if "no such module: fts5" not in str(exc).lower():
+                    raise
                 has_fts = False
         conn.execute("DELETE FROM edges")
         conn.execute("DELETE FROM nodes")
@@ -3959,7 +3963,7 @@ def _publish_serialized_sqlite_pinned(dst_fd, db_name, db_path_display, raw_byte
     parent_dir = Path(db_path_display).parent
     _check_no_pending_publication_pinned(dst_fd, db_name, db_path_display)
 
-    chosen_stage = f".{db_name}.stage-{secrets.token_hex(8)}"
+    chosen_stage = f".cg-stage-{secrets.token_hex(8)}"
     pending_name = _pending_publication_name(db_name)
     pending_full = str(parent_dir / pending_name)
 
@@ -4023,11 +4027,25 @@ def _publish_serialized_sqlite_pinned(dst_fd, db_name, db_path_display, raw_byte
 
         os.mkdir(chosen_stage, 0o700, dir_fd=dst_fd)
         stage_created = True
-        stage_fd = os.open(
-            chosen_stage,
-            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
-            dir_fd=dst_fd,
-        )
+        try:
+            stage_pre_st = os.stat(chosen_stage, dir_fd=dst_fd, follow_symlinks=False)
+            if stat.S_ISDIR(stage_pre_st.st_mode) and stage_pre_st.st_uid == os.geteuid():
+                stage_inode = (stage_pre_st.st_dev, stage_pre_st.st_ino)
+            stage_fd = os.open(
+                chosen_stage,
+                os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+                dir_fd=dst_fd,
+            )
+        except Exception:
+            if stage_fd is None and stage_inode is not None:
+                try:
+                    cur_sd = os.stat(chosen_stage, dir_fd=dst_fd, follow_symlinks=False)
+                    if stat.S_ISDIR(cur_sd.st_mode) and (cur_sd.st_dev, cur_sd.st_ino) == stage_inode:
+                        os.rmdir(chosen_stage, dir_fd=dst_fd)
+                except OSError:
+                    pass
+                stage_created = False
+            raise
         stage_st = os.fstat(stage_fd)
         if not stat.S_ISDIR(stage_st.st_mode) or stage_st.st_uid != os.geteuid():
             raise ValueError(f"Private staging directory verification failed for {db_path_display}")
@@ -4071,11 +4089,24 @@ def _publish_serialized_sqlite_pinned(dst_fd, db_name, db_path_display, raw_byte
             {"db": str(db_path_display), "tmp_dev": tmp_inode[0], "tmp_ino": tmp_inode[1]}
         ).encode("utf-8")
         os.mkdir(pending_name, 0o700, dir_fd=dst_fd)
-        pdir_fd = os.open(
-            pending_name,
-            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
-            dir_fd=dst_fd,
-        )
+        try:
+            pdir_pre_st = os.stat(pending_name, dir_fd=dst_fd, follow_symlinks=False)
+            if stat.S_ISDIR(pdir_pre_st.st_mode) and pdir_pre_st.st_uid == os.geteuid():
+                pdir_inode = (pdir_pre_st.st_dev, pdir_pre_st.st_ino)
+            pdir_fd = os.open(
+                pending_name,
+                os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+                dir_fd=dst_fd,
+            )
+        except Exception:
+            if pdir_fd is None and pdir_inode is not None:
+                try:
+                    cur_pd = os.stat(pending_name, dir_fd=dst_fd, follow_symlinks=False)
+                    if stat.S_ISDIR(cur_pd.st_mode) and (cur_pd.st_dev, cur_pd.st_ino) == pdir_inode:
+                        os.rmdir(pending_name, dir_fd=dst_fd)
+                except OSError:
+                    pass
+            raise
         pdir_st = os.fstat(pdir_fd)
         if not stat.S_ISDIR(pdir_st.st_mode) or pdir_st.st_uid != os.geteuid():
             raise ValueError(f"Pending publication marker directory verification failed for {db_path_display}")
@@ -4279,7 +4310,7 @@ def _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges, ds
     conn = _open_pinned_existing_rw(db_path, dst_fd=dst_fd, expected_inode=expected_inode)
     try:
         try:
-            _verify_open_db_is_code_graph(conn, db_path)
+            _verify_open_db_is_code_graph(conn, db_path, preserve_operational=True)
             _write_graph_in_transaction(conn, meta, file_rows, nodes, edges)
             _ensure_wal_mode(conn)
         except (ForeignDatabaseError, LockedDatabaseError, CorruptDatabaseError):
@@ -4363,12 +4394,16 @@ def open_db(db_path):
                 conn.close()
                 conn = None
             conn = _connect_sqlite(pinned_path, "ro")
-            conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
             try:
+                conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
                 conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
-            except sqlite3.OperationalError:
+            except Exception:
                 conn.close()
                 raise
+        except Exception:
+            if conn is not None:
+                conn.close()
+            raise
         try:
             post_dir_st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
             post_path_st = os.lstat(pinned_path)
@@ -4390,7 +4425,7 @@ def _promote_existing_db_to_wal(db_path, dst_fd=None, expected_inode=None):
     try:
         try:
             try:
-                _verify_open_db_is_code_graph(conn, db_path)
+                _verify_open_db_is_code_graph(conn, db_path, preserve_operational=True)
             finally:
                 if conn.in_transaction:
                     try:
@@ -4409,7 +4444,7 @@ def _update_existing_db_head(db_path, head_sha, full_fp, dst_fd=None, expected_i
     conn = _open_pinned_existing_rw(db_path, dst_fd=dst_fd, expected_inode=expected_inode)
     try:
         try:
-            _verify_open_db_is_code_graph(conn, db_path)
+            _verify_open_db_is_code_graph(conn, db_path, preserve_operational=True)
             conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('git_head', ?)", (head_sha,))
             conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('fingerprint', ?)", (full_fp,))
             conn.execute("COMMIT")
@@ -5750,11 +5785,18 @@ def format_text(command, data):
 
     if command == "impact":
         if not data.get("found"):
+            unresolved = data.get("unresolved") or []
+            if unresolved:
+                return f"Not found: {data.get('targets')} (unresolved: {', '.join(unresolved)})"
             return f"Not found: {data.get('targets')}"
         lines = [
             f"Impact for {', '.join(data['seeds'])} (depth={data['depth']}):",
             f"  Units ({len(data['units'])}): {', '.join(data['units'])}",
         ]
+        if data.get("unresolved"):
+            lines.append(
+                f"  Unresolved ({len(data['unresolved'])}): {', '.join(data['unresolved'][:20])}"
+            )
         for key, label in (
             ("operations", "Operations"),
             ("commands", "Commands"),

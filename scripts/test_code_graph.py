@@ -1942,36 +1942,106 @@ export function boot() {}
             CG.ensure_fresh(self.root, self.db, force=True)
         self.assertIn(str(self.db), str(dmg_force_ctx.exception))
         self.assertIn("manually", str(dmg_force_ctx.exception).lower())
-        # Also verify live rebuild translates mid-write SQLITE_CORRUPT (including inside
-        # `_db_has_current_schema`) into CorruptDatabaseError without dropping tables,
-        # and preserves non-corruption operational errors like SQLITE_FULL (never ForeignDatabaseError).
+        # Also verify live rebuild translates mid-write SQLITE_CORRUPT (specifically inside
+        # `_db_has_current_schema` during live write, AFTER initial inspection passes) into
+        # CorruptDatabaseError without dropping tables, preserves non-corruption operational
+        # errors like SQLITE_FULL/SQLITE_IOERR with numeric sqlite_errorcode (never ForeignDatabaseError),
+        # propagates SQLITE_FULL during FTS5 creation, and closes open_db connections on setup failure.
         for suf in ("", "-wal", "-shm", "-journal"):
             Path(str(self.db) + suf).unlink(missing_ok=True)
         CG.ensure_fresh(self.root, self.db, force=True)
+        c_chk = CG.open_db(self.db)
+        try:
+            nodes_before = c_chk.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
+        finally:
+            c_chk.close()
         corrupt_write_err = sqlite3.DatabaseError("database disk image is malformed")
-        if hasattr(corrupt_write_err, "sqlite_errorcode"):
-            corrupt_write_err.sqlite_errorcode = 11
-        with unittest.mock.patch.object(CG, "_db_has_current_schema", side_effect=corrupt_write_err):
+        corrupt_write_err.sqlite_errorcode = 11
+        orig_has_schema = CG._db_has_current_schema
+        schema_calls = [0]
+
+        def fail_live_schema_probe(conn):
+            schema_calls[0] += 1
+            # Calls 1..2 are fast-path and LOCK_EX inspections; call 3 is inside live writer.
+            if conn.in_transaction:
+                raise corrupt_write_err
+            return orig_has_schema(conn)
+
+        with unittest.mock.patch.object(CG, "_db_has_current_schema", side_effect=fail_live_schema_probe):
             with self.assertRaises(CG.CorruptDatabaseError) as schema_cor_ctx:
                 CG.ensure_fresh(self.root, self.db, force=True)
+        self.assertGreaterEqual(schema_calls[0], 2)
         self.assertIn(str(self.db), str(schema_cor_ctx.exception))
         self.assertIn("manually", str(schema_cor_ctx.exception).lower())
+        # Previous graph tables and rows MUST survive intact (no DROP TABLE executed).
+        c_after = CG.open_db(self.db)
+        try:
+            self.assertEqual(c_after.execute("SELECT COUNT(*) FROM nodes").fetchone()[0], nodes_before)
+        finally:
+            c_after.close()
         # Verify `_db_has_current_schema` itself does NOT swallow sqlite3.DatabaseError.
         class _CorruptProbeConn:
             def execute(self, sql, *args, **kwargs):
                 raise corrupt_write_err
         with self.assertRaises(sqlite3.DatabaseError):
             CG._db_has_current_schema(_CorruptProbeConn())
-        # Verify SQLITE_FULL during live write stays OperationalError (not ForeignDatabaseError).
+        # Verify SQLITE_FULL during live write stays OperationalError with numeric code 13.
         disk_full_err = sqlite3.OperationalError("database or disk is full")
-        if hasattr(disk_full_err, "sqlite_errorcode"):
-            disk_full_err.sqlite_errorcode = 13
+        disk_full_err.sqlite_errorcode = 13
         with unittest.mock.patch.object(CG, "_write_graph_in_transaction", side_effect=disk_full_err):
             with self.assertRaises(sqlite3.OperationalError) as full_ctx:
                 CG.ensure_fresh(self.root, self.db, force=True)
         self.assertNotIsInstance(full_ctx.exception, CG.ForeignDatabaseError)
         self.assertIn(str(self.db), str(full_ctx.exception))
+        self.assertEqual(getattr(full_ctx.exception, "sqlite_errorcode", None), 13)
         self.assertIs(full_ctx.exception.__cause__, disk_full_err)
+        # Verify SQLITE_IOERR during live ownership recheck stays OperationalError (code 10).
+        io_err = sqlite3.OperationalError("disk I/O error")
+        io_err.sqlite_errorcode = 10
+        orig_verify = CG._verify_open_db_is_code_graph
+
+        def fail_live_verify(conn, db_p, preserve_operational=False):
+            if preserve_operational:
+                class _IoConn:
+                    def execute(self, *a, **kw):
+                        raise io_err
+                return orig_verify(_IoConn(), db_p, preserve_operational=True)
+            return orig_verify(conn, db_p, preserve_operational=preserve_operational)
+
+        with unittest.mock.patch.object(CG, "_verify_open_db_is_code_graph", side_effect=fail_live_verify):
+            with self.assertRaises(sqlite3.OperationalError) as io_ctx:
+                CG.ensure_fresh(self.root, self.db, force=True)
+        self.assertNotIsInstance(io_ctx.exception, CG.ForeignDatabaseError)
+        self.assertEqual(getattr(io_ctx.exception, "sqlite_errorcode", None), 10)
+        # Verify FTS5 creation does NOT swallow SQLITE_FULL as has_fts=0.
+        mem_fts = sqlite3.connect(":memory:", isolation_level=None)
+        try:
+            class _FtsFullConn:
+                def execute(self, sql, *a, **kw):
+                    if "USING fts5" in sql:
+                        raise disk_full_err
+                    return mem_fts.execute(sql, *a, **kw)
+                def executemany(self, *a, **kw):
+                    return mem_fts.executemany(*a, **kw)
+            mem_fts.execute("BEGIN IMMEDIATE")
+            with self.assertRaises(sqlite3.OperationalError) as fts_full_ctx:
+                CG._write_graph_in_transaction(_FtsFullConn(), {}, [], [], [])
+            self.assertIs(fts_full_ctx.exception, disk_full_err)
+        finally:
+            mem_fts.close()
+        # Verify open_db closes connection even if initial sqlite_master probe raises plain DatabaseError.
+        closed_on_err = []
+        class _BadProbeConn:
+            def execute(self, sql, *a, **kw):
+                if "sqlite_master" in sql:
+                    raise sqlite3.DatabaseError("malformed")
+                return self
+            def close(self):
+                closed_on_err.append(True)
+        with unittest.mock.patch.object(CG, "_connect_sqlite", return_value=_BadProbeConn()):
+            with self.assertRaises(sqlite3.DatabaseError):
+                CG.open_db(self.db)
+        self.assertEqual(closed_on_err, [True])
         # Verify direct write_sqlite_live also rejects non-SQLite files with ForeignDatabaseError.
         plain_target = self.root / "plain_readme.md"
         plain_target.write_text("# Keep me\n", encoding="utf-8")
@@ -2318,6 +2388,44 @@ struct SwiftTestingSampleTests {
                 enospc_pending.rmdir()
             for suf in ("", "-wal", "-shm", "-journal", ".lock"):
                 Path(str(enospc_db) + suf).unlink(missing_ok=True)
+
+        # EMFILE between os.mkdir(pending_name) and os.open(pending_name) MUST clean up
+        # the empty marker dir (and staging dir) so subsequent builds are not blocked.
+        emfile_db = self.root / ".code-graph" / "emfile_marker.sqlite"
+        emfile_pending = emfile_db.parent / CG._pending_publication_name(emfile_db.name)
+        orig_open_em = os.open
+
+        def emfile_on_pending_open(path, flags, *args, **kwargs):
+            if path == emfile_pending.name:
+                raise OSError(errno.EMFILE, "Too many open files")
+            return orig_open_em(path, flags, *args, **kwargs)
+
+        dst_fd_em = CG._open_parent_dir_fd(emfile_db.parent)
+        try:
+            with unittest.mock.patch.object(os, "open", side_effect=emfile_on_pending_open):
+                with self.assertRaises(OSError) as em_ctx:
+                    CG._publish_serialized_sqlite_pinned(dst_fd_em, emfile_db.name, emfile_db, sample_bytes)
+            self.assertEqual(em_ctx.exception.errno, errno.EMFILE)
+            self.assertFalse(emfile_pending.exists())
+            self.assertFalse(emfile_db.exists())
+            # Subsequent build succeeds cleanly.
+            CG._publish_serialized_sqlite_pinned(dst_fd_em, emfile_db.name, emfile_db, sample_bytes)
+            self.assertTrue(emfile_db.exists())
+        finally:
+            os.close(dst_fd_em)
+            for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                Path(str(emfile_db) + suf).unlink(missing_ok=True)
+
+        # Long custom --db basename (235 bytes) must not hit ENAMETOOLONG on staging dir.
+        long_db = self.root / ".code-graph" / ("x" * 228 + ".sqlite")
+        self.assertEqual(len(long_db.name), 235)
+        try:
+            res_long = CG.ensure_fresh(self.root, long_db, force=True)
+            self.assertEqual(res_long["action"], "rebuilt")
+            self.assertTrue(long_db.exists())
+        finally:
+            for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                Path(str(long_db) + suf).unlink(missing_ok=True)
 
         # Concurrent reader + first-build publisher: pause publisher RIGHT AFTER os.link
         # (before post-link verification clears the pending marker) and launch a concurrent
@@ -2998,13 +3106,17 @@ struct SwiftTestingSampleTests {
             self.assertIsNotNone(ci_stale["impact"])
             self.assertFalse(ci_stale["impact"]["found"])
             self.assertIn("docs/new_unindexed.md", ci_stale["impact"]["unresolved"])
-            # Mixed indexed + unindexed changes under --no-refresh keep both seeds and unresolved.
+            # Mixed indexed + unindexed changes under --no-refresh keep both seeds and unresolved
+            # in both JSON and formatted text output.
             _write(self.root, spaced_rel, "# Spaced doc edited again\nMentions FR-001.\n")
             try:
                 ci_mixed = g.changed_impact(base="HEAD~1")
                 self.assertTrue(ci_mixed["impact"]["found"])
                 self.assertIn(f"file:{spaced_rel}", ci_mixed["impact"]["seeds"])
                 self.assertIn("docs/new_unindexed.md", ci_mixed["impact"]["unresolved"])
+                mixed_text = CG.format_text("changed-impact", ci_mixed)
+                self.assertIn("Unresolved", mixed_text)
+                self.assertIn("docs/new_unindexed.md", mixed_text)
             finally:
                 subprocess.run(["git", "-C", str(self.root), "checkout", "--", spaced_rel], check=True)
 
