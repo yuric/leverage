@@ -43,6 +43,7 @@ DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 MAX_FRAME_BYTES = 1024 * 1024  # 1 MiB
 MAX_HEADER_LINE_BYTES = 8192
 MAX_HEADER_LINES = 64
+MAX_JSON_DEPTH = 64
 MAX_ARG_STR_LEN = 2048
 MAX_IMPACT_TARGETS = 50
 _EOF = object()
@@ -512,6 +513,38 @@ def _drain_headers(stream):
     return False
 
 
+def _check_json_depth(text, max_depth=MAX_JSON_DEPTH):
+    depth = 0
+    in_str = False
+    escaped = False
+    for ch in text:
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            depth += 1
+            if depth > max_depth:
+                raise RecursionError(f"JSON nesting depth exceeds {max_depth}")
+        elif ch in "}]":
+            if depth > 0:
+                depth -= 1
+
+
+def _loads_bounded(decoded, framing):
+    try:
+        _check_json_depth(decoded)
+        return json.loads(decoded)
+    except (ValueError, RecursionError) as exc:
+        raise FrameError(f"Parse error: {exc}", code=-32700, framing=framing) from exc
+
+
 def _read_exact(stream, length):
     buf = bytearray()
     while len(buf) < length:
@@ -587,19 +620,13 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
                 decoded = body.decode("utf-8")
             except UnicodeDecodeError as exc:
                 raise FrameError(f"Invalid UTF-8 in frame body: {exc}", code=-32700, framing="lsp") from exc
-            try:
-                return json.loads(decoded), "lsp"
-            except (ValueError, RecursionError) as exc:
-                raise FrameError(f"Parse error: {exc}", code=-32700, framing="lsp") from exc
+            return _loads_bounded(decoded, "lsp"), "lsp"
 
         try:
             decoded = stripped.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise FrameError(f"Invalid UTF-8 in frame: {exc}", code=-32700, framing="jsonl") from exc
-        try:
-            return json.loads(decoded), "jsonl"
-        except (ValueError, RecursionError) as exc:
-            raise FrameError(f"Parse error: {exc}", code=-32700, framing="jsonl") from exc
+        return _loads_bounded(decoded, "jsonl"), "jsonl"
 
 
 def write_message(stream, payload, framing="jsonl"):
