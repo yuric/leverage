@@ -1850,14 +1850,19 @@ export function boot() {}
         backing = self.root / "docs" / ".nonutf8_fe_backing.md"
         backing.write_text("# Non-UTF-8 doc\nMentions FR-001.\n", encoding="utf-8")
         native_non_utf8 = False
+        fd = None
         try:
             raw_path = os.path.join(str(self.root).encode("utf-8"), b"docs", b"nonutf8_\xfe.md")
             fd = os.open(raw_path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o644)
             os.write(fd, b"# Non-UTF-8 doc\nMentions FR-001.\n")
-            os.close(fd)
             native_non_utf8 = True
-        except OSError:
+        except OSError as exc:
+            if exc.errno not in (errno.EILSEQ, errno.EINVAL, errno.ENOENT):
+                raise
             native_non_utf8 = False
+        finally:
+            if fd is not None:
+                os.close(fd)
 
         orig_open = os.open
         orig_stat = os.stat
@@ -2281,6 +2286,24 @@ export function boot() {}
                 legacy_spilled_db_bytes = src_hot.read_bytes()
                 legacy_spilled_j_bytes = Path(str(src_hot) + "-journal").read_bytes()
                 ch.execute("ROLLBACK")
+                # Fourth fixture: legacy cache (application_id == 0) that spilled DROP TABLE
+                # during an interrupted schema migration with a hot rollback journal.
+                # Use page_size=1024 so sqlite_master spans a spillable leaf page.
+                ch.execute("PRAGMA page_size = 1024")
+                ch.execute("VACUUM")
+                ch.execute("PRAGMA application_id = 0")
+                ch.execute("PRAGMA cache_size = 1")
+                ch.execute("PRAGMA cache_spill = 1")
+                ch.execute("BEGIN EXCLUSIVE")
+                ch.execute("DROP TABLE nodes")
+                ch.executemany(
+                    "INSERT INTO edges (src, dst, kind, discriminator, file, line, metadata_json) "
+                    "VALUES (?, ?, 'pad', '', 'pad.py', 1, ?)",
+                    [(f"pad_src:{i}", f"pad_dst:{i}", "w" * 2000) for i in range(40)],
+                )
+                legacy_drop_db_bytes = src_hot.read_bytes()
+                legacy_drop_j_bytes = Path(str(src_hot) + "-journal").read_bytes()
+                ch.execute("ROLLBACK")
             finally:
                 ch.close()
 
@@ -2347,6 +2370,35 @@ export function boot() {}
                     )
                 finally:
                     c_sp_after.close()
+
+            # (b2) Legacy cache (application_id == 0) with spilled DROP TABLE nodes + hot journal
+            # under an existing `.lock` defers from LOCK_SH to LOCK_EX private-copy recovery cleanly!
+            for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                Path(str(spilled_hot) + suf).unlink(missing_ok=True)
+            spilled_hot.write_bytes(legacy_drop_db_bytes)
+            c_imm_drop = sqlite3.connect(CG._sqlite_uri(spilled_hot, "ro", immutable=True), uri=True)
+            try:
+                drop_tbls = {
+                    r[0]
+                    for r in c_imm_drop.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    ).fetchall()
+                }
+                self.assertNotIn("nodes", drop_tbls)
+            finally:
+                c_imm_drop.close()
+            Path(str(spilled_hot) + "-journal").write_bytes(legacy_drop_j_bytes)
+            Path(str(spilled_hot) + ".lock").write_bytes(b"")
+            res_drop = CG.ensure_fresh(self.root, spilled_hot, refresh=True)
+            self.assertIn(res_drop["action"], ("up_to_date", "rebuilt"))
+            c_drop_after = CG.open_db(spilled_hot)
+            try:
+                self.assertEqual(
+                    c_drop_after.execute("SELECT value FROM meta WHERE key = 'hot_sentinel'").fetchone()[0],
+                    "before_crash",
+                )
+            finally:
+                c_drop_after.close()
 
             # (c) Partially corrupt cache (valid meta, corrupted edges page) + hot journal
             # MUST NOT mutate DB or journal on disk.
@@ -2469,15 +2521,59 @@ export function boot() {}
             os.chdir(orig_cwd)
             evil_git.unlink(missing_ok=True)
 
+        # Verify first publication unlinks the private staging entry and confirms
+        # st_nlink == 1 BEFORE clearing `.publishing`, and returns persisted `has_fts`
+        # on both fresh builds and in-place rebuilds.
+        pub_order_db = self.root / ".code-graph" / "pub-order-check.sqlite"
+        pending_dir_name = CG._pending_publication_name(pub_order_db.name)
+        nlink_at_marker_clear = []
+        orig_rmdir = os.rmdir
+
+        def spy_rmdir(path, *a, **kw):
+            if path == pending_dir_name and kw.get("dir_fd") is not None:
+                nlink_at_marker_clear.append(os.stat(pub_order_db).st_nlink)
+            return orig_rmdir(path, *a, **kw)
+
+        try:
+            with unittest.mock.patch.object(os, "rmdir", side_effect=spy_rmdir):
+                res_pub1 = CG.ensure_fresh(self.root, pub_order_db)
+            self.assertEqual(res_pub1["action"], "rebuilt")
+            self.assertIn(res_pub1["meta"].get("has_fts"), ("0", "1"))
+            self.assertEqual(nlink_at_marker_clear, [1])
+            res_pub2 = CG.ensure_fresh(self.root, pub_order_db, force=True)
+            self.assertEqual(res_pub2["action"], "rebuilt")
+            self.assertIn(res_pub2["meta"].get("has_fts"), ("0", "1"))
+        finally:
+            for suf in ("", "-wal", "-shm", "-journal", ".lock"):
+                Path(str(pub_order_db) + suf).unlink(missing_ok=True)
+
         # Verify Unicode case-insensitive search (both alphanumeric FTS5 and punctuation-bearing
-        # literal search via `cg_contains_ci`, e.g. `café-au notes` matching `CAFÉ-AU notes`).
-        _write(self.root, "docs/cafe_note.md", "# CAFÉ-AU notes\nDetails about CAFÉ-AU notes.\n")
+        # literal search via `cg_contains_ci`, including symmetric ASCII/Unicode folding like
+        # `straße-map` / `STRASSE-map` matching `Straße-Map`, even with an active open cursor).
+        _write(
+            self.root,
+            "docs/cafe_note.md",
+            "# CAFÉ-AU notes Straße-Map\nDetails about CAFÉ-AU notes.\n",
+        )
         subprocess.run(["git", "-C", str(self.root), "add", "docs/cafe_note.md"], check=True)
         try:
-            CG.ensure_fresh(self.root, self.db, force=True)
+            res_uni = CG.ensure_fresh(self.root, self.db, force=True)
+            self.assertIn(res_uni["meta"].get("has_fts"), ("0", "1"))
             with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g_uni:
                 hits_punct = g_uni.search("café-au notes")
                 self.assertTrue(any(h.get("file") == "docs/cafe_note.md" for h in hits_punct))
+                hits_ss_uni = g_uni.search("straße-map")
+                hits_ss_ascii = g_uni.search("STRASSE-map")
+                self.assertTrue(any(h.get("file") == "docs/cafe_note.md" for h in hits_ss_uni))
+                self.assertTrue(any(h.get("file") == "docs/cafe_note.md" for h in hits_ss_ascii))
+                # Active mid-iteration cursor on g_uni.conn must NOT break repeated searches.
+                active_cur = g_uni.conn.execute("SELECT id FROM nodes")
+                self.assertIsNotNone(active_cur.fetchone())
+                try:
+                    hits_mid = g_uni.search("café-au notes")
+                    self.assertTrue(any(h.get("file") == "docs/cafe_note.md" for h in hits_mid))
+                finally:
+                    active_cur.close()
                 if g_uni.status()["meta"].get("has_fts") == "1":
                     hits_uni = g_uni.search("café")
                     self.assertTrue(any(h.get("file") == "docs/cafe_note.md" for h in hits_uni))
@@ -3691,10 +3787,33 @@ struct SwiftTestingSampleTests {
         try:
             with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g_new_sym:
                 ci_new_sym = g_new_sym.changed_impact(base="HEAD")
+                self.assertTrue(ci_new_sym["found"])
+                self.assertIn("api/lib/leverage/brand_new_sym.rb", ci_new_sym["changed_files"])
                 self.assertNotIn("api/lib/leverage/brand_new_sym.rb", ci_new_sym.get("deleted_files", []))
         finally:
             subprocess.run(["git", "-C", str(self.root), "rm", "-qf", "api/lib/leverage/brand_new_sym.rb"], check=True)
             (self.root / "api/lib/leverage/brand_new_sym.rb").unlink(missing_ok=True)
+        # Staged rename (R100: old -> new) with destination replaced by symlink (T) in worktree
+        # must match D+A semantics: only the old path is in `deleted_files`, never the new path.
+        subprocess.run(["git", "-C", str(self.root), "checkout", "--", "api/lib/leverage/widget.rb"], check=True)
+        subprocess.run(
+            ["git", "-C", str(self.root), "mv", "api/lib/leverage/widget.rb", "api/lib/leverage/widget_renamed.rb"],
+            check=True,
+        )
+        (self.root / "api/lib/leverage/widget_renamed.rb").unlink()
+        os.symlink("widget_test.rb", self.root / "api/lib/leverage/widget_renamed.rb")
+        try:
+            with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g_ren_sym:
+                ci_ren_sym = g_ren_sym.changed_impact(base="HEAD")
+                self.assertTrue(ci_ren_sym["found"])
+                self.assertIn("api/lib/leverage/widget.rb", ci_ren_sym["changed_files"])
+                self.assertIn("api/lib/leverage/widget_renamed.rb", ci_ren_sym["changed_files"])
+                self.assertIn("api/lib/leverage/widget.rb", ci_ren_sym.get("deleted_files", []))
+                self.assertNotIn("api/lib/leverage/widget_renamed.rb", ci_ren_sym.get("deleted_files", []))
+        finally:
+            subprocess.run(["git", "-C", str(self.root), "reset", "-q", "HEAD", "--", "api/lib/leverage/widget.rb", "api/lib/leverage/widget_renamed.rb"], check=True)
+            (self.root / "api/lib/leverage/widget_renamed.rb").unlink(missing_ok=True)
+            subprocess.run(["git", "-C", str(self.root), "checkout", "--", "api/lib/leverage/widget.rb"], check=True)
 
     def test_search_checks_17th_term_and_rejects_over_limit_queries(self):
         # Node containing 16 distinct tokens in its summary/name, NOT containing "absent!".
@@ -4148,6 +4267,27 @@ struct SwiftTestingSampleTests {
         self.assertEqual(err_framing, "lsp")
         self.assertEqual(err_reply["error"]["code"], -32700)
         self.assertIs(next_reply, MCP._EOF)
+
+        # Malformed `Content-Length` without a colon (e.g. `Content-Length 42`) MUST fail
+        # fatally as an LSP frame so the trailing body never reaches the JSONL dispatcher.
+        bad_no_colon = b"Content-Length 42\r\n\r\n" + ping_body + b"\n"
+        out_nc = io.BytesIO()
+        MCP.serve(self.root, self.db, stdin=io.BytesIO(bad_no_colon), stdout=out_nc)
+        reader_nc = io.BytesIO(out_nc.getvalue())
+        nc_reply, nc_framing = MCP.read_message(reader_nc)
+        nc_next, _ = MCP.read_message(reader_nc)
+        self.assertEqual(nc_framing, "lsp")
+        self.assertEqual(nc_reply["error"]["code"], -32700)
+        self.assertIs(nc_next, MCP._EOF)
+
+        # Oversized NUL- or DEL-prefixed LSP header MUST report fatal LSP framing, not JSONL.
+        for ctrl_prefix in (b"\x00", b"\x7f"):
+            oversized_ctrl = ctrl_prefix + b"Content-Length: " + (b"1" * 512) + b"\r\n\r\n"
+            with self.assertRaises(MCP.FrameError) as over_ctx:
+                MCP.read_message(io.BytesIO(oversized_ctrl), max_frame_bytes=256)
+            self.assertEqual(over_ctx.exception.code, -32700)
+            self.assertEqual(over_ctx.exception.framing, "lsp")
+            self.assertTrue(over_ctx.exception.fatal)
 
 
 class LiveRepositoryCodeGraphTests(unittest.TestCase):

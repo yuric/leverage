@@ -537,7 +537,9 @@ def _parse_git_z_name_status(stdout_bytes):
             new_raw = tokens[idx + 1]
             idx += 2
             if new_raw:
-                changed.add(_encode_git_path(new_raw))
+                new_key = _encode_git_path(new_raw)
+                changed.add(new_key)
+                added.add(new_key)
             if code == b"R" and old_raw:
                 old_key = _encode_git_path(old_raw)
                 changed.add(old_key)
@@ -3791,30 +3793,32 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
                             )
                         if not allow_rw_fallback:
                             # Under LOCK_SH: quickly reject obvious foreign DBs (no `LVCG`
-                            # and missing code-graph tables), otherwise require LOCK_EX
-                            # exclusive recovery (never running hot-journal rw under LOCK_SH).
+                            # and unexpected non-graph tables), otherwise defer to LOCK_EX
+                            # exclusive private-copy recovery so interrupted legacy schema
+                            # migrations (e.g. spilled DROP TABLE) can recover cleanly.
                             if not _has_graph_app_id_pinned(dst_fd, db_name, leaf_inode):
                                 imm_conn = None
                                 try:
                                     imm_conn = _connect_sqlite(pinned_path, "ro", immutable=True)
                                     objs = imm_conn.execute("SELECT type, name FROM sqlite_master").fetchall()
                                     tbls = {r[1] for r in objs if r[0] == "table"}
-                                    if not {"meta", "files", "nodes", "edges"}.issubset(tbls):
+                                    unexpected = {
+                                        t for t in tbls
+                                        if t not in KNOWN_GRAPH_TABLES and not t.startswith(("sqlite_", "nodes_fts_"))
+                                    }
+                                    if unexpected:
                                         return DbInspection(
                                             "foreign",
                                             None,
                                             False,
                                             "",
-                                            f"Refusing to overwrite existing SQLite database without code-graph schema: {db_path}",
+                                            f"Refusing to overwrite SQLite database with unexpected tables ({', '.join(sorted(unexpected))}): {db_path}",
                                             leaf_inode,
                                         )
-                                except (
-                                    ForeignDatabaseError,
-                                    LockedDatabaseError,
-                                    CorruptDatabaseError,
-                                    sqlite3.DatabaseError,
-                                ) as imm_exc:
-                                    return _classify_exc(imm_exc)
+                                except sqlite3.DatabaseError:
+                                    # Unrecovered hot-journal catalog pages may fail immutable
+                                    # reads until rolled back; defer to LOCK_EX private-copy recovery.
+                                    pass
                                 finally:
                                     if imm_conn is not None:
                                         imm_conn.close()
@@ -4498,8 +4502,9 @@ def _publish_serialized_sqlite_pinned(dst_fd, db_name, db_path_display, raw_byte
                 f"inspect and remove the conflicting files manually before re-running `build`)."
             )
 
-        # Publication verified clean: clear pending marker and clean up private staging dir.
-        _clear_pending_marker()
+        # Publication verified clean: unlink the private staging entry, sync its
+        # directory, remove the empty staging directory, and verify the public
+        # database inode has st_nlink == 1 BEFORE clearing the pending marker.
         try:
             cur_tmp = os.stat(stage_leaf, dir_fd=stage_fd, follow_symlinks=False)
             if stat.S_ISREG(cur_tmp.st_mode) and (cur_tmp.st_dev, cur_tmp.st_ino) == tmp_inode:
@@ -4507,7 +4512,30 @@ def _publish_serialized_sqlite_pinned(dst_fd, db_name, db_path_display, raw_byte
                 tmp_unlinked = True
         except FileNotFoundError:
             tmp_unlinked = True
+        os.fsync(stage_fd)
+        sfd, stage_fd = stage_fd, None
+        os.close(sfd)
+        if stage_created and stage_inode is not None:
+            try:
+                cur_sd = os.stat(chosen_stage, dir_fd=dst_fd, follow_symlinks=False)
+                if stat.S_ISDIR(cur_sd.st_mode) and (cur_sd.st_dev, cur_sd.st_ino) == stage_inode:
+                    os.rmdir(chosen_stage, dir_fd=dst_fd)
+                    stage_created = False
+            except FileNotFoundError:
+                stage_created = False
+        os.fsync(dst_fd)
+        final_pub_st = os.stat(db_name, dir_fd=dst_fd, follow_symlinks=False)
+        if (
+            not stat.S_ISREG(final_pub_st.st_mode)
+            or (final_pub_st.st_dev, final_pub_st.st_ino) != tmp_inode
+            or final_pub_st.st_nlink != 1
+        ):
+            raise ValueError(
+                f"Published graph database link-count verification failed at {db_path_display} "
+                f"(st_nlink={final_pub_st.st_nlink}; pending marker retained at {pending_full})"
+            )
 
+        _clear_pending_marker()
         os.fsync(dst_fd)
     finally:
         if not link_attempted and pdir_fd is not None and not pending_cleared:
@@ -4547,7 +4575,8 @@ def _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_f
     """Build a brand-new WAL-mode SQLite database in memory and publish it atomically
     from a private pinned staging directory via `os.link`."""
     db_path = Path(db_path)
-    raw_bytes = _serialize_graph_to_wal_bytes(dict(meta), file_rows, nodes, edges)
+    persisted_meta = dict(meta)
+    raw_bytes = _serialize_graph_to_wal_bytes(persisted_meta, file_rows, nodes, edges)
     _validate_db_path(root, db_path, check_orphan_sidecars=True)
 
     owns_dst_fd = dst_fd is None
@@ -4564,6 +4593,7 @@ def _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_f
                 os.close(dst_fd)
             except OSError:
                 pass
+    return persisted_meta
 
 
 def _open_pinned_existing_rw(db_path, dst_fd=None, expected_inode=None):
@@ -4639,11 +4669,12 @@ def _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges, ds
     db_path = Path(db_path)
     _validate_db_path(root, db_path, check_orphan_sidecars=True)
     conn = _open_pinned_existing_rw(db_path, dst_fd=dst_fd, expected_inode=expected_inode)
+    persisted_meta = dict(meta)
     try:
         try:
             _verify_open_db_is_code_graph(conn, db_path, preserve_operational=True)
             _verify_write_db_integrity(conn, db_path)
-            _write_graph_in_transaction(conn, dict(meta), file_rows, nodes, edges)
+            _write_graph_in_transaction(conn, persisted_meta, file_rows, nodes, edges)
             _ensure_wal_mode(conn)
         except (ForeignDatabaseError, LockedDatabaseError, CorruptDatabaseError):
             if conn.in_transaction:
@@ -4674,6 +4705,7 @@ def _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges, ds
             raise
     finally:
         conn.close()
+    return persisted_meta
 
 
 def write_sqlite_live(root, db_path, meta, file_rows, nodes, edges):
@@ -4684,9 +4716,9 @@ def write_sqlite_live(root, db_path, meta, file_rows, nodes, edges):
         _check_no_pending_publication_pinned(dst_fd, db_path.name, db_path)
         insp = _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=dst_fd)
         if insp.status == "missing":
-            _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_fd=dst_fd)
+            return _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_fd=dst_fd)
         elif insp.status == "ok":
-            _write_existing_sqlite_live(
+            return _write_existing_sqlite_live(
                 root, db_path, meta, file_rows, nodes, edges, dst_fd=dst_fd, expected_inode=insp.inode
             )
         elif insp.status == "locked":
@@ -4695,6 +4727,22 @@ def write_sqlite_live(root, db_path, meta, file_rows, nodes, edges):
             raise CorruptDatabaseError(_format_corrupt_db_message(db_path, insp.error))
         else:
             raise ForeignDatabaseError(insp.error)
+
+
+def _register_search_udfs(conn):
+    """Register deterministic Unicode case-folding search UDFs once per SQLite connection."""
+    conn.create_function(
+        "cg_contains_ci",
+        2,
+        lambda hay, needle: needle in (hay or "").casefold(),
+        deterministic=True,
+    )
+    conn.create_function(
+        "cg_startswith_ci",
+        2,
+        lambda hay, pref: (hay or "").casefold().startswith(pref),
+        deterministic=True,
+    )
 
 
 def open_db(db_path):
@@ -4776,6 +4824,7 @@ def open_db(db_path):
             conn.close()
             raise
         conn.row_factory = sqlite3.Row
+        _register_search_udfs(conn)
         return conn
 
 
@@ -4991,9 +5040,9 @@ def ensure_fresh(root, db_path, force=False, refresh=True):
         )
 
         if not db_exists:
-            _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_fd=dst_fd)
+            meta = _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_fd=dst_fd)
         else:
-            _write_existing_sqlite_live(
+            meta = _write_existing_sqlite_live(
                 root, db_path, meta, file_rows, nodes, edges, dst_fd=dst_fd, expected_inode=existing_inode
             )
         return {"action": "rebuilt", "db": str(db_path), "meta": meta}
@@ -5037,6 +5086,7 @@ class CodeGraphQuery:
         self.db_path = Path(db_path) if db_path else (self.root / DEFAULT_DB_REL)
         self.refresh_info = ensure_fresh(self.root, self.db_path, refresh=refresh)
         self.conn = open_db(self.db_path)
+        self._search_udfs_registered = True
 
     def close(self):
         self.conn.close()
@@ -5206,62 +5256,31 @@ class CodeGraphQuery:
                     except sqlite3.OperationalError:
                         pass
 
-            # 3. Literal substring search: use SQLite `LIKE` for pure ASCII queries and a
-            # deterministic Unicode case-folding UDF (`cg_contains_ci` / `cg_startswith_ci`)
-            # when the query contains non-ASCII characters so punctuation-bearing Unicode
-            # queries (e.g. `café-au` matching `CAFÉ-AU`) fold case in SQL WHERE before LIMIT.
-            has_non_ascii = any(ord(ch) > 127 for ch in q)
-            if has_non_ascii:
-                self.conn.create_function(
-                    "cg_contains_ci",
-                    2,
-                    lambda hay, needle: needle in (hay or "").casefold(),
-                    deterministic=True,
+            # 3. Literal substring search using deterministic Unicode case-folding UDFs
+            # (`cg_contains_ci` / `cg_startswith_ci`, registered once when opening the
+            # connection) so both ASCII and non-ASCII spellings (e.g. `STRASSE-map` and
+            # `straße-map` matching `Straße-Map`) fold symmetrically in SQL before LIMIT.
+            if not getattr(self, "_search_udfs_registered", False):
+                _register_search_udfs(self.conn)
+                self._search_udfs_registered = True
+            q_cf = q.casefold()
+            term_clauses = []
+            term_params = []
+            for tok in distinct_terms:
+                tok_cf = tok.casefold()
+                term_clauses.append(
+                    "(cg_contains_ci(n.name, ?) OR cg_contains_ci(n.qualified_name, ?) "
+                    "OR cg_contains_ci(n.file, ?) OR cg_contains_ci(n.summary, ?))"
                 )
-                self.conn.create_function(
-                    "cg_startswith_ci",
-                    2,
-                    lambda hay, pref: (hay or "").casefold().startswith(pref),
-                    deterministic=True,
-                )
-                q_cf = q.casefold()
-                term_clauses = []
-                term_params = []
-                for tok in distinct_terms:
-                    tok_cf = tok.casefold()
-                    term_clauses.append(
-                        "(cg_contains_ci(n.name, ?) OR cg_contains_ci(n.qualified_name, ?) "
-                        "OR cg_contains_ci(n.file, ?) OR cg_contains_ci(n.summary, ?))"
-                    )
-                    term_params.extend((tok_cf, tok_cf, tok_cf, tok_cf))
-                where_terms = " AND ".join(term_clauses)
-                like_rows = self.conn.execute(
-                    f"SELECT n.* FROM nodes n WHERE ({where_terms}){filter_sql} "
-                    "ORDER BY CASE WHEN cg_startswith_ci(n.name, ?) THEN 0 "
-                    "WHEN cg_startswith_ci(n.qualified_name, ?) THEN 1 ELSE 2 END, length(n.qualified_name) "
-                    "LIMIT ?",
-                    (*term_params, *filter_params, q_cf, q_cf, limit + len(seen)),
-                ).fetchall()
-            else:
-                escaped_q = _escape_like(q)
-                prefix = f"{escaped_q}%"
-                term_clauses = []
-                term_params = []
-                for tok in distinct_terms:
-                    like_tok = f"%{_escape_like(tok)}%"
-                    term_clauses.append(
-                        "(n.name LIKE ? ESCAPE '\\' OR n.qualified_name LIKE ? ESCAPE '\\' "
-                        "OR n.file LIKE ? ESCAPE '\\' OR n.summary LIKE ? ESCAPE '\\')"
-                    )
-                    term_params.extend((like_tok, like_tok, like_tok, like_tok))
-                where_terms = " AND ".join(term_clauses)
-                like_rows = self.conn.execute(
-                    f"SELECT n.* FROM nodes n WHERE ({where_terms}){filter_sql} "
-                    "ORDER BY CASE WHEN n.name LIKE ? ESCAPE '\\' THEN 0 "
-                    "WHEN n.qualified_name LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END, length(n.qualified_name) "
-                    "LIMIT ?",
-                    (*term_params, *filter_params, prefix, prefix, limit + len(seen)),
-                ).fetchall()
+                term_params.extend((tok_cf, tok_cf, tok_cf, tok_cf))
+            where_terms = " AND ".join(term_clauses)
+            like_rows = self.conn.execute(
+                f"SELECT n.* FROM nodes n WHERE ({where_terms}){filter_sql} "
+                "ORDER BY CASE WHEN cg_startswith_ci(n.name, ?) THEN 0 "
+                "WHEN cg_startswith_ci(n.qualified_name, ?) THEN 1 ELSE 2 END, length(n.qualified_name) "
+                "LIMIT ?",
+                (*term_params, *filter_params, q_cf, q_cf, limit + len(seen)),
+            ).fetchall()
             add_rows(like_rows)
         return results
 

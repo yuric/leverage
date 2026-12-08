@@ -62,9 +62,11 @@ _EOF = object()
 _DIGITS_RE = re.compile(rb"^[0-9]+$")
 # RFC 9110 Section 5.6.2 field-name token grammar (1*tchar immediately followed by ':'; no whitespace before ':').
 _LSP_HEADER_RE = re.compile(rb"^([!#$%&'*+\-.^_`|~0-9A-Za-z]+):")
-# Detect malformed LSP header lines that place whitespace before ':' so they are
-# rejected fatally instead of falling through to recoverable JSONL parsing.
+# Detect malformed LSP header lines that place whitespace before ':' or omit ':'
+# on the known `Content-Length` framing header so they fail fatally as LSP frames
+# instead of falling through to recoverable JSONL parsing.
 _MALFORMED_LSP_HEADER_RE = re.compile(rb"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+\s+:")
+_MALFORMED_CL_NO_COLON_RE = re.compile(rb"^content-length(?:$|[^:!#$%&'*+\-.^_`|~0-9A-Za-z])", re.IGNORECASE)
 
 
 class FrameError(Exception):
@@ -574,6 +576,14 @@ def _parse_header_value(raw_val):
     return val
 
 
+def _is_lsp_header_like(raw):
+    return bool(
+        _LSP_HEADER_RE.match(raw)
+        or _MALFORMED_LSP_HEADER_RE.match(raw)
+        or _MALFORMED_CL_NO_COLON_RE.match(raw)
+    )
+
+
 def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
     """Read one JSON-RPC message (newline-delimited JSON or Content-Length framed)."""
     while True:
@@ -581,8 +591,8 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
         if not line:
             return _EOF, "jsonl"
         if len(line) > max_frame_bytes:
-            lead = line.lstrip()
-            is_lsp_hdr = bool(_LSP_HEADER_RE.match(lead) or _MALFORMED_LSP_HEADER_RE.match(lead))
+            lead = line.lstrip(_CTRL_AND_SPACE)
+            is_lsp_hdr = _is_lsp_header_like(lead)
             raise FrameError(
                 f"Frame exceeds maximum size ({max_frame_bytes} bytes)",
                 code=-32700,
@@ -594,12 +604,10 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
         if not stripped:
             continue
 
-        if _MALFORMED_LSP_HEADER_RE.match(line_no_eol):
+        if _MALFORMED_LSP_HEADER_RE.match(line_no_eol) or _MALFORMED_CL_NO_COLON_RE.match(line_no_eol):
             raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
         lead_stripped = line_no_eol.lstrip(_CTRL_AND_SPACE)
-        if line_no_eol and (line_no_eol[0] <= 0x20 or line_no_eol[0] == 0x7F) and (
-            _LSP_HEADER_RE.match(lead_stripped) or _MALFORMED_LSP_HEADER_RE.match(lead_stripped)
-        ):
+        if line_no_eol and (line_no_eol[0] <= 0x20 or line_no_eol[0] == 0x7F) and _is_lsp_header_like(lead_stripped):
             raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
 
         first_hdr = _LSP_HEADER_RE.match(line_no_eol)
