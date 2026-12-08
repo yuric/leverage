@@ -33,6 +33,11 @@ final class AddCredentialModel {
         /// A provider with one sign-in for the Mac that already has a login (MA-26).
         let isAdded: Bool
         var id: Provider { provider }
+        /// Why an added provider cannot be picked again, said where a
+        /// second login would be added (for Grok: owner ruling, 2026-12-07).
+        var addedNote: String? {
+            isAdded ? CredentialsCopy.addedOnePerMac.filled(["provider": name]) : nil
+        }
     }
 
     /// One line of the check list.
@@ -58,6 +63,9 @@ final class AddCredentialModel {
 
     enum ManualInstall: Equatable, Sendable {
         case command(String)
+        /// The vendor's own script for a tool Leverage installs another
+        /// way: it may do more than Install does, and the sheet says so.
+        case vendorScript(String)
         case archive(URL, program: String, executable: String)
 
         init(installer: Installer, executable: String) {
@@ -66,6 +74,9 @@ final class AddCredentialModel {
                 let interpreter = Self.shellWord(URL(fileURLWithPath: shell).lastPathComponent)
                 let url = Self.shellWord(installer.url.absoluteString)
                 self = .command("curl -fsSL \(url) | \(interpreter)")
+            case .binary(_, _, _, let script):
+                // By hand the owner runs the vendor's own script, which the helper does not.
+                self = .vendorScript("curl -fsSL \(Self.shellWord(script.absoluteString)) | bash")
             case .archive(let program):
                 self = .archive(installer.url, program: program, executable: executable)
             }
@@ -79,14 +90,14 @@ final class AddCredentialModel {
 
         var text: String {
             switch self {
-            case .command(let command): command
+            case .command(let command), .vendorScript(let command): command
             case .archive(let url, _, _): url.absoluteString
             }
         }
 
         var copyLabel: CredentialsCopy {
             switch self {
-            case .command: .copyCommand
+            case .command, .vendorScript: .copyCommand
             case .archive: .copyLink
             }
         }
@@ -94,6 +105,7 @@ final class AddCredentialModel {
         var instructions: String {
             switch self {
             case .command: CredentialsCopy.manualCommand.text
+            case .vendorScript: CredentialsCopy.manualVendorScript.text
             case .archive(_, let program, let executable):
                 CredentialsCopy.manualArchive.filled(["program": program, "executable": executable])
             }

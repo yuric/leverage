@@ -1097,8 +1097,15 @@ def harness_swift(descriptor):
     if installer is None:
         installer_text = "nil"
     else:
-        kind = (".script(shell: " + swift_string(installer["shell"]) + ")" if installer["kind"] == "script"
-                else ".archive(program: " + swift_string(installer["program"]) + ")")
+        if installer["kind"] == "script":
+            kind = ".script(shell: " + swift_string(installer["shell"]) + ")"
+        elif installer["kind"] == "binary":
+            kind = (".binary(binaryURL: " + swift_string(installer["binary_url"])
+                    + ", installFolder: " + swift_string(installer["install_folder"])
+                    + ", signingTeam: " + swift_string(installer["signing_team"])
+                    + ", manualScript: " + swift_url(installer["manual_script"]) + ")")
+        else:
+            kind = ".archive(program: " + swift_string(installer["program"]) + ")"
         installer_text = ("Installer(kind: " + kind + ", url: " + swift_url(installer["url"])
                           + ", allowedHosts: " + swift_strings(installer["allowed_hosts"]) + ")")
     variable = tool["account_folder_variable"]

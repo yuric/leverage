@@ -1,7 +1,18 @@
 ### Added
 
-- Add credential offers to install Grok Build when it is missing, from xAI's
-  documented installer (`x.ai/cli/install.sh`), and shows its command to
-  copy, as it does for the other providers' tools. It no longer says it
+- Add credential offers to install Grok Build when it is missing. Leverage
+  fetches xAI's signed program from x.ai itself, checks that it is signed by
+  X.AI Corporation and notarized by Apple before it ever runs, and puts it in
+  `~/.grok/bin`. It changes no shell file and makes no other command names.
+  The sheet still shows xAI's own command to copy. It no longer says it
   can't install Grok Build.
+- Grok runs report their token counts, read from Grok's JSON output.
+- Add credential says that Grok takes one login per Mac where a second one
+  would be added.
 - The maintainer's real rule check and approval check also take `grok`.
+
+### Changed
+
+- A Grok run that stops in a way Leverage does not recognize says
+  "Grok stopped: " and its exit code in its transcript, and Grok's sign-in and
+  limit messages are matched more broadly.

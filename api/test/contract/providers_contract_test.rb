@@ -342,26 +342,49 @@ class ProvidersContractTest < Minitest::Test
     end
   end
 
-  # Add credential offers to install every command-line harness's tool,
-  # Grok Build's included (owner ruling, 2026-12-07), from the vendor's
-  # documented installer.
-  def test_every_command_line_harness_has_a_documented_installer
+  # An installer is installed from what its vendor documents. The schema
+  # allows none (Add credential then asks the owner to install the tool);
+  # in this release every command-line harness's tool has one, Grok
+  # Build's included (owner ruling, 2026-12-07).
+  def test_an_installer_is_documented_and_this_releases_harnesses_have_one
     harnesses.each do |name, harness|
-      next unless harness["runtime"] == "cli_tool"
+      next if harness.dig("tool", "installer").nil?
 
-      refute_nil harness.dig("tool", "installer"), name
       assert_equal "documented", harness.dig("sources", "tool.installer", "evidence"), name
+    end
+    with_installer = harnesses.select { |_, harness| harness.dig("tool", "installer") }.keys.sort
+    assert_equal %w[agy claude_code codex grok opencode], with_installer
+  end
+
+  # The command Add credential offers to copy is the vendor's documented one.
+  def test_an_installers_documentation_names_its_manual_command
+    harnesses.each_value do |harness|
+      installer = harness.dig("tool", "installer")
+      command = case installer&.fetch("kind")
+                when "script" then "curl -fsSL #{installer.fetch('url')} | #{File.basename(installer.fetch('shell'))}"
+                when "binary" then "curl -fsSL #{installer.fetch('manual_script')} | bash"
+                end
+      next unless command
+
+      assert_includes harness.dig("sources", "tool.installer", "note"), command
     end
   end
 
-  def test_a_script_installers_documentation_names_its_catalog_command
-    harnesses.each_value do |harness|
+  # A binary installer fetches only from its own hosts, and its program's
+  # address names the version it fetched.
+  def test_a_binary_installer_fetches_only_from_its_hosts
+    harnesses.each do |name, harness|
       installer = harness.dig("tool", "installer")
-      next unless installer && installer["kind"] == "script"
+      next unless installer && installer["kind"] == "binary"
 
-      command = "curl -fsSL #{installer.fetch('url')} | #{File.basename(installer.fetch('shell'))}"
-      assert_includes harness.dig("sources", "tool.installer", "note"), command
+      [ installer.fetch("url"), installer.fetch("binary_url").sub("{version}", "1.0.0") ].each do |address|
+        host = address[%r{\Ahttps://([a-z0-9.-]+)/}, 1]
+        refute_nil host, "#{name}: #{address} is not HTTPS"
+        assert_includes installer.fetch("allowed_hosts"), host, name
+      end
+      assert_includes installer.fetch("binary_url"), "{version}", name
     end
+    assert_equal "5Y6N3AJ54S", harnesses.fetch("grok").dig("tool", "installer", "signing_team")
   end
 
   def test_every_fact_cites_its_source_and_every_source_names_a_fact

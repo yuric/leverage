@@ -185,9 +185,16 @@ struct ProviderCatalogTests {
             SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown),
             .help))
         #expect(grok.installer == Evidenced(
-            Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://x.ai/cli/install.sh")!,
-                      allowedHosts: ["x.ai"]),
+            Installer(
+                kind: .binary(
+                    binaryURL: "https://x.ai/cli/grok-{version}-macos-aarch64", installFolder: ".grok/bin",
+                    signingTeam: "5Y6N3AJ54S", manualScript: URL(string: "https://x.ai/cli/install.sh")!),
+                url: URL(string: "https://x.ai/cli/stable")!, allowedHosts: ["x.ai"]),
             .documented))
+        let installer = try #require(grok.installer.value)
+        #expect(installer.binaryAddress(version: "1.0.106")
+            == URL(string: "https://x.ai/cli/grok-1.0.106-macos-aarch64"))
+        #expect(ProviderCatalog.entry(for: "claude")?.installer.value?.binaryAddress(version: "1.0.106") == nil)
     }
 
     @Test("an installer address must be HTTPS on a host its entry lists", arguments: [

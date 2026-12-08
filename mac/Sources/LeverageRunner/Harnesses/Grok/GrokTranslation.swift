@@ -6,26 +6,29 @@ import LeverageKit
 /// a prompt on this Mac (not signed in), so every flag here is `help`. One
 /// sign-in for the Mac (CL-21).
 ///
-/// The check: `grok -p <prompt> --cwd <folder>`. A review adds
-/// `--permission-mode plan` and a build `--permission-mode acceptEdits`;
-/// `-m` when set. Never `--always-approve` or `bypassPermissions`.
+/// The check: `grok -p <prompt> --cwd <folder> --output-format json`. A
+/// review adds `--permission-mode plan` and a build `--permission-mode
+/// acceptEdits`; `-m` when set. Never `--always-approve` or
+/// `bypassPermissions`.
 ///
-/// The output is read as plain text on purpose: `--output-format json` is
-/// listed but its shape has never been seen, and the marker lines need
-/// only text. Tokens are 0. The run failed when the exit is not 0, or the
-/// text is the signed-out answer `grok models` gives.
+/// The output (`--output-format json`, grok 1.0.100's help) is the one
+/// object xAI's headless guide documents (grok-build 2bdd1d6,
+/// `14-headless-mode.md`, "json"): the answer in `text`, the session in
+/// `sessionId`, and, when the prompt reached the model, `usage` with
+/// uncached `input_tokens`, `output_tokens` and the two cache buckets. An
+/// answer without `usage` (`usage_is_incomplete`) reports none. Its cost is
+/// never read: a login is charged nothing (CL-11). A failure prints
+/// `{"type":"error","message":…}` and exits non-zero. The shape has never
+/// been seen from the real tool on this Mac.
 ///
-/// Detection (plan HD-7, HD-8): the agent's answer and the tool's own words
-/// are not told apart by any field: the standard output is the agent's
-/// answer and is never read, so no task text or tool output the agent
-/// repeats can fake a limit or a sign-out. Only the standard error of a run
-/// that exited by itself with a status other than 0 is read: a run that
-/// exited 0 gave an answer, whatever it says. `grok -p` has never been run
-/// signed out (HD-8): the sign-out reply puts "You are not authenticated.",
-/// which `grok models` printed on this Mac, on standard error; if the real
-/// tool prints it on standard output, the run reads as failed and the
-/// status command (`grok models`) finds the sign-out. The limit and rate
-/// limit replies are invented.
+/// Detection (plan HD-7, HD-8): the agent's answer is never read for a
+/// limit or a sign-out, so no task text or tool output the agent repeats
+/// can fake one. Only a run that exited by itself with a status other than
+/// 0 is read: its standard error and the message of the tool's own error
+/// object. Grok's real limit and sign-out words have not been seen (HD-8):
+/// the sign-out words are matched broadly, the replies other than the
+/// sign-out are invented, and the observed strings come from later real
+/// runs. A failure no rule names is noted as "Grok stopped: <exit code>".
 ///
 /// A mention reply or a recommendation (FR-131) runs the review's arguments,
 /// passing `--permission-mode plan`: best-effort isolation, which the owner
@@ -42,7 +45,7 @@ struct GrokTranslation: IsolatedHarnessTranslation {
     }
 
     func arguments(_ input: TranslationInput) -> [String] {
-        var arguments = ["-p", input.prompt, "--cwd", input.folder]
+        var arguments = ["-p", input.prompt, "--cwd", input.folder, "--output-format", "json"]
         switch input.purpose {
         case .check: break
         case .review: arguments += ["--permission-mode", "plan"]
@@ -52,21 +55,46 @@ struct GrokTranslation: IsolatedHarnessTranslation {
     }
 
     func read(standardOutput: Data, outputFile: Data?) throws -> ToolAnswer {
-        guard let text = String(data: standardOutput, encoding: .utf8) else { throw ToolFailure.unreadableOutput }
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(Self.signedOutText) {
-            throw ToolFailure.reportedError
+        guard let result = HarnessTranslations.object(standardOutput) else {
+            let text = String(decoding: standardOutput, as: UTF8.self)
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(Self.signedOutText) {
+                throw ToolFailure.reportedError
+            }
+            throw ToolFailure.unreadableOutput
         }
-        return ToolAnswer(text: text, usage: .none)
+        if result["type"] as? String == "error" { throw ToolFailure.reportedError }
+        guard let text = result["text"] as? String else { throw ToolFailure.unreadableOutput }
+        return ToolAnswer(text: text, usage: Self.usage(result["usage"]))
     }
 
-    /// The transcript of a run (FR-200): the plain text it prints is one
-    /// agent entry. It names no thread id and shows no tool call apart
-    /// from the text. Output that is not UTF-8, or is empty, gives nothing.
+    /// The headless `usage` object: uncached input, output and the two
+    /// cache buckets. Reasoning tokens are part of the output already
+    /// (`total_tokens` adds the four), so they are not added again.
+    static func usage(_ value: Any?) -> RunUsage {
+        guard let usage = value as? [String: Any] else { return .none }
+        let count = HarnessTranslations.count
+        return RunUsage(
+            inputTokens: count(usage["input_tokens"]), outputTokens: count(usage["output_tokens"]),
+            cacheReadTokens: count(usage["cache_read_input_tokens"]),
+            cacheWriteTokens: count(usage["cache_creation_input_tokens"]))
+    }
+
+    /// The transcript of a run (FR-200): the JSON object's `text` is one
+    /// agent entry and its `sessionId` the thread id; the tool's error
+    /// object is a note. It shows no tool call. Output that is no such
+    /// object gives nothing.
     func transcript(standardOutput: Data, outputFile: Data?) -> HarnessTranscript {
-        guard let text = String(data: standardOutput, encoding: .utf8),
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else { return .unreadable }
-        return HarnessTranscript(entries: [.init(.agent, text)])
+        guard let reply = ReplyReading.jsonObjects(in: String(decoding: standardOutput, as: UTF8.self)).last else {
+            return .unreadable
+        }
+        var transcript = HarnessTranscript(threadID: HarnessTranslations.string(reply["sessionId"]))
+        if let text = HarnessTranslations.string(reply["text"]) {
+            transcript.entries.append(.init(.agent, text))
+        }
+        if reply["type"] as? String == "error", let message = HarnessTranslations.string(reply["message"]) {
+            transcript.entries.append(.init(.note, "The tool reported an error: \(message)"))
+        }
+        return transcript
     }
 
     // MARK: Limit and sign-out
@@ -75,7 +103,7 @@ struct GrokTranslation: IsolatedHarnessTranslation {
     var rules: [DetectorRule] {
         [
             DetectorRule(
-                name: "a failed run saying \"You are not authenticated.\" on standard error is a sign-out",
+                name: "a failed run whose error says it is not authenticated, or to log in again, is a sign-out",
                 replyFile: "run-signed-out.json", basis: .madeFromObserved),
             DetectorRule(
                 name: "a failed run naming a window's limit on standard error is a limit, with the time it states",
@@ -86,13 +114,38 @@ struct GrokTranslation: IsolatedHarnessTranslation {
             DetectorRule(
                 name: "a run that exited 0 is never read, whatever the answer says",
                 replyFile: "run-failed.json", basis: .invented),
+            DetectorRule(
+                name: "a failed run whose words no rule names is a failure, noted as \"Grok stopped: <exit code>\"",
+                replyFile: "run-unrecognised.json", basis: .invented),
         ]
     }
 
-    static let signedOutPhrases = ["you are not authenticated"]
+    /// Matched broadly, in lower case, until a real signed-out run is
+    /// recorded: `grok models` printed the first on this Mac.
+    static let signedOutPhrases = [
+        "you are not authenticated", "not authenticated", "unauthenticated", "unauthorized",
+        "authentication required", "not logged in", "not signed in", "log in again", "login again",
+        "sign in again", "grok login", "login has expired", "session expired", "session has expired",
+        "token expired", "token has expired",
+    ]
 
     func outcome(of evidence: RunEvidence, at now: Date) -> RunOutcome {
         guard case .process(let run) = evidence, run.endedByItself, !run.exitedZero else { return .failed }
-        return ReplyReading.outcome(errorText: run.errorText, signedOutPhrases: Self.signedOutPhrases)
+        return ReplyReading.outcome(errorText: Self.errorText(of: run), signedOutPhrases: Self.signedOutPhrases)
+    }
+
+    /// Standard error and the message of the tool's own error object on
+    /// standard output; never the agent's answer.
+    static func errorText(of run: ToolRunRecord) -> String {
+        let messages = ReplyReading.jsonObjects(in: run.outputText)
+            .filter { $0["type"] as? String == "error" }
+            .compactMap { HarnessTranslations.string($0["message"]) }
+        return ([run.errorText] + messages).joined(separator: "\n")
+    }
+
+    func stoppedNote(_ run: ToolRunRecord) -> String? {
+        guard run.endedByItself, case .exited(let code) = run.termination, code != 0,
+              outcome(of: .process(run), at: Date()) == .failed else { return nil }
+        return "Grok stopped: \(code)"
     }
 }

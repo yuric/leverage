@@ -1669,7 +1669,7 @@ was revoked mid-run. `readers.json` keeps every login reader's captures at
 | Claude | `claude.ai/install.sh` (`documented`) | Polls `claude auth status` (`probe`); whether `claude auth login` needs no terminal is unknown |
 | Codex | `chatgpt.com/codex/install.sh` (`documented`) | Polls `codex login status` (`probe`); `codex login` behaviour unknown |
 | Gemini | `antigravity.google/cli/install.sh` (`documented`) | Repeats the test prompt every 15 s (`probe`, signed in only) |
-| Grok | `x.ai/cli/install.sh` (`documented`) | Reads `grok models` (`probe`, signed out only) |
+| Grok | The signed program from `x.ai/cli` (`documented`; signature and notarization checked before it runs, `ToolInstallerTests` with stand-ins) | Reads `grok models` (`probe`, signed out only) |
 
 ## Measurements
 
@@ -2202,7 +2202,7 @@ skeleton's pull request description, as rule AR-004 asks.
     | CL-19 | The helper waits up to 10 minutes for a sign-in or install. | A shorter wait with a Retry button. |
     | CL-21 | Grok is one sign-in for the Mac. | A folder per Grok login, unverified. |
     | PV-4 | Helper opens the provider's own sign-in and goes on when status says signed in; for Antigravity it repeats the test prompt. | A Retry button. |
-    | PV-5 | Vendor's own install script, only over HTTPS from a listed host, after the owner confirms. | No installs from the pop-up. |
+    | PV-5 | Vendor's own install script, only over HTTPS from a listed host, after the owner confirms. For Grok Build, whose script checks no checksum, falls back to a second host and changes files besides the tool, the helper fetches xAI's signed program itself and runs it only after its signature and notarization are checked (2026-12-07). | No installs from the pop-up. |
     | PV-6 | `scripts/real_provider_run.sh` is narrower than PV-6's text: one build prompt through the runner's tool driver, no containers, seats or task, proves the driver's flags only (results: see the pull request). | PV-6's whole loop (also proves marker lines and a real reviewer); or the owner's first run finds a wrong flag. |
     | MA-1 | The board is built, the only way to a task, with Show cancelled. | A plain task list. |
     | MA-7 | Owner's session kept in the login Keychain; a rebuilt app may ask once to read it. | Sign in at every launch. |

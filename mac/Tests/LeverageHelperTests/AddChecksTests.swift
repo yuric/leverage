@@ -149,7 +149,7 @@ struct AddChecksTests {
 
         let waiting = rig.progress(of: request.id).first { $0.state == .waitingForInstall }
         #expect(waiting?.install == InstallOffer(
-            installable: true, what: "Grok Build", sourceURL: URL(string: "https://x.ai/cli/install.sh")))
+            installable: true, what: "Grok Build", sourceURL: URL(string: "https://x.ai/cli/stable")))
         #expect(allPassed(result))
     }
 

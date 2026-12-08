@@ -6,13 +6,15 @@ import FoundationNetworking
 
 /// Installs a provider's tool from its catalog source, after the owner
 /// confirmed what and from where (L603, L715, PV-5), with no terminal and no
-/// administrator: a vendor's script run with its shell, or a vendor's
-/// release archive unpacked into `<support folder>/tools/<provider>/`, where
-/// `ToolLocator` looks first. An address that is not HTTPS on a host the
-/// catalog entry lists is refused before anything is fetched.
+/// administrator: a vendor's script run with its shell, a vendor's release
+/// archive unpacked into `<support folder>/tools/<provider>/`, where
+/// `ToolLocator` looks first, or a vendor's signed program, checked before
+/// it ever runs and moved into its folder in one step. An address that is
+/// not HTTPS on a host the catalog entry lists is refused before anything
+/// is fetched.
 ///
-/// The download is a parameter, so no test fetches or runs a real
-/// installer.
+/// The download and the signature check are parameters, so no test fetches
+/// or runs a real installer.
 struct ToolInstaller: Sendable {
     enum Failure: Error, Equatable {
         /// The address is not HTTPS on a listed host.
@@ -23,24 +25,40 @@ struct ToolInstaller: Sendable {
         case failed
         /// The script did not finish within the install limit.
         case timedOut
+        /// The program's code signature does not name the catalog's team,
+        /// or Apple did not notarize it.
+        case unsigned
     }
 
     /// Fetches `address` into the folder given and returns the local file.
     typealias Fetch = @Sendable (_ address: URL, _ folder: URL) async throws -> URL
+    /// Whether the program's code signature names `team` and Apple
+    /// notarized it. It must not run the program.
+    typealias VerifySignature = @Sendable (_ program: URL, _ team: String) async -> Bool
 
-    private let log = Log(component: "helper")
+    private let log: Log
     let settings: HelperSettings
     let timings: HelperTimings
     /// Nil: the real download over HTTPS.
     let fetch: Fetch?
+    let verifySignature: VerifySignature
 
-    init(settings: HelperSettings, timings: HelperTimings, fetch: Fetch? = nil) {
+    init(
+        settings: HelperSettings, timings: HelperTimings, fetch: Fetch? = nil,
+        verifySignature: @escaping VerifySignature = { await CodeSignature.verify($0, team: $1) },
+        log: Log = Log(component: "helper")
+    ) {
         self.settings = settings
         self.timings = timings
         self.fetch = fetch
+        self.verifySignature = verifySignature
+        self.log = log
     }
 
-    func install(_ entry: ProviderEntry, from installer: Installer) async throws {
+    /// Installs the tool. For a `binary` installer it returns the version
+    /// the vendor named, which the installed tool must then report.
+    @discardableResult
+    func install(_ entry: ProviderEntry, from installer: Installer) async throws -> String? {
         guard installer.permits(installer.url) else { throw Failure.refusedAddress }
         let files = FileManager.default
         let downloads = settings.supportFolder.appendingPathComponent(
@@ -48,39 +66,134 @@ struct ToolInstaller: Sendable {
         try files.createDirectory(at: downloads, withIntermediateDirectories: true)
         defer { try? files.removeItem(at: downloads) }
 
-        log.info("Downloading installer for \(entry.id)")
-        let file: URL
-        do {
-            if let fetch {
-                file = try await fetch(installer.url, downloads)
-            } else {
-                file = try await HTTPSDownload(installer: installer).fetch(installer.url, into: downloads)
-            }
-        } catch let failure as Failure {
-            throw failure
-        } catch {
-            throw Failure.unreachable
-        }
+        log.info("Downloading installer for \(entry.id) from \(installer.url.absoluteString)")
+        let file = try await download(installer.url, from: installer, into: downloads)
 
         log.info("Running installer for \(entry.id)")
         switch installer.kind {
         case .script(let shell):
-            try await run(scriptRequest(shell: shell, script: file))
+            let guarded = downloads.appendingPathComponent("guard", isDirectory: true)
+            try Self.writeSudoGuard(in: guarded)
+            try await run(scriptRequest(shell: shell, script: file, guardFolder: guarded))
+            return nil
         case .archive(let program):
             try await unpack(file, program: program, entry: entry)
+            return nil
+        case .binary(_, let folder, let team, _):
+            return try await installBinary(
+                entry, from: installer, versionFile: file, folder: folder, team: team, downloads: downloads)
+        }
+    }
+
+    private func download(_ address: URL, from installer: Installer, into folder: URL) async throws -> URL {
+        do {
+            if let fetch {
+                return try await fetch(address, folder)
+            }
+            return try await HTTPSDownload(installer: installer, log: log).fetch(address, into: folder)
+        } catch let failure as Failure {
+            throw failure
+        } catch {
+            log.warning("Installer download failed from \(address.absoluteString)")
+            throw Failure.unreachable
         }
     }
 
     /// The installer script's run: its shell, an allow-listed environment
     /// (no Leverage token), standard input closed, and the install limit.
-    func scriptRequest(shell: String, script: URL) -> SubprocessRequest {
-        SubprocessRequest(
+    /// `guardFolder`, first on PATH, holds a `sudo` that refuses, so that a
+    /// script that asks for administrator rights stops there.
+    func scriptRequest(shell: String, script: URL, guardFolder: URL? = nil) -> SubprocessRequest {
+        let path = (guardFolder.map { [$0.path] } ?? []) + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+        return SubprocessRequest(
             executable: shell, arguments: [script.path],
             environment: Subprocess.environment(
                 allowing: [EnvironmentKeys.home, EnvironmentKeys.tmpdir, EnvironmentKeys.lang, EnvironmentKeys.user],
                 from: settings.environment,
-                setting: [EnvironmentKeys.path: "/usr/bin:/bin:/usr/sbin:/sbin"]),
+                setting: [EnvironmentKeys.path: path.joined(separator: ":")]),
             timeLimit: timings.installLimit, gracePeriod: .seconds(5), maximumOutputBytes: 1 << 20)
+    }
+
+    static func writeSudoGuard(in folder: URL) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let sudo = folder.appendingPathComponent("sudo")
+        try Data("#!/bin/sh\necho 'Leverage installs tools without administrator rights.' >&2\nexit 1\n".utf8)
+            .write(to: sudo)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sudo.path)
+    }
+
+    /// A signed program: the version file names the version, the program is
+    /// fetched from the catalog's address for it, its signature is checked
+    /// before anything runs it, and it replaces `<home>/<folder>/<tool>` in
+    /// one rename. Nothing else is written: no shell file, no completions,
+    /// no other names.
+    private func installBinary(
+        _ entry: ProviderEntry, from installer: Installer, versionFile: URL, folder: String, team: String,
+        downloads: URL
+    ) async throws -> String {
+        let text = (try? String(contentsOf: versionFile, encoding: .utf8)) ?? ""
+        let version = text.split(whereSeparator: \.isNewline).first
+            .map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        guard version.wholeMatch(of: /[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._]+)?/) != nil else {
+            log.warning("\(installer.url.absoluteString) did not answer a version for \(entry.id)")
+            throw Failure.unreachable
+        }
+        guard let address = installer.binaryAddress(version: version), installer.permits(address) else {
+            throw Failure.refusedAddress
+        }
+        log.info("Downloading \(entry.id) \(version) from \(address.absoluteString)")
+        let program = try await download(address, from: installer, into: downloads)
+        let (size, digest) = try Self.measure(program)
+        log.info("Downloaded \(address.absoluteString): \(size) bytes, sha256 \(digest)")
+
+        guard await verifySignature(program, team) else {
+            log.warning("Refused \(entry.id) \(version): its code signature does not name team \(team), or it is not notarized")
+            throw Failure.unsigned
+        }
+        log.info("\(entry.id) \(version) is signed by team \(team) and notarized")
+
+        guard let home = settings.environment[EnvironmentKeys.home], !home.isEmpty else { throw Failure.failed }
+        let files = FileManager.default
+        let target = URL(fileURLWithPath: home).appendingPathComponent(folder, isDirectory: true)
+        let tool = target.appendingPathComponent(entry.toolName)
+        let staged = target.appendingPathComponent(".\(entry.toolName).\(UUID().uuidString.lowercased())")
+        do {
+            try files.createDirectory(at: target, withIntermediateDirectories: true)
+            try files.moveItem(at: program, to: staged)
+            try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staged.path)
+        } catch {
+            try? files.removeItem(at: staged)
+            log.warning("Could not place \(entry.id) in \(folder); filesystem error \((error as NSError).code)")
+            throw Failure.failed
+        }
+        // rename(2) replaces the tool, or a link of that name, in one step.
+        guard rename(staged.path, tool.path) == 0 else {
+            log.warning("Could not install \(entry.id) as \(folder)/\(entry.toolName); errno \(errno)")
+            try? files.removeItem(at: staged)
+            throw Failure.failed
+        }
+        log.info("Installed \(entry.id) \(version) as ~/\(folder)/\(entry.toolName)")
+        return version
+    }
+
+    /// Whether a tool's version output names `version` as a word of its
+    /// own, so that 1.0.10 is not taken for 1.0.106.
+    static func reports(_ output: String, version: String) -> Bool {
+        output.split(whereSeparator: { $0.isWhitespace || "(),;".contains($0) })
+            .contains { $0 == version || $0 == "v" + version }
+    }
+
+    /// The file's size and SHA-256, read in pieces.
+    static func measure(_ file: URL) throws -> (Int, String) {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var hasher = SHA256Hasher()
+        var size = 0
+        while let piece = try handle.read(upToCount: 1 << 20), !piece.isEmpty {
+            hasher.update(piece)
+            size += piece.count
+        }
+        return (size, hasher.finalizeHex())
     }
 
     private func run(_ request: SubprocessRequest) async throws {
@@ -154,12 +267,13 @@ struct ToolInstaller: Sendable {
             log.info("Existing executable for \(entry.id) passed its version check")
             return installed(existing)
         }
+        let expected: String?
         do {
-            try await install(entry, from: installer)
+            expected = try await install(entry, from: installer)
         } catch let failure as Failure {
             log.warning("Installer for \(entry.id) failed: \(failure)")
             switch failure {
-            case .refusedAddress: return failed(.rejected)
+            case .refusedAddress, .unsigned: return failed(.rejected)
             case .unreachable: return failed(.unreachable)
             case .failed: return failed(nil)
             case .timedOut: return failed(.timedOut)
@@ -178,6 +292,10 @@ struct ToolInstaller: Sendable {
             log.warning("Installed tool for \(entry.id) failed its version check")
             return failed(.noAnswer)
         }
+        if let expected, !Self.reports(tool.version, version: expected) {
+            log.warning("Installed \(entry.id) does not report version \(expected)")
+            return failed(.noAnswer)
+        }
         // The executable path and its version output can contain account data.
         log.info("Installed executable for \(entry.id) passed its version check")
         return installed(tool)
@@ -189,20 +307,24 @@ struct ToolInstaller: Sendable {
 /// session that keeps nothing, as the API's clients do, so that no program
 /// of Leverage's has a URL cache on disk.
 struct HTTPSDownload: Sendable {
+    /// The longest wait for the next bytes.
     static let downloadTimeout: TimeInterval = 120
+    /// The longest whole download: a vendor's program can be 200 MB.
+    static let resourceTimeout: TimeInterval = 600
     static let boundedSession: URLSession = {
         let configuration = HTTPTransport.uncachedConfiguration()
-        configuration.timeoutIntervalForResource = downloadTimeout
+        configuration.timeoutIntervalForResource = resourceTimeout
         return URLSession(configuration: configuration)
     }()
 
     let installer: Installer
     let session: URLSession
-    private let log = Log(component: "helper")
+    private let log: Log
 
-    init(installer: Installer, session: URLSession = Self.boundedSession) {
+    init(installer: Installer, session: URLSession = Self.boundedSession, log: Log = Log(component: "helper")) {
         self.installer = installer
         self.session = session
+        self.log = log
     }
 
     static func accepts(finalURL: URL, for installer: Installer) -> Bool {
@@ -220,7 +342,7 @@ struct HTTPSDownload: Sendable {
             (data, response) = try await session.data(for: request, delegate: redirects)
         } catch let error as URLError {
             if redirects.refused { throw ToolInstaller.Failure.refusedAddress }
-            log.warning("Installer download network error \(error.code.rawValue)")
+            log.warning("Installer download from \(address.absoluteString) failed: network error \(error.code.rawValue)")
             throw ToolInstaller.Failure.unreachable
         }
         if redirects.refused { throw ToolInstaller.Failure.refusedAddress }
@@ -239,9 +361,14 @@ struct HTTPSDownload: Sendable {
         guard let http = response as? HTTPURLResponse, let url = http.url else {
             throw ToolInstaller.Failure.unreachable
         }
-        guard Self.accepts(finalURL: url, for: installer) else { throw ToolInstaller.Failure.refusedAddress }
+        guard Self.accepts(finalURL: url, for: installer) else {
+            log.warning("Installer download refused: it ended at \(url.absoluteString)")
+            throw ToolInstaller.Failure.refusedAddress
+        }
         guard http.statusCode == 200 else {
-            log.warning("Installer download answered HTTP \(http.statusCode)")
+            // A CDN's challenge page answers 403 or 503: unreachable
+            // without a browser, so the address is logged with the status.
+            log.warning("Installer download from \(url.absoluteString) answered HTTP \(http.statusCode)")
             throw ToolInstaller.Failure.unreachable
         }
     }

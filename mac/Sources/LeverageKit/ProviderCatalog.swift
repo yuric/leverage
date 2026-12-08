@@ -89,6 +89,20 @@ public struct Installer: Equatable, Sendable {
         /// A release archive, unpacked into `<support folder>/tools/<provider>/`;
         /// `program` is the file inside it that becomes the tool.
         case archive(program: String)
+        /// A signed program the helper installs itself, with no vendor
+        /// script: `url` answers the current version, and `binaryURL`
+        /// with `{version}` replaced is the program. It runs only after its
+        /// code signature names `signingTeam` and Apple notarized it, and
+        /// is installed as `<home>/<installFolder>/<tool name>`.
+        /// `manualScript` is the vendor's own installer, which the owner
+        /// may run by hand instead.
+        case binary(binaryURL: String, installFolder: String, signingTeam: String, manualScript: URL)
+    }
+
+    /// The program's address for `version`, for a `binary` installer.
+    public func binaryAddress(version: String) -> URL? {
+        guard case .binary(let template, _, _, _) = kind else { return nil }
+        return URL(string: template.replacingOccurrences(of: "{version}", with: version))
     }
 
     public let kind: Kind

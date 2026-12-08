@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Self-test of scripts/real_rule_check.sh's refusals (milestone 4 plan §5.5,
-# WP20). The real check is the managing agent's alone; this test never sets
-# LEVERAGE_REAL_PROVIDER to a value the script accepts for the provider it
-# names. It runs the script with docker, swift, curl, python3, mktemp and
+# WP20). The real check is the managing agent's alone. Only one case sets
+# LEVERAGE_REAL_PROVIDER to the provider it names (grok with --through-app),
+# and the script refuses that option before it reads the switch; no case
+# reaches a real tool. It runs the script with docker, swift, curl, python3, mktemp and
 # the four providers' programs (claude, codex, agy, grok) replaced by shims first
 # on PATH, each of which records that it was started and fails, and proves
 # for every case that the script exits 2, says why, and started nothing:

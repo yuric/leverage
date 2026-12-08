@@ -133,12 +133,13 @@ struct TranscriptReadingTests {
 
     // MARK: Grok
 
-    @Test("Grok: its plain text is one agent entry, with no thread id")
+    @Test("Grok: its JSON answer's text is one agent entry, and its session id the thread id")
     func grok() throws {
-        let text = String(decoding: try Self.reply("grok", "run-failed.json"), as: UTF8.self)
-        let transcript = GrokTranslation().transcript(standardOutput: Data(text.utf8), outputFile: nil)
-        #expect(transcript.threadID == nil)
-        #expect(transcript.entries == [.init(.agent, text)])
+        let transcript = GrokTranslation().transcript(standardOutput: try Self.reply("grok", "run-failed.json"),
+                                                      outputFile: nil)
+        #expect(transcript.threadID == "LVRG-REPLY-332b4d1d287a")
+        #expect(transcript.entries == [.init(.agent,
+            "I checked the weekly limit settings; the API says you are not authenticated there.\n")])
     }
 
     // MARK: opencode

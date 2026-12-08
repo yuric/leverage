@@ -11,6 +11,8 @@
       "Work on criterion 1. End with LEVERAGE-EVIDENCE: <where> or LEVERAGE-CANNOT: <why>.",
       "--cwd",
       "<work folder>",
+      "--output-format",
+      "json",
       "--permission-mode",
       "acceptEdits"
     ],
