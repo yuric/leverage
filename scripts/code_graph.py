@@ -610,7 +610,9 @@ def _sanitized_git_env():
 
 def _resolve_git_executable(git_env):
     """Resolve `git` to an absolute executable path from absolute PATH entries only."""
-    raw_path = git_env.get("PATH", "")
+    raw_path = git_env.get("PATH")
+    if raw_path is None:
+        raw_path = os.defpath
     abs_entries = [p for p in raw_path.split(os.pathsep) if p and os.path.isabs(p)]
     git_path = shutil.which("git", path=os.pathsep.join(abs_entries)) if abs_entries else None
     if not git_path:
@@ -752,9 +754,10 @@ def _apply_release_state_locked(state):
             _ACTIVE_DB_INODE_COUNTS[ino] -= 1
         else:
             _ACTIVE_DB_INODE_COUNTS.pop(ino, None)
-    # Backwards-compat cleanup if another loaded module version attached a shared counter.
+    # Backwards-compat cleanup if another loaded module version attached a shared counter
+    # (legacy states record inodes under `verified_inodes`; current states use `verified_graph_inodes`).
     verified_counts = getattr(_SQLITE_REGISTRY, "verified_db_inode_counts", None)
-    if isinstance(verified_counts, dict) and state.get("verified_counter_tracked", True):
+    if isinstance(verified_counts, dict):
         for vino in state.get("verified_inodes", ()):
             if verified_counts.get(vino, 0) > 1:
                 verified_counts[vino] -= 1
@@ -920,8 +923,7 @@ class _TrackedSQLiteConnection(sqlite3.Connection):
         self._tracking_state = {
             "abs_path": None,
             "inodes": set(),
-            "verified_inodes": set(),
-            "verified_counter_tracked": False,
+            "verified_graph_inodes": set(),
             "released": False,
         }
         self._tracking_finalizer = None
@@ -968,7 +970,7 @@ class _TrackedSQLiteConnection(sqlite3.Connection):
         with _SQLITE_REGISTRY_LOCK:
             if self._tracking_state["released"]:
                 return
-            self._tracking_state["verified_inodes"].add(inode)
+            self._tracking_state["verified_graph_inodes"].add(inode)
 
     def _release_tracking(self):
         fin = self._tracking_finalizer
@@ -3453,7 +3455,11 @@ def _is_verified_open_db_inode(inode):
     with _SQLITE_REGISTRY_LOCK:
         _drain_pending_gc_releases_locked()
         return any(
-            not st["released"] and inode in st.get("verified_inodes", ())
+            not st["released"]
+            and (
+                inode in st.get("verified_graph_inodes", ())
+                or inode in st.get("verified_inodes", ())
+            )
             for st in _ACTIVE_TRACKING_STATES.values()
         )
 
@@ -6812,6 +6818,13 @@ def main(argv=None):
             else str(exc.stderr or "").strip()
         )
         msg = stderr or str(exc)
+        if args.as_json:
+            print(json.dumps({"found": False, "error": msg}, indent=2))
+        else:
+            print(f"Error: {msg}", file=sys.stderr)
+        return 1
+    except FileNotFoundError as exc:
+        msg = str(exc)
         if args.as_json:
             print(json.dumps({"found": False, "error": msg}, indent=2))
         else:
