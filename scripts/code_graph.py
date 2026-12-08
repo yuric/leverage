@@ -1551,7 +1551,10 @@ def markdown_section(text, heading, level=2):
 
 class GraphBuilder:
     def __init__(self, root):
-        self.root = Path(os.fspath(root))
+        p = Path(os.fspath(root))
+        # Anchor relative roots to the construction-time cwd without collapsing `..`
+        # segments so symlink-component validation remains intact across later os.chdir().
+        self.root = p if p.is_absolute() else (Path.cwd() / p)
         self.tracked_set = set()
         self.file_bytes = None  # build-scoped snapshot: rel_path -> raw bytes
         self.nodes = {}
@@ -3320,6 +3323,8 @@ def _validate_db_path(root, db_path, check_orphan_sidecars=True):
             raise ValueError(f"Refusing symlinked database sidecar: {sidecar}")
         if not stat.S_ISREG(sst.st_mode):
             raise ValueError(f"Refusing non-regular SQLite sidecar: {sidecar}")
+        if sst.st_nlink > 1:
+            raise ValueError(f"Refusing hard-linked SQLite sidecar (st_nlink={sst.st_nlink}): {sidecar}")
         if not db_exists:
             if check_orphan_sidecars:
                 raise ValueError(f"Refusing to create database: orphan SQLite sidecar exists at {sidecar}")
@@ -3524,6 +3529,70 @@ def _is_sqlite_readonly_recovery_error(exc):
     )
 
 
+def _check_hardlink_canonical_binding(leaf_st, meta, pinned_path, db_path):
+    """When a DB has multiple hard links (`st_nlink > 1`), require exact canonical path match."""
+    if leaf_st is None or leaf_st.st_nlink <= 1:
+        return
+    bound = meta.get("canonical_db_path") if isinstance(meta, dict) else None
+    if not bound or bound != pinned_path:
+        raise ForeignDatabaseError(
+            f"Refusing hard-linked SQLite database alias ({db_path}, st_nlink={leaf_st.st_nlink}); "
+            f"open via canonical path {bound!r} or remove extra hard links."
+        )
+
+
+def _read_pinned_file_bytes(dst_fd, name, expected_inode=None):
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(name, flags, dir_fd=dst_fd)
+    inode = None
+    try:
+        fst = os.fstat(fd)
+        inode = (fst.st_dev, fst.st_ino)
+        if not stat.S_ISREG(fst.st_mode):
+            raise ValueError(f"Refusing non-regular file during recovery check: {name}")
+        if expected_inode is not None and inode != expected_inode:
+            raise ValueError(f"Database identity changed during recovery check: {name}")
+        chunks = []
+        while True:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        _safe_close_repo_fd(fd, inode)
+
+
+def _verify_hot_journal_recovery_on_copy(dst_fd, db_name, expected_inode, db_path_display):
+    """Copy pinned DB and `-journal` into a private `0o700` dir and verify recovery + `integrity_check(1)`."""
+    db_bytes = _read_pinned_file_bytes(dst_fd, db_name, expected_inode=expected_inode)
+    journal_bytes = _read_pinned_file_bytes(dst_fd, db_name + "-journal")
+    with tempfile.TemporaryDirectory(prefix="leverage-cg-rec-") as tmp_dir:
+        os.chmod(tmp_dir, 0o700)
+        copy_db = os.path.join(tmp_dir, "copy.sqlite")
+        copy_j = copy_db + "-journal"
+        with open(copy_db, "wb") as f:
+            f.write(db_bytes)
+        with open(copy_j, "wb") as f:
+            f.write(journal_bytes)
+        copy_conn = sqlite3.connect(_sqlite_uri(copy_db, "rw"), uri=True, isolation_level=None)
+        try:
+            copy_conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+            _verify_open_db_is_code_graph(copy_conn, db_path_display)
+            ic_rows = copy_conn.execute("PRAGMA integrity_check(1)").fetchall()
+            if not ic_rows or str(ic_rows[0][0]).lower() != "ok":
+                detail = str(ic_rows[0][0]) if ic_rows else "empty integrity_check result"
+                raise CorruptDatabaseError(
+                    _format_corrupt_db_message(
+                        db_path_display,
+                        f"Corrupted SQLite database at {db_path_display}: "
+                        f"hot-journal recovery integrity_check failed ({detail})",
+                    )
+                )
+        finally:
+            copy_conn.close()
+
+
 def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
     """Inspect an existing DB pinned to its parent directory fd and exact `(st_dev, st_ino)`.
 
@@ -3587,7 +3656,8 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
             conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
             conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
             meta = _verify_open_db_is_code_graph(conn, db_path)
-            schema_ok = _db_has_current_schema(conn)
+            _check_hardlink_canonical_binding(leaf_st, meta, pinned_path, db_path)
+            schema_ok = _db_has_current_schema(conn, allow_missing_fts_module=True)
             jm_row = conn.execute("PRAGMA journal_mode").fetchone()
             journal_mode = str(jm_row[0]).lower() if jm_row else ""
             qc_rows = conn.execute("PRAGMA quick_check(1)").fetchall()
@@ -3633,6 +3703,27 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
                 return DbInspection("foreign", None, False, "", f"Refusing to overwrite unrecognized database at {db_path}: {exc}", inode_out)
             return DbInspection("foreign", None, False, "", str(exc), inode_out)
 
+        # If the DB file has multiple hard links (`st_nlink > 1`), verify canonical path
+        # binding via an immutable read-only probe BEFORE opening normal SQLite handles so
+        # hard-linked aliases never split `.lock` or WAL/journal recovery.
+        if leaf_st.st_nlink > 1:
+            hl_conn = None
+            try:
+                hl_conn = _connect_sqlite(pinned_path, "ro", immutable=True)
+                hl_conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+                hl_meta = _verify_open_db_is_code_graph(hl_conn, db_path)
+                _check_hardlink_canonical_binding(leaf_st, hl_meta, pinned_path, db_path)
+            except (
+                ForeignDatabaseError,
+                LockedDatabaseError,
+                CorruptDatabaseError,
+                sqlite3.DatabaseError,
+            ) as hl_exc:
+                return _classify_exc(hl_exc)
+            finally:
+                if hl_conn is not None:
+                    hl_conn.close()
+
         conn = None
         try:
             try:
@@ -3643,14 +3734,30 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
                     if conn is not None:
                         conn.close()
                         conn = None
-                    # Verify code-graph ownership via immutable read-only probe FIRST so a
-                    # corrupt file or foreign SQLite DB with a hot `-journal` is NEVER opened
-                    # read-write or mutated by SQLite rollback recovery.
+                    # Check whether a hot `-journal` sidecar is present.
+                    try:
+                        j_st = os.stat(db_name + "-journal", dir_fd=dst_fd, follow_symlinks=False)
+                        has_journal = stat.S_ISREG(j_st.st_mode)
+                    except FileNotFoundError:
+                        has_journal = False
+                    except OSError as j_exc:
+                        return DbInspection("foreign", None, False, "", str(j_exc), None)
+                    # Verify code-graph ownership (and quick_check when no hot journal exists)
+                    # via immutable read-only probe FIRST so a corrupt file or foreign DB is
+                    # NEVER opened read-write or mutated by SQLite rollback recovery.
                     imm_conn = None
                     try:
                         imm_conn = _connect_sqlite(pinned_path, "ro", immutable=True)
                         imm_conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
-                        _verify_open_db_is_code_graph(imm_conn, db_path)
+                        imm_meta = _verify_open_db_is_code_graph(imm_conn, db_path)
+                        _check_hardlink_canonical_binding(leaf_st, imm_meta, pinned_path, db_path)
+                        if not has_journal:
+                            imm_qc = imm_conn.execute("PRAGMA quick_check(1)").fetchall()
+                            if not imm_qc or str(imm_qc[0][0]).lower() != "ok":
+                                detail = str(imm_qc[0][0]) if imm_qc else "empty quick_check result"
+                                raise CorruptDatabaseError(
+                                    f"Corrupted SQLite database at {db_path}: PRAGMA quick_check failed ({detail})"
+                                )
                     except (
                         ForeignDatabaseError,
                         LockedDatabaseError,
@@ -3662,8 +3769,23 @@ def _inspect_existing_db_readonly(db_path, allow_rw_fallback=True, dst_fd=None):
                         if imm_conn is not None:
                             imm_conn.close()
                     if allow_rw_fallback:
-                        # Ownership verified: retry inspection under `?mode=rw` while locked
-                        # so SQLite can create WAL `-shm` or roll back a legacy hot journal.
+                        # When a hot `-journal` is present, replay and validate full
+                        # `PRAGMA integrity_check(1)` on a private copy BEFORE opening the
+                        # real DB read-write so a partially corrupt DB + journal is NEVER
+                        # mutated on disk.
+                        if has_journal:
+                            try:
+                                _verify_hot_journal_recovery_on_copy(dst_fd, db_name, leaf_inode, db_path)
+                            except (
+                                ForeignDatabaseError,
+                                LockedDatabaseError,
+                                CorruptDatabaseError,
+                                sqlite3.DatabaseError,
+                                ValueError,
+                                OSError,
+                            ) as copy_exc:
+                                return _classify_exc(copy_exc)
+                        # Ownership and copy-recovery verified: retry under `?mode=rw` while locked.
                         try:
                             conn = _connect_sqlite(pinned_path, "rw")
                             return _run_inspection(conn)
@@ -3876,12 +3998,14 @@ def _acquire_db_lock(root, db_path):
             pass
 
 
-def _db_has_current_schema(conn):
+def _db_has_current_schema(conn, allow_missing_fts_module=False):
     """Verify all required tables and columns exist for the current schema version.
 
     Returns False ONLY when the schema is cleanly inspected and missing required
     tables or columns; lets `sqlite3.DatabaseError` propagate so corruption or I/O
-    errors are never mistaken for a missing schema and dropped.
+    errors are never mistaken for a missing schema and dropped. When
+    `allow_missing_fts_module=True` (read-only inspection), treats a missing SQLite
+    FTS5 module as compatible so queries fall back cleanly to `LIKE`.
     """
     tables = {
         row[0]
@@ -3897,7 +4021,12 @@ def _db_has_current_schema(conn):
     if has_fts_row and has_fts_row[0] == "1":
         if "nodes_fts" not in tables:
             return False
-        fts_cols = {row[1] for row in conn.execute("PRAGMA table_info(nodes_fts)")}
+        try:
+            fts_cols = {row[1] for row in conn.execute("PRAGMA table_info(nodes_fts)")}
+        except sqlite3.OperationalError as exc:
+            if "no such module: fts5" in str(exc).lower():
+                return bool(allow_missing_fts_module)
+            raise
         if not REQUIRED_FTS_COLUMNS.issubset(fts_cols):
             return False
     return True
@@ -4344,7 +4473,9 @@ def _write_new_sqlite_atomic(root, db_path, meta, file_rows, nodes, edges, dst_f
     """Build a brand-new WAL-mode SQLite database in memory and publish it atomically
     from a private pinned staging directory via `os.link`."""
     db_path = Path(db_path)
-    raw_bytes = _serialize_graph_to_wal_bytes(meta, file_rows, nodes, edges)
+    meta_out = dict(meta)
+    meta_out["canonical_db_path"] = _canonical_db_path(db_path)
+    raw_bytes = _serialize_graph_to_wal_bytes(meta_out, file_rows, nodes, edges)
     _validate_db_path(root, db_path, check_orphan_sidecars=True)
 
     owns_dst_fd = dst_fd is None
@@ -4432,12 +4563,14 @@ def _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges, ds
     """Atomically verify ownership and rebuild an existing DB on a single pinned connection."""
     db_path = Path(db_path)
     _validate_db_path(root, db_path, check_orphan_sidecars=True)
+    meta_out = dict(meta)
+    meta_out["canonical_db_path"] = _canonical_db_path(db_path)
     conn = _open_pinned_existing_rw(db_path, dst_fd=dst_fd, expected_inode=expected_inode)
     try:
         try:
             _verify_open_db_is_code_graph(conn, db_path, preserve_operational=True)
             _verify_write_db_integrity(conn, db_path)
-            _write_graph_in_transaction(conn, meta, file_rows, nodes, edges)
+            _write_graph_in_transaction(conn, meta_out, file_rows, nodes, edges)
             _ensure_wal_mode(conn)
         except (ForeignDatabaseError, LockedDatabaseError, CorruptDatabaseError):
             if conn.in_transaction:
@@ -4452,6 +4585,12 @@ def _write_existing_sqlite_live(root, db_path, meta, file_rows, nodes, edges, ds
                     conn.execute("ROLLBACK")
                 except sqlite3.DatabaseError:
                     pass
+            if "no such module: fts5" in str(exc).lower():
+                raise RuntimeError(
+                    f"Cannot rebuild FTS5-enabled code-graph cache at {db_path} with an SQLite "
+                    f"build lacking FTS5 support; remove {db_path} manually and re-run `build`, "
+                    f"or use an FTS5-enabled Python/SQLite."
+                ) from exc
             _raise_typed_sqlite_error(db_path, exc, preserve_operational=True)
         except Exception:
             if conn.in_transaction:
@@ -4511,6 +4650,25 @@ def open_db(db_path):
         if (real_st.st_dev, real_st.st_ino) != (dst_st.st_dev, dst_st.st_ino):
             raise ValueError(f"Graph database parent directory changed concurrently: {db_path.parent}")
         pinned_path = os.path.join(parent_real, db_name)
+        # Guard direct open_db() callers with the same ownership, hard-link alias,
+        # and corruption/hot-journal checks used by ensure_fresh().
+        insp = _inspect_existing_db_readonly(db_path, allow_rw_fallback=False, dst_fd=dst_fd)
+        if insp.status == "missing":
+            raise sqlite3.OperationalError(f"unable to open database file: {db_path}")
+        if insp.status == "locked":
+            raise LockedDatabaseError(insp.error)
+        if insp.status == "corrupt":
+            raise CorruptDatabaseError(_format_corrupt_db_message(db_path, insp.error))
+        if insp.status == "foreign":
+            raise ForeignDatabaseError(insp.error)
+        if insp.status == "retry_under_lock":
+            try:
+                j_st = os.stat(db_name + "-journal", dir_fd=dst_fd, follow_symlinks=False)
+                has_journal = stat.S_ISREG(j_st.st_mode)
+            except FileNotFoundError:
+                has_journal = False
+            if has_journal:
+                _verify_hot_journal_recovery_on_copy(dst_fd, db_name, leaf_inode, db_path)
         conn = None
         try:
             conn = _connect_sqlite(pinned_path, "rw")

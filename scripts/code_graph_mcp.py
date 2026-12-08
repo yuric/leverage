@@ -570,18 +570,23 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
                 framing="lsp" if is_lsp_hdr else "jsonl",
                 fatal=True,
             )
+        line_no_eol = line.rstrip(b"\r\n")
         stripped = line.strip()
         if not stripped:
             continue
 
-        if _MALFORMED_LSP_HEADER_RE.match(stripped):
+        if _MALFORMED_LSP_HEADER_RE.match(line_no_eol):
+            raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
+        if line_no_eol[:1] in (b" ", b"\t") and (
+            _LSP_HEADER_RE.match(stripped) or _MALFORMED_LSP_HEADER_RE.match(stripped)
+        ):
             raise FrameError("Malformed header line in frame", code=-32700, framing="lsp", fatal=True)
 
-        first_hdr = _LSP_HEADER_RE.match(stripped)
+        first_hdr = _LSP_HEADER_RE.match(line_no_eol)
         if first_hdr:
             if len(line) > MAX_HEADER_LINE_BYTES:
                 raise FrameError("Header line exceeds maximum size", code=-32700, framing="lsp", fatal=True)
-            headers = [(first_hdr.group(1).lower(), stripped[first_hdr.end():].strip())]
+            headers = [(first_hdr.group(1).lower(), line_no_eol[first_hdr.end():].strip())]
             for _ in range(MAX_HEADER_LINES):
                 hdr = stream.readline(MAX_HEADER_LINE_BYTES + 1)
                 if not hdr:

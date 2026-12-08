@@ -1160,14 +1160,18 @@ export function boot() {}
         self.assertEqual(padded_framing, "lsp")
         self.assertEqual(padded_resp, {"jsonrpc": "2.0", "id": 101, "result": {}})
 
-        indented_stream = (
-            b"Content-Type: application/json\r\n"
-            b"  Content-Length: " + str(len(ping_body)).encode("ascii") + b"\r\n\r\n" + ping_body
-        )
-        indented_out = io.BytesIO()
-        MCP.serve(self.root, self.db, stdin=io.BytesIO(indented_stream), stdout=indented_out, max_frame_bytes=8192)
-        indented_resp, _ = MCP.read_message(io.BytesIO(indented_out.getvalue()))
-        self.assertEqual(indented_resp["error"]["code"], -32700)
+        for indented_stream in (
+            b"  Content-Length: " + str(len(ping_body)).encode("ascii") + b"\r\n\r\n" + ping_body + b'{"jsonrpc":"2.0","id":888,"method":"ping"}\n',
+            b"Content-Type: application/json\r\n  Content-Length: " + str(len(ping_body)).encode("ascii") + b"\r\n\r\n" + ping_body + b'{"jsonrpc":"2.0","id":888,"method":"ping"}\n',
+        ):
+            indented_out = io.BytesIO()
+            MCP.serve(self.root, self.db, stdin=io.BytesIO(indented_stream), stdout=indented_out, max_frame_bytes=8192)
+            ind_reader = io.BytesIO(indented_out.getvalue())
+            indented_resp, ind_framing = MCP.read_message(ind_reader)
+            indented_next, _ = MCP.read_message(ind_reader)
+            self.assertEqual(ind_framing, "lsp")
+            self.assertEqual(indented_resp["error"]["code"], -32700)
+            self.assertIs(indented_next, MCP._EOF)
 
         # 1b. M4/M5: Oversized lines (JSONL OR first LSP header line) are ALWAYS fatal (-32700)
         # so an oversized header can NEVER drain and desynchronize into executing trailing bytes.
@@ -1488,6 +1492,11 @@ export function boot() {}
             self.assertEqual(reader.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         finally:
             reader.close()
+        # Non-canonical hard-linked alias MUST be refused by both ensure_fresh and open_db.
+        with self.assertRaises(CG.ForeignDatabaseError):
+            CG.ensure_fresh(self.root, hardlink_db)
+        with self.assertRaises(CG.ForeignDatabaseError):
+            CG.open_db(hardlink_db)
 
     def test_concurrent_and_interrupted_first_build_recovery(self):
         # M2a: Concurrent callers racing on a brand-new DB must all succeed without false rejection
@@ -1970,12 +1979,12 @@ export function boot() {}
         orig_has_schema = CG._db_has_current_schema
         schema_calls = [0]
 
-        def fail_live_schema_probe(conn):
+        def fail_live_schema_probe(conn, **kwargs):
             schema_calls[0] += 1
             # Calls 1..2 are fast-path and LOCK_EX inspections; call 3 is inside live writer.
             if conn.in_transaction:
                 raise corrupt_write_err
-            return orig_has_schema(conn)
+            return orig_has_schema(conn, **kwargs)
 
         with unittest.mock.patch.object(CG, "_db_has_current_schema", side_effect=fail_live_schema_probe):
             with self.assertRaises(CG.CorruptDatabaseError) as schema_cor_ctx:
@@ -2048,10 +2057,45 @@ export function boot() {}
                 return self
             def close(self):
                 closed_on_err.append(True)
-        with unittest.mock.patch.object(CG, "_connect_sqlite", return_value=_BadProbeConn()):
+        ok_insp = CG.DbInspection("ok", {"graph_magic": CG.GRAPH_MAGIC}, True, "wal", None, None)
+        with (
+            unittest.mock.patch.object(CG, "_inspect_existing_db_readonly", return_value=ok_insp),
+            unittest.mock.patch.object(CG, "_connect_sqlite", return_value=_BadProbeConn()),
+        ):
             with self.assertRaises(sqlite3.DatabaseError):
                 CG.open_db(self.db)
         self.assertEqual(closed_on_err, [True])
+
+        # Verify valid has_fts=1 cache remains readable when SQLite lacks FTS5 module,
+        # while write-side schema check reports missing capability cleanly.
+        class _NoFtsSchemaConn:
+            def execute(self, sql, *a, **kw):
+                if "sqlite_master" in sql:
+                    return [("meta",), ("files",), ("nodes",), ("edges",), ("nodes_fts",)]
+                if "PRAGMA table_info(nodes_fts)" in sql:
+                    raise sqlite3.OperationalError("no such module: fts5")
+                if "PRAGMA table_info(" in sql:
+                    tbl = sql.split("(", 1)[1].split(")", 1)[0]
+                    return [(i, c) for i, c in enumerate(CG.REQUIRED_TABLE_COLUMNS[tbl])]
+                if "has_fts" in sql:
+                    return type("_R", (), {"fetchone": lambda s: ("1",)})()
+                return []
+        self.assertTrue(CG._db_has_current_schema(_NoFtsSchemaConn(), allow_missing_fts_module=True))
+        self.assertFalse(CG._db_has_current_schema(_NoFtsSchemaConn(), allow_missing_fts_module=False))
+
+        # Verify GraphBuilder(".") anchors its root at construction time across later os.chdir().
+        orig_cwd_gb = os.getcwd()
+        with tempfile.TemporaryDirectory() as other_dir:
+            try:
+                os.chdir(self.root)
+                gb_rel = CG.GraphBuilder(".")
+                os.chdir(other_dir)
+                gb_meta, gb_files, gb_nodes, _ = gb_rel.build_full()
+                self.assertGreater(len(gb_files), 0)
+                self.assertGreater(len(gb_nodes), 0)
+                self.assertEqual(gb_meta["schema_version"], CG.SCHEMA_VERSION)
+            finally:
+                os.chdir(orig_cwd_gb)
         # Verify _ensure_wal_mode propagates checkpoint disk I/O errors (with committed note & code)
         # while suppressing expected lock/busy contention.
         class _CheckpointConn:
@@ -2092,15 +2136,15 @@ export function boot() {}
         self.assertIn("integrity_check", str(ic_ctx.exception))
         self.assertIn(str(self.db), str(ic_ctx.exception))
 
-        # Verify SQLITE_READONLY_ROLLBACK (520) on read-only open triggers rw recovery under lock
-        # (or returns retry_under_lock when allow_rw_fallback=False) rather than ForeignDatabaseError.
-        ro_rollback_err = sqlite3.OperationalError("attempt to write a readonly database")
+        # Verify SQLITE_READONLY_ROLLBACK (520) with neutral message text triggers rw recovery
+        # under lock (or retry_under_lock when allow_rw_fallback=False) rather than ForeignDatabaseError.
+        ro_rollback_err = sqlite3.OperationalError("sqlite recovery required")
         ro_rollback_err.sqlite_errorcode = 520
         orig_connect = CG._connect_sqlite
         ro_failed_once = [False]
 
         def fail_ro_with_hot_journal(db_p, mode, *a, **kw):
-            if mode == "ro" and not ro_failed_once[0]:
+            if mode == "ro" and not kw.get("immutable") and not ro_failed_once[0]:
                 ro_failed_once[0] = True
                 raise ro_rollback_err
             return orig_connect(db_p, mode, *a, **kw)
@@ -2112,32 +2156,93 @@ export function boot() {}
             insp_rec = CG._inspect_existing_db_readonly(self.db, allow_rw_fallback=True)
             self.assertEqual(insp_rec.status, "ok")
 
-        # Real hot rollback-journal: verified legacy DELETE-mode cache recovers cleanly, while
-        # a foreign SQLite DB with a hot journal is refused WITHOUT mutating its `-journal`.
-        hot_db = self.root / ".code-graph" / "legacy_hot.sqlite"
+        # Real hot rollback-journal tests with genuine SQLite pre-transaction journal pages:
+        # (a) valid legacy cache restores pre-transaction sentinel value cleanly;
+        # (b) partially corrupt cache + hot journal refuses with CorruptDatabaseError and
+        #     preserves BOTH DB and `-journal` byte-for-byte untouched on disk;
+        # (c) foreign SQLite DB + hot journal is refused by BOTH ensure_fresh AND direct
+        #     open_db without ever opening `?mode=rw` or touching `-journal`.
+        src_hot = self.root / ".code-graph" / "src_hot.sqlite"
+        valid_hot = self.root / ".code-graph" / "valid_hot.sqlite"
+        corrupt_hot = self.root / ".code-graph" / "corrupt_hot.sqlite"
         foreign_hot = self.root / ".code-graph" / "foreign_hot.sqlite"
         try:
-            CG.ensure_fresh(self.root, hot_db, force=True)
-            ch = sqlite3.connect(str(hot_db))
-            ch.execute("PRAGMA journal_mode = DELETE")
-            ch.close()
-            hot_journal = Path(str(hot_db) + "-journal")
-            hot_journal.write_bytes(b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7" + b"\x00" * 512)
-            res_hot = CG.ensure_fresh(self.root, hot_db, force=True)
-            self.assertEqual(res_hot["action"], "rebuilt")
+            CG.ensure_fresh(self.root, src_hot, force=True)
+            ch = sqlite3.connect(str(src_hot), isolation_level=None)
+            try:
+                ch.execute("PRAGMA journal_mode = DELETE")
+                ch.execute("BEGIN IMMEDIATE")
+                ch.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('hot_sentinel', 'before_crash')")
+                ch.execute("COMMIT")
+                page_size_h = ch.execute("PRAGMA page_size").fetchone()[0]
+                edges_root_h = ch.execute(
+                    "SELECT rootpage FROM sqlite_master WHERE type='table' AND name='edges'"
+                ).fetchone()[0]
+                # Start uncommitted write so SQLite writes real hot-journal pages.
+                ch.execute("PRAGMA cache_size = 1")
+                ch.execute("BEGIN EXCLUSIVE")
+                ch.execute("UPDATE meta SET value = 'uncommitted_crash' WHERE key = 'hot_sentinel'")
+                # Force dirty page flush into the DB file while journal stays hot.
+                ch.execute("UPDATE nodes SET summary = summary || '!' WHERE rowid <= 50")
+                hot_db_bytes = src_hot.read_bytes()
+                hot_j_bytes = Path(str(src_hot) + "-journal").read_bytes()
+                self.assertGreater(len(hot_j_bytes), 0)
+                ch.execute("ROLLBACK")
+            finally:
+                ch.close()
 
+            # (a) Valid hot-journal cache recovers and restores 'before_crash'.
+            valid_hot.write_bytes(hot_db_bytes)
+            Path(str(valid_hot) + "-journal").write_bytes(hot_j_bytes)
+            c_rec = CG.open_db(valid_hot)
+            try:
+                sentinel = c_rec.execute(
+                    "SELECT value FROM meta WHERE key = 'hot_sentinel'"
+                ).fetchone()[0]
+                self.assertEqual(sentinel, "before_crash")
+            finally:
+                c_rec.close()
+
+            # (b) Partially corrupt cache (valid meta, corrupted edges page) + hot journal
+            # MUST NOT mutate DB or journal on disk.
+            bad_hot_bytes = bytearray(hot_db_bytes)
+            ep_off = (edges_root_h - 1) * page_size_h
+            bad_hot_bytes[ep_off : ep_off + 64] = b"\xff" * 64
+            bad_hot_bytes = bytes(bad_hot_bytes)
+            corrupt_hot.write_bytes(bad_hot_bytes)
+            Path(str(corrupt_hot) + "-journal").write_bytes(hot_j_bytes)
+            with self.assertRaises(CG.CorruptDatabaseError):
+                CG.ensure_fresh(self.root, corrupt_hot, force=True)
+            self.assertEqual(corrupt_hot.read_bytes(), bad_hot_bytes)
+            self.assertEqual(Path(str(corrupt_hot) + "-journal").read_bytes(), hot_j_bytes)
+            with self.assertRaises(CG.CorruptDatabaseError):
+                CG.open_db(corrupt_hot)
+            self.assertEqual(corrupt_hot.read_bytes(), bad_hot_bytes)
+            self.assertEqual(Path(str(corrupt_hot) + "-journal").read_bytes(), hot_j_bytes)
+
+            # (c) Foreign SQLite DB + hot journal never opens `?mode=rw` via ensure_fresh or open_db.
             cf = sqlite3.connect(str(foreign_hot))
             cf.execute("CREATE TABLE other(id INTEGER PRIMARY KEY)")
             cf.commit()
             cf.close()
             f_journal = Path(str(foreign_hot) + "-journal")
-            f_journal_bytes = b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7" + b"\x00" * 512
-            f_journal.write_bytes(f_journal_bytes)
-            with self.assertRaises(CG.ForeignDatabaseError):
-                CG.ensure_fresh(self.root, foreign_hot, force=True)
-            self.assertEqual(f_journal.read_bytes(), f_journal_bytes)
+            f_journal.write_bytes(hot_j_bytes)
+            rw_calls_on_foreign = []
+
+            def spy_connect_foreign(db_p, mode, *a, **kw):
+                if mode == "rw" and str(foreign_hot.name) in str(db_p):
+                    rw_calls_on_foreign.append((db_p, mode))
+                return orig_connect(db_p, mode, *a, **kw)
+
+            with unittest.mock.patch.object(CG, "_connect_sqlite", side_effect=spy_connect_foreign):
+                with self.assertRaises(CG.ForeignDatabaseError):
+                    CG.ensure_fresh(self.root, foreign_hot, force=True)
+                with self.assertRaises(CG.ForeignDatabaseError):
+                    CG.open_db(foreign_hot)
+            self.assertEqual(rw_calls_on_foreign, [])
+            self.assertEqual(f_journal.read_bytes(), hot_j_bytes)
         finally:
-            for p in (hot_db, foreign_hot):
+            for p in (src_hot, valid_hot, corrupt_hot, foreign_hot):
                 for suf in ("", "-wal", "-shm", "-journal", ".lock"):
                     Path(str(p) + suf).unlink(missing_ok=True)
 
