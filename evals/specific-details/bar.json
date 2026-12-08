@@ -2,7 +2,7 @@
   "suite": "specific-details",
   "kind": "verdict",
   "rule": "specific_details",
-  "supported_providers": ["claude", "codex", "gemini"],
+  "supported_providers": ["claude", "codex", "gemini", "grok"],
   "bar": {
     "minimum_correct": 21,
     "maximum_wrongly_passed": 1,

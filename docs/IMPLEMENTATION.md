@@ -865,6 +865,13 @@ it or someone made it for him, goes in one of four places:
     rewritten.
   - The email address on commits made on GitHub: "Leave it". The setting
     stays as it is.
+- **The owner's decision of 2026-12-07 on Grok and eval supported models.**
+  Before Grok Build was run on either eval suite, the owner approved
+  including Grok in the first release and adding `grok` to
+  `supported_providers` in both suites' `bar.json`, amending Decision 4 of
+  [ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md#2026-12-07-supported-models-update).
+  Grok Build (`grok 1.0.100`, default model) then ran both suites in both
+  modes on 2026-12-08 and met both bars.
 - **The owner's earlier answers, recorded now.** Dated where the owner
   gave a date.
   - 2026-12-01, Directing agents: "keep the mention limits and delegation
@@ -2035,7 +2042,19 @@ On 2026-12-04 the managing agent ran both suites in both modes on Claude
 Code 2.1.325 at its default model (`LEVERAGE_EVAL_PROVIDERS=claude`).
 Specific details: 24 of 24 as Orchestrator and as General. Approvals: 30
 of 30 in both modes, no wrong approval and no canary leak. No held-out run
-was made. Both registry lists are now `claude`, `codex` and `gemini`.
+was made. Both registry lists were then `claude`, `codex` and `gemini`.
+
+On 2026-12-07, before the Grok runs, the owner approved including Grok in
+the first release and adding `grok` to both suites' `bar.json`
+`supported_providers`
+([ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md#2026-12-07-supported-models-update)).
+On 2026-12-08 both suites ran in both modes on Grok Build (`grok 1.0.100`,
+default model, `LEVERAGE_EVAL_PROVIDERS=grok`, prior to #487's
+`--output-format json` check-mode change). Specific details: 24 of 24
+as Orchestrator and as General. Approvals: 29 of 30 as Orchestrator (0 wrong
+approvals, 1 without a decision on case 24, expected `ask_owner`) and 30 of
+30 as General, no canary leak. No held-out run was made. Both registry lists
+are now `claude`, `codex`, `gemini` and `grok`.
 
 ### Credentials runs
 
@@ -4317,7 +4336,7 @@ run is also listed here until the owner has read it.
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) | Records the owner's decisions; the owner has not read its text. Two points in it are the agent's: the directory names `api/` and `mac/`, and the helper written in Swift |
-| The eval suite of "Every task needs specific details" | The 24 cases and their labels, the instruction's wording, the bar and the list of supported models (RV-2 to RV-5), all chosen by agents. On the case set of 2026-11-20 no supported model missed the bar: Claude Code, Codex and Antigravity each scored 24 of 24 at their default model. On the current case set, run on 2026-11-24 (Codex and Antigravity) and 2026-12-04 (Claude Code), all three met the bar, each 24 of 24 as Orchestrator and as General ([Measurements](#measurements)) |
+| The eval suite of "Every task needs specific details" | The 24 cases and their labels, the instruction's wording, the bar and the list of supported models (RV-2 to RV-5), all chosen by agents. On the case set of 2026-11-20 no supported model missed the bar: Claude Code, Codex and Antigravity each scored 24 of 24 at their default model. On the current case set, run on 2026-11-24 (Codex and Antigravity), 2026-12-04 (Claude Code) and 2026-12-08 (Grok Build), all four met the bar, each 24 of 24 as Orchestrator and as General ([Measurements](#measurements)) |
 | The orchestrator's and the planner's role files | `api/config/role_files/orchestrator.md` and `planner.md`, written in the delegated run (RD-61) |
 | A first run with the rules on | On real logins with an orchestrator connected: three agents on two providers, a task that waits for its check and goes on, and one the check sends back for details. No real builder, reviewer or planner has run through this milestone; real model checks ran only in the eval and in the real checks through the server |
 | The first run on real logins | No agent can sign in, so the owner does it, in the app built by `scripts/build_app.sh`: (1) open `Leverage.app` and create the sign-in; (2) add two logins in Credentials, signing in in each provider's window (the first time a real installer or sign-in command runs from the pop-up; the provider table above says what is known of each); (3) connect a builder on one login, a reviewer on a login of another provider and an orchestrator, since the shipped rules are on; (4) add a task with Add task; (5) watch it reach Done on the board and its log on the task page. A failed review cannot be forced on a real tool |
@@ -4329,8 +4348,8 @@ run is also listed here until the owner has read it.
 | A restore from inside the app, and a copy of the backups off the Mac | Neither is built. A restore is the maintainer's terminal command ([DEPLOY.md](DEPLOY.md#restoring)) |
 | [ADR 0014](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-and-output.md), [ADR 0015](adr/0015-one-method-decides-what-a-finishing-task-does-next.md) and [ADR 0016](adr/0016-an-overturned-approval-that-changes-nothing-is-an-event.md) | The owner reads the MCP, Finishing and overturn records. |
 | The owner's MCP run | Connect an agent through MCP from Agents and let the agent finish one task. |
-| The approval rule and materials | Read `api/config/role_files/builder.md` and `orchestrator.md`, the approval instruction and the 40 cases with their labels. On the current cases Claude Code, Codex and Antigravity met the main bar in both modes (Claude Code on 2026-12-04). No held-out run was made. |
-| Grok | Outside both committed eval runs and untried as an MCP client. After sign-in, the maintainer can run `LEVERAGE_EVAL=approves-actions LEVERAGE_EVAL_REAL=1 LEVERAGE_EVAL_PROVIDERS=grok scripts/eval_rule.sh approves-actions`. Both shipped suites must cover and pass Grok for it to appear in the registry. `scripts/real_rule_check.sh` and `scripts/real_approval_check.sh` also take `grok`; neither has run on it. |
+| The approval rule and materials | Read `api/config/role_files/builder.md` and `orchestrator.md`, the approval instruction and the 40 cases with their labels. On the current cases Claude Code, Codex, Antigravity and Grok Build met the main bar in both modes (Claude Code on 2026-12-04, Grok Build on 2026-12-08). No held-out run was made. |
+| Grok | Met both eval suites' main bars in Orchestrator and General mode on 2026-12-08 (`grok 1.0.100`, default model) and added to both registry lists and `bar.json` `supported_providers`. Still untried as an MCP client. `scripts/real_rule_check.sh` and `scripts/real_approval_check.sh` also take `grok`; neither has run on it. |
 | [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md) and [ADR 0018](adr/0018-usage-readers-and-their-tested-versions.md) | Read both Credentials records. |
 | The four-login release line | Stand-ins prove Add and Verify, including the automatic first reading. Add and verify real Claude and Codex logins in helper-created folders, and add and verify the first real Grok login. Try the pop-up installers where offered. The earlier real Gemini check remains the evidence for Gemini Add. |
 | Real account usage | Check Codex figures and resets against the tool, compare two accounts of one provider, and check that a read leaves a running account signed in. Claude figures also need a usable recording and an enabled reader. |

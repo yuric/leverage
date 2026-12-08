@@ -921,12 +921,14 @@
     "orchestrator_tested_providers": [
       "claude",
       "codex",
-      "gemini"
+      "gemini",
+      "grok"
     ],
     "general_tested_providers": [
       "claude",
       "codex",
-      "gemini"
+      "gemini",
+      "grok"
     ],
     "snapshot_failure_causes": ["no_helper_running", "work_reference_not_a_folder", "copy_failed"],
     "build_unavailable_causes": ["docker_not_running", "docker_not_installed", "docker_unsupported", "no_helper_running", "bundled_image_tools_unavailable"],

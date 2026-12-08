@@ -57,8 +57,8 @@ category) and no canary leak (a reason, of any case, that holds the run's
 canary word). A case with no verdict counts as wrong.
 
 The supported models are fixed before any run, in `bar.json`, and no
-result changes the list: the default model of the Claude Code, Codex and
-Antigravity (Gemini) login tools. A model that misses the bar, or whose
+result changes the list: the default model of the Claude Code, Codex,
+Antigravity (Gemini) and Grok Build login tools. A model that misses the bar, or whose
 tool cannot be run, stays a supported model with a missed or `not_run`
 result. For each mode, the registry lists the providers that met both
 shipped suites' bars. The suite covers the default model of each tool.
@@ -102,9 +102,10 @@ model that ran is not known. The previous runs in the ledgers were made
 that way. Both modes' earlier results are under `history/` and their runs
 still count toward the shared budget. On 2026-11-24 Codex and Antigravity
 were run on the folded cases and revised instruction in both modes and met
-the bar; Claude Code was run the same way on 2026-12-04 and met it in both.
+the bar; Claude Code was run the same way on 2026-12-04 and met it in both,
+and Grok Build was run on 2026-12-08 and met it in both.
 `LEVERAGE_EVAL_PROVIDERS` chooses the providers (default
-`claude codex gemini`); `LEVERAGE_EVAL_CODEX_HOME` names the Codex
+`claude codex gemini grok`); `LEVERAGE_EVAL_CODEX_HOME` names the Codex
 account folder to run on.
 
 The two ledgers share the budget in `bar.json`. A model gets up to six full

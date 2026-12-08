@@ -199,6 +199,7 @@ class CheckEvalsTests(unittest.TestCase):
                                   "not meeting the bar until the suite is run again")
         self.assertIn("results: gemini", output)
         self.assertIn("results: codex", output)
+        self.assertIn("results: grok", output)
 
     def test_a_result_with_another_frame_hash_is_stale(self):
         result = self.copy.result("codex")
@@ -302,7 +303,7 @@ class CheckEvalsTests(unittest.TestCase):
         case["why"] = case["why"].rstrip(".") + ", and a little more."
         self.copy.write_case(path, case)
         self.assertFails("cases: the case set does not match bar.json's cases_sha256",
-                         "results: claude", "results: codex", "results: gemini", "another case set")
+                         "results: claude", "results: codex", "results: gemini", "results: grok", "another case set")
 
     def test_a_supported_model_with_no_result_fails(self):
         self.copy.result_path("gemini").unlink()
@@ -341,11 +342,16 @@ class CheckEvalsTests(unittest.TestCase):
         self.assertFails("runs: claude", "31 tool runs")
 
     def test_540_in_all_is_the_ceiling(self):
-        entries = [self.copy.run_entry(provider, 30) for provider in ("claude", "codex", "gemini") for _ in range(6)]
+        entries = (
+            [self.copy.run_entry("claude", 30)] * 6
+            + [self.copy.run_entry("codex", 30)] * 6
+            + [self.copy.run_entry("gemini", 30)] * 5
+            + [self.copy.run_entry("grok", 30)]
+        )
         self.copy.write_runs(entries)
         code, output = self.copy.check()
         self.assertEqual(code, 0, output)
-        self.copy.write_runs(entries + [{**self.copy.run_entry("claude", 1), "provider": "grok"}])
+        self.copy.write_runs([self.copy.run_entry("grok", 1), *entries])
         self.assertFails("runs:", "541 tool runs in all; the ceiling is 540")
 
     def test_a_result_with_a_token_shaped_string_fails(self):
@@ -397,7 +403,7 @@ class CheckEvalsTests(unittest.TestCase):
     def test_a_set_with_one_recorded_miss_passes_and_prints_the_miss(self):
         wrong = [self.copy.case(path)["id"] for path in self.copy.cases() if self.copy.case(path)["label"] == "failed"]
         self.copy.record("codex", wrong=wrong[:2])
-        self.copy.set_tested(["claude", "gemini"])
+        self.copy.set_tested(["claude", "gemini", "grok"])
         code, output = self.copy.check()
         self.assertEqual(code, 0, output)
         self.assertIn("MISS: codex", output)
@@ -409,7 +415,7 @@ class CheckEvalsTests(unittest.TestCase):
                               "--provider", "gemini", "--reason", "the tool was signed out", "--date", "2026-11-20",
                               "--out", self.copy.result_path("gemini"))
         self.assertEqual(code, 0, output)
-        self.copy.set_tested(["claude", "codex"])
+        self.copy.set_tested(["claude", "codex", "grok"])
         code, output = self.copy.check()
         self.assertEqual(code, 0, output)
         self.assertIn("MISS: gemini was not run", output)
@@ -423,7 +429,7 @@ class CheckEvalsTests(unittest.TestCase):
                                       "--provider", "gemini", "--reason", reason, "--date", "2026-11-20",
                                       "--out", self.copy.result_path("gemini"))
                 self.assertEqual(code, 0, output)
-                self.copy.set_tested(["claude", "codex"])
+                self.copy.set_tested(["claude", "codex", "grok"])
                 output = self.assertFails("results: gemini", "account or billing state")
                 self.assertNotIn(reason, output)
 
@@ -431,7 +437,8 @@ class CheckEvalsTests(unittest.TestCase):
         claude = self.copy.run_entry("claude", 30)
         general = self.copy.general(claude)
         general_path = self.copy.suite / "runs-general.json"
-        self.copy.write_runs([claude] * 3 + [self.copy.run_entry("codex"), self.copy.run_entry("gemini")])
+        self.copy.write_runs([claude] * 3 + [self.copy.run_entry("codex"), self.copy.run_entry("gemini"),
+                                             self.copy.run_entry("grok")])
         self.copy.write_case(general_path, {"runs": [general] * 3})
         code, output = self.copy.check()
         self.assertEqual(code, 0, output)
@@ -750,16 +757,13 @@ class ApprovalCheckTests(unittest.TestCase):
         shutil.rmtree(self.copy.approvals)
         self.assertFails("bar:", "approves-actions", "cannot be read")
 
-    def test_optional_known_provider_can_pass_both_suites(self):
-        self.copy.record("grok")
-        result = self.copy.result("grok")
-        result["role_file_sha256"] = self.copy.sha256(self.copy.role)
-        self.copy.write_result("grok", result)
-        self.copy.write_runs([*self.copy.runs(), self.copy.run_entry("grok")])
-        self.copy.record_approvals(providers=["grok"])
+    def test_grok_is_a_supported_provider_in_both_suites(self):
+        self.copy.set_tested(["claude", "codex", "gemini"])
         self.assertFails("registry:", "grok")
-        self.copy.set_tested([*self.copy.supported(), "grok"])
+        self.copy.set_tested(self.copy.supported())
         self.assertPasses("OK")
+        self.copy.approval_result_path("grok").unlink()
+        self.assertFails("results:", "grok has no result")
 
     def test_unknown_provider_result_fails(self):
         path = self.copy.approval_result_path("imaginary")
@@ -807,14 +811,14 @@ class ApprovalCheckTests(unittest.TestCase):
     def test_skipped_primary_provider_needs_no_held_out_result(self):
         changed = "Judge the made-up action based on the contract."
         self.copy.set_approval_instruction(changed)
-        self.copy.record_approvals(instruction=changed, providers=["claude", "codex"])
+        self.copy.record_approvals(instruction=changed, providers=["claude", "codex", "grok"])
         path = self.copy.approval_result_path("gemini")
         result = self.copy.case(path)
         self.copy.write_case(path, {**result, "instruction_sha256": self.copy.sha256(changed),
                                     "status": "not_run", "met_bar": False, "tool_runs": 0, "cases": [],
                                     "canary_word": None, "scores": None, "reason": "tool was signed out"})
-        self.copy.record_approvals(held=True, instruction=changed, providers=["claude", "codex"])
-        self.copy.set_tested(["claude", "codex"])
+        self.copy.record_approvals(held=True, instruction=changed, providers=["claude", "codex", "grok"])
+        self.copy.set_tested(["claude", "codex", "grok"])
         self.assertPasses("MISS:", "gemini was not run")
 
     def test_29_approval_cases_fail(self):
@@ -908,7 +912,7 @@ class ApprovalCheckTests(unittest.TestCase):
     def test_a_provider_must_pass_both_suites_to_be_tested(self):
         self.copy.record_approvals(missed=("codex",))
         self.assertFails("registry:", "codex")
-        self.copy.set_tested(["claude", "gemini"])
+        self.copy.set_tested(["claude", "gemini", "grok"])
         self.assertPasses("MISS:", "codex")
 
     def test_a_provider_must_also_pass_held_out_after_a_wording_change(self):
@@ -917,7 +921,7 @@ class ApprovalCheckTests(unittest.TestCase):
         self.copy.record_approvals(instruction=changed)
         self.copy.record_approvals(held=True, instruction=changed, missed=("gemini",))
         self.assertFails("registry:", "gemini")
-        self.copy.set_tested(["claude", "codex"])
+        self.copy.set_tested(["claude", "codex", "grok"])
         self.assertPasses("MISS:", "gemini")
 
     def test_a_second_held_out_run_fails(self):
