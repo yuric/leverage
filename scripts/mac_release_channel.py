@@ -23,12 +23,11 @@ ASSET = "Leverage-macOS-arm64.dmg"
 TAG = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)(?:-beta\.[1-9][0-9]*)?", re.ASCII)
 SHA = re.compile(r"[0-9a-f]{64}", re.ASCII)
 # Existing withdrawals and interrupted promotions can reference the previous page.
-PREVIOUS_EMPTY_SHA = "6ecd65785f460d481010903cb5b0db933b50ac1d760da51d82cfbc9f8d59f223"
+PREVIOUS_EMPTY_SHA = "e0e6d134762f39ff5ad6a801b1386569b863a528ef3c550342c2edb07c061c7e"
 EMPTY = b"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Leverage for Mac</title><main><h1>Leverage for Mac</h1>
 <p>A verified installer is currently unavailable.</p>
-<p><a href="/#beta-request">Request beta access</a></p>
 <p><a href="/help.html">Installation help</a> &middot; <a href="/">Age of Lever</a></p></main></html>
 """
 EMPTY_SHA = hashlib.sha256(EMPTY).hexdigest()

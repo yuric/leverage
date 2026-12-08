@@ -107,6 +107,16 @@ async function preview(browser, host, state, width, height, scripts = true, font
         footerBlocks.push(box);
       }
     }
+    if (state === 'withdrawn' && width === 620) {
+      await page.goto('https://' + host + '/download/mac');
+      await page.getByRole('heading', {name: 'Leverage for Mac', exact: true}).waitFor();
+      await page.getByText('A verified installer is currently unavailable.').waitFor();
+      assert.equal(await page.locator('a[href*="beta-request"]').count(), 0);
+      assert.equal(await page.getByRole('link', {name: /request beta access/i}).count(), 0);
+      assert.equal(await page.getByRole('link', {name: 'Installation help', exact: true}).getAttribute('href'), '/help.html');
+      await page.getByRole('link', {name: 'Age of Lever', exact: true}).click();
+      await page.waitForURL('https://' + host + '/');
+    }
     for (const name of ['help', 'privacy', 'terms']) {
       await page.goto('https://' + host + '/' + name + '.html');
       const box = await page.locator('.site-header').boundingBox();
