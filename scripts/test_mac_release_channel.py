@@ -93,14 +93,20 @@ class ReleaseTest(unittest.TestCase):
         channel.run(self.store, "init")
 
     def previous_availability_page(self):
-        previous = channel.EMPTY.replace(b'<p><a href="/#beta-request">Request beta access</a></p>\n', b"")
+        previous = channel.EMPTY.replace(
+            b'<p><a href="/help.html">',
+            b'<p><a href="/#beta-request">Request beta access</a></p>\n<p><a href="/help.html">',
+        )
         self.assertEqual(digest(previous), channel.PREVIOUS_EMPTY_SHA)
         self.store.project(None, previous, self.store.alias()["ETag"])
 
-    def test_init_refreshes_previous_availability_page_and_offers_beta_request(self):
+    def test_init_refreshes_previous_availability_page_and_removes_beta_request(self):
+        self.assertTrue(channel.known_download_digest(None, channel.EMPTY_SHA))
+        self.assertTrue(channel.known_download_digest(None, channel.PREVIOUS_EMPTY_SHA))
         self.previous_availability_page()
         channel.run(self.store, "init")
-        self.assertIn(b'href="/#beta-request"', self.store.binary)
+        self.assertNotIn(b"beta-request", self.store.binary)
+        self.assertNotIn(b"Request beta access", self.store.binary)
         self.assertEqual(self.store.headers["Metadata"]["sha256"], channel.EMPTY_SHA)
 
     def test_resume_withdrawal_after_old_tool_projected_previous_availability_page(self):
@@ -114,7 +120,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIsNone(self.store.record["latest_approved"])
         self.assertEqual(self.store.binary, channel.EMPTY)
 
-    def test_abort_promotion_from_previous_availability_page_returns_new_request_link(self):
+    def test_abort_promotion_from_previous_availability_page_returns_availability_page(self):
         self.previous_availability_page()
         self.change("candidate", ONE)
         self.store.interrupt_on = channel.DOWNLOAD
@@ -123,6 +129,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.store.record["pending_download"]["source_sha256"], channel.PREVIOUS_EMPTY_SHA)
         channel.run(self.store, "abort", ONE)
         self.assertIsNone(self.store.record["latest_approved"])
+        self.assertNotIn(b"beta-request", self.store.binary)
         self.assertEqual(self.store.binary, channel.EMPTY)
 
     def change(self, action, key, source_revision=None):
