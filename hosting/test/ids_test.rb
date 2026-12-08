@@ -126,12 +126,13 @@ class IdsTest < Minitest::Test
 
   # --- The full readings tables (HA-28) -----------------------------------
   #
-  # How a person may read a name: 1, i and l read as one letter (ONE_LIKE),
-  # the digits read two ways (DIGIT_READINGS) and rn and vv read as m and w
-  # (LETTER_PAIRS). The API's prefix_problem test holds the same tables:
-  # keep them equal.
+  # How a person may read a name: i and l read as one letter (ONE_LIKE),
+  # each of EITHER_DIGITS reads as its letter or is dropped, and rn and vv
+  # read as m and w (LETTER_PAIRS). The API's prefix_problem test holds the
+  # same tables: keep them equal.
 
-  # The letters the first of DIGIT_READINGS reads each digit as.
+  # The letters EITHER_DIGITS reads each digit as, but 1, which is spelled
+  # with i and l below.
   DIGIT_LETTERS = { "0" => "o", "3" => "e", "4" => "a", "5" => "s", "7" => "t", "8" => "b" }.freeze
 
   # Each word of the shared lists (LEVERAGE_NAMES, SIGN_IN_WORDS, BRANDS,

@@ -2920,8 +2920,9 @@ class HostedAppsTest < ActiveSupport::TestCase
 
   # The full readings tables, the same as the hosting service's Ids tests
   # (hosting/test/ids_test.rb): keep them equal. How a person may read a
-  # prefix: 1, i and l read as one letter (ONE_LIKE), the digits read two
-  # ways (DIGIT_READINGS) and rn and vv read as m and w (LETTER_PAIRS).
+  # prefix: i and l read as one letter (ONE_LIKE), each of EITHER_DIGITS
+  # reads as its letter or is dropped, and rn and vv read as m and w
+  # (LETTER_PAIRS).
   DIGIT_LETTERS = { "0" => "o", "3" => "e", "4" => "a", "5" => "s", "7" => "t", "8" => "b" }.freeze
 
   # Each word of the shared lists in api/contract/app_names.json, spelled
