@@ -488,31 +488,6 @@ def handle_request(root, db_path, msg):
     }
 
 
-def _drain_line(stream, max_drain=MAX_FRAME_BYTES * 4):
-    """Consume remaining bytes of an oversized line in bounded chunks until newline or EOF."""
-    drained = 0
-    while drained < max_drain:
-        chunk = stream.readline(65536)
-        if not chunk:
-            return False
-        drained += len(chunk)
-        if chunk.endswith(b"\n"):
-            return True
-    return False
-
-
-def _drain_headers(stream):
-    """Consume remaining header lines up to the blank separator line (bounded)."""
-    for _ in range(MAX_HEADER_LINES):
-        hdr = stream.readline(MAX_HEADER_LINE_BYTES + 1)
-        if not hdr or hdr in (b"\r\n", b"\n"):
-            return True
-        if len(hdr) > MAX_HEADER_LINE_BYTES and not hdr.endswith(b"\n"):
-            _drain_line(stream)
-            return False
-    return False
-
-
 def _check_json_depth(text, max_depth=MAX_JSON_DEPTH):
     depth = 0
     in_str = False
@@ -562,12 +537,12 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
         if not line:
             return _EOF, "jsonl"
         if len(line) > max_frame_bytes:
-            resynced = line.endswith(b"\n") or _drain_line(stream)
+            is_lsp_hdr = bool(re.match(rb"^[A-Za-z][A-Za-z0-9-]*\s*:", line.lstrip()))
             raise FrameError(
                 f"Frame exceeds maximum size ({max_frame_bytes} bytes)",
-                code=-32600,
-                framing="jsonl",
-                fatal=not resynced,
+                code=-32700,
+                framing="lsp" if is_lsp_hdr else "jsonl",
+                fatal=True,
             )
         stripped = line.strip()
         if not stripped:
@@ -575,16 +550,14 @@ def read_message(stream, max_frame_bytes=MAX_FRAME_BYTES):
 
         if re.match(rb"^[A-Za-z][A-Za-z0-9-]*\s*:", stripped):
             if len(line) > MAX_HEADER_LINE_BYTES:
-                _drain_headers(stream)
-                raise FrameError("Header line exceeds maximum size", code=-32600, framing="lsp", fatal=True)
+                raise FrameError("Header line exceeds maximum size", code=-32700, framing="lsp", fatal=True)
             headers = [stripped]
             for _ in range(MAX_HEADER_LINES):
                 hdr = stream.readline(MAX_HEADER_LINE_BYTES + 1)
                 if not hdr:
                     raise FrameError("Unexpected EOF in frame headers", code=-32700, framing="lsp", fatal=True)
                 if len(hdr) > MAX_HEADER_LINE_BYTES:
-                    _drain_headers(stream)
-                    raise FrameError("Header line exceeds maximum size", code=-32600, framing="lsp", fatal=True)
+                    raise FrameError("Header line exceeds maximum size", code=-32700, framing="lsp", fatal=True)
                 if hdr in (b"\r\n", b"\n"):
                     break
                 headers.append(hdr.strip())
@@ -667,7 +640,7 @@ def main(argv=None):
     parser.add_argument("--root", default=default_root, help="Repository root directory")
     parser.add_argument("--db", default=None, help="Path to SQLite graph file")
     args = parser.parse_args(argv)
-    root = Path(args.root).resolve()
+    root = Path(os.path.abspath(args.root))
     db_path = Path(args.db) if args.db else (root / CG.DEFAULT_DB_REL)
     serve(root, db_path)
     return 0

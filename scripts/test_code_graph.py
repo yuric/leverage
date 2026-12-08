@@ -19,6 +19,7 @@ sys.path[:] = [
     p for p in sys.path if os.path.realpath(p or os.curdir) != os.path.realpath(_HERE)
 ]
 
+import contextlib  # noqa: E402
 import importlib.util  # noqa: E402
 import io  # noqa: E402
 import json  # noqa: E402
@@ -671,12 +672,33 @@ class FixtureCodeGraphTests(unittest.TestCase):
         for suf in ("-wal", "-shm", "-journal", ".lock"):
             self.assertFalse(Path(str(unrelated) + suf).exists())
 
-        # 2. Existing 0-byte file must also be refused
+        # 2. Existing 0-byte file must also be refused (both without AND with a stale .lock)
         empty_file = self.root / "empty.dat"
         empty_file.write_bytes(b"")
         with self.assertRaises(ValueError):
             CG.ensure_fresh(self.root, empty_file)
         self.assertEqual(empty_file.read_bytes(), b"")
+
+        # 2b. H1: A stale .lock from a prior successful build MUST NEVER authorize overwriting
+        # an unrelated 0-byte file at the DB path, under ensure_fresh, force=True, OR --no-refresh.
+        stale_lock_db = self.root / ".code-graph" / "stale-lock-target.sqlite"
+        CG.ensure_fresh(self.root, stale_lock_db)
+        self.assertTrue(Path(str(stale_lock_db) + ".lock").exists())
+        for suf in ("", "-wal", "-shm", "-journal"):
+            p = Path(str(stale_lock_db) + suf)
+            if p.exists():
+                p.unlink()
+        stale_lock_db.write_bytes(b"")
+        self.assertTrue(Path(str(stale_lock_db) + ".lock").exists())
+        with self.assertRaises(ValueError):
+            CG.ensure_fresh(self.root, stale_lock_db)
+        with self.assertRaises(ValueError):
+            CG.ensure_fresh(self.root, stale_lock_db, force=True)
+        with self.assertRaises(ValueError):
+            CG.CodeGraphQuery(self.root, db_path=stale_lock_db, refresh=False)
+        self.assertEqual(stale_lock_db.read_bytes(), b"")
+        stale_lock_db.unlink()
+        Path(str(stale_lock_db) + ".lock").unlink()
 
         # 3. Existing unrelated SQLite database (even with a meta table!) must be refused
         other_db = self.root / "other_app.sqlite"
@@ -880,6 +902,18 @@ class FixtureCodeGraphTests(unittest.TestCase):
             "docs/alpha-beta.md",
             "# alpha-beta\nHyphenated doc that must NOT match literal alpha_beta.\n",
         )
+        # Add 4 hyphenated "alpha-beta worker" lookalikes alphabetically before 1 exact "alpha_beta worker"
+        for i in range(1, 5):
+            _write(
+                self.root,
+                f"docs/aa_lookalike_{i}.md",
+                f"# alpha-beta worker {i}\nHyphenated lookalike {i}.\n",
+            )
+        _write(
+            self.root,
+            "docs/zz_exact_worker.md",
+            "# alpha_beta worker\nExact underscore worker doc.\n",
+        )
         _write(
             self.root,
             "scripts/task_like_probe.py",
@@ -888,6 +922,12 @@ class FixtureCodeGraphTests(unittest.TestCase):
 
 def rate1000():
     return 2
+
+def price_refused():
+    return 3
+
+class Refused:
+    pass
 
 def task_helper_one():
     return 3
@@ -902,7 +942,19 @@ def task_helper_four():
     return 6
 """,
         )
-        subprocess.run(["git", "-C", str(self.root), "add", "docs/alpha-beta.md", "scripts/task_like_probe.py"], check=True)
+        subprocess.run(
+            [
+                "git", "-C", str(self.root), "add",
+                "docs/alpha-beta.md",
+                "docs/aa_lookalike_1.md",
+                "docs/aa_lookalike_2.md",
+                "docs/aa_lookalike_3.md",
+                "docs/aa_lookalike_4.md",
+                "docs/zz_exact_worker.md",
+                "scripts/task_like_probe.py",
+            ],
+            check=True,
+        )
 
         with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=True) as g:
             # Filtered search must apply kind='operation' BEFORE LIMIT
@@ -910,12 +962,19 @@ def task_helper_four():
             self.assertEqual(len(ops), 2)
             self.assertTrue(all(h["kind"] == "operation" for h in ops))
 
-            # Literal underscore search must NOT match alphaXbeta OR alpha-beta via FTS
-            self.assertEqual(g.search("alpha_beta"), [])
+            # Literal punctuation search must NOT return false positives via FTS unicode61
+            self.assertEqual(g.search("refused!"), [])
+            self.assertFalse(any("alpha-beta" in h["qualified_name"] or h["name"] == "alphaXbeta" for h in g.search("alpha_beta")))
             self.assertEqual(g.search("rate100%"), [])
             self.assertEqual(g.search("alpha\\beta"), [])
             self.assertTrue(any(h["name"] == "alphaXbeta" for h in g.search("alphaXbeta")))
             self.assertTrue(any("alpha-beta" in h["qualified_name"] for h in g.search("alpha-beta")))
+
+            # Multi-word punctuation query must filter in SQL WHERE before LIMIT so
+            # 4 hyphenated lookalikes never hide the exact underscore match at limit=1.
+            worker_hits = g.search("alpha_beta worker", limit=1)
+            self.assertEqual(len(worker_hits), 1)
+            self.assertEqual(worker_hits[0]["id"], "file:docs/zz_exact_worker.md")
 
     def test_language_regex_edge_cases(self):
         _write(
@@ -1052,8 +1111,7 @@ export function boot() {}
     def test_mcp_malformed_and_oversized_frames_do_not_crash_server(self):
         # 1. Recoverable malformed JSONL frames: JSON null (not EOF!), array, primitive,
         # non-dict params, invalid UTF-8, invalid JSON, deeply nested JSON (RecursionError),
-        # huge integer JSON (ValueError), oversized JSONL line — followed by a valid ping
-        # that MUST still succeed.
+        # huge integer JSON (ValueError) — followed by a valid ping that MUST still succeed.
         deep_nested = (b"[" * 2500) + (b"]" * 2500) + b"\n"
         huge_int_json = (b"9" * 5000) + b"\n"
         raw_stream = (
@@ -1065,7 +1123,6 @@ export function boot() {}
             b"{bad json\n"
             + deep_nested
             + huge_int_json
-            + (b"{" + b"a" * 10000 + b"}\n")
             + b'{"jsonrpc":"2.0","id":99,"method":"ping"}\n'
         )
         out_buf = io.BytesIO()
@@ -1080,8 +1137,27 @@ export function boot() {}
             parsed.append(msg)
 
         codes = [m["error"]["code"] for m in parsed[:-1]]
-        self.assertEqual(codes, [-32600, -32600, -32600, -32602, -32700, -32700, -32700, -32700, -32600])
+        self.assertEqual(codes, [-32600, -32600, -32600, -32602, -32700, -32700, -32700, -32700])
         self.assertEqual(parsed[-1], {"jsonrpc": "2.0", "id": 99, "result": {}})
+
+        # 1b. M4/M5: Oversized lines (JSONL OR first LSP header line) are ALWAYS fatal (-32700)
+        # so an oversized header can NEVER drain and desynchronize into executing trailing bytes.
+        trailing = b'{"jsonrpc":"2.0","id":777,"method":"ping"}\n'
+        oversized_cases = [
+            (b"{" + b"a" * 10000 + b"}\n" + trailing, "jsonl"),
+            (b"Content-Length: 42" + b" " * 10000 + b"\r\n\r\n" + trailing, "lsp"),
+            (b"Content-Type: " + b"x" * 10000 + b"\r\nContent-Length: 42\r\n\r\n" + trailing, "lsp"),
+            (b"X-Custom: " + b"y" * 10000 + b"\r\nContent-Length: 42\r\n\r\n" + trailing, "lsp"),
+        ]
+        for bad_stream, expected_framing in oversized_cases:
+            out_over = io.BytesIO()
+            MCP.serve(self.root, self.db, stdin=io.BytesIO(bad_stream), stdout=out_over, max_frame_bytes=8192)
+            reader = io.BytesIO(out_over.getvalue())
+            first, f_over = MCP.read_message(reader)
+            second, _ = MCP.read_message(reader)
+            self.assertEqual(f_over, expected_framing)
+            self.assertEqual(first["error"]["code"], -32700)
+            self.assertIs(second, MCP._EOF)
 
         # 2. Deeply nested JSON inside a valid Content-Length LSP frame returns -32700 and stays alive
         lsp_deep_body = (b"[" * 2500) + (b"]" * 2500)
@@ -1242,16 +1318,39 @@ export function boot() {}
             self.assertIsNotNone(data)
             self.assertTrue(CG.is_repo_file(self.root, "api/lib/leverage/transitions/entries/claim.rb"))
 
-        # First call opens repo root (O_DIRECTORY); every subsequent segment uses dir_fd + O_NOFOLLOW
+        # First call opens repo root (O_DIRECTORY | O_NOFOLLOW); every subsequent segment uses dir_fd + O_NOFOLLOW
         self.assertGreaterEqual(len(seen_calls), 6)
-        root_resolved = str(self.root.resolve())
+        root_abs = os.path.abspath(str(self.root))
         for path, flags, dir_fd in seen_calls:
             if dir_fd is None:
-                self.assertEqual(path, root_resolved)
+                self.assertEqual(path, root_abs)
                 self.assertTrue(flags & os.O_DIRECTORY)
+                self.assertTrue(flags & os.O_NOFOLLOW)
             else:
                 self.assertNotIn("/", str(path))
                 self.assertTrue(flags & os.O_NOFOLLOW)
+
+        # Reject symlinked repository root cleanly (never follow replacement)
+        with tempfile.TemporaryDirectory() as link_parent:
+            symlink_root = Path(link_parent) / "repo_symlink"
+            os.symlink(str(self.root), str(symlink_root))
+            with self.assertRaises(OSError):
+                CG._open_root_dir_fd(symlink_root)
+            with self.assertRaises(ValueError):
+                CG.scan_repo_files(symlink_root, ["docs/PRD.md"])
+            with self.assertRaises(ValueError):
+                CG.ensure_fresh(symlink_root, Path(link_parent) / "out.sqlite")
+
+        # scan_repo_files must fail cleanly if root_fd cannot be opened (zero per-file retries)
+        open_attempts = []
+        def fail_root_open(*args, **kwargs):
+            open_attempts.append(args)
+            raise OSError("simulated root open failure")
+
+        with unittest.mock.patch.object(CG, "_open_root_dir_fd", side_effect=fail_root_open):
+            with self.assertRaises(ValueError):
+                CG.scan_repo_files(self.root, ["docs/PRD.md", "docs/ARCHITECTURE.md", "scripts/helper_tool.py"])
+        self.assertEqual(len(open_attempts), 1)
 
         # Reject invalid segments and non-regular directories
         self.assertFalse(CG.is_repo_file(self.root, "api/lib"))
@@ -1306,23 +1405,57 @@ export function boot() {}
             CG.ensure_fresh(self.root, extra_tbl_db, force=True)
         self.assertEqual(extra_tbl_db.read_bytes(), raw_extra_before)
 
-        # M1: ensure_fresh must NEVER call raw os.open on the SQLite DB file itself
-        CG.ensure_fresh(self.root, self.db, force=True)
+        # H2: A regular file appearing at -journal DURING repo scan on a first build
+        # must NEVER be reused or deleted by SQLite and must be refused cleanly.
+        race_db = self.root / ".code-graph" / "race_sidecar.sqlite"
+        race_journal = Path(str(race_db) + "-journal")
+        orig_scan = CG.scan_repo_files
+
+        def inject_journal_during_scan(*args, **kwargs):
+            res = orig_scan(*args, **kwargs)
+            race_journal.write_text("concurrently placed file\n", encoding="utf-8")
+            return res
+
+        with unittest.mock.patch.object(CG, "scan_repo_files", side_effect=inject_journal_during_scan):
+            with self.assertRaises(ValueError) as ctx:
+                CG.ensure_fresh(self.root, race_db)
+        self.assertIn("orphan SQLite sidecar", str(ctx.exception))
+        self.assertFalse(race_db.exists())
+        self.assertEqual(race_journal.read_text(encoding="utf-8"), "concurrently placed file\n")
+        race_journal.unlink()
+        if Path(str(race_db) + ".lock").exists():
+            Path(str(race_db) + ".lock").unlink()
+
+        # M1: ensure_fresh must NEVER call raw os.open on the SQLite DB file itself,
+        # EVEN when --db is tracked in git OR a tracked file is a hard link to it!
+        tracked_db = self.root / "tracked_graph.sqlite"
+        CG.ensure_fresh(self.root, tracked_db, force=True)
+        hardlink_db = self.root / "docs/hardlinked_graph.sqlite"
+        os.link(str(tracked_db), str(hardlink_db))
+        subprocess.run(["git", "-C", str(self.root), "add", "tracked_graph.sqlite", "docs/hardlinked_graph.sqlite"], check=True)
+        db_st = os.lstat(tracked_db)
+        db_inode = (db_st.st_dev, db_st.st_ino)
         orig_open = os.open
-        db_abs = os.path.abspath(str(self.db))
 
-        def forbid_db_raw_open(path, flags, *args, **kwargs):
-            if os.path.abspath(str(path)) == db_abs:
-                raise AssertionError(f"Raw os.open called on live SQLite DB: {path}")
-            return orig_open(path, flags, *args, **kwargs)
+        def forbid_db_inode_open(path, flags, *args, **kwargs):
+            fd = orig_open(path, flags, *args, **kwargs)
+            fst = os.fstat(fd)
+            if (fst.st_dev, fst.st_ino) == db_inode:
+                os.close(fd)
+                raise AssertionError(f"Raw os.open called on live SQLite DB inode: {path}")
+            return fd
 
-        reader = CG.open_db(self.db)
+        reader = CG.open_db(tracked_db)
         try:
             reader.execute("BEGIN")
-            _ = reader.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
-            with unittest.mock.patch.object(os, "open", side_effect=forbid_db_raw_open):
-                CG.ensure_fresh(self.root, self.db, force=True)
+            initial_cnt = reader.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
+            self.assertGreater(initial_cnt, 0)
+            with unittest.mock.patch.object(os, "open", side_effect=forbid_db_inode_open):
+                CG.ensure_fresh(self.root, tracked_db)
+                CG.ensure_fresh(self.root, tracked_db, force=True)
+            self.assertEqual(reader.execute("SELECT COUNT(*) FROM nodes").fetchone()[0], initial_cnt)
             reader.commit()
+            self.assertEqual(reader.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         finally:
             reader.close()
 
@@ -1356,26 +1489,63 @@ export function boot() {}
         finally:
             conn.close()
 
-        # M2b: Interrupted first build (SIGKILL before commit leaving .lock + hot rollback journal)
-        # must recover cleanly on subsequent ensure_fresh or build --force.
+        # M2b: Interrupted first build (SIGKILL mid-build before atomic link) leaves no broken
+        # target DB stub, and subsequent ensure_fresh builds cleanly.
         crashed_db = self.root / ".code-graph" / "interrupted-first.sqlite"
-        crashed_db.parent.mkdir(parents=True, exist_ok=True)
-        Path(str(crashed_db) + ".lock").write_bytes(b"")
         crash_script = (
-            "import os, sqlite3\n"
-            f"c = sqlite3.connect({str(crashed_db)!r}, isolation_level=None)\n"
-            "c.execute('PRAGMA cache_size = 1')\n"
-            "c.execute('BEGIN IMMEDIATE')\n"
-            "c.execute('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)')\n"
-            "for i in range(100): c.execute('INSERT INTO meta VALUES (?, ?)', (str(i), 'x' * 500))\n"
-            "os._exit(1)\n"
+            "import importlib.util, os\n"
+            f"spec = importlib.util.spec_from_file_location('cg', {str(REPO_ROOT / 'scripts/code_graph.py')!r})\n"
+            "cg = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(cg)\n"
+            "orig = cg._write_graph_in_transaction\n"
+            "def die(*a, **kw):\n"
+            "    orig(*a, **kw)\n"
+            "    os._exit(1)\n"
+            "cg._write_graph_in_transaction = die\n"
+            f"cg.ensure_fresh({str(self.root)!r}, {str(crashed_db)!r})\n"
         )
-        subprocess.run([sys.executable, "-c", crash_script], check=False)
-        self.assertTrue(crashed_db.exists())
-        recovered = CG.ensure_fresh(self.root, crashed_db, force=True)
+        proc = subprocess.run([sys.executable, "-I", "-c", crash_script], check=False)
+        self.assertEqual(proc.returncode, 1)
+        self.assertFalse(crashed_db.exists())
+        recovered = CG.ensure_fresh(self.root, crashed_db)
         self.assertEqual(recovered["action"], "rebuilt")
         with CG.CodeGraphQuery(self.root, db_path=crashed_db, refresh=False) as g:
             self.assertGreater(len(g.search("claim_next_task")), 0)
+            self.assertEqual(g.conn.execute("PRAGMA journal_mode").fetchone()[0].lower(), "wal")
+
+        # M3/M2c: Pre-lock validation must NOT falsely report an orphan sidecar when a concurrent
+        # builder already holds .lock; authoritative check inside lock DOES reject true orphans.
+        prelock_db = self.root / ".code-graph" / "prelock-race.sqlite"
+        prelock_db.parent.mkdir(parents=True, exist_ok=True)
+        Path(str(prelock_db) + ".lock").write_bytes(b"")
+        Path(str(prelock_db) + "-journal").write_bytes(b"j")
+        CG._validate_db_path(self.root, prelock_db, check_orphan_sidecars=False)
+        with self.assertRaises(ValueError):
+            CG._validate_db_path(self.root, prelock_db, check_orphan_sidecars=True)
+        Path(str(prelock_db) + "-journal").unlink()
+        Path(str(prelock_db) + ".lock").unlink()
+
+        # M3/Finding #6: An existing recognized DB in DELETE journal mode with a current
+        # fingerprint must be promoted to WAL on ensure_fresh (without requiring --force).
+        CG.ensure_fresh(self.root, self.db, force=True)
+        c = sqlite3.connect(str(self.db), isolation_level=None)
+        try:
+            self.assertEqual(c.execute("PRAGMA journal_mode = DELETE").fetchone()[0].lower(), "delete")
+        finally:
+            c.close()
+        self.assertEqual(CG.ensure_fresh(self.root, self.db, refresh=False)["action"], "skipped")
+        c = sqlite3.connect(str(self.db), isolation_level=None)
+        try:
+            self.assertEqual(c.execute("PRAGMA journal_mode").fetchone()[0].lower(), "delete")
+        finally:
+            c.close()
+        promoted = CG.ensure_fresh(self.root, self.db)
+        self.assertEqual(promoted["action"], "up_to_date")
+        c = sqlite3.connect(str(self.db), isolation_level=None)
+        try:
+            self.assertEqual(c.execute("PRAGMA journal_mode").fetchone()[0].lower(), "wal")
+        finally:
+            c.close()
 
     def test_multi_statement_queries_use_single_read_snapshot(self):
         # M3: A rebuild removing a node mid-query cannot mix two generations inside inspect/status/neighbors/trace_op
@@ -1492,13 +1662,48 @@ export function boot() {}
             tr = g.trace_table("tasks")
             self.assertTrue(tr["found"])
 
+        # Low/#10: A damaged v2 cache missing a required column (e.g. files.language) must be
+        # rejected cleanly on --no-refresh with the rebuild diagnostic, and repaired on refresh.
+        damaged_v2 = self.root / ".code-graph" / "damaged-v2.sqlite"
+        CG.ensure_fresh(self.root, damaged_v2, force=True)
+        dconn = sqlite3.connect(str(damaged_v2))
+        dconn.executescript(
+            """
+            DROP TABLE files;
+            CREATE TABLE files (
+                path TEXT PRIMARY KEY, unit TEXT NOT NULL, role TEXT NOT NULL,
+                mtime_ns INTEGER NOT NULL, size INTEGER NOT NULL, line_count INTEGER NOT NULL
+            );
+            """
+        )
+        dconn.commit()
+        dconn.close()
+
+        with self.assertRaises(ValueError) as dctx:
+            CG.CodeGraphQuery(self.root, db_path=damaged_v2, refresh=False)
+        self.assertIn("--no-refresh", str(dctx.exception))
+
+        cli_damaged = subprocess.run(
+            [sys.executable, "-I", str(REPO_ROOT / "scripts/code_graph.py"), "status", "--no-refresh", "--root", str(self.root), "--db", str(damaged_v2)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(cli_damaged.returncode, 2)
+        self.assertIn("--no-refresh", cli_damaged.stderr)
+
+        with CG.CodeGraphQuery(self.root, db_path=damaged_v2, refresh=True) as g:
+            self.assertEqual(g.refresh_info["action"], "rebuilt")
+            st = g.status()
+            self.assertGreater(sum(st["files_by_language"].values()), 0)
+
     def test_non_utf8_tracked_filenames_do_not_break_refresh_or_collapse_in_changed_impact(self):
-        # M7: Real non-UTF-8 tracked filenames in the git index must not crash git_tracked_files
-        # or ensure_fresh, and must remain distinct (never collapsed to U+FFFD) in changed_impact.
+        # M7/#8: Real non-UTF-8 tracked filenames in git are represented losslessly and
+        # injectively across git_tracked_files, scan_repo_files, GraphBuilder, and changed_impact.
         CG.ensure_fresh(self.root, self.db, force=True)
         blob = subprocess.check_output(
             ["git", "-C", str(self.root), "hash-object", "-w", "--stdin"],
-            input=b"binary-name-content\n",
+            input=b"# Non-UTF-8 doc\nMentions FR-001.\n",
         ).decode("ascii").strip()
         index_entries = (
             f"100644 {blob}\t".encode("ascii") + b"docs/nonutf8_\xfe.md\x00"
@@ -1509,25 +1714,90 @@ export function boot() {}
             input=index_entries,
             check=True,
         )
+        _write(self.root, "docs/nonutf8_%FE.md", "# Literal percent-FE UTF-8 doc\n")
         _write(self.root, "docs/valid_alongside.md", "# Valid doc\nMentions FR-001.\n")
-        subprocess.run(["git", "-C", str(self.root), "add", "docs/valid_alongside.md"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "add", "docs/nonutf8_%FE.md", "docs/valid_alongside.md"], check=True)
         subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "add non-utf8 paths"], check=True)
 
+        key_fe = "non-utf8://docs/nonutf8_%FE.md"
+        key_ff = "non-utf8://docs/nonutf8_%FF.md"
         tracked = CG.git_tracked_files(self.root)
         self.assertIn("docs/valid_alongside.md", tracked)
-        res = CG.ensure_fresh(self.root, self.db)
-        self.assertIn(res["action"], ("rebuilt", "updated_head", "up_to_date"))
+        self.assertIn("docs/nonutf8_%FE.md", tracked)
+        self.assertIn(key_fe, tracked)
+        self.assertIn(key_ff, tracked)
+        self.assertEqual(CG._decode_repo_rel_path(key_fe), b"docs/nonutf8_\xfe.md")
+        self.assertEqual(CG._decode_repo_rel_path(key_ff), b"docs/nonutf8_\xff.md")
 
-        with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
-            ci = g.changed_impact(base="HEAD~1")
-            self.assertTrue(ci["found"])
-            self.assertIn("docs/valid_alongside.md", ci["changed_files"])
-            non_utf8 = ci.get("non_utf8_changed_files", [])
-            self.assertEqual(len(non_utf8), 2)
-            self.assertEqual(len(set(non_utf8)), 2)
-            self.assertIn("docs/nonutf8_%FE.md", non_utf8)
-            self.assertIn("docs/nonutf8_%FF.md", non_utf8)
-            self.assertNotIn("\ufffd", "".join(non_utf8))
+        backing = self.root / "docs" / ".nonutf8_fe_backing.md"
+        backing.write_text("# Non-UTF-8 doc\nMentions FR-001.\n", encoding="utf-8")
+        native_non_utf8 = False
+        try:
+            raw_path = os.path.join(str(self.root).encode("utf-8"), b"docs", b"nonutf8_\xfe.md")
+            fd = os.open(raw_path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o644)
+            os.write(fd, b"# Non-UTF-8 doc\nMentions FR-001.\n")
+            os.close(fd)
+            native_non_utf8 = True
+        except OSError:
+            native_non_utf8 = False
+
+        orig_open = os.open
+        orig_stat = os.stat
+
+        def shim_open(path, flags, *args, **kwargs):
+            if path == b"nonutf8_\xfe.md" and kwargs.get("dir_fd") is not None:
+                return orig_open(b".nonutf8_fe_backing.md", flags, *args, **kwargs)
+            return orig_open(path, flags, *args, **kwargs)
+
+        def shim_stat(path, *args, **kwargs):
+            if path == b"nonutf8_\xfe.md" and kwargs.get("dir_fd") is not None:
+                return orig_stat(b".nonutf8_fe_backing.md", *args, **kwargs)
+            return orig_stat(path, *args, **kwargs)
+
+        ctx = contextlib.nullcontext() if native_non_utf8 else contextlib.ExitStack()
+        with ctx as stack:
+            if not native_non_utf8:
+                stack.enter_context(unittest.mock.patch.object(os, "open", side_effect=shim_open))
+                stack.enter_context(unittest.mock.patch.object(os, "stat", side_effect=shim_stat))
+
+            res1 = CG.ensure_fresh(self.root, self.db, force=True)
+            self.assertEqual(res1["action"], "rebuilt")
+            fp1 = res1["meta"]["files_fingerprint"]
+
+            with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+                ins = g.inspect(f"file:{key_fe}")
+                self.assertTrue(ins["found"])
+                self.assertEqual(ins["node"]["unit"], "docs")
+                cited = {e["id"] for e in ins["outbound"].get("cites_requirement", [])}
+                self.assertIn("req:FR-001", cited)
+                ci = g.changed_impact(base="HEAD~1")
+                self.assertTrue(ci["found"])
+                self.assertIn("docs/valid_alongside.md", ci["changed_files"])
+                self.assertIn("docs/nonutf8_%FE.md", ci["changed_files"])
+                self.assertIn(key_fe, ci["changed_files"])
+                self.assertIn(key_ff, ci["changed_files"])
+                self.assertNotIn("\ufffd", "".join(ci["changed_files"]))
+                self.assertIn(f"file:{key_fe}", ci["impact"]["seeds"])
+                self.assertIn(key_fe, ci["impact"]["affected_files"])
+
+            if native_non_utf8:
+                fd = os.open(raw_path, os.O_WRONLY | os.O_TRUNC)
+                os.write(fd, b"# Non-UTF-8 doc edited\nMentions FR-001 and NFR-001.\n")
+                os.close(fd)
+            else:
+                backing.write_text("# Non-UTF-8 doc edited\nMentions FR-001 and NFR-001.\n", encoding="utf-8")
+
+            res2 = CG.ensure_fresh(self.root, self.db)
+            self.assertEqual(res2["action"], "rebuilt")
+            self.assertNotEqual(res2["meta"]["files_fingerprint"], fp1)
+            with CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False) as g:
+                ins2 = g.inspect(f"file:{key_fe}")
+                self.assertTrue(ins2["found"])
+                cited2 = {e["id"] for e in ins2["outbound"].get("cites_requirement", [])}
+                self.assertIn("req:NFR-001", cited2)
+                imp_only = g.impact([key_fe], depth=1)
+                self.assertTrue(imp_only["found"])
+                self.assertIn(key_fe, imp_only["affected_files"])
 
     def test_limited_neighbors_returns_no_dangling_edges(self):
         # L3: Every edge returned by neighbors(limit=2) must connect two returned nodes.
@@ -1563,16 +1833,24 @@ export function boot() {}
                 for suf in ("", "-wal", "-shm", "-journal", ".lock"):
                     Path(str(mac_tmp_db) + suf).unlink(missing_ok=True)
 
-        # B3: Truncated or 0-byte default cache recovers under build --force,
-        # while arbitrary user files and foreign SQLite DBs remain refused.
+        # B3: Truncated SQLite-header default cache recovers under build --force,
+        # while 0-byte files, arbitrary user files, and foreign SQLite DBs remain strictly refused.
         self.db.parent.mkdir(parents=True, exist_ok=True)
         self.db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 40)
         res = CG.ensure_fresh(self.root, self.db, force=True)
         self.assertEqual(res["action"], "rebuilt")
 
+        # 0-byte file at default cache (even with stale .lock and --force) MUST be refused (H1)
+        for suf in ("", "-wal", "-shm", "-journal"):
+            Path(str(self.db) + suf).unlink(missing_ok=True)
         self.db.write_bytes(b"")
-        res2 = CG.ensure_fresh(self.root, self.db, force=True)
-        self.assertEqual(res2["action"], "rebuilt")
+        with self.assertRaises(ValueError):
+            CG.ensure_fresh(self.root, self.db)
+        with self.assertRaises(ValueError):
+            CG.ensure_fresh(self.root, self.db, force=True)
+        with self.assertRaises(ValueError):
+            CG.CodeGraphQuery(self.root, db_path=self.db, refresh=False)
+        self.assertEqual(self.db.read_bytes(), b"")
 
         # Non-SQLite file must still be refused even under --force
         self.db.write_text("not a sqlite database", encoding="utf-8")
@@ -1834,11 +2112,13 @@ class LiveRepositoryCodeGraphTests(unittest.TestCase):
             accepted = {e["id"] for e in h_ins["outbound"].get("accepts_provider", [])}
             self.assertIn(expected_prov, accepted)
 
-        # 4. Ruby ?-suffix methods and Swift Codable conformance on live repo
+        # 4. Ruby ?-suffix methods, literal punctuation search, and Swift Codable conformance on live repo
         refused = self.graph.conn.execute(
             "SELECT name FROM nodes WHERE kind = 'symbol' AND name = 'refused?'"
         ).fetchall()
         self.assertGreater(len(refused), 0)
+        self.assertEqual(self.graph.search("refused!"), [])
+        self.assertGreater(len(self.graph.search("refused?")), 0)
         codabl = self.graph.conn.execute(
             "SELECT id FROM nodes WHERE kind = 'symbol' AND metadata_json LIKE '%\"Codabl\"%'"
         ).fetchall()
