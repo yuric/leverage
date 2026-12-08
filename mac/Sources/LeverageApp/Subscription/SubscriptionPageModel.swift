@@ -515,7 +515,7 @@ final class SubscriptionPageModel {
             await review(management.condition == "ending" ? .switchPlan : .change, plan: plan, using: client)
             return
         }
-        await manage(.changePlan(plan), using: client) { try await $0.changePlan(to: plan) }
+        await manage(.changePlan(plan), using: client, targetPlan: plan) { try await $0.changePlan(to: plan) }
     }
 
     func review(_ operation: SubscriptionChangeOperation, plan: SubscriptionPlan? = nil) async {
@@ -546,7 +546,7 @@ final class SubscriptionPageModel {
 
     func confirmReview() async {
         guard case .review(let terms) = sheet else { return }
-        await manage(.confirmReview) { try await $0.confirm(terms.token) }
+        await manage(.confirmReview, targetPlan: terms.plan) { try await $0.confirm(terms.token) }
     }
 
     func reviewCancellation() async {
@@ -595,13 +595,13 @@ final class SubscriptionPageModel {
     /// again.
     private func manage(
         _ call: Call, using client: (any SubscriptionServiceClient)? = nil,
+        targetPlan: SubscriptionPlan? = nil,
         _ perform: @Sendable (any SubscriptionServiceClient) async throws -> SubscriptionSnapshot
     ) async {
         guard !isWorking, subscription.isCurrent else { return }
         isWorking = true
         defer { isWorking = false }
         clearFailure()
-        let stateBefore = subscription.state
         do {
             let client = try client ?? session()
             // Its place among the requests is where it was sent.
@@ -626,9 +626,14 @@ final class SubscriptionPageModel {
             sheet = nil
             failure = SubscriptionCopy.failure(.upgradeNotPaid(needsAuthentication: needsAuthentication, invoice: invoice))
             invoiceURL = invoice
-            unpaidUpgradeState = stateBefore
             await subscription.refresh()
-            noteSubscription()
+            guard subscription.isCurrent, offersPaymentFix else { return }
+            let isPaymentDue: Bool = if case .paymentDue = subscription.state { true } else { false }
+            if subscription.currentPlan == nil || (targetPlan != nil && subscription.currentPlan == targetPlan) || isPaymentDue {
+                clearFailure()
+            } else {
+                unpaidUpgradeState = subscription.state
+            }
         } catch {
             fail(error, retry: call)
         }

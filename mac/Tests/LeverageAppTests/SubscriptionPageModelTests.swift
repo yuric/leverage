@@ -1136,6 +1136,11 @@ struct SubscriptionPageModelTests {
             #"{"token":"once","action":"resume","plan":"plus","amount_cents":1400,"currency":"usd","interval":"month","interval_count":1,"effective_at":"2027-01-15T00:00:00Z","period_ends_at":"2027-02-15T00:00:00Z","adjustment_cents":0,"restarts_renewal":true}"#.utf8))
     }
 
+    private static func upgradeReview() throws -> SubscriptionChangeReview {
+        try JSONDecoder.subscription.decode(SubscriptionChangeReview.self, from: Data(
+            #"{"token":"once","action":"change","plan":"pro","amount_cents":10000,"currency":"usd","interval":"month","interval_count":1,"effective_at":"2027-01-25T00:00:00Z","period_ends_at":"2027-02-15T00:00:00Z","adjustment_cents":4000,"charged_now":true,"restarts_renewal":false}"#.utf8))
+    }
+
     @Test("a management read completed after sign-out cannot open a legacy cancellation sheet")
     func staleManagementRead() async throws {
         let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
@@ -1189,7 +1194,7 @@ struct SubscriptionPageModelTests {
         ] {
             let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
             rig.service.answer.value = .success(SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
-            let terms = try Self.resumeReview()
+            let terms = try Self.upgradeReview()
             rig.service.reviewAnswer.value = { _, _ in terms }
             rig.service.confirmAnswer.value = { _ in
                 throw SubscriptionServiceError.upgradeNotPaid(needsAuthentication: needsAuthentication, invoice: invoice)
@@ -1232,7 +1237,7 @@ struct SubscriptionPageModelTests {
         ] {
             let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
             rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
-            let terms = try Self.resumeReview()
+            let terms = try Self.upgradeReview()
             rig.service.reviewAnswer.value = { _, _ in terms }
             rig.service.confirmAnswer.value = { _ in
                 throw SubscriptionServiceError.upgradeNotPaid(needsAuthentication: needsAuthentication, invoice: nil)
@@ -1250,7 +1255,7 @@ struct SubscriptionPageModelTests {
         let invoice = URL(string: "https://invoice.stripe.com/i/made_up_4")!
         let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
         rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
-        let terms = try Self.resumeReview()
+        let terms = try Self.upgradeReview()
         rig.service.reviewAnswer.value = { _, _ in terms }
         rig.service.confirmAnswer.value = { _ in
             throw SubscriptionServiceError.upgradeNotPaid(needsAuthentication: false, invoice: invoice)
@@ -1274,7 +1279,7 @@ struct SubscriptionPageModelTests {
     @Test("an unpaid upgrade banner clears on loadOnOpen after the subscription changes while the view is unmounted")
     func upgradeNotPaidClearsOnLoadOnOpen() async throws {
         let invoice = URL(string: "https://invoice.stripe.com/i/made_up_5")!
-        let terms = try Self.resumeReview()
+        let terms = try Self.upgradeReview()
 
         // Case 1: background refresh updated the snapshot to Pro while unmounted;
         // loadOnOpen clears the failure immediately even if its own refresh fails.
@@ -1321,7 +1326,7 @@ struct SubscriptionPageModelTests {
     func upgradeNotPaidClearsWhenImmediateRefreshShowsNewState() async throws {
         let invoice = URL(string: "https://invoice.stripe.com/i/made_up_6")!
         let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
-        let terms = try Self.resumeReview()
+        let terms = try Self.upgradeReview()
         rig.service.reviewAnswer.value = { _, _ in terms }
         rig.service.confirmAnswer.value = { _ in
             throw SubscriptionServiceError.upgradeNotPaid(needsAuthentication: false, invoice: invoice)
@@ -1333,6 +1338,32 @@ struct SubscriptionPageModelTests {
         await rig.page.confirmReview()
         #expect(rig.subscription.state == .active(plan: .pro, renewsOn: Self.renews))
         #expect(rig.page.sheet == nil)
+        #expect(rig.page.failure == nil && rig.page.invoiceURL == nil && !rig.page.offersPaymentFix)
+    }
+
+    @Test("an unpaid upgrade preserves failure and invoiceURL when post-402 refresh only updates a stale renewal date")
+    func upgradeNotPaidPreservesFailureAcrossStaleRenewalDateRefresh() async throws {
+        let invoice = URL(string: "https://invoice.stripe.com/i/made_up_7")!
+        let staleRenews = Fixture.day("2027-02-15")
+        let freshRenews = Fixture.day("2027-03-15")
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: staleRenews)))
+        let terms = try Self.upgradeReview()
+        rig.service.reviewAnswer.value = { _, _ in terms }
+        rig.service.confirmAnswer.value = { _ in
+            throw SubscriptionServiceError.upgradeNotPaid(needsAuthentication: false, invoice: invoice)
+        }
+        // Post-402 refresh brings a newer renewal date, still on Plus.
+        rig.service.answer(.active(plan: .plus, renewsOn: freshRenews))
+
+        await rig.page.review(.change, plan: .pro)
+        await rig.page.confirmReview()
+        #expect(rig.subscription.state == .active(plan: .plus, renewsOn: freshRenews))
+        #expect(rig.page.failure == .upgradeDeclined && rig.page.invoiceURL == invoice && rig.page.offersPaymentFix)
+
+        // A later refresh that moves to Pro clears the banner and invoice link.
+        rig.service.answer(.active(plan: .pro, renewsOn: freshRenews))
+        await rig.subscription.refresh()
+        rig.page.noteSubscription()
         #expect(rig.page.failure == nil && rig.page.invoiceURL == nil && !rig.page.offersPaymentFix)
     }
 

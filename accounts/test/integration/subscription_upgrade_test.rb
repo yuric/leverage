@@ -162,7 +162,9 @@ class SubscriptionUpgradeTest < ActionDispatch::IntegrationTest
   end
 
   test "a released build's direct plan change charges an upgrade too, and answers a decline the same way" do
+    keys = []
     update = stub_stripe(:post, "/subscriptions/sub_test_1") do |request|
+      keys << request.headers["Idempotency-Key"]
       form = stripe_form(request)
       assert_equal %w[always_invoice pending_if_incomplete], form.values_at("proration_behavior", "payment_behavior")
       @remote = remote("plus", pending: "pro", latest_invoice: "in_upgrade")
@@ -177,6 +179,13 @@ class SubscriptionUpgradeTest < ActionDispatch::IntegrationTest
     post "/subscription/plan", params: { plan: "pro" }, as: :json, headers: { "Authorization" => "Bearer #{@token}" }
     assert_response :conflict
     assert_requested update, times: 1
+
+    # Once Stripe clears the expired pending update, a retry uses a fresh
+    # idempotency key rather than replaying Stripe's 24-hour cache.
+    @remote = remote("plus")
+    post "/subscription/plan", params: { plan: "pro" }, as: :json, headers: { "Authorization" => "Bearer #{@token}" }
+    assert_response :payment_required
+    assert_equal 2, keys.uniq.size
   end
 
   test "a downgrade keeps Stripe's default proration, credited on the next payment" do

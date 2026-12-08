@@ -134,6 +134,7 @@ module Billing
           result = Billing.client.v1.subscriptions.update(row.stripe_subscription_id, params, { idempotency_key: operation })
           Sync.apply!(result, actor: "customer", actor_id: user.id, source: operation)
           if result[:pending_update]
+            row.touch
             pending = result
             next :pending
           end
