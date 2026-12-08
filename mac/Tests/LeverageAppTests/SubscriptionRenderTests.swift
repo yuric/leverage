@@ -252,10 +252,76 @@ struct SubscriptionRenderTests {
             plans: plans)
         rig.page.showChangePlan()
         let sheet = SubscriptionSheet(model: rig.page, email: nil)
-        let visible = try text(of: sheet, width: 660, height: 290)
-        #expect(shows(visible, ["Change plan", "Orbit", "Nova", "Comet", "Cancel"]))
-        let narrow = try text(of: sheet, width: 360, height: 290)
-        #expect(shows(narrow, ["Change plan", "Orbit", "Your plan", "Cancel"]))
+        let visible = try text(of: sheet, width: SubscriptionLayout.changePlanSheetWidth, height: 290)
+        #expect(shows(visible, ["Change plan", "Orbit", "Nova", "Comet", "Your plan", "Cancel"]))
+    }
+
+    @Test("non-USD multi-character prices stay on one line at minimum card width")
+    func compactForeignCurrencyPrices() throws {
+        let plans = [
+            SubscriptionPlanDetails(key: "cad", name: "Alpha", amountCents: 40000, currency: "cad"),
+            SubscriptionPlanDetails(key: "jpy", name: "Beta", amountCents: 15000, currency: "jpy"),
+        ]
+        let usd = [
+            SubscriptionPlanDetails(key: "usd1", name: "Alpha", amountCents: 40000, currency: "usd"),
+            SubscriptionPlanDetails(key: "usd2", name: "Beta", amountCents: 15000, currency: "usd"),
+        ]
+        let clock = SubscriptionClock(
+            now: SubscriptionModelTests.clock.now,
+            calendar: SubscriptionModelTests.clock.calendar,
+            locale: Locale(identifier: "en_US"))
+        let foreignCards = SubscriptionPlanCards(plans: plans, current: nil, isWorking: false, clock: clock) { _ in }
+        let usdCards = SubscriptionPlanCards(plans: usd, current: nil, isWorking: false, clock: clock) { _ in }
+        let twoWidth = SubscriptionLayout.minimumCardWidth * 2 + SubscriptionLayout.cardSpacing
+        let foreignSize = fittingSize(of: foreignCards.frame(width: twoWidth))
+        let usdSize = fittingSize(of: usdCards.frame(width: twoWidth))
+        #expect(abs(foreignSize.height - usdSize.height) <= 4)
+        let rendered = try text(of: foreignCards, width: twoWidth, height: 260)
+        #expect(shows(rendered, ["CA$400 a month", "15,000 a month"]))
+    }
+
+    @Test("mounted NSWindow presents Change plan sheet at 1020x640 and shrinks back to 440pt for review")
+    func mountedSheetSizesOnRealWindow() async throws {
+        let rig = Rig(
+            stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews)),
+            plans: Self.fourPlans)
+        let review = try JSONDecoder.subscription.decode(SubscriptionChangeReview.self, from: Data(
+            #"{"token":"once","action":"change","plan":"pro","amount_cents":10000,"currency":"usd","interval":"month","interval_count":1,"effective_at":"2027-01-25T00:00:00Z","period_ends_at":"2027-02-15T00:00:00Z","adjustment_cents":4000,"charged_now":true,"restarts_renewal":false}"#.utf8))
+        rig.service.reviewAnswer.value = { _, _ in review }
+
+        let (window, host) = ProbeWindow.host(SubscriptionContent(model: rig.page, email: nil), width: 1040, height: 700)
+        defer {
+            window.sheets.forEach { window.endSheet($0) }
+            window.contentView = nil
+            window.close()
+        }
+
+        rig.page.showChangePlan()
+        let changeShown = await ShellFixtures.eventually(timeout: .seconds(5)) {
+            host.layoutSubtreeIfNeeded()
+            guard let attached = window.sheets.first else { return false }
+            return attached.frame.width >= 1000 && attached.frame.height >= 620
+        }
+        let changeSize = window.sheets.first?.frame.size ?? .zero
+        #expect(changeShown, "expected Change plan sheet >= 1000x620, got \(changeSize)")
+        #expect(abs(changeSize.width - SubscriptionLayout.changePlanSheetWidth) <= 2)
+        #expect(abs(changeSize.height - SubscriptionLayout.changePlanSheetHeight) <= 2)
+        let sheetContent = try #require(window.sheets.first?.contentView)
+        func containsScrollView(_ view: NSView) -> Bool {
+            if view is NSScrollView { return true }
+            return view.subviews.contains(where: containsScrollView)
+        }
+        #expect(!containsScrollView(sheetContent), "four plans at 1020x640 should not need any scroll view")
+
+        await rig.page.review(.change, plan: .pro)
+        let reviewResized = await ShellFixtures.eventually(timeout: .seconds(5)) {
+            host.layoutSubtreeIfNeeded()
+            guard let attached = window.sheets.first else { return false }
+            return abs(attached.frame.width - SubscriptionLayout.compactSheetWidth) <= 20
+                && attached.frame.height < 400
+        }
+        let reviewSize = window.sheets.first?.frame.size ?? .zero
+        #expect(reviewResized, "expected review sheet to resize to ~440pt wide, got \(reviewSize)")
     }
 
     @Test("an active subscription shows the plan, next payment, payment method, receipts and Cancel (FR-012)")
@@ -403,7 +469,7 @@ struct SubscriptionRenderTests {
         rig.page.dismiss()
 
         rig.page.showChangePlan()
-        let changePlan = try text(of: sheet, width: 660, height: 420)
+        let changePlan = try text(of: sheet, width: SubscriptionLayout.changePlanSheetWidth, height: SubscriptionLayout.changePlanSheetHeight)
         #expect(shows(changePlan, [
             "Change plan", "Your plan", "Choose Pro", "Choose Starter", "An upgrade is charged to your payment method at once",
         ]))

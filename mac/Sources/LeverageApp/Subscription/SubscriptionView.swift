@@ -219,9 +219,12 @@ struct SubscriptionPlanCards: View {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(verbatim: SubscriptionCopy.price(details, clock: clock))
                     .font(.system(size: 26, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                 Text(SubscriptionCopy.aMonth.text)
                     .font(.system(size: Tokens.FontSize.small))
                     .foregroundStyle(Tokens.Palette.text2)
+                    .fixedSize()
             }
             VStack(alignment: .leading, spacing: 4) {
                 // The feature lines, then the plan's own (FR-191).
@@ -588,15 +591,12 @@ struct SubscriptionSheet: View {
             if let failure = model.failure {
                 SubscriptionFailureLine(model: model, failure: failure)
             }
-            if model.sheet == .changePlan {
-                Spacer(minLength: 0)
-            }
             buttons
         }
         .font(.system(size: Tokens.FontSize.body))
         .padding(Tokens.Spacing.sheet)
         .frame(
-            minWidth: model.sheet == .changePlan ? nil : sheetWidth,
+            minWidth: sheetWidth,
             idealWidth: sheetWidth,
             maxWidth: sheetWidth,
             idealHeight: model.sheet == .changePlan ? SubscriptionLayout.changePlanSheetHeight : nil,
@@ -697,6 +697,7 @@ struct SubscriptionSheet: View {
                 ScrollView { changePlanCards }
             }
         }
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private var changePlanCards: some View {
