@@ -15,14 +15,8 @@ const availability = execFileSync('python3', ['-I', '-c',
 
 async function preview(browser, host, state, width, height, scripts = true, fontSize) {
   const context = await browser.newContext({viewport: {width, height}, javaScriptEnabled: scripts, reducedMotion: 'reduce'});
-  let intakeSucceeds = false;
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
-    if (url.pathname === '/intake') {
-      return route.fulfill({status: intakeSucceeds ? 200 : 503, json: {
-        sent: intakeSucceeds, channels: {sms: 'accepted', email: 'accepted'},
-      }, headers: {'access-control-allow-origin': 'https://' + host}});
-    }
     if (url.hostname !== host) return route.abort();
     if (url.pathname === '/download/mac' && state === 'withdrawn') {
       return route.fulfill({contentType: 'text/html', body: availability});
@@ -101,21 +95,17 @@ async function preview(browser, host, state, width, height, scripts = true, font
         previous.y + previous.height <= box.y + 1), 'header links do not overlap');
       headerLinks.push(box);
     }
-    if (state === 'offline' && scripts) {
-      const form = page.locator('[data-beta-request]');
-      await form.locator('input[type=email]').fill('preview@example.invalid');
-      await form.getByRole('button').click();
-      await page.getByText('Your request could not be sent. Please try again.').waitFor();
-      intakeSucceeds = true;
-      await form.getByRole('button').click();
-      await page.getByText('Your request was sent.').waitFor();
-    }
-    assert.equal(await page.locator('[data-beta-request-unavailable]').isVisible(), !scripts);
-    if (state === 'withdrawn' && width === 620) {
-      await page.goto('https://' + host + '/download/mac');
-      await page.getByRole('link', {name: 'Request beta access'}).click();
-      await page.locator('#beta-request form:visible').waitFor();
-      assert.equal(new URL(page.url()).hash, '#beta-request');
+    assert.equal(await page.locator('#beta-request, [data-beta-request]').count(), 0);
+    const footerBlocks = [];
+    for (const selector of ['.site-footer .wordmark', '.site-footer .footer-links', '.site-footer .footer-notes p']) {
+      for (const el of await page.locator(selector).all()) {
+        const box = await el.boundingBox();
+        assert.ok(box && box.x >= 0 && box.x + box.width <= width + 1, `footer element fits width: ${selector}`);
+        assert.ok(footerBlocks.every(previous => box.x + box.width <= previous.x + 1 ||
+          previous.x + previous.width <= box.x + 1 || box.y + box.height <= previous.y + 1 ||
+          previous.y + previous.height <= box.y + 1), 'footer blocks do not overlap');
+        footerBlocks.push(box);
+      }
     }
     for (const name of ['help', 'privacy', 'terms']) {
       await page.goto('https://' + host + '/' + name + '.html');
