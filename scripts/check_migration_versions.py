@@ -65,6 +65,12 @@ ACCEPTED_STEPS = (
     # its branch; the old version never reached main, so no database built from
     # main ran it.
     ("api/db/migrate/20261207092238_add_agent_outward_actions.rb", "118302463d72ee4e0490402354d0b7672c5fce97"),
+    # PR #470 merged main (#458, Wait tags) into its branch and renumbered its
+    # own migration to 20261207140000 above main's 20261207130000 Wait
+    # migration; the old 20261207130000_add_agent_outward_actions.rb never
+    # reached main, and the two migrations touch disjoint tables.
+    ("api/db/migrate/20261207130000_allow_wait_task_tags.rb", "e16cc03abaaa25bdc156fb8aafb9451fe7ebe95f"),
+    ("api/db/migrate/20261207130000_add_agent_outward_actions.rb", "e16cc03abaaa25bdc156fb8aafb9451fe7ebe95f"),
 )
 CHANGE = "this change"
 
