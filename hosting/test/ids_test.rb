@@ -156,24 +156,29 @@ class IdsTest < Minitest::Test
   end
 
   # Lookalikes, each with the check that refuses it: 1 reads as l or i, 4 as
-  # a, 8 as b, 7 as t ("s7ripe"), and rn and vv as m and w. A digit only
-  # the second of DIGIT_READINGS drops ("log4in", "sign7in", "amaz8on",
-  # "lever-4-age"), also beside a digit it reads as a letter ("l0gin4",
-  # "s3cure7", "5ecure8"); 1, i and l mixed in one word ("1og1n",
-  # "iogin"); a word whose own letter pairs with a neighbour
-  # ("ageoflevern"); two digits only the first of DIGIT_READINGS reads
-  # together ("4cc0unt").
+  # a, 8 as b, 7 as t ("s7ripe"), and rn and vv as m and w. Each of
+  # EITHER_DIGITS reads as its letter or is dropped independently ("log4in",
+  # "sign7in", "amaz8on", "lever-4-age", "b0ank", "bank1", "0paypal",
+  # "l0everage"), including when one is read as a letter and another is
+  # dropped in the same part ("l0gin4", "s3cure7", "5ecure8", "b4nk4",
+  # "b4nk7", "8ank8", "le7ver4ge", "p4y7pal"); 1, i and l mixed in one word
+  # ("1og1n", "iogin"); a word whose own letter pairs with a neighbour
+  # ("ageoflevern"); and two digits read as letters together ("4cc0unt").
   LOOKALIKES = {
     "s1gn1n" => "sign_in", "l0g1n" => "sign_in", "ver1fy" => "sign_in", "b4nk" => "sign_in", "8ank" => "sign_in",
     "4ccount" => "sign_in", "4cc0unt" => "sign_in", "vvallet" => "sign_in", "s1gnin" => "sign_in", "53cure" => "sign_in",
     "my-1ogin" => "sign_in", "v-verify" => "sign_in", "1og1n" => "sign_in", "iog1n" => "sign_in", "iogin" => "sign_in",
     "1ogln" => "sign_in", "slgnin" => "sign_in", "verlfy" => "sign_in", "log4in" => "sign_in", "sign7in" => "sign_in",
     "my-l0g1n-page" => "sign_in", "l0gin4" => "sign_in", "s3cure7" => "sign_in", "5ecure8" => "sign_in",
+    "b4nk4" => "sign_in", "b4nk7" => "sign_in", "8ank8" => "sign_in", "4ccount4" => "sign_in", "w4llet7" => "sign_in",
+    "7b4nk" => "sign_in", "b4n7k" => "sign_in", "b0ank" => "sign_in", "bank1" => "sign_in", "w0allet" => "sign_in",
     "str1pe" => "brand", "s7ripe" => "brand", "5tr1p3" => "brand", "p4ypal" => "brand", "4pple" => "brand",
     "4pplesauce" => "brand", "my-4pple" => "brand", "4mazon" => "brand", "amaz8on" => "brand", "rnicrosoft" => "brand",
     "rnicrosoft-tips" => "brand", "arnazon" => "brand", "mlcrosoft" => "brand", "paypa1" => "brand", "g00gle" => "brand",
+    "p4y7pal" => "brand", "am4z8on" => "brand", "4pp7le" => "brand", "0paypal" => "brand", "1apple" => "brand",
+    "s0tripe" => "brand",
     "lever4ge" => "leverage", "l3v3r4g3" => "leverage", "ieverage" => "leverage", "lever-4-age" => "leverage",
-    "ageoflevern" => "leverage", "ageoflever-n" => "leverage"
+    "ageoflevern" => "leverage", "ageoflever-n" => "leverage", "le7ver4ge" => "leverage", "l0everage" => "leverage"
   }.freeze
 
   # Lookalikes that pass: a reading never makes a name refused that its

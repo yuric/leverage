@@ -2952,11 +2952,15 @@ class HostedAppsTest < ActiveSupport::TestCase
     "my-1ogin" => "sign_in", "v-verify" => "sign_in", "1og1n" => "sign_in", "iog1n" => "sign_in", "iogin" => "sign_in",
     "1ogln" => "sign_in", "slgnin" => "sign_in", "verlfy" => "sign_in", "log4in" => "sign_in", "sign7in" => "sign_in",
     "my-l0g1n-page" => "sign_in", "l0gin4" => "sign_in", "s3cure7" => "sign_in", "5ecure8" => "sign_in",
+    "b4nk4" => "sign_in", "b4nk7" => "sign_in", "8ank8" => "sign_in", "4ccount4" => "sign_in", "w4llet7" => "sign_in",
+    "7b4nk" => "sign_in", "b4n7k" => "sign_in", "b0ank" => "sign_in", "bank1" => "sign_in", "w0allet" => "sign_in",
     "str1pe" => "brand", "s7ripe" => "brand", "5tr1p3" => "brand", "p4ypal" => "brand", "4pple" => "brand",
     "4pplesauce" => "brand", "my-4pple" => "brand", "4mazon" => "brand", "amaz8on" => "brand", "rnicrosoft" => "brand",
     "rnicrosoft-tips" => "brand", "arnazon" => "brand", "mlcrosoft" => "brand", "paypa1" => "brand", "g00gle" => "brand",
+    "p4y7pal" => "brand", "am4z8on" => "brand", "4pp7le" => "brand", "0paypal" => "brand", "1apple" => "brand",
+    "s0tripe" => "brand",
     "lever4ge" => "leverage", "l3v3r4g3" => "leverage", "ieverage" => "leverage", "lever-4-age" => "leverage",
-    "ageoflevern" => "leverage", "ageoflever-n" => "leverage"
+    "ageoflevern" => "leverage", "ageoflever-n" => "leverage", "le7ver4ge" => "leverage", "l0everage" => "leverage"
   }.freeze
   LOOKALIKES_PASSING = %w[pocket-to-do birthday-sam banjo 4-you 8-ball 7-up barn vivid vverify vvvallet mylog1n 8anking
                           b4nking pine4pple rnybank].freeze
