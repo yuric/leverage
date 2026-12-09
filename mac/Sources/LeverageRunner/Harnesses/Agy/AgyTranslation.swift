@@ -109,12 +109,47 @@ struct AgyTranslation: IsolatedHarnessTranslation {
         return ReplyReading.outcome(errorText: errorText, signedOutPhrases: Self.signedOutPhrases)
     }
 
+    static let specificDiagnosticPhrases = [
+        "personal plans are not allowed",
+        "personal plans are disabled by administrator policy",
+        "consumer account sign-in is disabled by administrator policy",
+        "personal plans are not available for enterprise sso sign-in",
+        "an enterprise license is required by administrator policy",
+        "stored plan is not permitted by administrator policy",
+        "doesn't have access to antigravity",
+    ]
+    static let genericDiagnosticPhrases = ["eligibility check failed"]
+
     func failureDetail(_ run: ToolRunRecord) -> String? {
-        if let reply = ReplyReading.jsonObjects(in: run.outputText).last,
-           reply["status"] as? String != "SUCCESS",
-           let error = HarnessTranslations.trimmedNonEmpty(reply["error"]) {
-            return error
+        let reply = ReplyReading.jsonObjects(in: run.outputText).last
+        let jsonError = (reply?["status"] as? String != "SUCCESS")
+            ? HarnessTranslations.trimmedNonEmpty(reply?["error"])
+            : nil
+        for phrases in [Self.specificDiagnosticPhrases, Self.genericDiagnosticPhrases] {
+            if let jsonError, Self.matches(jsonError, phrases: phrases) {
+                return jsonError
+            }
+            if let stderrLine = Self.diagnosticLine(in: run.errorText, matching: phrases) {
+                return stderrLine
+            }
+            if let stdoutLine = Self.diagnosticLine(in: run.outputText, matching: phrases) {
+                return stdoutLine
+            }
+        }
+        if let jsonError {
+            return jsonError
         }
         return HarnessTranslations.defaultFailureDetail(run)
+    }
+
+    private static func matches(_ text: String, phrases: [String]) -> Bool {
+        let lower = text.lowercased()
+        return phrases.contains { lower.contains($0) }
+    }
+
+    private static func diagnosticLine(in text: String, matching phrases: [String]) -> String? {
+        text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .last { !$0.isEmpty && matches($0, phrases: phrases) }
     }
 }

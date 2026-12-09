@@ -47,11 +47,7 @@ struct AddAndReadEndToEndTests {
         }
         try rig.tools.write(scenario: .init(usage: usage))
         for login in logins {
-            if login.provider == .gemini {
-                try await addGemini(login, rig: rig)
-            } else {
-                _ = try await rig.handoffWorld.addLogin(login.provider, name: login.name, id: login.id)
-            }
+            _ = try await rig.handoffWorld.addLogin(login.provider, name: login.name, id: login.id)
             _ = try await rig.follower.wait(for: "credential.added", deadline: CredentialsHarness.deadline) {
                 $0.type == .credentialAdded && $0.subjectID == login.id
             }
@@ -153,10 +149,15 @@ struct AddAndReadEndToEndTests {
             call.argv == ["auth", "login"] || call.argv.first == "login" && call.argv != ["login", "status"]
         }
         #expect(signIns.map(\.tool).sorted() == ["claude", "claude", "claude", "codex", "codex", "grok"])
-        let agyLogins = calls.filter {
-            $0.tool == "agy" && $0.argv.isEmpty && $0.env["AGY_CLI_CDE_AUTH_ACTION"] == "login"
-        }
+        let agyLogins = calls.filter { $0.tool == "agy" && $0.argv == ["acp"] }
         #expect(agyLogins.count == 1)
+        let acpServer = rig.tools.state.appendingPathComponent("acp-server.jsonl")
+        let acpLines = try String(contentsOf: acpServer, encoding: .utf8).split(separator: "\n")
+        let acpMessages = try acpLines.map {
+            try JSONDecoder().decode([String: JSONValue].self, from: Data($0.utf8))
+        }
+        #expect(acpMessages.contains { $0["method"] == .string("initialize") && $0["params"]?["protocolVersion"]?.intValue == 1 })
+        #expect(acpMessages.contains { $0["method"] == .string("authenticate") && $0["params"]?["methodId"] == .string("oauth-personal") })
         #expect(!calls.contains { $0.argv.contains("logout") || $0.argv.contains("signout") })
         let appServer = rig.tools.state.appendingPathComponent("app-server.jsonl")
         if hasCodex {
@@ -204,29 +205,6 @@ struct AddAndReadEndToEndTests {
         fixture["session"] = .object(session)
         try JSONEncoder().encode(fixture).write(to: tools.replies.appendingPathComponent(dest), options: .atomic)
         return dest
-    }
-
-    private func addGemini(_ login: Login, rig: CredentialsHarness) async throws {
-        let outcome = try await rig.owner.addCredential(
-            .init(credentialID: login.id, provider: .gemini, name: login.name, strengthRank: 1),
-            key: IdempotencyKey())
-        let id = try #require(try outcome.completedResult()?.helperRequestID)
-        let deadline = ContinuousClock.now + .seconds(CredentialsHarness.deadline)
-        var changed: Date?
-        while true {
-            guard ContinuousClock.now < deadline else {
-                throw EndToEndFailure("Gemini did not wait for sign-in")
-            }
-            let request = try await rig.owner.helperRequest(id: id, wait: 10, changedAfter: changed).request
-            if request.progress.contains(where: { $0.check == .signedIn && $0.state == .waitingForSignIn }) {
-                try rig.folder.record(secrets: ["standin-e2e-code"])
-                try await rig.helper.send(.signInCode(credentialID: login.id, code: "standin-e2e-code"))
-                break
-            }
-            changed = request.updatedAt
-        }
-        let result = try await finishedRequest(id, owner: rig.owner, deadline: CredentialsHarness.deadline)
-        #expect(result.state == .finished)
     }
 
     private func finish(_ outcome: CommandOutcome<QueuedRequests>, owner: OwnerClient) async throws -> [HelperRequest] {

@@ -35,14 +35,14 @@
       "reading": "test_prompt"
     },
     "sign_in": {
-      "arguments": [],
+      "arguments": [
+        "acp"
+      ],
       "opens_browser_itself": "yes",
-      "reads_from_terminal": "yes",
-      "set_environment": {
-        "AGY_CLI_CDE_AUTH_ACTION": "login"
-      },
-      "url_hosts": [
-        "accounts.google.com"
+      "reads_from_terminal": "no",
+      "acp_auth_methods": [
+        "oauth-personal",
+        "oauth-business"
       ]
     },
     "installer": {
@@ -110,9 +110,9 @@
       "note": "`agy --help` lists no status and no sign-in command."
     },
     "tool.sign_in": {
-      "source": "https://github.com/yuric/leverage/blob/8421281983cde4fcb84108300a1739af86f5289e/mac/Sources/LeverageHelper/SignInWindow.swift#L4-L12",
+      "source": "https://github.com/yuric/leverage/blob/d018f9e74bb0f2d954abdadc9e129dc75475450c/mac/Sources/LeverageHelper/SignInWindow.swift#L4-L14",
       "evidence": "probe",
-      "note": "Probed agy 1.5.26 on 2026-12-08 under isolated HOME with stdin open and AGY_CLI_CDE_AUTH_ACTION=login: prints an https://accounts.google.com/o/oauth2/auth URL and waits on stdin for the pasted authorization code without a timeout."
+      "note": "Probed agy 1.5.27 initialize over `agy acp` stdio JSON-RPC on 2026-12-09 (isolated HOME): returns authMethods including oauth-personal and oauth-business; SignInWindow drives ACP initialize/authenticate so agy opens the browser to its localhost OAuth callback itself without terminal code paste, falling back to oauth-business when personal plans are disallowed."
     },
     "tool.installer": {
       "source": "https://antigravity.google/docs/getting-started?tab=cli",

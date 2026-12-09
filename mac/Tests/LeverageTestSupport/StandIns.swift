@@ -355,6 +355,46 @@ public struct StandInScenario: Encodable, Sendable {
         }
     }
 
+    /// How the stand-in `agy acp` server answers JSON-RPC initialize /
+    /// authenticate sessions and subsequent `-p` readiness probes.
+    public struct AgyACP: Encodable, Sendable {
+        public var authMethods: [String]?
+        public var notifications: Bool?
+        public var personalIneligibleOnPrompt: Bool?
+        public var ineligibleOnStderr: Bool?
+        public var ineligibleMessage: String?
+        public var ineligibleJsonError: String?
+        public var noAccessOnPrompt: Bool?
+        public var personalError: String?
+        public var businessError: String?
+        public var neverAnswersAuthenticate: Bool?
+        public var waitSeconds: Double?
+        public var hangOnEofSeconds: Double?
+        public var eofExitCode: Int?
+
+        public init(
+            authMethods: [String]? = nil, notifications: Bool? = nil, personalIneligibleOnPrompt: Bool? = nil,
+            ineligibleOnStderr: Bool? = nil, ineligibleMessage: String? = nil,
+            ineligibleJsonError: String? = nil, noAccessOnPrompt: Bool? = nil, personalError: String? = nil,
+            businessError: String? = nil, neverAnswersAuthenticate: Bool? = nil, waitSeconds: Double? = nil,
+            hangOnEofSeconds: Double? = nil, eofExitCode: Int? = nil
+        ) {
+            self.authMethods = authMethods
+            self.notifications = notifications
+            self.personalIneligibleOnPrompt = personalIneligibleOnPrompt
+            self.ineligibleOnStderr = ineligibleOnStderr
+            self.ineligibleMessage = ineligibleMessage
+            self.ineligibleJsonError = ineligibleJsonError
+            self.noAccessOnPrompt = noAccessOnPrompt
+            self.personalError = personalError
+            self.businessError = businessError
+            self.neverAnswersAuthenticate = neverAnswersAuthenticate
+            self.waitSeconds = waitSeconds
+            self.hangOnEofSeconds = hangOnEofSeconds
+            self.eofExitCode = eofExitCode
+        }
+    }
+
     /// Round r of review follows `reviews[r]`, then the last entry.
     public var reviews: [Review]
     /// A review does not answer until `state/<gateFile>` exists.
@@ -363,6 +403,7 @@ public struct StandInScenario: Encodable, Sendable {
     /// Every account's directives.
     public var directives: [Directive]
     public var usage: [UsageDirective]
+    public var agyAcp: AgyACP?
     /// opencode: the tool-call steps before its answer (1 when nil), each
     /// step's tokens, and a pause after each in seconds.
     public var opencodeToolSteps: Int?
@@ -374,9 +415,9 @@ public struct StandInScenario: Encodable, Sendable {
 
     public init(
         reviews: [Review] = [], gateFile: String? = nil, builder: Builder = .evidence,
-        directives: [Directive] = [], usage: [UsageDirective] = [], opencodeToolSteps: Int? = nil,
-        opencodeStepTokens: OpenCodeTokens? = nil, opencodeStepSeconds: Double? = nil,
-        opencodeErrorStatus: Int? = nil
+        directives: [Directive] = [], usage: [UsageDirective] = [], agyAcp: AgyACP? = nil,
+        opencodeToolSteps: Int? = nil, opencodeStepTokens: OpenCodeTokens? = nil,
+        opencodeStepSeconds: Double? = nil, opencodeErrorStatus: Int? = nil
     ) {
         self.opencodeErrorStatus = opencodeErrorStatus
         self.reviews = reviews
@@ -384,6 +425,7 @@ public struct StandInScenario: Encodable, Sendable {
         self.builder = builder
         self.directives = directives
         self.usage = usage
+        self.agyAcp = agyAcp
         self.opencodeToolSteps = opencodeToolSteps
         self.opencodeStepTokens = opencodeStepTokens
         self.opencodeStepSeconds = opencodeStepSeconds

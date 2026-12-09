@@ -170,7 +170,16 @@ extension FakeHelperAPI {
 /// 0. (The helper itself asks `LeverageRunner probe`; `RunnerProbeTests`
 /// proves how it does.)
 struct StandInPrompt: TestPrompting {
+    private struct ErrorLine: Decodable {
+        let error: String?
+    }
+
     func answers(_ entry: ProviderEntry, tool: LocatedTool, accountFolder: URL?, settings: HelperSettings) async -> Bool {
+        await probe(entry, tool: tool, accountFolder: accountFolder, settings: settings).answered
+    }
+
+    func probe(_ entry: ProviderEntry, tool: LocatedTool, accountFolder: URL?, settings: HelperSettings) async
+        -> ProbeOutcome {
         let prompt = "Reply with the single word ready."
         let arguments: [String]
         switch entry.id {
@@ -181,8 +190,49 @@ struct StandInPrompt: TestPrompting {
         guard let result = try? await Subprocess.run(SubprocessRequest(
             executable: tool.path, arguments: arguments,
             environment: locator.toolEnvironment(entry, toolPath: tool.path, accountFolder: accountFolder),
-            timeLimit: Patience.scaled(.seconds(20)))) else { return false }
-        return result.succeeded
+            timeLimit: Patience.scaled(.seconds(20)))) else {
+            return ProbeOutcome(answered: false)
+        }
+        if result.succeeded {
+            return ProbeOutcome(answered: true)
+        }
+        return ProbeOutcome(answered: false, detail: Self.failureDetail(from: result))
+    }
+
+    private static func failureDetail(from result: SubprocessResult) -> String? {
+        let stderr = String(decoding: result.standardError, as: UTF8.self)
+        let stderrLines = stderr.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let stdout = String(decoding: result.standardOutput, as: UTF8.self)
+        let jsonError: String? = stdout.split(whereSeparator: \.isNewline).reversed().compactMap { line -> String? in
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.hasPrefix("{"),
+                  let decoded = try? JSONDecoder().decode(ErrorLine.self, from: Data(trimmed.utf8)),
+                  let error = decoded.error, !error.isEmpty
+            else { return nil }
+            return error
+        }.first
+        let isSpecificDiagnostic: (String) -> Bool = { line in
+            SignInProbeResult.personalPlansDisallowed(in: line)
+                || line.localizedCaseInsensitiveContains("doesn't have access to antigravity")
+        }
+        if let jsonError, isSpecificDiagnostic(jsonError) {
+            return Redaction.sanitizeErrorDetail(jsonError, removing: [])
+        }
+        if let diagnostic = stderrLines.last(where: isSpecificDiagnostic) {
+            return Redaction.sanitizeErrorDetail(diagnostic, removing: [])
+        }
+        if let jsonError, jsonError.localizedCaseInsensitiveContains("eligibility check failed") {
+            return Redaction.sanitizeErrorDetail(jsonError, removing: [])
+        }
+        if let diagnostic = stderrLines.last(where: { $0.localizedCaseInsensitiveContains("eligibility check failed") }) {
+            return Redaction.sanitizeErrorDetail(diagnostic, removing: [])
+        }
+        if let jsonError {
+            return Redaction.sanitizeErrorDetail(jsonError, removing: [])
+        }
+        return stderrLines.last.flatMap { Redaction.sanitizeErrorDetail($0, removing: []) }
     }
 }
 

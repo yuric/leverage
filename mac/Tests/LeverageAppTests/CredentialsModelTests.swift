@@ -15,11 +15,12 @@ struct CredentialsModelTests {
     private let requestID = UUID(uuidString: "78787878-7878-4878-8878-787878787878")!
 
     private func makeModel(
-        _ owner: FakeOwnerAPI, reads: Locked<[Int]> = Locked([]), runtime: FakeAppRuntime = FakeAppRuntime()
+        _ owner: FakeOwnerAPI, reads: Locked<[Int]> = Locked([]), runtime: FakeAppRuntime = FakeAppRuntime(),
+        tables: ProviderTables = .generated
     ) -> CredentialsModel {
         CredentialsModel(
             api: owner, noteRead: { seq in reads.update { $0.append(seq) } }, now: { now }, timing: .quick,
-            calendar: Fixtures.utc, locale: Fixtures.usEnglish, helper: runtime.helper)
+            calendar: Fixtures.utc, locale: Fixtures.usEnglish, helper: runtime.helper, tables: tables)
     }
 
     private func owner(_ list: [CredentialWithReading]? = nil, asOfSeq: Int = 11) -> FakeOwnerAPI {
@@ -333,7 +334,8 @@ struct CredentialsModelTests {
                 return Fixtures.plain(.removeCredential, key: key)
             }
         }
-        let model = makeModel(owner, runtime: runtime)
+        let model = makeModel(
+            owner, runtime: runtime, tables: ProviderTables.madeUp(harnessFor: .gemini, readsFromTerminal: .yes))
         await model.load()
         owner.forgetCalls()
         model.askToRemove(Fixtures.loginID)
@@ -478,7 +480,8 @@ struct CredentialsModelTests {
                 return Fixtures.plain(.removeCredential, key: key)
             }
         }
-        let model = makeModel(owner, runtime: runtime)
+        let model = makeModel(
+            owner, runtime: runtime, tables: ProviderTables.madeUp(harnessFor: .gemini, readsFromTerminal: .yes))
         await model.load()
         model.askToRemove(Fixtures.loginID)
         await model.remove(Fixtures.loginID)
@@ -808,8 +811,45 @@ struct CredentialsModelTests {
         #expect(CredentialsCopy.waitingSignIn.text == "Waiting for you to sign in in the window that opened")
     }
 
-    @Test("Sign in again on Gemini prompts to paste the authorization code, sends it locally, and clears the input")
-    func signInAgainWaitsGemini() async throws {
+    @Test("Sign in again on Gemini shows browser waiting without terminal code input")
+    func signInAgainWaitsGeminiBrowser() async throws {
+        let request = requestID
+        let owner = owner([Fixtures.credential(Fixtures.geminiLoginID, name: "Work", provider: .gemini, state: .signedOut)])
+        let polls = Locked(0)
+        let seen = Locked<[(String?, Bool)]>([])
+        let box = Locked<CredentialsModel?>(nil)
+        owner.script {
+            $0.signInAgain = { _, key in Fixtures.plain(.signInAgain, key: key, helperRequest: request) }
+            $0.helperRequest = { _, _, _ in
+                if polls.update({ $0 += 1; return $0 }) == 1 {
+                    return Fixtures.request(
+                        request, kind: .openSignIn, state: .pickedUp,
+                        progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1)
+                }
+                if let model = box.value {
+                    await MainActor.run {
+                        seen.update {
+                            $0.append((
+                                model.signInWaitingLine(Fixtures.geminiLoginID),
+                                model.isWaitingForSignInCode(Fixtures.geminiLoginID),
+                            ))
+                        }
+                    }
+                }
+                return Fixtures.request(request, kind: .openSignIn, state: .finished, result: Fixtures.finished(), updated: 2)
+            }
+        }
+        let model = makeModel(owner)
+        box.update { $0 = model }
+        await model.load()
+        await model.signInAgain(Fixtures.geminiLoginID)
+        #expect(seen.value.count == 1)
+        #expect(seen.value[0].0 == CredentialsCopy.waitingSignIn.text)
+        #expect(seen.value[0].1 == false)
+    }
+
+    @Test("Sign in again on a readsFromTerminal tool prompts to paste the authorization code, sends it locally, and clears the input")
+    func signInAgainWaitsTerminalCode() async throws {
         let request = requestID
         let runtime = FakeAppRuntime()
         let lines = Locked<[String?]>([])
@@ -844,7 +884,8 @@ struct CredentialsModelTests {
                 }
             }
         }
-        let model = makeModel(owner, runtime: runtime)
+        let model = makeModel(
+            owner, runtime: runtime, tables: ProviderTables.madeUp(harnessFor: .gemini, readsFromTerminal: .yes))
         box.update { $0 = model }
         await model.load()
         let task = Task { await model.signInAgain(Fixtures.geminiLoginID) }

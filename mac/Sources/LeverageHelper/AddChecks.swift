@@ -113,15 +113,17 @@ struct AddChecks: Sendable {
         // 2. Signed in, to this account's folder or the Mac's one sign-in.
         await run.report(HelperCheckProgress(check: .signedIn, state: .running))
         let status = ToolStatus(locator: locator, prober: prober, settings: settings)
-        let look: @Sendable () async -> Bool = { await status.isSignedIn(entry, tool: tool, accountFolder: folder) }
-        if await !look() {
+        let probe: @Sendable () async -> SignInProbeResult = {
+            await status.checkSignIn(entry, tool: tool, accountFolder: folder)
+        }
+        if await !probe().signedIn {
             if !mode.waitsForSignIn { return await run.fail(.signedIn, .notSignedIn) }
             await run.report(HelperCheckProgress(check: .signedIn, state: .waitingForSignIn))
             let codes = cleanup?.pendingSignInCodes ?? pendingSignInCodes ?? PendingSignInCodes()
             let window = SignInWindow(
                 locator: locator, timings: timings, pendingCodes: codes, log: log, openURL: openSignInURL)
             guard await window.waitForSignIn(
-                entry, tool: tool, accountFolder: folder, credentialID: run.request.credentialID, look: look
+                entry, tool: tool, accountFolder: folder, credentialID: run.request.credentialID, probe: probe
             ) else {
                 return await run.fail(.signedIn, Task.isCancelled ? .timedOut : .notSignedIn)
             }

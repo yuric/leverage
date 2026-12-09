@@ -470,15 +470,34 @@ class ProvidersContractTest < Minitest::Test
     end
   end
 
-  def test_sign_in_set_environment_and_url_hosts_schema_guards
+  def test_sign_in_acp_and_schema_guards
     agy = harnesses.fetch("agy")
-    assert_equal({ "AGY_CLI_CDE_AUTH_ACTION" => "login" }, agy.dig("tool", "sign_in", "set_environment"))
-    assert_equal([ "accounts.google.com" ], agy.dig("tool", "sign_in", "url_hosts"))
+    assert_equal [ "acp" ], agy.dig("tool", "sign_in", "arguments")
+    assert_equal "yes", agy.dig("tool", "sign_in", "opens_browser_itself")
+    assert_equal "no", agy.dig("tool", "sign_in", "reads_from_terminal")
+    assert_equal %w[oauth-personal oauth-business], agy.dig("tool", "sign_in", "acp_auth_methods")
+    assert_nil agy.dig("tool", "sign_in", "set_environment")
+    assert_nil agy.dig("tool", "sign_in", "url_hosts")
+
     %w[PATH HOME TMPDIR LANG USER LEVERAGE_HELPER_TOKEN DYLD_INSERT_LIBRARIES LD_PRELOAD].each do |name|
       bad_sign_in = agy["tool"]["sign_in"].merge("set_environment" => { name => "1" })
       doctored = agy.merge("tool" => agy["tool"].merge("sign_in" => bad_sign_in))
       refute_empty meta_errors("harnesses", doctored), name
     end
+
+    bad_hosts = agy["tool"]["sign_in"].merge("url_hosts" => [])
+    refute_empty meta_errors("harnesses", agy.merge("tool" => agy["tool"].merge("sign_in" => bad_hosts)))
+
+    [ [], %w[BAD_ID], %w[a b c d e], nil ].each do |bad_methods|
+      bad_sign_in = agy["tool"]["sign_in"].merge("acp_auth_methods" => bad_methods)
+      doctored = agy.merge("tool" => agy["tool"].merge("sign_in" => bad_sign_in))
+      refute_empty meta_errors("harnesses", doctored), bad_methods.inspect
+    end
+
+    no_args = agy["tool"]["sign_in"].merge("arguments" => [])
+    refute_empty meta_errors("harnesses", agy.merge("tool" => agy["tool"].merge("sign_in" => no_args)))
+    null_args = agy["tool"]["sign_in"].merge("arguments" => nil)
+    refute_empty meta_errors("harnesses", agy.merge("tool" => agy["tool"].merge("sign_in" => null_args)))
   end
 
   # opencode's installer puts it in ~/.opencode/bin (ADR 0024).

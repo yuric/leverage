@@ -37,12 +37,15 @@ struct AddCredentialModelTests {
     }
 
     private func makeModel(
-        _ owner: FakeOwnerAPI, added: Locked<Int> = Locked(0), runtime: FakeAppRuntime = FakeAppRuntime()
+        _ owner: FakeOwnerAPI, added: Locked<Int> = Locked(0), runtime: FakeAppRuntime = FakeAppRuntime(),
+        tables: ProviderTables = .generated
     ) -> AddCredentialModel {
         AddCredentialModel(
             api: owner, credentialID: credentialID, onAdded: { added.update { $0 += 1 } }, timing: .quick,
-            helper: runtime.helper, locale: Locale(identifier: "en_US"))
+            helper: runtime.helper, tables: tables, locale: Locale(identifier: "en_US"))
     }
+
+    private static let terminalCodeTables = ProviderTables.madeUp(harnessFor: .gemini, readsFromTerminal: .yes)
 
     private func passing(_ updated: Int = 5) -> HelperRequestStatus {
         Fixtures.request(
@@ -335,14 +338,40 @@ struct AddCredentialModelTests {
         #expect(model.signInNote == nil)
     }
 
-    @Test("Gemini says to finish signing in in browser then paste the authorization code, submits it locally, and clears the field")
-    func geminiNote() async throws {
+    @Test("Gemini waits for browser sign-in via ACP loopback without showing the paste-code input")
+    func geminiGeneratedBrowserWaiting() async throws {
+        let owner = owner(answers: [
+            Fixtures.request(requestID, progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1),
+            passing(2),
+        ])
+        let model = makeModel(owner)
+        await start(model, .gemini)
+        let notes = Locked<[String?]>([])
+        let codeInputShown = Locked<[Bool]>([])
+        owner.script { answers in
+            let before = answers.helperRequest
+            answers.helperRequest = { id, wait, after in
+                let (note, shown) = await MainActor.run { (model.signInNote, model.showsSignInCodeInput) }
+                notes.update { $0.append(note) }
+                codeInputShown.update { $0.append(shown) }
+                return try await before(id, wait, after)
+            }
+        }
+        await model.signIn()
+        #expect(notes.value == [nil, "Waiting for you to sign in in the window that opened"])
+        #expect(codeInputShown.value == [false, false])
+        #expect(!model.showsSignInCodeInput)
+        #expect(model.signInNote == nil)
+    }
+
+    @Test("tools with readsFromTerminal prompt to finish in browser then paste the authorization code, submit locally, and clear the field")
+    func terminalCodeNote() async throws {
         let runtime = FakeAppRuntime()
         let owner = owner(answers: [
             Fixtures.request(requestID, progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1),
             Fixtures.request(requestID, progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1),
         ])
-        let model = makeModel(owner, runtime: runtime)
+        let model = makeModel(owner, runtime: runtime, tables: Self.terminalCodeTables)
         await start(model, .gemini)
         let task = Task { await model.signIn() }
         #expect(await ShellFixtures.eventually { model.signInNote != nil })
@@ -378,7 +407,7 @@ struct AddCredentialModelTests {
         let owner = owner(answers: [
             Fixtures.request(requestID, progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1),
         ])
-        let model = makeModel(owner, runtime: runtime)
+        let model = makeModel(owner, runtime: runtime, tables: Self.terminalCodeTables)
         await start(model, .gemini)
         let task = Task { await model.signIn() }
         #expect(await ShellFixtures.eventually { model.showsSignInCodeInput })
@@ -397,7 +426,7 @@ struct AddCredentialModelTests {
         let owner = owner(answers: [
             Fixtures.request(requestID, progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1),
         ])
-        let model = makeModel(owner)
+        let model = makeModel(owner, tables: Self.terminalCodeTables)
         await start(model, .gemini)
         let task = Task { await model.signIn() }
         #expect(await ShellFixtures.eventually { model.showsSignInCodeInput })
@@ -441,7 +470,7 @@ struct AddCredentialModelTests {
             timing: .init(
                 waitSeconds: 1, idleDelay: .milliseconds(2), retryDelay: .milliseconds(1),
                 giveUpAfter: giveUp, now: { origin + elapsed.value }),
-            helper: FakeAppRuntime().helper)
+            helper: FakeAppRuntime().helper, tables: Self.terminalCodeTables)
         await start(timedOutModel, .gemini)
         let timeoutTask = Task { await timedOutModel.signIn() }
         #expect(await ShellFixtures.eventually { timedOutModel.showsSignInCodeInput })
@@ -468,7 +497,7 @@ struct AddCredentialModelTests {
                 throw TransportError(code: .serviceUnavailable, message: "temporarily unavailable")
             }
         }
-        let errorModel = makeModel(errorOwner)
+        let errorModel = makeModel(errorOwner, tables: Self.terminalCodeTables)
         await start(errorModel, .gemini)
         let errTask = Task { await errorModel.signIn() }
         #expect(await ShellFixtures.eventually { errorModel.showsSignInCodeInput })
@@ -515,7 +544,7 @@ struct AddCredentialModelTests {
                 }
             }
         }
-        let passModel = makeModel(passedOwner)
+        let passModel = makeModel(passedOwner, tables: Self.terminalCodeTables)
         passBox.update { $0 = passModel }
         await start(passModel, .gemini)
         let passTask = Task { await passModel.signIn() }
@@ -2027,10 +2056,21 @@ struct AddCredentialModelTests {
             Fixtures.request(requestID, progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1)
         ]))
         await start(gemini, .gemini)
-        let pasteTask = Task { await gemini.signIn() }
-        #expect(await ShellFixtures.eventually { gemini.showsSignInCodeInput })
+        let browserTask = Task { await gemini.signIn() }
+        #expect(await ShellFixtures.eventually { gemini.signInNote == CredentialsCopy.waitingSignIn.text })
+        #expect(!gemini.showsSignInCodeInput)
         #expect(draw(gemini, false))
         gemini.cancel()
+        await browserTask.value
+
+        let terminalCode = makeModel(owner(answers: [
+            Fixtures.request(requestID, progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1)
+        ]), tables: Self.terminalCodeTables)
+        await start(terminalCode, .gemini)
+        let pasteTask = Task { await terminalCode.signIn() }
+        #expect(await ShellFixtures.eventually { terminalCode.showsSignInCodeInput })
+        #expect(draw(terminalCode, false))
+        terminalCode.cancel()
         await pasteTask.value
     }
 

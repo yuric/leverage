@@ -256,25 +256,64 @@ class VersionsAndStatus(StandInTestCase):
         self.assertNotIn("You are not authenticated.", signed.stdout)
         self.assertIn("standin.owner@example.invalid", signed.stdout)
 
-    def test_agy_login_opens_oauth_url_and_exchanges_pasted_code(self):
+    def test_agy_acp_personal_and_business_signin_flows(self):
         self.assertNotEqual(self.run_tool("agy", "login").returncode, 0)
         prompt = ["-p", "Reply with the single word ready.", "--output-format", "json"]
         signed_out = self.run_tool("agy", *prompt)
         self.assertNotEqual(signed_out.returncode, 0)
 
-        login_env = self.env(AGY_CLI_CDE_AUTH_ACTION="login")
-        rejected = self.run_tool("agy", env=login_env, input_text="invalid-standin-code\n")
-        self.assertNotEqual(rejected.returncode, 0)
-        self.assertIn("https://accounts.google.com/o/oauth2/auth", rejected.stdout)
-        self.assertIn("invalid_grant", rejected.stdout)
+        # Reject SSH environment in ACP authenticate just like real agy acp.
+        ssh_session = (
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}\n'
+            '{"jsonrpc":"2.0","id":2,"method":"authenticate","params":{"methodId":"oauth-personal"}}\n'
+        )
+        ssh_out = self.run_tool("agy", "acp", env=self.env(SSH_CONNECTION="1 2 3 4"), input_text=ssh_session)
+        self.assertEqual(ssh_out.returncode, 0)
+        self.assertIn("SSH", ssh_out.stdout)
         self.assertNotEqual(self.run_tool("agy", *prompt).returncode, 0)
 
-        accepted = self.run_tool("agy", env=login_env, input_text="valid-standin-code\n")
-        self.assertEqual(accepted.returncode, 0)
+        # Personal OAuth happy path.
+        personal_out = self.run_tool("agy", "acp", input_text=ssh_session)
+        self.assertEqual(personal_out.returncode, 0)
+        lines = [json.loads(line) for line in personal_out.stdout.splitlines() if line.strip()]
+        self.assertEqual(lines[0]["id"], 1)
+        self.assertIn("oauth-personal", [m["id"] for m in lines[0]["result"]["authMethods"]])
+        self.assertEqual(lines[1], {"jsonrpc": "2.0", "id": 2, "result": {}})
+
         signed_in = self.run_tool("agy", *prompt)
         self.assertEqual(signed_in.returncode, 0)
         answer = json.loads(signed_in.stdout)
         self.assertEqual((answer["status"], answer["response"]), ("SUCCESS", "ready\n"))
+
+        # Personal ineligible on -p, then recovered by oauth-business.
+        self.write_scenario({"agy_acp": {"personal_ineligible_on_prompt": True}})
+        self.assertEqual(self.run_tool("agy", "acp", input_text=ssh_session).returncode, 0)
+        ineligible = self.run_tool("agy", *prompt)
+        self.assertEqual(ineligible.returncode, 1)
+        self.assertIn("Personal plans are not allowed", json.loads(ineligible.stdout)["error"])
+
+        business_session = (
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}\n'
+            '{"jsonrpc":"2.0","id":2,"method":"authenticate","params":{"methodId":"oauth-business"}}\n'
+        )
+        self.assertEqual(self.run_tool("agy", "acp", input_text=business_session).returncode, 0)
+        recovered = self.run_tool("agy", *prompt)
+        self.assertEqual(recovered.returncode, 0)
+        self.assertEqual(json.loads(recovered.stdout)["status"], "SUCCESS")
+
+        # Stderr policy diagnostic alongside generic JSON error + custom EOF exit code.
+        self.write_scenario({"agy_acp": {
+            "personal_ineligible_on_prompt": True,
+            "ineligible_on_stderr": True,
+            "ineligible_message": "Consumer account sign-in is disabled by administrator policy.",
+            "ineligible_json_error": "Eligibility check failed",
+            "eof_exit_code": 2,
+        }})
+        self.assertEqual(self.run_tool("agy", "acp", input_text=ssh_session).returncode, 2)
+        stderr_ineligible = self.run_tool("agy", *prompt)
+        self.assertEqual(stderr_ineligible.returncode, 1)
+        self.assertEqual(json.loads(stderr_ineligible.stdout)["error"], "Eligibility check failed")
+        self.assertIn("Consumer account sign-in is disabled by administrator policy.", stderr_ineligible.stderr)
 
 
 class Prompts(StandInTestCase):

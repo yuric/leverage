@@ -13,12 +13,13 @@ private typealias Fixtures = NeedsYouFixtures
 struct NeedsYouModelTests {
     private func makeModel(
         _ owner: FakeOwnerAPI, reads: Locked<[Int]> = Locked([]), opened: Locked<[UUID]> = Locked([]),
-        agents: Locked<Int> = Locked(0), locale: Locale = Locale(identifier: "en_US")
+        agents: Locked<Int> = Locked(0), locale: Locale = Locale(identifier: "en_US"),
+        tables: ProviderTables = .generated
     ) -> NeedsYouModel {
         NeedsYouModel(
             api: owner, noteRead: { seq in reads.update { $0.append(seq) } },
             openTask: { id, _ in opened.update { $0.append(id) } }, openAgents: { agents.update { $0 += 1 } },
-            timing: .quick, locale: locale)
+            timing: .quick, locale: locale, tables: tables)
     }
 
     private func owner(_ items: [InboxItem]) -> FakeOwnerAPI {
@@ -853,7 +854,49 @@ struct NeedsYouModelTests {
         #expect(NeedsYouCopy.signInWaiting.text == "Waiting for you to sign in in the window that opened")
     }
 
-    @Test("Sign in again on a Gemini inbox item prompts for the pasted authorization code and sends it locally")
+    @Test("Sign in again on a Gemini inbox item waits in browser without prompting for a pasted code")
+    func signInAgainGeminiBrowser() async throws {
+        let gemini = CredentialsList(credentials: [
+            CredentialWithReading(credential: Credential(
+                id: Fixtures.credentialID, provider: .gemini, name: "Work", state: .signedOut, position: 1))
+        ], asOfSeq: 31)
+        let owner = Fixtures.owner(open: Locked([Fixtures.signedOut(seq: 5)]), credentials: gemini)
+        let request = Fixtures.requestID
+        let polls = Locked(0)
+        let seen = Locked<[(String?, Bool)]>([])
+        let box = Locked<NeedsYouModel?>(nil)
+        owner.script {
+            $0.signInAgain = { _, key in AgentFixtures.plain(.signInAgain, key: key, helperRequest: request) }
+            $0.helperRequest = { _, _, _ in
+                if polls.update({ $0 += 1; return $0 }) == 1 {
+                    return AgentFixtures.request(
+                        request, kind: .openSignIn, state: .pickedUp,
+                        progress: [AgentFixtures.progress(.signedIn, .waitingForSignIn)], updated: 1,
+                        credential: Fixtures.credentialID)
+                }
+                if let model = box.value, let rowID = await MainActor.run(body: { model.rows.first?.id }) {
+                    await MainActor.run {
+                        seen.update {
+                            $0.append((model.signInWaitingLine(rowID), model.isWaitingForSignInCode(rowID)))
+                        }
+                    }
+                }
+                return AgentFixtures.request(
+                    request, kind: .openSignIn, state: .finished, result: AgentFixtures.finished(), updated: 2,
+                    credential: Fixtures.credentialID)
+            }
+        }
+        let model = makeModel(owner)
+        box.update { $0 = model }
+        await model.load()
+        let id = try #require(model.rows.first?.id)
+        await model.perform(.signInAgain, on: id)
+        #expect(seen.value.count == 1)
+        #expect(seen.value[0].0 == NeedsYouCopy.signInWaiting.text)
+        #expect(seen.value[0].1 == false)
+    }
+
+    @Test("Sign in again on a readsFromTerminal inbox item prompts for the pasted authorization code and sends it locally")
     func signInAgainGemini() async throws {
         let gemini = CredentialsList(credentials: [
             CredentialWithReading(credential: Credential(
@@ -898,7 +941,8 @@ struct NeedsYouModelTests {
             }
         }
         let model = NeedsYouModel(
-            api: owner, noteRead: { _ in }, openTask: { _, _ in }, timing: .quick, helper: runtime.helper)
+            api: owner, noteRead: { _ in }, openTask: { _, _ in }, timing: .quick, helper: runtime.helper,
+            tables: ProviderTables.madeUp(harnessFor: .gemini, readsFromTerminal: .yes))
         box.update { $0 = model }
         await model.load()
         let id = try #require(model.rows.first?.id)
@@ -933,7 +977,7 @@ struct NeedsYouModelTests {
         }
     }
 
-    @Test("numbered Sign in again on Gemini prompts for and submits the pasted code locally")
+    @Test("numbered Sign in again on a readsFromTerminal inbox item prompts for and submits the pasted code locally")
     func numberedSignInAgainGemini() async throws {
         let gemini = CredentialsList(credentials: [
             CredentialWithReading(credential: Credential(
@@ -968,7 +1012,8 @@ struct NeedsYouModelTests {
             }
         }
         let model = NeedsYouModel(
-            api: owner, noteRead: { _ in }, openTask: { _, _ in }, timing: .quick, helper: runtime.helper)
+            api: owner, noteRead: { _ in }, openTask: { _, _ in }, timing: .quick, helper: runtime.helper,
+            tables: ProviderTables.madeUp(harnessFor: .gemini, readsFromTerminal: .yes))
         await model.load()
         let row = model.rows[0]
         let task = Task { await model.pick(number: 1, on: row) }

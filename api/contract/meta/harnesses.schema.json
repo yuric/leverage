@@ -81,12 +81,15 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["arguments", "opens_browser_itself", "reads_from_terminal"],
+          "if": {"required": ["acp_auth_methods"]},
+          "then": {"properties": {"arguments": {"type": "array", "minItems": 1}}},
           "properties": {
             "arguments": {"oneOf": [{"$ref": "#/$defs/arguments"}, {"type": "null"}]},
             "opens_browser_itself": {"$ref": "#/$defs/knowledge"},
             "reads_from_terminal": {"$ref": "#/$defs/knowledge"},
             "set_environment": {"$ref": "#/$defs/safe_environment"},
-            "url_hosts": {"description": "Allowed HTTPS hosts when the sign-in command prints an authorization URL for Leverage to open in a browser.", "$ref": "#/$defs/hosts"}
+            "url_hosts": {"description": "Allowed HTTPS hosts when the sign-in command prints an authorization URL for Leverage to open in a browser.", "$ref": "#/$defs/hosts"},
+            "acp_auth_methods": {"description": "ACP authenticate method IDs to try in order when signing in via an ACP stdio session.", "type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9-]+$"}}
           }
         },
         "installer": {

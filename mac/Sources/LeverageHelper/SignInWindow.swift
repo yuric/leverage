@@ -4,13 +4,18 @@ import LeverageKit
 /// Opens the provider's own sign-in and goes on by itself once the account
 /// is signed in, with no Retry (L604, L716, PV-4, CL-19).
 ///
-/// For most providers, the helper runs the sign-in command with standard input
-/// closed at EOF and polls status until it says signed in. For a tool whose
-/// sign-in reads an authorization code from standard input (Antigravity,
-/// `readsFromTerminal == .yes`), the helper starts one interactive session,
-/// validates and opens the printed OAuth URL in the browser, waits for the
-/// owner's pasted code over the local channel, and writes it once (never
-/// logging URLs or pasted codes and zeroing code bytes immediately).
+/// For providers using ACP stdio sign-in (Antigravity, `usesACP`), the helper
+/// speaks JSON-RPC 2.0 `initialize` and `authenticate` over standard I/O so
+/// the tool runs its own localhost OAuth callback server and opens the
+/// browser itself, automatically trying `"oauth-business"` when
+/// `"oauth-personal"` is rejected for personal-plan restrictions (never
+/// logging JSON-RPC payloads or error messages, CL-29). For tools whose
+/// sign-in reads an authorization code from standard input
+/// (`readsFromTerminal == .yes`), the helper opens the verified OAuth URL
+/// (unless the tool already opens the browser in production), waits for the
+/// owner's pasted code over the local channel, and writes it once. For all
+/// other providers, the helper runs the sign-in command with standard input
+/// closed at EOF and polls status until it says signed in.
 struct SignInWindow: Sendable {
     typealias OpenURL = @Sendable (URL) async -> Bool
 
@@ -19,6 +24,7 @@ struct SignInWindow: Sendable {
     let pendingCodes: PendingSignInCodes
     let log: Log?
     let openURL: OpenURL
+    private let hasCustomOpenURL: Bool
 
     init(
         locator: ToolLocator,
@@ -31,21 +37,37 @@ struct SignInWindow: Sendable {
         self.timings = timings
         self.pendingCodes = pendingCodes
         self.log = log
+        self.hasCustomOpenURL = openURL != nil
         self.openURL = openURL ?? Self.defaultOpenURL(
             toolDir: locator.settings.toolDir, environment: locator.settings.environment)
     }
 
-    /// True once `look` says signed in; false when the wait ends first or
+    /// Convenience wrapper when only a boolean sign-in check is needed.
+    func waitForSignIn(
+        _ entry: ProviderEntry, tool: LocatedTool, accountFolder: URL?,
+        credentialID: UUID? = nil,
+        look: @Sendable @escaping () async -> Bool
+    ) async -> Bool {
+        await waitForSignIn(
+            entry, tool: tool, accountFolder: accountFolder, credentialID: credentialID,
+            probe: { SignInProbeResult(signedIn: await look()) })
+    }
+
+    /// True once `probe` says signed in; false when the wait ends first or
     /// the task is cancelled. The sign-in child is reaped before returning,
     /// so the caller can remove its account folder.
     func waitForSignIn(
         _ entry: ProviderEntry, tool: LocatedTool, accountFolder: URL?,
         credentialID: UUID? = nil,
-        look: @Sendable () async -> Bool
+        probe: @Sendable () async -> SignInProbeResult
     ) async -> Bool {
+        if entry.signIn.value.usesACP {
+            return await runACPAuthLoop(entry, tool: tool, accountFolder: accountFolder, probe: probe)
+        }
         if entry.signIn.value.readsFromTerminal == .yes {
             return await waitForTerminalCode(
-                entry, tool: tool, accountFolder: accountFolder, credentialID: credentialID, look: look)
+                entry, tool: tool, accountFolder: accountFolder, credentialID: credentialID,
+                look: { await probe().signedIn })
         }
         var window: RunningSubprocess?
         if let arguments = entry.signIn.value.arguments {
@@ -61,12 +83,206 @@ struct SignInWindow: Sendable {
         } else {
             every = timings.lookEvery
         }
-        let signedIn = await Waiting.until(every: every, atMost: timings.waitAtMost, look)
+        let signedIn = await Waiting.until(every: every, atMost: timings.waitAtMost) { await probe().signedIn }
         if let window {
             window.stop()
             _ = await window.wait()
         }
         return signedIn
+    }
+
+    // MARK: ACP JSON-RPC 2.0 loopback sign-in
+
+    private struct ACPRequest<Params: Encodable>: Encodable {
+        let jsonrpc = "2.0"
+        let id: Int
+        let method: String
+        let params: Params
+    }
+
+    private struct ACPInitializeParams: Encodable {
+        let protocolVersion: Int
+    }
+
+    private struct ACPAuthenticateParams: Encodable {
+        let methodId: String
+    }
+
+    private enum ACPMethodOutcome {
+        case authenticated
+        case tryBusinessFallback
+        case failed
+    }
+
+    private func runACPAuthLoop(
+        _ entry: ProviderEntry, tool: LocatedTool, accountFolder: URL?,
+        probe: @Sendable () async -> SignInProbeResult
+    ) async -> Bool {
+        guard let arguments = entry.signIn.value.arguments, !arguments.isEmpty else { return false }
+        let methods = entry.signIn.value.acpAuthMethods
+        guard !methods.isEmpty else { return false }
+
+        let clock = ContinuousClock()
+        let deadline = clock.now + timings.waitAtMost
+
+        for (index, methodId) in methods.enumerated() {
+            let remaining = deadline - clock.now
+            guard !Task.isCancelled, remaining > .zero else { return false }
+            let hasBusinessFallback = methods[(index + 1)...].contains("oauth-business")
+
+            let request = SubprocessRequest(
+                executable: tool.path,
+                arguments: arguments,
+                environment: locator.signInEnvironment(entry, toolPath: tool.path, accountFolder: accountFolder),
+                timeLimit: remaining,
+                gracePeriod: .seconds(2),
+                maximumOutputBytes: 64 << 10)
+            guard let child = try? Subprocess.startSession(request) else { return false }
+
+            let outcome = await withTaskCancellationHandler {
+                await Self.authenticateViaACP(
+                    child: child, methodId: methodId, canFallbackToBusiness: hasBusinessFallback)
+            } onCancel: {
+                child.stop()
+            }
+
+            guard !Task.isCancelled else { return false }
+            switch outcome {
+            case .failed:
+                return false
+            case .tryBusinessFallback:
+                guard hasBusinessFallback else { return false }
+                continue
+            case .authenticated:
+                let probed = await probe()
+                if probed.signedIn {
+                    return true
+                }
+                if probed.personalPlansDisallowed, hasBusinessFallback {
+                    continue
+                }
+                return false
+            }
+        }
+        return false
+    }
+
+    private static func authenticateViaACP(
+        child: RunningSubprocess, methodId: String, canFallbackToBusiness: Bool
+    ) async -> ACPMethodOutcome {
+        @Sendable func shutdownAndWait(forceStop: Bool) async -> SubprocessResult {
+            child.closeInput()
+            if forceStop { child.stop() }
+            let watchdog = Task {
+                try await Task.sleep(for: .seconds(5))
+                child.stop()
+            }
+            defer { watchdog.cancel() }
+            return await child.wait()
+        }
+
+        do {
+            let initWritten = try await writeJSONLine(
+                ACPRequest(id: 1, method: "initialize", params: ACPInitializeParams(protocolVersion: 1)),
+                to: child)
+            guard initWritten,
+                  let initReply = await readACPResponse(id: 1, from: child),
+                  !Task.isCancelled,
+                  initReply["error"] == nil || initReply["error"] == .null,
+                  let initResult = initReply["result"],
+                  initResult.objectValue != nil
+            else {
+                _ = await shutdownAndWait(forceStop: true)
+                return .failed
+            }
+
+            if let methods = initResult["authMethods"]?.arrayValue {
+                let advertised = methods.compactMap { $0["id"]?.stringValue ?? $0.stringValue }
+                if !advertised.contains(methodId) {
+                    _ = await shutdownAndWait(forceStop: true)
+                    if methodId == "oauth-personal", canFallbackToBusiness,
+                       advertised.contains("oauth-business") {
+                        return .tryBusinessFallback
+                    }
+                    return .failed
+                }
+            }
+
+            let authWritten = try await writeJSONLine(
+                ACPRequest(id: 2, method: "authenticate", params: ACPAuthenticateParams(methodId: methodId)),
+                to: child)
+            guard authWritten,
+                  let authReply = await readACPResponse(id: 2, from: child),
+                  !Task.isCancelled
+            else {
+                _ = await shutdownAndWait(forceStop: true)
+                return .failed
+            }
+
+            if let errorValue = authReply["error"], errorValue != .null {
+                _ = await shutdownAndWait(forceStop: true)
+                if methodId == "oauth-personal", canFallbackToBusiness,
+                   shouldFallbackToBusiness(fromACPError: errorValue) {
+                    return .tryBusinessFallback
+                }
+                return .failed
+            }
+
+            guard let authResult = authReply["result"], authResult != .null else {
+                _ = await shutdownAndWait(forceStop: true)
+                return .failed
+            }
+
+            _ = await shutdownAndWait(forceStop: false)
+            guard !Task.isCancelled else {
+                return .failed
+            }
+            return .authenticated
+        } catch {
+            _ = await shutdownAndWait(forceStop: true)
+            return .failed
+        }
+    }
+
+    private static func writeJSONLine<T: Encodable>(_ payload: T, to child: RunningSubprocess) async throws -> Bool {
+        guard !Task.isCancelled else { return false }
+        let data = try JSONEncoder().encode(payload)
+        try await child.writeLine(data)
+        return true
+    }
+
+    private static func readACPResponse(id: Int, from child: RunningSubprocess) async -> [String: JSONValue]? {
+        let maxLines = 128
+        for _ in 0..<maxLines {
+            guard !Task.isCancelled, let lineData = await child.readLine() else { return nil }
+            if lineData.allSatisfy({ $0 == 0x20 || $0 == 0x09 || $0 == 0x0D }) {
+                continue
+            }
+            guard let message = try? JSONDecoder().decode([String: JSONValue].self, from: lineData) else {
+                return nil
+            }
+            // Skip JSON-RPC notifications (no id) and unsolicited server requests (have method).
+            guard message["method"] == nil, message["id"]?.intValue == id else {
+                continue
+            }
+            return message
+        }
+        return nil
+    }
+
+    private static func shouldFallbackToBusiness(fromACPError errorValue: JSONValue) -> Bool {
+        let rawMessage = errorValue["message"]?.stringValue ?? errorValue.stringValue ?? ""
+        let message = rawMessage.lowercased()
+        guard !message.contains("doesn't have access"),
+              !message.contains("does not have access"),
+              !message.contains("no license") else {
+            return false
+        }
+        return SignInProbeResult.personalPlansDisallowed(in: rawMessage)
+            || message.contains("oauth-business")
+            || message.contains("enterprise")
+            || message.contains("use business")
+            || message.contains("business auth")
     }
 
     private func waitForTerminalCode(
@@ -113,11 +329,13 @@ struct SignInWindow: Sendable {
                 _ = await child.wait()
                 return false
             }
-            guard await openURL(url) else {
-                log?.warning("could not open browser for sign-in")
-                child.stop()
-                _ = await child.wait()
-                return false
+            if shouldOpenExtractedURL(for: entry) {
+                guard await openURL(url) else {
+                    log?.warning("could not open browser for sign-in")
+                    child.stop()
+                    _ = await child.wait()
+                    return false
+                }
             }
 
             let codeDeadline = deadline - clock.now
@@ -230,6 +448,14 @@ struct SignInWindow: Sendable {
             index += 1
         }
         return out
+    }
+
+    private func shouldOpenExtractedURL(for entry: ProviderEntry) -> Bool {
+        if hasCustomOpenURL { return true }
+        if (locator.settings.toolDir ?? "").isEmpty, entry.signIn.value.opensBrowserItself == .yes {
+            return false
+        }
+        return true
     }
 
     private static func defaultOpenURL(toolDir: String?, environment: [String: String]) -> OpenURL {

@@ -307,6 +307,25 @@ struct DetectorFixtureTests {
         #expect(detector.outcome(of: .process(record), at: Self.endedAt) == .signedOut)
     }
 
+    @Test("Antigravity personal-plan restriction or missing access stays a failure, never signedOut")
+    func agyPersonalPlanOrNoAccessStaysFailure() throws {
+        let detector = try Self.translation(for: .gemini)
+        for message in [
+            "Personal plans are not allowed for this Google Account.",
+            "Personal plans are disabled by administrator policy.",
+            "Consumer account sign-in is disabled by administrator policy.",
+            "Personal plans are not available for enterprise SSO sign-in.",
+            "An enterprise license is required by administrator policy.",
+            "Stored plan is not permitted by administrator policy.",
+            "This Google Account doesn't have access to Antigravity",
+        ] {
+            let stdout = #"{"conversation_id":"","status":"ERROR","response":"","error":"\#(message)","num_turns":0}"#
+            let record = ToolRunRecord(
+                termination: .exited(1), standardOutput: Data(stdout.utf8), standardError: Data(), endedBy: nil)
+            #expect(detector.outcome(of: .process(record), at: Self.endedAt) == .failed)
+        }
+    }
+
     // MARK: The stand-ins play the same files
 
     /// One tool's work prompt as its translation runs it, closely enough for the
