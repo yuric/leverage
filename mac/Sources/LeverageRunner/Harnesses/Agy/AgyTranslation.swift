@@ -79,7 +79,7 @@ struct AgyTranslation: IsolatedHarnessTranslation {
     var rules: [DetectorRule] {
         [
             DetectorRule(
-                name: "an error saying it is not signed in or not authenticated is a sign-out",
+                name: "an error saying it is not signed in, not authenticated, or authentication required is a sign-out",
                 replyFile: "run-signed-out.json", basis: .madeFromObserved),
             DetectorRule(
                 name: "an error naming a window's limit or quota is a limit, with the time it states",
@@ -93,7 +93,7 @@ struct AgyTranslation: IsolatedHarnessTranslation {
         ]
     }
 
-    static let signedOutPhrases = ["not signed in", "not authenticated"]
+    static let signedOutPhrases = ["not signed in", "not authenticated", "authentication required"]
 
     func outcome(of evidence: RunEvidence, at now: Date) -> RunOutcome {
         guard case .process(let run) = evidence, run.endedByItself else { return .failed }
@@ -105,7 +105,7 @@ struct AgyTranslation: IsolatedHarnessTranslation {
         }
         if reply["status"] as? String == "SUCCESS" && run.exitedZero { return .failed }
         let error = reply["error"] as? String ?? ""
-        let errorText = error.isEmpty ? run.errorText : error
+        let errorText = [error, run.errorText].filter { !$0.isEmpty }.joined(separator: "\n")
         return ReplyReading.outcome(errorText: errorText, signedOutPhrases: Self.signedOutPhrases)
     }
 

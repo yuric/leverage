@@ -139,6 +139,97 @@ struct LocalHelperMessageTests {
         }
     }
 
+    @Test("version 1 cancel_request encodes request_id and refuses missing or malformed payloads")
+    func cancelRequestRoundTrips() throws {
+        let requestID = UUID(uuidString: "11223344-5566-7788-99AA-BBCCDDEEFF00")!
+        let line = try LocalHelperMessage.cancelRequest(requestID: requestID).encodeLine()
+
+        #expect(!line.contains(0x0A) && !line.contains(0x0D))
+        let object = try #require((try? JSONSerialization.jsonObject(with: line)) as? [String: Any])
+        #expect(Set(object.keys) == ["version", "kind", "request_id"])
+        #expect(object["version"] as? Int == 1)
+        #expect(object["kind"] as? String == "cancel_request")
+        guard case .cancelRequest(let decoded) = try LocalHelperMessage.decodeLine(line) else {
+            Issue.record("cancel_request line returned wrong message kind")
+            return
+        }
+        #expect(decoded == requestID)
+
+        for refused in [
+            #"{"version":1,"kind":"cancel_request"}"#,
+            #"{"version":2,"kind":"cancel_request","request_id":"\#(requestID)"}"#,
+            #"{"version":1,"kind":"cancel_request","request_id":"not-a-uuid"}"#,
+            #"{"version":1,"kind":"cancel_request","request_id":"\#(requestID)","credential_id":"\#(credentialID)"}"#,
+        ] {
+            #expect(refuses(Data(refused.utf8)), "\(refused)")
+        }
+
+        let message = LocalHelperMessage.cancelRequest(requestID: requestID)
+        let text = String(describing: message)
+        #expect(text.contains("cancel_request") && text.contains(requestID.uuidString))
+    }
+
+    @Test("version 1 sign_in_code encodes credential_id and code, refuses invalid codes, and redacts the code")
+    func signInCodeRoundTripsAndRedacts() throws {
+        let authCode = "4/0AeanS0madeUpOAuthAuthorizationCodeForTestsOnly"
+        let line = try LocalHelperMessage.signInCode(credentialID: credentialID, code: authCode).encodeLine()
+
+        #expect(!line.contains(0x0A) && !line.contains(0x0D))
+        let object = try #require((try? JSONSerialization.jsonObject(with: line)) as? [String: Any])
+        #expect(Set(object.keys) == ["version", "kind", "credential_id", "code"])
+        #expect(object["version"] as? Int == 1)
+        #expect(object["kind"] as? String == "sign_in_code")
+        #expect(object["code"] as? String == authCode)
+        guard case .signInCode(let id, let decoded) = try LocalHelperMessage.decodeLine(line) else {
+            Issue.record("sign_in_code line returned wrong message kind")
+            return
+        }
+        #expect(id == credentialID && decoded == authCode)
+
+        let atLimit = String(repeating: "a", count: LocalHelperMessage.maxSignInCodeBytes)
+        let overLimit = String(repeating: "a", count: LocalHelperMessage.maxSignInCodeBytes + 1)
+        #expect(LocalHelperMessage.isValidSignInCode(atLimit))
+        #expect(try !LocalHelperMessage.signInCode(credentialID: credentialID, code: atLimit).encodeLine().isEmpty)
+
+        let invalidCodes = [
+            "", "bad\ncode", "bad\rcode", "abc\r\ndef",
+            "bad\u{0000}code", "bad\u{001B}code", "bad\u{007F}code",
+            "bad\u{0085}code", "bad\u{2028}code", "bad\u{2029}code",
+            overLimit,
+        ]
+        for bad in invalidCodes {
+            #expect(!LocalHelperMessage.isValidSignInCode(bad), "\(bad.debugDescription)")
+            #expect(throws: LocalHelperMessage.CodingError.invalidLine) {
+                try LocalHelperMessage.signInCode(credentialID: credentialID, code: bad).encodeLine()
+            }
+        }
+        let jsonInvalidCodes = [
+            #"{"version":1,"kind":"sign_in_code","credential_id":"\#(credentialID)"}"#,
+            #"{"version":1,"kind":"sign_in_code","credential_id":"\#(credentialID)","code":""}"#,
+            #"{"version":1,"kind":"sign_in_code","credential_id":"\#(credentialID)","code":"a\nb"}"#,
+            #"{"version":1,"kind":"sign_in_code","credential_id":"\#(credentialID)","code":"abc\r\ndef"}"#,
+            #"{"version":1,"kind":"sign_in_code","credential_id":"\#(credentialID)","code":"a\u0000b"}"#,
+            #"{"version":1,"kind":"sign_in_code","credential_id":"\#(credentialID)","code":"a\u001Bb"}"#,
+            #"{"version":1,"kind":"sign_in_code","credential_id":"\#(credentialID)","code":"a\u2028b"}"#,
+            #"{"version":1,"kind":"sign_in_code","credential_id":"\#(credentialID)","code":"\#(overLimit)"}"#,
+            #"{"version":2,"kind":"sign_in_code","credential_id":"\#(credentialID)","code":"\#(authCode)"}"#,
+            #"{"version":1,"kind":"sign_in_code","code":"\#(authCode)"}"#,
+            #"{"version":1,"kind":"sign_in_code","credential_id":"\#(credentialID)","code":"\#(authCode)","provider":"gemini"}"#,
+        ]
+        for refused in jsonInvalidCodes {
+            #expect(refuses(Data(refused.utf8)), "\(refused.prefix(120))")
+        }
+
+        let message = LocalHelperMessage.signInCode(credentialID: credentialID, code: authCode)
+        var dumped = ""
+        dump(message, to: &dumped)
+        let children = Mirror(reflecting: message).children.map { String(reflecting: $0.value) }
+        for rendered in [String(describing: message), String(reflecting: message), dumped, children.joined(separator: " ")] {
+            #expect(rendered.contains(credentialID.uuidString) && rendered.contains("sign_in_code"))
+            #expect(!rendered.contains(authCode))
+        }
+    }
+
     @Test("the credentials environment names are spelled as the helper expects")
     func environmentNames() {
         #expect(EnvironmentKeys.tokenStore == "LEVERAGE_TOKEN_STORE")

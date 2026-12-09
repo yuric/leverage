@@ -820,6 +820,21 @@ def agy(argv):
     if argv == ["--version"]:
         print(VERSIONS["agy"])
         return 0
+    if argv == [] and os.environ.get("AGY_CLI_CDE_AUTH_ACTION") == "login":
+        print("\x1b[1mPlease visit the following URL to authorize the application:\x1b[0m\n", flush=True)
+        print("\x1b[34mhttps://accounts.google.com/o/oauth2/auth?client_id=standin\x1b[0m\n", flush=True)
+        print("Enter the authorization code:", flush=True)
+        line = sys.stdin.readline()
+        code = line.strip() if line else ""
+        if not code or code.startswith("invalid"):
+            print(
+                'Authentication failed: failed to exchange authorization code for token: '
+                'oauth2: "invalid_grant" "Malformed auth code."',
+                flush=True,
+            )
+            return 1
+        sign_in("agy")
+        return 0
     prompt = prompt_of(argv, "-p", "--print", "--prompt")
     if prompt is not None:
         directive = directive_for("agy", prompt)

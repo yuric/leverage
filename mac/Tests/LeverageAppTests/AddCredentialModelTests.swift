@@ -335,19 +335,197 @@ struct AddCredentialModelTests {
         #expect(model.signInNote == nil)
     }
 
-    @Test("Gemini says to sign in to Antigravity on this Mac, and that Leverage continues on its own")
-    func geminiNote() async {
+    @Test("Gemini says to finish signing in in browser then paste the authorization code, submits it locally, and clears the field")
+    func geminiNote() async throws {
+        let runtime = FakeAppRuntime()
         let owner = owner(answers: [
             Fixtures.request(requestID, progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1),
+            Fixtures.request(requestID, progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1),
+        ])
+        let model = makeModel(owner, runtime: runtime)
+        await start(model, .gemini)
+        let task = Task { await model.signIn() }
+        #expect(await ShellFixtures.eventually { model.signInNote != nil })
+        #expect(model.signInNote == "Finish signing in to Antigravity in your browser, then paste the authorization code here.")
+        #expect(model.showsSignInCodeInput)
+        #expect(!model.canSubmitSignInCode)
+
+        model.signInCodeInput = "  \n  "
+        #expect(!model.canSubmitSignInCode)
+        model.signInCodeInput = "  4/0AeanS0madeUpCode  "
+        #expect(model.canSubmitSignInCode)
+
+        await model.submitSignInCode()
+        #expect(model.signInCodeInput.isEmpty)
+        #expect(!model.canSubmitSignInCode)
+        #expect(model.signInCodeFailure == nil)
+        let messages = runtime.fakeHelper.messages.value
+        #expect(messages.count == 1)
+        if case .signInCode(let id, let code)? = messages.first {
+            #expect(id == model.currentLoginID && code == "4/0AeanS0madeUpCode")
+        } else {
+            Issue.record("expected .signInCode local message")
+        }
+        model.cancel()
+        await task.value
+        #expect(!model.showsSignInCodeInput)
+    }
+
+    @Test("submitting a sign-in code clears the field even when the helper is not running and shows a failure line")
+    func geminiCodeHelperDown() async {
+        let runtime = FakeAppRuntime()
+        runtime.fakeHelper.sendFailure.value = HelperSendError.notRunning
+        let owner = owner(answers: [
+            Fixtures.request(requestID, progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1),
+        ])
+        let model = makeModel(owner, runtime: runtime)
+        await start(model, .gemini)
+        let task = Task { await model.signIn() }
+        #expect(await ShellFixtures.eventually { model.showsSignInCodeInput })
+        model.signInCodeInput = "4/0AeanS0madeUpCode"
+        await model.submitSignInCode()
+        #expect(model.signInCodeInput.isEmpty)
+        #expect(model.signInCodeFailure == CredentialsCopy.signInCodeHelperDown.text)
+        model.signInCodeInput = "4/0AeanS0edited"
+        #expect(model.signInCodeFailure == nil)
+        model.cancel()
+        await task.value
+    }
+
+    @Test("AddCredentialModel rejects CRLF grapheme clusters, control bytes, Unicode line separators, and >4096 bytes for sign-in code")
+    func geminiCodeInputValidation() async {
+        let owner = owner(answers: [
             Fixtures.request(requestID, progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1),
         ])
         let model = makeModel(owner)
         await start(model, .gemini)
         let task = Task { await model.signIn() }
-        #expect(await ShellFixtures.eventually { model.signInNote != nil })
-        #expect(model.signInNote == "Sign in to Antigravity on this Mac. Leverage continues on its own.")
+        #expect(await ShellFixtures.eventually { model.showsSignInCodeInput })
+
+        let overLimit = String(repeating: "a", count: LocalHelperMessage.maxSignInCodeBytes + 1)
+        for bad in ["", "abc\r\ndef", "\0", "\u{001B}", "\u{007F}", "\u{0085}", "\u{2028}", "\u{2029}", overLimit] {
+            model.signInCodeInput = bad
+            #expect(!model.canSubmitSignInCode, "\(bad.debugDescription)")
+        }
+        model.signInCodeInput = String(repeating: "a", count: LocalHelperMessage.maxSignInCodeBytes)
+        #expect(model.canSubmitSignInCode)
+
         model.cancel()
         await task.value
+    }
+
+    @Test("AddCredentialModel clears paste-code UI and buffer when poll times out, transport errors, or signed_in passes")
+    func geminiCodeClearsOnTimeoutErrorAndSignedInPass() async {
+        let origin = ContinuousClock.now
+        let elapsed = Locked(Duration.zero)
+        let giveUp = Duration.seconds(1)
+        let polls = Locked(0)
+        let waitMore = Locked(false)
+        let timeoutOwner = owner(answers: [])
+        timeoutOwner.script { answers in
+            answers.helperRequest = { id, _, _ in
+                if polls.update({ $0 += 1; return $0 }) == 1 {
+                    return Fixtures.request(
+                        id, state: .pickedUp,
+                        progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1)
+                }
+                while !waitMore.value { try? await Task.sleep(for: .milliseconds(10)) }
+                elapsed.update { $0 += giveUp }
+                return Fixtures.request(
+                    id, state: .pickedUp,
+                    progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1)
+            }
+        }
+        let timedOutModel = AddCredentialModel(
+            api: timeoutOwner, credentialID: credentialID, onAdded: {},
+            timing: .init(
+                waitSeconds: 1, idleDelay: .milliseconds(2), retryDelay: .milliseconds(1),
+                giveUpAfter: giveUp, now: { origin + elapsed.value }),
+            helper: FakeAppRuntime().helper)
+        await start(timedOutModel, .gemini)
+        let timeoutTask = Task { await timedOutModel.signIn() }
+        #expect(await ShellFixtures.eventually { timedOutModel.showsSignInCodeInput })
+        timedOutModel.signInCodeInput = "unsent-code-before-timeout"
+        waitMore.value = true
+        await timeoutTask.value
+        #expect(!timedOutModel.showsSignInCodeInput)
+        #expect(timedOutModel.signInNote == nil)
+        #expect(timedOutModel.signInCodeInput.isEmpty)
+        #expect(timedOutModel.failure != nil)
+
+        // Transport error during poll also clears showsSignInCodeInput, signInNote, and unsent code.
+        let errPolls = Locked(0)
+        let errGate = Locked(false)
+        let errorOwner = owner(answers: [])
+        errorOwner.script { answers in
+            answers.helperRequest = { id, _, _ in
+                if errPolls.update({ $0 += 1; return $0 }) == 1 {
+                    return Fixtures.request(
+                        id, state: .pickedUp,
+                        progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1)
+                }
+                while !errGate.value { try? await Task.sleep(for: .milliseconds(10)) }
+                throw TransportError(code: .serviceUnavailable, message: "temporarily unavailable")
+            }
+        }
+        let errorModel = makeModel(errorOwner)
+        await start(errorModel, .gemini)
+        let errTask = Task { await errorModel.signIn() }
+        #expect(await ShellFixtures.eventually { errorModel.showsSignInCodeInput })
+        errorModel.signInCodeInput = "unsent-code-before-error"
+        errGate.value = true
+        await errTask.value
+        #expect(!errorModel.showsSignInCodeInput)
+        #expect(errorModel.signInNote == nil)
+        #expect(errorModel.signInCodeInput.isEmpty)
+        #expect(errorModel.failure != nil)
+
+        // Historical waitingForSignIn entry followed by passed .signedIn hides paste box immediately.
+        let passPolls = Locked(0)
+        let passGate = Locked(false)
+        let showsBeforeDone = Locked<[Bool]>([])
+        let finishedResponse = passing(3)
+        let passedOwner = owner(answers: [
+            Fixtures.request(
+                requestID, state: .pickedUp,
+                progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1),
+        ])
+        let passBox = Locked<AddCredentialModel?>(nil)
+        passedOwner.script { answers in
+            answers.helperRequest = { id, _, _ in
+                let poll = passPolls.update { $0 += 1; return $0 }
+                let shows = await MainActor.run { passBox.value?.showsSignInCodeInput ?? false }
+                showsBeforeDone.update { $0.append(shows) }
+                switch poll {
+                case 1:
+                    return Fixtures.request(
+                        id, state: .pickedUp,
+                        progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1)
+                case 2:
+                    while !passGate.value { try? await Task.sleep(for: .milliseconds(10)) }
+                    return Fixtures.request(
+                        id, state: .pickedUp,
+                        progress: [
+                            Fixtures.progress(.signedIn, .waitingForSignIn),
+                            Fixtures.progress(.signedIn, .passed),
+                            Fixtures.progress(.testPrompt, .running),
+                        ], updated: 2)
+                default:
+                    return finishedResponse
+                }
+            }
+        }
+        let passModel = makeModel(passedOwner)
+        passBox.update { $0 = passModel }
+        await start(passModel, .gemini)
+        let passTask = Task { await passModel.signIn() }
+        #expect(await ShellFixtures.eventually { passModel.showsSignInCodeInput })
+        passGate.value = true
+        await passTask.value
+        #expect(passModel.step == .done)
+        #expect(showsBeforeDone.value.last == false)
+        #expect(!passModel.showsSignInCodeInput)
+        #expect(passModel.signInNote == nil)
     }
 
     // MARK: install
@@ -1345,20 +1523,30 @@ struct AddCredentialModelTests {
         #expect(model.step == .done)
     }
 
-    @Test("Cancel stops following and does not add")
-    func cancel() async {
+    @Test("Cancel stops following, does not add, and sends cancel_request once without forgetting the credential")
+    func cancel() async throws {
         let added = Locked(0)
+        let runtime = FakeAppRuntime()
         let owner = owner(answers: [Fixtures.request(requestID, progress: [Fixtures.progress(.toolInstalled, .running)], updated: 1)])
-        let model = makeModel(owner, added: added)
+        let model = makeModel(owner, added: added, runtime: runtime)
         await start(model)
         let task = Task { await model.signIn() }
         #expect(await ShellFixtures.eventually { !Fixtures.calls(owner, .getHelperRequest).isEmpty })
+        model.cancel()
         model.cancel()
         await task.value
         let asked = Fixtures.calls(owner, .getHelperRequest).count
         try? await Task.sleep(for: .milliseconds(40))
         #expect(Fixtures.calls(owner, .getHelperRequest).count == asked)
         #expect(added.value == 0)
+        #expect(await ShellFixtures.eventually { !runtime.fakeHelper.messages.value.isEmpty })
+        let messages = runtime.fakeHelper.messages.value
+        #expect(messages.count == 1)
+        if case .cancelRequest(let id)? = messages.first {
+            #expect(id == requestID)
+        } else {
+            Issue.record("expected .cancelRequest")
+        }
     }
 
     // MARK: API tokens
@@ -1834,6 +2022,16 @@ struct AddCredentialModelTests {
         #expect(draw(asking, false))
         asking.cancel()
         await task.value
+
+        let gemini = makeModel(owner(answers: [
+            Fixtures.request(requestID, progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1)
+        ]))
+        await start(gemini, .gemini)
+        let pasteTask = Task { await gemini.signIn() }
+        #expect(await ShellFixtures.eventually { gemini.showsSignInCodeInput })
+        #expect(draw(gemini, false))
+        gemini.cancel()
+        await pasteTask.value
     }
 
     @Test("HelperRequest postSignInFailureDetail keeps test_prompt and token_works details, prefers result over progress, and drops pre-sign-in or blank details")

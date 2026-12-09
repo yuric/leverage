@@ -7,9 +7,12 @@ Instructions for AI coding agents working in this repository. Follows the
 
 - Read [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) for current milestone
   status, active delegated runs, and items waiting on the owner.
-- Use the local code graph before broad file scans (`python3 -I
-  scripts/code_graph.py summary`, `trace-op`, `trace-req`, `impact`,
-  `changed-impact`; see the [code-graph skill](.agents/skills/code-graph/SKILL.md)).
+- Use the local code graph before broad file scans (native
+  `leverage-code-graph` MCP tools via `.mcp.json` / `opencode.json` /
+  `.cursor/mcp.json` / `.vscode/mcp.json`, or `python3 -I mcp/code-graph/cli.py
+  summary`, `trace-op`, `trace-req`, `impact`, `changed-impact`; see
+  [mcp/code-graph/README.md](mcp/code-graph/README.md) and the
+  [code-graph skill](.agents/skills/code-graph/SKILL.md)).
 - Keep this file short and invariant-only. Do not add feature summaries,
   progress logs, or script inventories here: status belongs in
   [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md), full build/test commands in
@@ -101,7 +104,8 @@ python3 -I scripts/changelog.py --check --base origin/main  # changelog.d/ fragm
 python3 -I scripts/check_registry.py                        # PRD lists vs registry
 python3 -I scripts/check_contract_tables.py                 # PRD tables vs contract
 python3 -I scripts/generate_swift_contract.py --check       # generated contract files current
-python3 -I scripts/test_code_graph.py                       # local code graph self-tests
+python3 -I mcp/code-graph/tests/test_code_graph.py          # local code graph engine tests
+python3 -I mcp/code-graph/tests/test_mcp_server.py          # code graph MCP server & config parity tests
 ```
 
 After changing any `api/contract/` file that feeds the generator (registry,

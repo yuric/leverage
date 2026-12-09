@@ -461,4 +461,69 @@ struct CredentialCleanupTests {
         await runtime.shutdown()
         _ = await loop.value
     }
+
+    @Test("cancelRequest terminates active login work and removes temp add state without forgetting credential")
+    func cancelRequestStopsWorkWithoutForgettingCredential() async throws {
+        let rig = try HelperRig()
+        let tool = rig.tools.tool("claude")
+        let standIn = try String(contentsOf: tool, encoding: .utf8)
+        let credential = UUID()
+        let held = """
+            #!/bin/sh
+            if [ "$1" = auth ] && [ "$2" = login ]; then
+                echo "$$" > "$CLAUDE_CONFIG_DIR/window-pid"
+                exec /bin/sleep 120
+            fi
+            \(standIn)
+            """
+        try held.write(to: tool, atomically: false, encoding: .utf8)
+        let runtime = HelperRuntime(api: rig.api, settings: rig.settings, timings: fastTimings, log: quietLog,
+                                    prober: StandInPrompt())
+        let first = helperRequest(.runAddChecks, credential: credential, params: .init(provider: .claude, credentialKind: .login))
+        let reported = Locked<[UUID: HelperRequestResult]>([:])
+        let queue = RequestLoopTests.Queue([.success(first)])
+        rig.api.script {
+            $0.next = { _ in try await queue.next() }
+            $0.reportRequestResult = { id, result, key in
+                reported.update { $0[id] = result }
+                return .completed(.object([:]), key: key.value, command: .reportRequestResult)
+            }
+        }
+        let loop = Task { await runtime.run() }
+        defer { loop.cancel() }
+
+        func windowPID() -> Int32? {
+            guard let folder = rig.folders.existing(for: credential),
+                  let text = try? String(contentsOf: folder.appendingPathComponent("window-pid"), encoding: .utf8)
+            else { return nil }
+            return Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        #expect(await eventually { windowPID() != nil })
+        let pid = try #require(windowPID())
+
+        // Deliver .cancel_request over LocalChannel just like App Cancel does.
+        let pipe = Pipe()
+        var line = try LocalHelperMessage.cancelRequest(requestID: first.id).encodeLine()
+        line.append(0x0A)
+        try pipe.fileHandleForWriting.write(contentsOf: line)
+        try pipe.fileHandleForWriting.close()
+        await LocalChannel(cleanup: runtime.cleanup, log: quietLog).run(input: pipe.fileHandleForReading)
+
+        #expect(!isAlive(pid))
+        #expect(await eventually { reported.value[first.id] != nil })
+        #expect(reported.value[first.id]?.outcome == .failed)
+        #expect(rig.folders.existing(for: credential) == nil, "cancelled Add cleans up its fresh folder")
+        #expect(!runtime.cleanup.requests.isForgotten(credential), "Cancel must leave credential eligible for Retry/Resume")
+
+        // Restoring normal claude stand-in: a subsequent Add for the same credential succeeds cleanly!
+        try standIn.write(to: tool, atomically: false, encoding: .utf8)
+        let second = helperRequest(.runAddChecks, credential: credential, params: .init(provider: .claude, credentialKind: .login))
+        let retryQueue = RequestLoopTests.Queue([.success(second)])
+        rig.api.script { $0.next = { _ in try await retryQueue.next() } }
+        #expect(await eventually { reported.value[second.id] != nil })
+        #expect(reported.value[second.id]?.outcome == .finished)
+
+        await runtime.shutdown()
+        _ = await loop.value
+    }
 }

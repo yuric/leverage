@@ -10,20 +10,20 @@ Derived index lives in gitignored `.code-graph/graph.sqlite` and refreshes
 automatically when tracked files change.
 
 Usage:
-  python3 -I scripts/code_graph.py build [--force]
-  python3 -I scripts/code_graph.py status [--json]
-  python3 -I scripts/code_graph.py summary [--json]
-  python3 -I scripts/code_graph.py search <query> [--kind KIND] [--unit UNIT] [--limit N] [--json]
-  python3 -I scripts/code_graph.py inspect <target> [--json]
-  python3 -I scripts/code_graph.py neighbors <target> [--depth N] [--direction both|in|out] [--edge-kind KIND] [--json]
-  python3 -I scripts/code_graph.py impact <target> [--depth N] [--json]
-  python3 -I scripts/code_graph.py changed-impact [--base REV] [--depth N] [--json]
-  python3 -I scripts/code_graph.py trace-op <operation_id_or_path> [--json]
-  python3 -I scripts/code_graph.py trace-req <FR-xxx|NFR-xxx|HA-xx> [--json]
-  python3 -I scripts/code_graph.py trace-event <event.type> [--json]
-  python3 -I scripts/code_graph.py trace-table <table_name> [--json]
-  python3 -I scripts/code_graph.py path <source> <target> [--max-depth N] [--json]
-  python3 -I scripts/code_graph.py unit-deps [--unit UNIT] [--json]
+  python3 -I mcp/code-graph/cli.py build [--force]
+  python3 -I mcp/code-graph/cli.py status [--json]
+  python3 -I mcp/code-graph/cli.py summary [--json]
+  python3 -I mcp/code-graph/cli.py search <query> [--kind KIND] [--unit UNIT] [--limit N] [--json]
+  python3 -I mcp/code-graph/cli.py inspect <target> [--json]
+  python3 -I mcp/code-graph/cli.py neighbors <target> [--depth N] [--direction both|in|out] [--edge-kind KIND] [--json]
+  python3 -I mcp/code-graph/cli.py impact <target> [--depth N] [--json]
+  python3 -I mcp/code-graph/cli.py changed-impact [--base REV] [--depth N] [--json]
+  python3 -I mcp/code-graph/cli.py trace-op <operation_id_or_path> [--json]
+  python3 -I mcp/code-graph/cli.py trace-req <FR-xxx|NFR-xxx|HA-xx> [--json]
+  python3 -I mcp/code-graph/cli.py trace-event <event.type> [--json]
+  python3 -I mcp/code-graph/cli.py trace-table <table_name> [--json]
+  python3 -I mcp/code-graph/cli.py path <source> <target> [--max-depth N] [--json]
+  python3 -I mcp/code-graph/cli.py unit-deps [--unit UNIT] [--json]
 
 Standard library and git only.
 """
@@ -67,7 +67,7 @@ try:
 except ImportError:  # pragma: no cover
     fcntl = None
 
-SCHEMA_VERSION = "3"
+SCHEMA_VERSION = "4"
 GRAPH_MAGIC = "leverage-code-graph"
 GRAPH_APP_ID = 0x4C564347  # ASCII "LVCG" stored in SQLite header bytes [68:72]
 GRAPH_APP_ID_BYTES = b"LVCG"
@@ -414,13 +414,17 @@ def detect_role(rel_path):
         return "eval"
     if norm_path.startswith(".github/"):
         return "ci"
-    if norm_path.startswith(".agents/") or norm_path in ("AGENTS.md", "CLAUDE.md"):
+    if (
+        norm_path.startswith((".agents/", ".cursor/", ".vscode/"))
+        or norm_path in ("AGENTS.md", "CLAUDE.md", ".mcp.json", "opencode.json")
+    ):
         return "agent"
     if norm_path in ("api/db/structure.sql", "accounts/db/schema.rb") or "/db/migrate/" in norm_path:
         return "schema"
     name = PurePosixPath(norm_path).name
     if (
         "/test/" in norm_path
+        or "/tests/" in norm_path
         or "/Tests/" in norm_path
         or name.endswith("_test.rb")
         or name.endswith("Tests.swift")
@@ -428,6 +432,8 @@ def detect_role(rel_path):
         or ".test." in name
     ):
         return "test"
+    if norm_path.startswith("mcp/"):
+        return "doc" if name.endswith(".md") else "mcp"
     if norm_path.startswith("scripts/"):
         return "script"
     if norm_path.startswith("marketing-page/"):
@@ -1586,6 +1592,58 @@ def swift_blanked_lines(text):
     return "".join(out).split("\n")
 
 
+def _ruby_non_rescue_code(text):
+    """Strip Ruby `#` comments, string literals, and `rescue` lines for safe `Model =>` matching."""
+    out_lines = []
+    for raw_line in text.splitlines():
+        if re.match(r"^\s*rescue\b", raw_line):
+            continue
+        buf = []
+        i = 0
+        n = len(raw_line)
+        while i < n:
+            ch = raw_line[i]
+            if ch == "#":
+                break
+            if ch in ("'", '"'):
+                quote = ch
+                i += 1
+                while i < n:
+                    if raw_line[i] == "\\" and i + 1 < n:
+                        i += 2
+                        continue
+                    if raw_line[i] == quote:
+                        i += 1
+                        break
+                    i += 1
+                buf.append(" ")
+                continue
+            buf.append(ch)
+            i += 1
+        out_lines.append("".join(buf))
+    return "\n".join(out_lines)
+
+
+def _allowed_op_tags_for_swift(unit, norm_rel):
+    """Return registry operation tags compatible with a Swift file for indirect op inference."""
+    base = PurePosixPath(norm_rel).name
+    if base.startswith("HostingClient"):
+        return set()
+    if base in ("OwnerClient.swift", "OwnerAPI.swift", "BoardWorkspaceClient.swift", "FakeOwnerAPI.swift"):
+        return {"owner", "infrastructure"}
+    if base in ("AgentClient.swift", "AgentAPI.swift", "FakeAgentAPI.swift"):
+        return {"agent", "infrastructure"}
+    if base in ("HelperClient.swift", "HelperAPI.swift"):
+        return {"helper", "infrastructure"}
+    if unit in ("LeverageApp", "LeverageAppServices", "LeverageAppTests"):
+        return {"owner", "infrastructure"}
+    if unit in ("LeverageRunner", "LeverageMCP", "LeverageRunnerTests", "LeverageMCPTests"):
+        return {"agent", "infrastructure"}
+    if unit in ("LeverageHelper", "LeverageHelperTests"):
+        return {"helper", "infrastructure"}
+    return {"owner", "agent", "helper", "infrastructure"}
+
+
 def markdown_section(text, heading, level=2):
     prefix = "#" * level + " "
     lines = text.splitlines()
@@ -1725,12 +1783,17 @@ class GraphBuilder:
             return found
         if norm_path.startswith("mac/Tests/StandIns/"):
             return "stand-ins"
+        if norm_path.startswith("mcp/code-graph/"):
+            return "mcp-code-graph"
         if norm_path.startswith("changelog.d/"):
             return "changelog"
         first = norm_path.split("/", 1)[0]
-        if first in ("scripts", "docs", "infra", "evals", "marketing-page"):
+        if first in ("scripts", "docs", "infra", "evals", "marketing-page", "mcp"):
             return first
-        if first in (".github", ".agents", ".claude"):
+        if first in (".github", ".agents", ".claude", ".cursor", ".vscode") or norm_path in (
+            ".mcp.json",
+            "opencode.json",
+        ):
             return "repo-tooling"
         return "root"
 
@@ -1777,7 +1840,20 @@ class GraphBuilder:
                     self.add_edge(f"unit:{unit}", f"unit:{target}", "may_import", file=arch_rel)
 
         # Repo areas outside the declared Swift/Ruby units
-        for area in ("contract", "scripts", "docs", "infra", "evals", "marketing-page", "stand-ins", "changelog", "repo-tooling", "root"):
+        for area in (
+            "contract",
+            "scripts",
+            "mcp",
+            "mcp-code-graph",
+            "docs",
+            "infra",
+            "evals",
+            "marketing-page",
+            "stand-ins",
+            "changelog",
+            "repo-tooling",
+            "root",
+        ):
             self.add_node(
                 f"unit:{area}",
                 "unit",
@@ -2090,7 +2166,21 @@ class GraphBuilder:
         if oa_text:
             try:
                 oa = json.loads(oa_text)
-                schemas = oa.get("components", {}).get("schemas", {})
+                if not isinstance(oa, dict):
+                    oa = {}
+                components = oa.get("components")
+                if not isinstance(components, dict):
+                    components = {}
+                raw_schemas = components.get("schemas")
+                schemas = raw_schemas if isinstance(raw_schemas, dict) else {}
+                raw_responses = components.get("responses")
+                responses = raw_responses if isinstance(raw_responses, dict) else {}
+                response_schemas = {}
+                for resp_name, resp_obj in responses.items():
+                    if isinstance(resp_obj, dict):
+                        response_schemas[resp_name] = {
+                            ref for ref in self._find_json_refs(resp_obj) if ref in schemas
+                        }
                 for schema_name, schema_obj in schemas.items():
                     self.add_node(
                         f"schema:{schema_name}",
@@ -2104,22 +2194,38 @@ class GraphBuilder:
                     for ref in self._find_json_refs(schema_obj):
                         if ref in schemas:
                             self.add_edge(f"schema:{schema_name}", f"schema:{ref}", "references_schema", file=oa_rel)
-                for path_str, methods in oa.get("paths", {}).items():
+                raw_paths = oa.get("paths")
+                paths = raw_paths if isinstance(raw_paths, dict) else {}
+                for path_str, methods in paths.items():
                     if not isinstance(methods, dict):
                         continue
                     for http_method, op_obj in methods.items():
                         if not isinstance(op_obj, dict):
                             continue
                         op_id = op_obj.get("operationId")
-                        if not op_id:
+                        if not isinstance(op_id, str) or not op_id:
                             continue
                         op_node = f"op:{op_id}"
                         summary = (op_obj.get("summary") or op_obj.get("description") or "").strip().splitlines()
                         if summary and op_node in self.nodes:
                             self.nodes[op_node]["metadata"]["openapi_summary"] = summary[0][:200]
-                        for ref in self._find_json_refs(op_obj):
-                            if ref in schemas:
-                                self.add_edge(op_node, f"schema:{ref}", "uses_schema", file=oa_rel)
+                        direct_refs = {ref for ref in self._find_json_refs(op_obj) if ref in schemas}
+                        for ref in direct_refs:
+                            self.add_edge(op_node, f"schema:{ref}", "uses_schema", file=oa_rel)
+                        resp_by_schema = collections.defaultdict(set)
+                        for resp_ref in self._find_json_refs(op_obj, prefix="#/components/responses/"):
+                            for ref in response_schemas.get(resp_ref, ()):
+                                if ref not in direct_refs:
+                                    resp_by_schema[ref].add(resp_ref)
+                        for ref, resp_names in sorted(resp_by_schema.items()):
+                            self.add_edge(
+                                op_node,
+                                f"schema:{ref}",
+                                "uses_schema",
+                                file=oa_rel,
+                                discriminator="response_component",
+                                metadata={"via": "response_component", "responses": sorted(resp_names)},
+                            )
             except json.JSONDecodeError:
                 pass
 
@@ -2207,22 +2313,80 @@ class GraphBuilder:
                         for prov in providers_by_wire_family.get(wf, []):
                             self.add_edge(f"harness:{hid}", f"provider:{prov}", "accepts_provider", file=rel)
 
-        # Generated Swift contract files
+        # Golden contract traces (api/contract/traces/*.json)
+        for rel in tracked:
+            if rel.startswith("api/contract/traces/") and rel.endswith(".json"):
+                text = self._read_repo_file(rel)
+                if not text:
+                    continue
+                try:
+                    trace = json.loads(text)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(trace, dict):
+                    continue
+                trace_node = f"file:{rel}"
+                raw_cmds = trace.get("commands")
+                if not isinstance(raw_cmds, list):
+                    raw_cmds = []
+                for step in raw_cmds:
+                    if not isinstance(step, dict):
+                        continue
+                    cmd_name = step.get("command")
+                    if isinstance(cmd_name, str) and cmd_name in self.known_commands:
+                        self.add_edge(trace_node, f"command:{cmd_name}", "references_command", file=rel)
+                    op_name = step.get("operation_id")
+                    if isinstance(op_name, str) and op_name in self.known_operations:
+                        self.add_edge(trace_node, f"op:{op_name}", "references_operation", file=rel)
+                    expect = step.get("expect")
+                    if isinstance(expect, dict):
+                        raw_events = expect.get("events")
+                        if isinstance(raw_events, list):
+                            for ev in raw_events:
+                                if isinstance(ev, dict):
+                                    ev_type = ev.get("type")
+                                    if isinstance(ev_type, str) and ev_type in self.known_events:
+                                        self.add_edge(trace_node, f"event:{ev_type}", "references_event", file=rel)
+
+        # Generated Swift contract files & their exact contract spec inputs
         gen_script = "scripts/generate_swift_contract.py"
         if self._is_repo_file(gen_script):
+            prov_and_harness = [
+                rel for rel in tracked
+                if (rel.startswith("api/contract/providers/") or rel.startswith("api/contract/harnesses/"))
+                and rel.endswith(".json")
+            ]
+            gen_inputs = {
+                "mac/Sources/LeverageKit/Generated/Contract.swift": [
+                    reg_rel, oa_rel, "api/contract/hooks.json", "api/contract/readers.json", *prov_and_harness
+                ],
+                "mac/Sources/LeverageKit/Generated/AgentTools.swift": [
+                    reg_rel, oa_rel, "api/contract/roles.json"
+                ],
+                "mac/Sources/LeverageKit/Generated/GatedAgentTools.swift": [
+                    reg_rel, oa_rel, "api/contract/roles.json"
+                ],
+                "mac/Sources/LeverageKit/Generated/ModelCatalog.swift": [
+                    "api/contract/models.json", reg_rel, *prov_and_harness
+                ],
+                "mac/Tests/StandIns/providers.json": [reg_rel, *prov_and_harness],
+            }
             for rel in tracked:
                 if rel.startswith("mac/Sources/LeverageKit/Generated/") or rel == "mac/Tests/StandIns/providers.json":
                     self.add_edge(f"file:{gen_script}", f"file:{rel}", "generates", file=gen_script)
-                    self.add_edge(f"file:{reg_rel}", f"file:{rel}", "generates", file=gen_script)
+                    inputs = gen_inputs.get(rel, [reg_rel])
+                    for src_rel in inputs:
+                        if self._is_repo_file(src_rel):
+                            self.add_edge(f"file:{src_rel}", f"file:{rel}", "generates", file=gen_script)
 
-    def _find_json_refs(self, obj):
+    def _find_json_refs(self, obj, prefix="#/components/schemas/"):
         refs = set()
         stack = [obj]
         while stack:
             cur = stack.pop()
             if isinstance(cur, dict):
                 ref = cur.get("$ref")
-                if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
+                if isinstance(ref, str) and ref.startswith(prefix):
                     refs.add(ref.rsplit("/", 1)[-1])
                 stack.extend(cur.values())
             elif isinstance(cur, list):
@@ -2682,14 +2846,18 @@ class GraphBuilder:
 
         # Table references via ActiveRecord model names in transitions/reads/lib
         if role == "source" and not is_model:
+            non_rescue_code = _ruby_non_rescue_code(text)
             for (svc, tname), tid in self.known_tables.items():
                 if svc != service:
                     continue
                 model_cls = snake_to_pascal(singularize_simple(tname))
-                if len(model_cls) >= 3 and re.search(
-                    rf"\b{re.escape(model_cls)}\.(?:where|find|find_by|create|insert|update|delete|destroy|lock|joins|select|exists\?|count|order|first|last|all|pluck|upsert|includes|new)\b",
+                if len(model_cls) < 3:
+                    continue
+                esc = re.escape(model_cls)
+                if re.search(
+                    rf"\b{esc}\.(?:(?:where|find|find_by|create|insert|update|delete|destroy|lock|joins|select|count|order|first|last|all|pluck|upsert|includes|new)\b|exists\?(?!\w))",
                     text,
-                ):
+                ) or re.search(rf"(?<!\w::)\b{esc}\s*=>", non_rescue_code):
                     self.add_edge(file_node, tid, "references_table", file=rel)
 
     def _extract_swift(self, file_node, rel, text, unit, role):
@@ -2789,14 +2957,57 @@ class GraphBuilder:
             while type_stack and brace_depth < type_stack[-1][0]:
                 type_stack.pop()
 
-        # Also catch explicit Operation.<case> or multi-line transport.command(\n .opName)
+        # Also catch explicit Operation.<case>, ToolRequest(operation: .<case>), multi-line
+        # transport calls, and caller-scoped downstream Swift client calls (api.heartbeatTask(...))
         norm_rel = _strip_non_utf8_prefix(rel)
         if not norm_rel.startswith("mac/Sources/LeverageKit/Generated/"):
             joined_blanked = "\n".join(blanked)
-            for m_op in re.finditer(r"(?:Operation|command|read)\s*\(\s*\.([a-z][A-Za-z0-9]*)\b", joined_blanked):
-                op_id = self.camel_to_op.get(m_op.group(1))
+            direct_ops = set()
+            for m_op in re.finditer(
+                r"(?:Operation|command|read)\s*\(\s*\.([a-z][A-Za-z0-9]*)\b|\boperation\s*:\s*\.([a-z][A-Za-z0-9]*)\b",
+                joined_blanked,
+            ):
+                tok = m_op.group(1) or m_op.group(2)
+                op_id = self.camel_to_op.get(tok)
                 if op_id:
+                    direct_ops.add(op_id)
                     self.add_edge(file_node, f"op:{op_id}", "calls_operation", file=rel)
+
+            allowed_tags = _allowed_op_tags_for_swift(unit, norm_rel)
+
+            def _op_tag_allowed(op_id):
+                if not allowed_tags:
+                    return False
+                op_meta = self.known_operations.get(op_id) or {}
+                tag = op_meta.get("tag")
+                return (tag is None) or (tag in allowed_tags)
+
+            # In MCP/Kit files and test files referencing HTTP/MCP contract types, bare
+            # enum-case checks (e.g. case .heartbeatTask, == .heartbeatTask) directly
+            # reference ContractOperation cases when compatible with the unit's caller tag.
+            has_contract_op_context = bool(
+                re.search(
+                    r"\b(?:ContractOperation|HTTPTransport|AgentClient|OwnerClient|ToolRequest|ToolCatalog|HeldWork|AgentTools|FakeAgentAPI|FakeOwnerAPI|RunnerTestHarness|BuilderFlow)\b",
+                    joined_blanked,
+                )
+            )
+            if unit in ("LeverageMCP", "LeverageKit") or (role == "test" and has_contract_op_context):
+                for m_ev in SWIFT_ENUM_CASE_RE.finditer(joined_blanked):
+                    op_id = self.camel_to_op.get(m_ev.group(1))
+                    if op_id and op_id not in direct_ops and _op_tag_allowed(op_id):
+                        edge_kind = "calls_operation" if unit == "LeverageMCP" else "uses_operation"
+                        self.add_edge(file_node, f"op:{op_id}", edge_kind, file=rel)
+
+            # Downstream Swift client method calls & protocol declarations (e.g. api.heartbeatTask(...)).
+            # Concrete LeverageKit transport clients (which call transport.command/read directly)
+            # already emit exact calls_operation edges, so skip heuristic method-name matching on them
+            # (prevents e.g. OwnerClient.addComment -> add_task_comment from matching agent op add_comment).
+            is_concrete_transport_client = (unit == "LeverageKit" and bool(direct_ops))
+            if allowed_tags and not is_concrete_transport_client:
+                for m_call in re.finditer(r"(?:(?<=\.)|\bfunc\s+)([a-z][A-Za-z0-9]*)\s*\(", joined_blanked):
+                    op_id = self.camel_to_op.get(m_call.group(1))
+                    if op_id and op_id not in direct_ops and _op_tag_allowed(op_id):
+                        self.add_edge(file_node, f"op:{op_id}", "uses_operation", file=rel)
             # Detect event string literals in Swift (e.g. "task.claimed")
             for ev in RUBY_EVENT_STR_RE.findall(text):
                 if ev in self.known_events:
@@ -3002,6 +3213,18 @@ class GraphBuilder:
                 base = _sibling_graph_path(rel, lambda nb: nb[len(b"test_"):])
                 if base:
                     candidates.append(base)
+                # Package-scoped tests under mcp/<pkg>/tests/test_*.py -> mcp/<pkg>/**/*.py
+                if raw_rel.startswith(b"mcp/") and b"/tests/" in raw_rel:
+                    pkg_prefix_b = raw_rel.split(b"/tests/", 1)[0] + b"/"
+                    for other_rel in tracked:
+                        other_raw = _decode_repo_rel_path(other_rel)
+                        if (
+                            other_raw
+                            and other_raw.startswith(pkg_prefix_b)
+                            and other_raw.endswith(b".py")
+                            and b"/tests/" not in other_raw
+                        ):
+                            candidates.append(other_rel)
             # Shell: scripts/test_foo.sh -> scripts/foo.sh or scripts/foo.py
             if name_bytes.startswith(b"test_") and name_bytes.endswith(b".sh"):
                 cand_sh = _sibling_graph_path(rel, lambda nb: nb[len(b"test_"):-3] + b".sh")
@@ -5782,7 +6005,7 @@ class CodeGraphQuery:
             add_rows(like_rows)
         return results
 
-    def resolve_target(self, target, preferred_kinds=None):
+    def resolve_target(self, target, preferred_kinds=None, allow_fuzzy=True):
         """Resolve a user/agent string (ID, path, op, req, symbol) to matching node IDs."""
         if not isinstance(target, str) or not target:
             return []
@@ -5866,6 +6089,9 @@ class CodeGraphQuery:
                 if op_rows:
                     return [r["id"] for r in op_rows]
 
+            if not allow_fuzzy:
+                return []
+
             # Fallback: top search hit (skip when query exceeds distinct-term cap)
             try:
                 hits = self.search(t, limit=5)
@@ -5875,9 +6101,9 @@ class CodeGraphQuery:
                 hits.sort(key=lambda n: 0 if n["kind"] in preferred_kinds else 1)
             return [h["id"] for h in hits[:1]]
 
-    def inspect(self, target):
+    def inspect(self, target, allow_fuzzy=True):
         with self._read_snapshot():
-            ids = self.resolve_target(target)
+            ids = self.resolve_target(target) if allow_fuzzy else self.resolve_target(target, allow_fuzzy=False)
             if not ids:
                 try:
                     suggestions = [n["id"] for n in self.search(target, limit=5)]
@@ -6308,6 +6534,15 @@ class CodeGraphQuery:
                         cands.append(f"file:{test_py}")
                     if test_sh:
                         cands.append(f"file:{test_sh}")
+                    if raw.startswith(b"mcp/"):
+                        parts = raw.split(b"/")
+                        if len(parts) >= 3:
+                            pkg_tests_prefix = f"file:{_encode_git_path(parts[0] + b'/' + parts[1] + b'/tests/test_')}"
+                            for r in self.conn.execute(
+                                "SELECT id FROM nodes WHERE kind = 'file' AND id LIKE ? ESCAPE '\\'",
+                                (f"{_escape_like(pkg_tests_prefix)}%.py",),
+                            ):
+                                cands.append(r["id"])
                 elif name_bytes.endswith(b".sh") and not name_bytes.startswith(b"test_"):
                     test_sh = _sibling_graph_path(rel, lambda nb: b"test_" + nb)
                     if test_sh:
@@ -6339,9 +6574,13 @@ class CodeGraphQuery:
             out["deleted_files"] = deleted_files
         return out
 
-    def trace_operation(self, target):
+    def trace_operation(self, target, allow_fuzzy=True):
         with self._read_snapshot():
-            ids = self.resolve_target(target, preferred_kinds={"operation"})
+            ids = (
+                self.resolve_target(target, preferred_kinds={"operation"})
+                if allow_fuzzy
+                else self.resolve_target(target, preferred_kinds={"operation"}, allow_fuzzy=False)
+            )
             op_id = next((i for i in ids if i.startswith("op:")), None)
             if not op_id:
                 return {"found": False, "target": target}
@@ -6396,25 +6635,91 @@ class CodeGraphQuery:
                     ):
                         tables.add(r["dst"])
 
-            schemas = [r["dst"] for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'uses_schema'", (op_id,))]
-            swift_callers = [r["src"] for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'calls_operation'", (op_id,))]
+            direct_schemas = set()
+            response_component_schemas = set()
+            for r in self.conn.execute(
+                "SELECT dst, metadata_json FROM edges WHERE src = ? AND kind = 'uses_schema'",
+                (op_id,),
+            ):
+                meta = json.loads(r["metadata_json"] or "{}")
+                if meta.get("via") == "response_component":
+                    response_component_schemas.add(r["dst"])
+                else:
+                    direct_schemas.add(r["dst"])
+            # BFS nested component schemas (e.g. HeartbeatTaskCompleted -> HeartbeatResult, CommandName)
+            transitive_schemas = set(response_component_schemas - direct_schemas)
+            schema_queue = collections.deque(direct_schemas | response_component_schemas)
+            seen_schemas = set(direct_schemas | response_component_schemas)
+            while schema_queue:
+                sc = schema_queue.popleft()
+                for r in self.conn.execute(
+                    "SELECT dst FROM edges WHERE src = ? AND kind = 'references_schema'",
+                    (sc,),
+                ):
+                    dst = r["dst"]
+                    if dst not in seen_schemas:
+                        seen_schemas.add(dst)
+                        if dst not in direct_schemas:
+                            transitive_schemas.add(dst)
+                        schema_queue.append(dst)
 
-            # Requirements and tests touching the controllers, entries, or callers
+            # Separate direct Swift transport callers, downstream Swift callers, and direct op tests
+            swift_callers = set()
+            downstream_swift = set()
+            direct_op_tests = set()
+            for r in self.conn.execute(
+                "SELECT e.src, e.kind, f.role, f.path FROM edges e "
+                "LEFT JOIN files f ON ('file:' || f.path) = e.src "
+                "WHERE e.dst = ? AND e.kind IN ('calls_operation', 'uses_operation')",
+                (op_id,),
+            ):
+                src = r["src"]
+                role = r["role"]
+                fpath = r["path"] or ""
+                if role == "test":
+                    direct_op_tests.add(src)
+                elif fpath.endswith(".swift"):
+                    if r["kind"] == "calls_operation":
+                        swift_callers.add(src)
+                    else:
+                        downstream_swift.add(src)
+            downstream_swift -= swift_callers
+
+            # Requirements and tests touching controllers, entries, or callers.
+            # Skip generic file-level test fan-out on high-degree Swift client facades
+            # (e.g. AgentClient/OwnerClient with many unrelated tests); tests targeting
+            # this specific operation are already collected via direct_op_tests.
             related_files = set()
-            for nid in list(handlers) + list(entries) + swift_callers:
+            for nid in list(handlers) + list(entries) + list(swift_callers) + list(downstream_swift):
                 row = self.conn.execute("SELECT file FROM nodes WHERE id = ?", (nid,)).fetchone()
                 if row and row["file"]:
                     related_files.add(f"file:{row['file']}")
             reqs = set()
-            tests = set()
-            for rf in related_files:
+            tests = set(direct_op_tests)
+            skipped_hub_tests = []
+            for rf in sorted(related_files):
                 for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'cites_requirement'", (rf,)):
                     reqs.add(r["dst"])
-                for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'tests'", (rf,)):
-                    tests.add(r["src"])
+                rf_tests = [
+                    r["src"]
+                    for r in self.conn.execute("SELECT src FROM edges WHERE dst = ? AND kind = 'tests'", (rf,))
+                ]
+                is_swift_hub = (
+                    rf.endswith(".swift")
+                    and (rf in swift_callers or rf in downstream_swift)
+                    and len(rf_tests) > 6
+                )
+                if not is_swift_hub:
+                    tests.update(rf_tests)
+                elif rf_tests:
+                    skipped_hub_tests.append(sorted(rf_tests))
                 f_row = self.conn.execute("SELECT role, path FROM files WHERE path = ?", (rf.removeprefix("file:"),)).fetchone()
                 if f_row and f_row["role"] == "test":
                     tests.add(rf)
+            # Fallback if skipping Swift hubs left an operation (e.g. get_health) with zero tests
+            if not tests and skipped_hub_tests:
+                skipped_hub_tests.sort(key=lambda xs: (len(xs), xs))
+                tests.update(skipped_hub_tests[0])
 
         return {
             "found": True,
@@ -6427,15 +6732,21 @@ class CodeGraphQuery:
             "hooks": sorted(hooks),
             "holds": [{"kind": k, "hold": h} for k, h in sorted(holds)],
             "tables": sorted(tables),
-            "schemas": sorted(schemas),
+            "schemas": sorted(direct_schemas),
+            "transitive_schemas": sorted(transitive_schemas),
             "swift_callers": sorted(swift_callers),
+            "downstream_swift_callers": sorted(downstream_swift),
             "requirements": sorted(reqs),
             "tests": sorted(tests),
         }
 
-    def trace_requirement(self, req):
+    def trace_requirement(self, req, allow_fuzzy=True):
         with self._read_snapshot():
-            ids = self.resolve_target(req, preferred_kinds={"requirement"})
+            ids = (
+                self.resolve_target(req, preferred_kinds={"requirement"})
+                if allow_fuzzy
+                else self.resolve_target(req, preferred_kinds={"requirement"}, allow_fuzzy=False)
+            )
             req_id = next((i for i in ids if i.startswith("req:")), None)
             if not req_id:
                 return {"found": False, "target": req}
@@ -6446,6 +6757,8 @@ class CodeGraphQuery:
             by_unit = collections.defaultdict(list)
             tests = []
             adrs = []
+            cited_source_file_ids = []
+            already_cited = set()
             for r in self.conn.execute(
                 "SELECT n.id, n.kind, n.qualified_name, n.file, n.unit, n.metadata_json "
                 "FROM edges e JOIN nodes n ON n.id = e.src WHERE e.dst = ? AND e.kind = 'cites_requirement' "
@@ -6454,23 +6767,57 @@ class CodeGraphQuery:
             ):
                 meta = json.loads(r["metadata_json"] or "{}")
                 role = meta.get("role")
+                already_cited.add(r["qualified_name"])
                 if role == "adr":
                     adrs.append(r["qualified_name"])
                 elif role == "test":
                     tests.append(r["qualified_name"])
                 else:
                     by_unit[r["unit"] or "other"].append(r["qualified_name"])
+                    if r["kind"] == "file" and role in ("source", "script", "mcp"):
+                        cited_source_file_ids.append(r["id"])
+
+            # 1-hop untagged dependents and tests of non-hub cited source files
+            related_untagged_files = set()
+            related_untagged_tests = set()
+            for src_id in cited_source_file_ids:
+                in_deg = self.conn.execute(
+                    "SELECT COUNT(*) FROM edges WHERE dst = ? AND kind IN ('references_file', 'tests')",
+                    (src_id,),
+                ).fetchone()[0]
+                if in_deg > 30:
+                    continue
+                for r in self.conn.execute(
+                    "SELECT e.kind AS ekind, n.qualified_name, n.metadata_json "
+                    "FROM edges e JOIN nodes n ON n.id = e.src "
+                    "WHERE e.dst = ? AND e.kind IN ('references_file', 'tests') AND n.kind = 'file'",
+                    (src_id,),
+                ):
+                    qname = r["qualified_name"]
+                    if qname in already_cited:
+                        continue
+                    meta = json.loads(r["metadata_json"] or "{}")
+                    if meta.get("role") == "test" or r["ekind"] == "tests":
+                        related_untagged_tests.add(qname)
+                    elif meta.get("role") in ("source", "script", "mcp", "contract"):
+                        related_untagged_files.add(qname)
         return {
             "found": True,
             "requirement": node,
             "adrs": adrs,
             "references_by_unit": dict(by_unit),
             "tests": tests,
+            "related_untagged_files": sorted(related_untagged_files),
+            "related_untagged_tests": sorted(related_untagged_tests),
         }
 
-    def trace_event(self, event_name):
+    def trace_event(self, event_name, allow_fuzzy=True):
         with self._read_snapshot():
-            ids = self.resolve_target(event_name, preferred_kinds={"event"})
+            ids = (
+                self.resolve_target(event_name, preferred_kinds={"event"})
+                if allow_fuzzy
+                else self.resolve_target(event_name, preferred_kinds={"event"}, allow_fuzzy=False)
+            )
             ev_id = next((i for i in ids if i.startswith("event:")), None)
             if not ev_id:
                 return {"found": False, "target": event_name}
@@ -6481,6 +6828,7 @@ class CodeGraphQuery:
             payload_files = [r["dst"] for r in self.conn.execute("SELECT dst FROM edges WHERE src = ? AND kind = 'schema_file'", (ev_id,))]
             emitters = []
             readers = []
+            golden_traces = []
             tests = []
             for r in self.conn.execute(
                 "SELECT e.kind AS ekind, n.id, n.kind, n.qualified_name, n.unit, n.metadata_json "
@@ -6490,6 +6838,8 @@ class CodeGraphQuery:
                 meta = json.loads(r["metadata_json"] or "{}")
                 if meta.get("role") == "test":
                     tests.append(r["qualified_name"])
+                elif r["qualified_name"].startswith("api/contract/traces/"):
+                    golden_traces.append(r["qualified_name"])
                 elif r["ekind"] == "emits_event":
                     emitters.append({"id": r["id"], "kind": r["kind"], "name": r["qualified_name"]})
                 else:
@@ -6500,12 +6850,17 @@ class CodeGraphQuery:
             "payload_schemas": sorted(payload_files),
             "emitters": emitters,
             "references": readers,
+            "golden_traces": sorted(set(golden_traces)),
             "tests": sorted(set(tests)),
         }
 
-    def trace_table(self, table_name):
+    def trace_table(self, table_name, allow_fuzzy=True):
         with self._read_snapshot():
-            ids = self.resolve_target(table_name, preferred_kinds={"table"})
+            ids = (
+                self.resolve_target(table_name, preferred_kinds={"table"})
+                if allow_fuzzy
+                else self.resolve_target(table_name, preferred_kinds={"table"}, allow_fuzzy=False)
+            )
             t_ids = [i for i in ids if i.startswith("table:")]
             if not t_ids:
                 return {"found": False, "target": table_name}
@@ -6786,11 +7141,13 @@ def format_text(command, data):
             ("hooks", "Hooks"),
             ("tables", "Tables"),
             ("schemas", "OpenAPI schemas"),
+            ("transitive_schemas", "Nested schemas"),
             ("swift_callers", "Swift callers"),
+            ("downstream_swift_callers", "Downstream Swift"),
             ("requirements", "Requirements"),
             ("tests", "Tests"),
         ):
-            vals = data[key]
+            vals = data.get(key) or []
             if vals:
                 lines.append(f"  {label} ({len(vals)}): {', '.join(vals[:20])}" + (f" (+{len(vals) - 20} more)" if len(vals) > 20 else ""))
         if data["holds"]:
@@ -6807,7 +7164,22 @@ def format_text(command, data):
         for u, items in data["references_by_unit"].items():
             lines.append(f"  [{u}] ({len(items)}): {', '.join(items[:15])}" + (f" (+{len(items) - 15} more)" if len(items) > 15 else ""))
         if data["tests"]:
-            lines.append(f"  Tests ({len(data['tests'])}): {', '.join(data['tests'][:15])}")
+            lines.append(
+                f"  Tests ({len(data['tests'])}): {', '.join(data['tests'][:15])}"
+                + (f" (+{len(data['tests']) - 15} more)" if len(data["tests"]) > 15 else "")
+            )
+        rel_files = data.get("related_untagged_files") or []
+        if rel_files:
+            lines.append(
+                f"  Related 1-hop untagged files ({len(rel_files)}): {', '.join(rel_files[:15])}"
+                + (f" (+{len(rel_files) - 15} more)" if len(rel_files) > 15 else "")
+            )
+        rel_tests = data.get("related_untagged_tests") or []
+        if rel_tests:
+            lines.append(
+                f"  Related 1-hop untagged tests ({len(rel_tests)}): {', '.join(rel_tests[:15])}"
+                + (f" (+{len(rel_tests) - 15} more)" if len(rel_tests) > 15 else "")
+            )
         return "\n".join(lines)
 
     if command == "trace-event":
@@ -6818,11 +7190,30 @@ def format_text(command, data):
         if data["payload_schemas"]:
             lines.append("  Schemas: " + ", ".join(data["payload_schemas"]))
         if data["emitters"]:
-            lines.append("  Emitters: " + ", ".join(e["id"] for e in data["emitters"][:20]))
+            em = data["emitters"]
+            lines.append(
+                f"  Emitters ({len(em)}): "
+                + ", ".join(e["id"] for e in em[:20])
+                + (f" (+{len(em) - 20} more)" if len(em) > 20 else "")
+            )
         if data["references"]:
-            lines.append("  References: " + ", ".join(r["id"] for r in data["references"][:20]))
+            refs = data["references"]
+            lines.append(
+                f"  References ({len(refs)}): "
+                + ", ".join(r["id"] for r in refs[:20])
+                + (f" (+{len(refs) - 20} more)" if len(refs) > 20 else "")
+            )
+        traces = data.get("golden_traces") or []
+        if traces:
+            lines.append(
+                f"  Golden traces ({len(traces)}): {', '.join(traces[:20])}"
+                + (f" (+{len(traces) - 20} more)" if len(traces) > 20 else "")
+            )
         if data["tests"]:
-            lines.append(f"  Tests ({len(data['tests'])}): {', '.join(data['tests'][:15])}")
+            lines.append(
+                f"  Tests ({len(data['tests'])}): {', '.join(data['tests'][:15])}"
+                + (f" (+{len(data['tests']) - 15} more)" if len(data["tests"]) > 15 else "")
+            )
         return "\n".join(lines)
 
     if command == "trace-table":
@@ -6833,7 +7224,7 @@ def format_text(command, data):
             t = entry["table"]
             cols = t["metadata"].get("columns", [])
             lines.append(f"# Table {t['qualified_name']} ({t['file']}:{t['line']})")
-            lines.append(f"  Columns ({len(cols)}): {', '.join(cols[:25])}" + (" ..." if len(cols) > 25 else ""))
+            lines.append(f"  Columns ({len(cols)}): {', '.join(cols[:25])}" + (f" (+{len(cols) - 25} more)" if len(cols) > 25 else ""))
             if entry["foreign_keys_out"]:
                 lines.append("  FK -> : " + ", ".join(f"{fk['table']}({fk['metadata'].get('column', '')})" for fk in entry["foreign_keys_out"]))
             if entry["foreign_keys_in"]:
@@ -6841,7 +7232,11 @@ def format_text(command, data):
             if entry["models"]:
                 lines.append("  Models: " + ", ".join(entry["models"]))
             if entry["referenced_by"]:
-                lines.append(f"  Referenced by ({len(entry['referenced_by'])}): {', '.join(entry['referenced_by'][:20])}")
+                rb = entry["referenced_by"]
+                lines.append(
+                    f"  Referenced by ({len(rb)}): {', '.join(rb[:25])}"
+                    + (f" (+{len(rb) - 25} more)" if len(rb) > 25 else "")
+                )
         return "\n".join(lines)
 
     if command == "path":
@@ -6873,8 +7268,13 @@ def format_text(command, data):
 # CLI Entrypoint
 # ---------------------------------------------------------------------------
 
+def default_repo_root():
+    """Return the repository root inferred from mcp/code-graph/code_graph/engine.py."""
+    return str(Path(__file__).resolve().parents[3])
+
+
 def build_parser():
-    default_root = str(Path(__file__).resolve().parent.parent)
+    default_root = default_repo_root()
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", default=default_root, help="Repository root directory")
     common.add_argument("--db", default=None, help="Path to SQLite graph file (default: <root>/.code-graph/graph.sqlite)")

@@ -19,20 +19,27 @@ struct SignInAgain: Sendable {
     let timings: HelperTimings
     let prober: any TestPrompting
     let log: Log
+    var pendingSignInCodes: PendingSignInCodes? = nil
+    var openSignInURL: SignInWindow.OpenURL? = nil
 
     init(
-        api: any HelperAPI, settings: HelperSettings, timings: HelperTimings, prober: any TestPrompting, log: Log
+        api: any HelperAPI, settings: HelperSettings, timings: HelperTimings, prober: any TestPrompting, log: Log,
+        pendingSignInCodes: PendingSignInCodes? = nil, openSignInURL: SignInWindow.OpenURL? = nil
     ) {
         self.api = api
         self.settings = settings
         self.timings = timings
         self.prober = prober
         self.log = log
+        self.pendingSignInCodes = pendingSignInCodes
+        self.openSignInURL = openSignInURL
     }
 
     /// Does one `open_sign_in` request and says how it ended.
     func run(_ request: HelperRequest) async -> HelperRequestResult {
-        await AddChecks(api: api, settings: settings, timings: timings, prober: prober, log: log)
-            .signInAgain(request)
+        var checks = AddChecks(api: api, settings: settings, timings: timings, prober: prober, log: log)
+        checks.pendingSignInCodes = pendingSignInCodes
+        checks.openSignInURL = openSignInURL
+        return await checks.signInAgain(request)
     }
 }

@@ -38,6 +38,8 @@ struct AddChecks: Sendable {
     let log: Log
     var cleanup: CredentialCleanup? = nil
     var tokens: TokenChecks? = nil
+    var pendingSignInCodes: PendingSignInCodes? = nil
+    var openSignInURL: SignInWindow.OpenURL? = nil
     var facts = AccountFacts()
 
     var locator: ToolLocator { ToolLocator(settings: settings, timings: timings) }
@@ -115,8 +117,12 @@ struct AddChecks: Sendable {
         if await !look() {
             if !mode.waitsForSignIn { return await run.fail(.signedIn, .notSignedIn) }
             await run.report(HelperCheckProgress(check: .signedIn, state: .waitingForSignIn))
-            let window = SignInWindow(locator: locator, timings: timings)
-            guard await window.waitForSignIn(entry, tool: tool, accountFolder: folder, look: look) else {
+            let codes = cleanup?.pendingSignInCodes ?? pendingSignInCodes ?? PendingSignInCodes()
+            let window = SignInWindow(
+                locator: locator, timings: timings, pendingCodes: codes, log: log, openURL: openSignInURL)
+            guard await window.waitForSignIn(
+                entry, tool: tool, accountFolder: folder, credentialID: run.request.credentialID, look: look
+            ) else {
                 return await run.fail(.signedIn, Task.isCancelled ? .timedOut : .notSignedIn)
             }
         }

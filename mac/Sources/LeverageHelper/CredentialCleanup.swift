@@ -6,6 +6,7 @@ import LeverageKit
 struct CredentialCleanup: Sendable {
     let folders: AccountFolders
     let pending: PendingTokens
+    let pendingSignInCodes: PendingSignInCodes
     let vault: any TokenVault
     let requests: RunningRequests
     let log: Log
@@ -14,6 +15,22 @@ struct CredentialCleanup: Sendable {
     /// The workspace the server answered for at start-up; what is saved
     /// once it is known is marked with it.
     var workspace = HelperWorkspace()
+
+    init(
+        folders: AccountFolders,
+        pending: PendingTokens,
+        pendingSignInCodes: PendingSignInCodes = PendingSignInCodes(),
+        vault: any TokenVault,
+        requests: RunningRequests,
+        log: Log
+    ) {
+        self.folders = folders
+        self.pending = pending
+        self.pendingSignInCodes = pendingSignInCodes
+        self.vault = vault
+        self.requests = requests
+        self.log = log
+    }
 
     /// Notes that an add of the request's credential begins, before it
     /// saves anything.
@@ -56,10 +73,27 @@ struct CredentialCleanup: Sendable {
         }
     }
 
+    func acceptSignInCode(_ code: String, credentialID: UUID) async {
+        guard !requests.isForgotten(credentialID) else { return }
+        await pendingSignInCodes.insert(code, credentialID: credentialID)
+        if requests.isForgotten(credentialID) {
+            await pendingSignInCodes.discard(credentialID: credentialID)
+        }
+    }
+
+    func cancelRequest(_ requestID: UUID) async {
+        let cancelled = requests.cancelRequest(requestID)
+        if let credentialID = cancelled.credentialID {
+            await pendingSignInCodes.discard(credentialID: credentialID)
+        }
+        await cancelled.awaitWork?()
+    }
+
     func forget(_ credentialID: UUID) async {
         let work = requests.forget(credentialID)
         for task in work { task.cancel() }
         await pending.discard(credentialID: credentialID)
+        await pendingSignInCodes.discard(credentialID: credentialID)
         // A cancelled Add may still have been inside a file or vault
         // operation. Wait for it to end before deleting anything.
         for task in work { await task.value }

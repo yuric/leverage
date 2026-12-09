@@ -35,9 +35,15 @@
       "reading": "test_prompt"
     },
     "sign_in": {
-      "arguments": null,
-      "opens_browser_itself": "unknown",
-      "reads_from_terminal": "unknown"
+      "arguments": [],
+      "opens_browser_itself": "yes",
+      "reads_from_terminal": "yes",
+      "set_environment": {
+        "AGY_CLI_CDE_AUTH_ACTION": "login"
+      },
+      "url_hosts": [
+        "accounts.google.com"
+      ]
     },
     "installer": {
       "kind": "script",
@@ -104,8 +110,9 @@
       "note": "`agy --help` lists no status and no sign-in command."
     },
     "tool.sign_in": {
-      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L332-L333",
-      "evidence": "help"
+      "source": "https://github.com/yuric/leverage/blob/8421281983cde4fcb84108300a1739af86f5289e/mac/Sources/LeverageHelper/SignInWindow.swift#L4-L12",
+      "evidence": "probe",
+      "note": "Probed agy 1.5.26 on 2026-12-08 under isolated HOME with stdin open and AGY_CLI_CDE_AUTH_ACTION=login: prints an https://accounts.google.com/o/oauth2/auth URL and waits on stdin for the pasted authorization code without a timeout."
     },
     "tool.installer": {
       "source": "https://antigravity.google/docs/getting-started?tab=cli",

@@ -70,23 +70,34 @@ struct SignInAgainTests {
         #expect(!captured.text.contains(StandIns.statusOrganisation))
     }
 
-    @Test("Gemini has no sign-in command: the repeated test prompt notices the owner's sign-in")
-    func geminiByRepeatedPrompt() async throws {
+    @Test("Gemini launches one interactive login, opens Google OAuth once, writes the pasted code, and verifies")
+    func geminiPasteCodeSignIn() async throws {
         let rig = try HelperRig()
         let request = request(.gemini)
+        let credential = try #require(request.credentialID)
+        let pendingCodes = PendingSignInCodes()
+        let openedURLs = Locked<[URL]>([])
         let signer = Task {
-            _ = await eventually { rig.progress(of: request.id).contains { $0.state == .waitingForSignIn } }
-            try rig.tools.signIn("agy")
+            _ = await eventually {
+                !openedURLs.value.isEmpty
+                    && rig.progress(of: request.id).contains { $0.state == .waitingForSignIn }
+            }
+            await pendingCodes.insert("valid-standin-code", credentialID: credential)
         }
 
-        let result = await signInAgain(rig).run(request)
-        try await signer.value
+        let result = await SignInAgain(
+            api: rig.api, settings: rig.settings, timings: fastTimings, prober: StandInPrompt(), log: quietLog,
+            pendingSignInCodes: pendingCodes,
+            openSignInURL: { url in openedURLs.update { $0.append(url) }; return true }
+        ).run(request)
+        await signer.value
 
         #expect(result.outcome == .finished)
         #expect(result.checks == allPassed)
+        #expect(openedURLs.value.count == 1)
         let prompts = try rig.tools.calls().filter { $0.tool == "agy" && $0.argv.first == "-p" }
-        #expect(prompts.count >= 2)
-        #expect(rig.folders.existing(for: request.credentialID!) == nil)
+        #expect(prompts.count == 2)
+        #expect(rig.folders.existing(for: credential) == nil)
     }
 
     @Test("an account that is signed in already opens no sign-in, and the checks pass")

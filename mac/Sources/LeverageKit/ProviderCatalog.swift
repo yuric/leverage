@@ -63,22 +63,50 @@ public struct StatusCheck: Equatable, Sendable {
     }
 }
 
-/// The provider's own sign-in command (plan PV-4). The helper runs it with
-/// the account's folder variable and standard input closed.
+/// The provider's own sign-in command (plan PV-4). Either the helper runs
+/// it with standard input closed at EOF while polling status, or (when
+/// `readsFromTerminal == .yes`) starts one interactive session, opens the
+/// browser to its verified URL, and writes the owner's pasted code once to
+/// standard input.
 public struct SignIn: Equatable, Sendable {
     /// The arguments after the program; nil when the tool has none.
     public let arguments: [String]?
     /// Whether it opens the browser by itself.
     public let opensBrowserItself: Knowledge
-    /// Whether it reads anything from a terminal, which the helper never
-    /// gives it.
+    /// Whether it reads anything from standard input or a terminal.
     public let readsFromTerminal: Knowledge
+    /// Fixed variables added only to the sign-in command's environment
+    /// (never replacing PATH or the account folder variable).
+    public let setEnvironment: [String: String]
+    /// Allowed HTTPS hosts for an OAuth authorization URL printed on
+    /// standard output during sign-in.
+    public let urlHosts: [String]
 
-    public init(arguments: [String]?, opensBrowserItself: Knowledge, readsFromTerminal: Knowledge) {
+    public init(
+        arguments: [String]?, opensBrowserItself: Knowledge, readsFromTerminal: Knowledge,
+        setEnvironment: [String: String] = [:], urlHosts: [String] = []
+    ) {
         self.arguments = arguments
         self.opensBrowserItself = opensBrowserItself
         self.readsFromTerminal = readsFromTerminal
+        self.setEnvironment = setEnvironment
+        self.urlHosts = urlHosts
     }
+
+    /// True for an HTTPS address on a listed host, with no user, password,
+    /// or port of its own. `SignInWindow` refuses every other address.
+    public func permits(_ address: URL) -> Bool {
+        permitsHTTPSURL(address, allowedHosts: urlHosts)
+    }
+}
+
+private func permitsHTTPSURL(_ address: URL, allowedHosts: [String]) -> Bool {
+    guard address.scheme?.lowercased() == "https",
+          let host = address.host?.lowercased(),
+          address.user == nil, address.password == nil, address.port == nil else {
+        return false
+    }
+    return allowedHosts.contains(host)
 }
 
 /// Where a tool is installed from with no terminal (plan PV-5).
@@ -119,12 +147,7 @@ public struct Installer: Equatable, Sendable {
     /// True for an HTTPS address on a listed host, with no user and no
     /// port of its own. `ToolInstaller` refuses every other address.
     public func permits(_ address: URL) -> Bool {
-        guard address.scheme?.lowercased() == "https",
-              let host = address.host?.lowercased(),
-              address.user == nil, address.password == nil, address.port == nil else {
-            return false
-        }
-        return allowedHosts.contains(host)
+        permitsHTTPSURL(address, allowedHosts: allowedHosts)
     }
 }
 
@@ -334,6 +357,37 @@ public enum ProviderCatalog {
         supportFolder: String,
         toolDir: String? = nil
     ) -> [String: String] {
+        buildEnvironment(
+            for: entry, from: parent, toolFolder: toolFolder, accountFolder: accountFolder,
+            supportFolder: supportFolder, toolDir: toolDir, extraSettings: [:])
+    }
+
+    /// The environment of a provider's sign-in command: `toolEnvironment`
+    /// plus `signIn.setEnvironment`, still never replacing `PATH` or the
+    /// account folder variable. Regular runs and probes never receive
+    /// `signIn.setEnvironment`.
+    public static func signInEnvironment(
+        for entry: ProviderEntry,
+        from parent: [String: String],
+        toolFolder: String,
+        accountFolder: String?,
+        supportFolder: String,
+        toolDir: String? = nil
+    ) -> [String: String] {
+        buildEnvironment(
+            for: entry, from: parent, toolFolder: toolFolder, accountFolder: accountFolder,
+            supportFolder: supportFolder, toolDir: toolDir, extraSettings: entry.signIn.value.setEnvironment)
+    }
+
+    private static func buildEnvironment(
+        for entry: ProviderEntry,
+        from parent: [String: String],
+        toolFolder: String,
+        accountFolder: String?,
+        supportFolder: String,
+        toolDir: String?,
+        extraSettings: [String: String]
+    ) -> [String: String] {
         let home = parent[EnvironmentKeys.home] ?? ""
         var folders: [String] = []
         for folder in [toolFolder]
@@ -347,6 +401,7 @@ public enum ProviderCatalog {
         }
         // Never in place of PATH or the account folder variable.
         setting.merge(entry.setEnvironment) { kept, _ in kept }
+        setting.merge(extraSettings) { kept, _ in kept }
         return Subprocess.environment(
             allowing: baseEnvironment.filter { $0 != EnvironmentKeys.path } + entry.environment.value,
             from: parent,

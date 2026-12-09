@@ -214,6 +214,17 @@ struct CredentialRowView: View {
                     detail(line)
                 }
             }
+            if model.isWaitingForSignInCode(row.id) {
+                SignInCodeEntryView(
+                    code: Binding(
+                        get: { model.signInCodeInput(for: row.id) },
+                        set: { model.setSignInCodeInput($0, for: row.id) }),
+                    canSubmit: model.canSubmitSignInCode(row.id),
+                    error: model.signInCodeFailure(for: row.id),
+                    onSubmit: { Task { await model.submitSignInCode(for: row.id) } },
+                    onDisappearDiscard: { model.discardSignInCodeInput(for: row.id) }
+                )
+            }
             if let line = model.failure(for: row.id), line != row.readingLine, line != row.usage,
                !(line == CredentialsCopy.unavailable.text && row.readingState == .unavailable) {
                 Text(verbatim: line)

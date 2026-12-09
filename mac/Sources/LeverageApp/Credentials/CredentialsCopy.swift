@@ -33,7 +33,7 @@ enum CredentialsCopy: OwnerFacingCopy {
     // The check list and what it waits for.
     case checkInstalled, checkSignedIn, checkAnswers
     case stateWaiting, stateWorking, statePassed, stateFailed
-    case waitingSignIn, waitingGemini
+    case waitingSignIn, waitingSignInCode, signInCodeLabel, submitSignInCode, signInCodeHelperDown
     case installAsk, installCant, installButton, installing, installRechecking, installFailed, installRetry, installCheckStatus
     case installStillWaiting, installStatusUnavailable, installAddressRejected, installDownloadFailed
     case installCheckingStatus, installQueued, installQueuedCheckStatus, installQueuedRetry, installPendingRetry
@@ -136,7 +136,10 @@ enum CredentialsCopy: OwnerFacingCopy {
         case .statePassed: "Done"
         case .stateFailed: "Failed"
         case .waitingSignIn: "Waiting for you to sign in in the window that opened"
-        case .waitingGemini: "Sign in to Antigravity on this Mac. Leverage continues on its own."
+        case .waitingSignInCode: "Finish signing in to {tool} in your browser, then paste the authorization code here."
+        case .signInCodeLabel: "Authorization code"
+        case .submitSignInCode: "Submit"
+        case .signInCodeHelperDown: "Agents are not running on this Mac, so Leverage cannot send the authorization code."
         case .installAsk: "{tool} is not installed. Leverage can install it from {source}."
         case .installCant: "Leverage can't install {tool} yet. Install it, and Leverage continues on its own."
         case .installCantAfterFailure: "Install {tool} manually, then choose Retry to check it again."
