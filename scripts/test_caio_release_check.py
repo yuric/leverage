@@ -4,6 +4,8 @@ import fcntl
 import hashlib
 import importlib.util
 import io
+import os
+import plistlib
 import signal
 import subprocess
 import tempfile
@@ -187,6 +189,144 @@ class ReleaseCheckTests(unittest.TestCase):
                 check.main(['public', 'v1.2.3', self.digest])
             self.assertEqual(stdout.getvalue(), '')
             public.assert_not_called()
+
+    def test_clear_quarantine_strips_recursively_and_rejects_leftovers(self):
+        app = Path('/Applications/Leverage-Rehearsal-test/Leverage.app')
+        with patch.object(check, 'run') as run, \
+             patch.object(check, 'output', return_value=f'{app}: com.apple.provenance\n'):
+            check.clear_quarantine(app)
+            run.assert_called_once_with('/usr/bin/xattr', '-drs', 'com.apple.quarantine', app)
+        for leftover in ('com.apple.quarantine\n', f'{app}/Contents/link: com.apple.quarantine\n'):
+            with self.subTest(leftover=leftover), patch.object(check, 'run'), \
+                 patch.object(check, 'output', return_value=leftover), \
+                 self.assertRaisesRegex(RuntimeError, 'still present'):
+                check.clear_quarantine(app)
+
+    def run_stage_fixture(self, *, fail_spctl=False, fail_clear=False, events=None):
+        if events is None:
+            events = []
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            dmg = folder / 'Leverage-macOS-arm64.dmg'
+            dmg_bytes = b'notarized dmg bytes'
+            dmg.write_bytes(dmg_bytes)
+            digest = hashlib.sha256(dmg_bytes).hexdigest()
+            build = '11111111-2222-4333-8444-555555555555'
+            source = 'a' * 40
+            fake_apps = folder / 'Applications'
+            fake_apps.mkdir()
+            real_tempdir = tempfile.TemporaryDirectory
+            quarantined = {}
+
+            def make_tempdir(*args, **kwargs):
+                if kwargs.get('dir') == '/Applications':
+                    kwargs['dir'] = str(fake_apps)
+                else:
+                    kwargs['dir'] = str(folder)
+                return real_tempdir(*args, **kwargs)
+
+            @contextlib.contextmanager
+            def fake_mount(path):
+                self.assertEqual(path, dmg)
+                yield folder / 'mounted/Leverage.app'
+
+            def fake_output(*args, **kwargs):
+                if args == ('stat', '-f', '%u', '/dev/console'):
+                    return str(os.getuid())
+                if args == ('/usr/sbin/spctl', '--status'):
+                    return 'assessments enabled'
+                if args[0] == '/usr/bin/xattr':
+                    if args[1] == '-p':
+                        return '0083;test' if quarantined.get(args[3]) else ''
+                    if args[1] == '-rs':
+                        if fail_clear == 'leftover':
+                            return f'{args[2]}/Contents/MacOS/LeverageApp: com.apple.quarantine\n'
+                        return f'{args[2]}: com.apple.quarantine\n' if quarantined.get(args[2]) else f'{args[2]}: com.apple.provenance\n'
+                    return 'com.apple.quarantine\n' if quarantined.get(args[1]) else ''
+                if args[0] == 'lipo':
+                    return 'arm64'
+                if args == ('sw_vers', '-productVersion'):
+                    return '26.5.2'
+                if args == ('sysctl', '-n', 'machdep.cpu.brand_string'):
+                    return 'Apple M4 Pro'
+                self.fail(f'Unexpected output call: {args}')
+
+            def fake_run(*args, **kwargs):
+                if args[:3] == ('/usr/bin/xattr', '-w', 'com.apple.quarantine'):
+                    quarantined[args[4]] = True
+                    events.append(('quarantine-set', args[4]))
+                elif args[:3] == ('/usr/bin/xattr', '-drs', 'com.apple.quarantine'):
+                    if fail_clear == 'error':
+                        raise subprocess.CalledProcessError(1, args)
+                    quarantined[args[3]] = False
+                    events.append(('clear-quarantine', args[3]))
+                elif args[:2] == ('hdiutil', 'verify'):
+                    events.append(('hdiutil-verify', args[2]))
+                elif args[0] == 'codesign':
+                    if args[-1] != dmg:
+                        self.assertTrue(quarantined.get(args[-1]), 'app must be quarantined during codesign check')
+                    events.append(('codesign', args))
+                elif args[:3] == ('xcrun', 'stapler', 'validate'):
+                    self.assertEqual(args[3], dmg)
+                    events.append(('stapler-validate', args[3]))
+                elif args[:2] == ('/usr/sbin/spctl', '--assess'):
+                    target = args[-1]
+                    self.assertTrue(quarantined.get(target), 'target must be quarantined during Gatekeeper assessment')
+                    if fail_spctl and target != dmg:
+                        raise subprocess.CalledProcessError(3, args)
+                    events.append(('spctl-assess', args))
+                elif args[0] == 'ditto':
+                    app = args[-1]
+                    (app / 'Contents').mkdir(parents=True)
+                    with (app / 'Contents/Info.plist').open('wb') as handle:
+                        plistlib.dump({
+                            'CFBundleIdentifier': 'local.leverage.app',
+                            'LeverageBuildID': build,
+                            'LeverageSourceCommit': source,
+                            'LeverageAPIImageTag': f'release-{build}-arm64',
+                        }, handle)
+                    quarantined[app] = True
+                    events.append(('ditto', app))
+                else:
+                    self.fail(f'Unexpected run call: {args}')
+
+            def fake_launch(app, support, launch_build):
+                self.assertFalse(quarantined.get(app), 'quarantine must be cleared before Launch Services open')
+                events.append(('launch', app, launch_build))
+
+            with patch.object(check.tempfile, 'TemporaryDirectory', side_effect=make_tempdir), \
+                 patch.object(check, 'mount', fake_mount), \
+                 patch.object(check, 'output', side_effect=fake_output), \
+                 patch.object(check, 'run', side_effect=fake_run), \
+                 patch.object(check, 'launch', side_effect=fake_launch), \
+                 patch.object(check, 'docker_absent', return_value=['/Applications/Docker.app', 'dockerd']), \
+                 patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)):
+                receipt = check.stage(dmg, build, source, digest)
+            return receipt, events
+
+    def test_stage_verifies_quarantined_app_and_clears_quarantine_before_launch(self):
+        receipt, events = self.run_stage_fixture()
+        kinds = [event[0] for event in events]
+        self.assertEqual(receipt['stage'], 'hosted-sign-in')
+        self.assertEqual(receipt['gatekeeper'], 'accepted')
+        self.assertEqual(receipt['notarization'], 'stapled')
+        app_codesign = next(e for e in events if e[0] == 'codesign' and e[1][-1].name == 'Leverage.app')
+        self.assertIn('--check-notarization', app_codesign[1])
+        self.assertIn('and notarized', app_codesign[1][app_codesign[1].index('-R') + 1])
+        app_spctl_idx = next(i for i, e in enumerate(events) if e[0] == 'spctl-assess' and e[1][-1].name == 'Leverage.app')
+        clear_idx = kinds.index('clear-quarantine')
+        launch_idx = kinds.index('launch')
+        self.assertLess(app_spctl_idx, clear_idx)
+        self.assertLess(clear_idx, launch_idx)
+
+    def test_stage_never_launches_if_gatekeeper_or_clear_quarantine_fails(self):
+        for kwargs, exc in ((dict(fail_spctl=True), subprocess.CalledProcessError),
+                            (dict(fail_clear='error'), subprocess.CalledProcessError),
+                            (dict(fail_clear='leftover'), RuntimeError)):
+            events = []
+            with self.subTest(**kwargs), self.assertRaises(exc):
+                self.run_stage_fixture(events=events, **kwargs)
+            self.assertNotIn('launch', [event[0] for event in events])
 
 
 if __name__ == '__main__':
