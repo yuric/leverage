@@ -13,10 +13,21 @@ struct CredentialRow: Identifiable, Equatable, Sendable {
     let kindLine: String
     let providerName: String
     let provider: Provider
+    let providerGroup: ProviderGroup
+    let plan: String?
+    let accountEmail: String?
     let usage: String
     let isSignedOut: Bool
+    let isLimited: Bool
+    let limitedUntil: Date?
+    let limitPill: String?
+    let hasReading: Bool
     let accountDetails: [String]
     let figures: [FigureTile.Content]
+    let primaryLimitMetrics: [UsageMetricRow]
+    let perModelLimitMetrics: [UsageMetricRow]
+    let secondaryFigures: [FigureTile.Content]
+    let resetsBadge: String?
     let resetsLine: String?
     let ageLine: String?
     let readingState: ReadingState?
@@ -33,7 +44,22 @@ struct CredentialRow: Identifiable, Equatable, Sendable {
     /// commands it runs: one line that says so (FR-069, ADR 0024 item 9).
     let keyLine: String?
 
+    var limitMetrics: [UsageMetricRow] { primaryLimitMetrics + perModelLimitMetrics }
+    var highestLimitPercent: Double? { limitMetrics.map(\.clampedPercent).max() }
     var canSignInAgain: Bool { kind == .login && isSignedOut }
+
+    var statusTone: UsageTone {
+        if isSignedOut || isLimited { return .stop }
+        if let maxPercent = highestLimitPercent { return UsageTone(percent: maxPercent) }
+        return .ok
+    }
+
+    var statusLabel: String {
+        if isSignedOut { return CredentialsCopy.statusSignedOut.text }
+        if isLimited { return CredentialsCopy.statusLimited.text }
+        return CredentialsCopy.active.text
+    }
+
     /// A token never signs in again; only a working token's ceiling can be changed.
     var actions: [Action] {
         Action.allCases.filter { action in
@@ -55,29 +81,45 @@ struct CredentialRow: Identifiable, Equatable, Sendable {
         name = credential.name
         kind = credential.kind
         provider = credential.provider
+        providerGroup = credential.provider.group
         providerName = ProviderNames.name(credential.provider)
         kindLine = (credential.kind == .login ? CredentialsCopy.kindLogin : .kindToken).text
+        plan = credential.plan
+        accountEmail = credential.accountEmail
         isSignedOut = credential.state == .signedOut
+        isLimited = credential.state != .signedOut && credential.isLimited(at: now)
+        limitedUntil = credential.limitedUntil
         accountDetails = [credential.plan, credential.accountEmail].compactMap { $0 }
+        hasReading = entry.reading != nil
         readingState = entry.reading?.state
         let versions = testedVersions ?? credential.provider.testedToolVersions
         readingLine = Self.readingLine(entry.reading, credential: credential, testedVersions: versions)
         if credential.state == .signedOut {
             usage = (credential.kind == .login ? CredentialsCopy.usageSignedOut : .tokenStopped).text
+            limitPill = nil
         } else if credential.isLimited(at: now) {
             if let until = credential.limitedUntil {
                 usage = CredentialsCopy.usageLimitUntil.filled(["time": ResetTime.text(for: until, clock: clock)])
+                limitPill = CredentialsCopy.limitPillUntil.filled(["time": ResetTime.compactText(for: until, clock: clock)])
             } else {
                 usage = CredentialsCopy.usageLimitNoTime.filled(["provider": providerName])
+                limitPill = CredentialsCopy.limitPill.text
             }
         } else {
             usage = credential.kind == .login && readingLine == nil ? CredentialsCopy.usageReady.text : ""
+            limitPill = nil
         }
 
-        figures = entry.reading?.figures.map { FigureTile.Content($0, clock: clock) } ?? []
+        let rawFigures = entry.reading?.figures ?? []
+        figures = rawFigures.map { FigureTile.Content($0, clock: clock) }
+        let partitioned = Self.partitionFigures(rawFigures, clock: clock)
+        primaryLimitMetrics = partitioned.primary
+        perModelLimitMetrics = partitioned.perModel
+        secondaryFigures = partitioned.secondary
         ageLine = entry.reading.flatMap { Self.ageLine(observedAt: $0.observedAt, now: now, locale: locale) }
         runsWork = credential.runsWork(tables)
         if credential.kind == .login {
+            resetsBadge = Self.resetsBadge(entry.reading?.resets, locale: locale)
             resetsLine = Self.resetsLine(entry.reading?.resets, clock: clock)
             modelLine = credential.model.map { CredentialsCopy.handoffModel.filled(["model": $0]) }
             tokenLine = nil
@@ -85,6 +127,7 @@ struct CredentialRow: Identifiable, Equatable, Sendable {
             ceilingLine = nil
             keyLine = nil
         } else if runsWork, let model = credential.model {
+            resetsBadge = nil
             resetsLine = nil
             modelLine = CredentialsCopy.tokenModel.filled(["model": model])
             tokenLine = nil
@@ -93,6 +136,7 @@ struct CredentialRow: Identifiable, Equatable, Sendable {
             let hidden = tables.harness(for: credential.provider)?.keyHiddenFromCommands?.value
             keyLine = hidden == false ? CredentialsCopy.tokenKeyReadable.text : nil
         } else {
+            resetsBadge = nil
             resetsLine = nil
             modelLine = nil
             // A token runs no work while its provider does not (FR-071), or
@@ -107,6 +151,31 @@ struct CredentialRow: Identifiable, Equatable, Sendable {
     /// "$2.00": US dollars, as the spending screens show them.
     static func dollars(_ amount: Decimal) -> String {
         amount.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")))
+    }
+
+    private static func partitionFigures(
+        _ rawFigures: [Figure], clock: ResetClock
+    ) -> (primary: [UsageMetricRow], perModel: [UsageMetricRow], secondary: [FigureTile.Content]) {
+        var weekly: [UsageMetricRow] = []
+        var fiveHour: [UsageMetricRow] = []
+        var otherPrimary: [UsageMetricRow] = []
+        var perModel: [UsageMetricRow] = []
+        var secondary: [FigureTile.Content] = []
+
+        for (index, figure) in rawFigures.enumerated() {
+            if figure.kind == .limit, let percent = figure.percentUsed {
+                let row = UsageMetricRow(id: index, figure: figure, rawPercent: percent, clock: clock)
+                switch figure.window {
+                case .weekly: weekly.append(row)
+                case .fiveHour: fiveHour.append(row)
+                case .spend, nil: otherPrimary.append(row)
+                case .perModel: perModel.append(row)
+                }
+            } else {
+                secondary.append(FigureTile.Content(figure, clock: clock))
+            }
+        }
+        return (weekly + fiveHour + otherPrimary, perModel, secondary)
     }
 
     private static func readingLine(
@@ -146,17 +215,46 @@ struct CredentialRow: Identifiable, Equatable, Sendable {
         return CredentialsCopy.readAge.filled(["age": age])
     }
 
+    private static func resetKindCopy(_ kind: ResetKind) -> CredentialsCopy {
+        switch kind {
+        case .fiveHour: .resetFiveHour
+        case .weekly: .resetWeekly
+        case .perModel: .resetPerModel
+        case .full: .resetFull
+        }
+    }
+
+    private static func resetsBadge(_ resets: [Reset]?, locale: Locale) -> String {
+        guard let resets else {
+            return CredentialsCopy.resetsBadge.filled(["resets": "—"])
+        }
+        var countsByKind: [(kind: ResetKind, count: Int)] = []
+        for reset in resets where reset.count > 0 {
+            if let index = countsByKind.firstIndex(where: { $0.kind == reset.kind }) {
+                countsByKind[index].count += reset.count
+            } else {
+                countsByKind.append((reset.kind, reset.count))
+            }
+        }
+        let shown: String
+        if countsByKind.isEmpty {
+            shown = 0.formatted(.number.locale(locale))
+        } else {
+            shown = countsByKind.map { entry in
+                let count = entry.count.formatted(.number.locale(locale))
+                return CredentialsCopy.resetCount.filled(["count": count, "kind": resetKindCopy(entry.kind).text])
+            }.joined(separator: " · ")
+        }
+        return CredentialsCopy.resetsBadge.filled(["resets": shown])
+    }
+
     private static func resetsLine(_ resets: [Reset]?, clock: ResetClock) -> String {
         let values = resets?.map { reset -> String in
             let count = reset.count.formatted(.number.locale(clock.locale))
             guard reset.count > 0 else { return count }
-            let kind: CredentialsCopy = switch reset.kind {
-            case .fiveHour: .resetFiveHour
-            case .weekly: .resetWeekly
-            case .perModel: .resetPerModel
-            case .full: .resetFull
-            }
-            let quantity = CredentialsCopy.resetCount.filled(["count": count, "kind": kind.text])
+            let quantity = CredentialsCopy.resetCount.filled([
+                "count": count, "kind": resetKindCopy(reset.kind).text,
+            ])
             guard let expiry = reset.expiresAt else { return quantity }
             return CredentialsCopy.resetExpiry.filled(["reset": quantity, "time": ResetTime.text(for: expiry, clock: clock)])
         }
@@ -172,48 +270,17 @@ struct CredentialRowView: View {
     var changeCeiling: () -> Void = {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                statusDot
-                Text(verbatim: row.name)
-                    .font(.system(size: Tokens.FontSize.body, weight: .semibold))
-                    .accessibilityValue(row.kindLine)
-                if row.kind == .apiToken {
-                    detail(MaskedLabel.forToken(""))
-                        .accessibilityHidden(true)
-                }
-                Spacer(minLength: 0)
-                menu
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            if !row.limitMetrics.isEmpty {
+                UsageMetricTableView(
+                    primaryMetrics: row.primaryLimitMetrics,
+                    perModelMetrics: row.perModelLimitMetrics)
             }
-            if !row.accountDetails.isEmpty {
-                detail(row.accountDetails.joined(separator: " · "))
-                    .textSelection(.enabled)
+            if !row.secondaryFigures.isEmpty {
+                SecondaryFiguresStrip(figures: row.secondaryFigures)
             }
-            if !row.usage.isEmpty {
-                detail(row.usage)
-            }
-            if let line = row.readingLine, line != row.usage {
-                detail(line)
-            }
-            if !row.figures.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 8)], spacing: 8) {
-                    ForEach(row.figures.indices, id: \.self) { index in
-                        FigureTile(content: row.figures[index])
-                    }
-                }
-            }
-            if let line = row.resetsLine { detail(line) }
-            if let line = row.ageLine { detail(line) }
-            if let line = row.modelLine { detail(line) }
-            if let line = row.ceilingLine { detail(line) }
-            if let line = row.keyLine { detail(line) }
-            if let line = row.tokenLine { detail(line) }
-            if let line = model.progress(for: row.id) {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    detail(line)
-                }
-            }
+            statusAndMetadata
             if model.isWaitingForSignInCode(row.id) {
                 SignInCodeEntryView(
                     code: Binding(
@@ -235,7 +302,8 @@ struct CredentialRowView: View {
                 FailureDetailsDisclosure(detail: detail)
             }
         }
-        .padding(12)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Tokens.Palette.surface, in: RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous))
         .overlay(
@@ -244,11 +312,149 @@ struct CredentialRowView: View {
         .accessibilityElement(children: .contain)
     }
 
+    private var header: some View {
+        HStack(alignment: .center, spacing: 10) {
+            ProviderMarkView(group: row.providerGroup)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 7) {
+                    statusDot
+                    Text(verbatim: row.name)
+                        .font(.system(size: Tokens.FontSize.body, weight: .semibold))
+                        .foregroundStyle(Tokens.Palette.text)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .accessibilityValue(row.kindLine)
+                    if let plan = row.plan {
+                        planPill(plan)
+                            .layoutPriority(1)
+                    }
+                    if let limitPill = row.limitPill {
+                        limitStatusPill(limitPill)
+                            .layoutPriority(1)
+                    }
+                    if row.kind == .apiToken {
+                        Text(verbatim: MaskedLabel.forToken(""))
+                            .font(.system(size: Tokens.FontSize.small))
+                            .foregroundStyle(Tokens.Palette.muted)
+                            .layoutPriority(1)
+                            .accessibilityHidden(true)
+                    }
+                }
+                if let email = row.accountEmail {
+                    Text(verbatim: email)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Tokens.Palette.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let badge = row.resetsBadge {
+                resetsPill(badge)
+                    .layoutPriority(1)
+            }
+            menu
+        }
+    }
+
+    @ViewBuilder
+    private var statusAndMetadata: some View {
+        let lines = metadataLines
+        if !lines.isEmpty || model.progress(for: row.id) != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(lines.indices, id: \.self) { index in
+                    let item = lines[index]
+                    Text(verbatim: item.text)
+                        .font(.system(size: item.size))
+                        .foregroundStyle(item.color)
+                }
+                if let line = model.progress(for: row.id) {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        detail(line)
+                    }
+                }
+            }
+        }
+    }
+
+    private var metadataLines: [(text: String, size: CGFloat, color: Color)] {
+        var result: [(text: String, size: CGFloat, color: Color)] = []
+        if row.isSignedOut {
+            result.append((row.usage, Tokens.FontSize.small, Tokens.Tone.stop.foreground))
+        } else if row.isLimited {
+            if row.limitedUntil == nil || row.limitMetrics.isEmpty {
+                result.append((row.usage, Tokens.FontSize.small, Tokens.Palette.text2))
+            }
+        } else if row.kind == .login && !row.hasReading && row.readingLine == nil {
+            result.append((CredentialsCopy.readingUsage.text, 11.5, Tokens.Palette.muted))
+        } else if row.kind == .login && row.limitMetrics.isEmpty && row.secondaryFigures.isEmpty
+                    && row.readingLine == nil && !row.usage.isEmpty {
+            result.append((row.usage, 11.5, Tokens.Palette.muted))
+        }
+        if let line = row.readingLine, line != row.usage {
+            result.append((line, Tokens.FontSize.small, Tokens.Palette.text2))
+        }
+        if let line = row.ageLine {
+            result.append((line, 11.5, Tokens.Palette.muted))
+        }
+        if let line = row.modelLine {
+            result.append((line, Tokens.FontSize.small, Tokens.Palette.text2))
+        }
+        if let line = row.ceilingLine {
+            result.append((line, Tokens.FontSize.small, Tokens.Palette.text2))
+        }
+        if let line = row.keyLine {
+            result.append((line, Tokens.FontSize.small, Tokens.Palette.text2))
+        }
+        if let line = row.tokenLine {
+            result.append((line, Tokens.FontSize.small, Tokens.Palette.text2))
+        }
+        return result
+    }
+
     private var statusDot: some View {
         Circle()
-            .fill(row.isSignedOut ? Tokens.Tone.stop.foreground : Tokens.Tone.done.foreground)
-            .frame(width: 8, height: 8)
-            .accessibilityLabel((row.isSignedOut ? CredentialsCopy.statusSignedOut : .active).text)
+            .fill(row.statusTone.dotColor)
+            .frame(width: 7, height: 7)
+            .accessibilityLabel(row.statusLabel)
+    }
+
+    private func planPill(_ plan: String) -> some View {
+        Text(verbatim: plan)
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(Tokens.Palette.text2)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(Tokens.Palette.inset, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(Tokens.Palette.lineSoft, lineWidth: 1))
+    }
+
+    private func limitStatusPill(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(Tokens.Tone.stop.foreground)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(Tokens.Tone.stop.background, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+    }
+
+    private func resetsPill(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.system(size: 10.5))
+            .foregroundStyle(Tokens.Palette.muted)
+            .lineLimit(1)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Tokens.Palette.inset, in: Capsule())
+            .overlay(Capsule().strokeBorder(Tokens.Palette.lineSoft, lineWidth: 1))
+            .help(row.resetsLine ?? text)
+            .accessibilityLabel(row.resetsLine ?? text)
     }
 
     private var menu: some View {
@@ -270,9 +476,13 @@ struct CredentialRowView: View {
                 }
             }
         } label: {
-            Image(systemName: "ellipsis.circle")
+            Image(systemName: "ellipsis")
+                .foregroundStyle(Tokens.Palette.muted)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
         }
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel(CredentialsCopy.rowActions.filled(["name": row.name]))
     }

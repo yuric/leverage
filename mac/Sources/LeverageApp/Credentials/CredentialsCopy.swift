@@ -20,10 +20,11 @@ enum CredentialsCopy: OwnerFacingCopy {
     case unavailable, noReader, untestedVersion, lookedSignedOut, tokenStopped, tokenUse, handoffModel
     // A token that carries out work (FR-069, FR-077, FR-082).
     case tokenModel, tokenCeiling, tokenKeyReadable, tokenNoModel, changeCeiling, saveCeiling, savingCeiling
-    case percentUsed, resetsAt, resetsAvailable, resetCount, resetExpiry, readAge
+    case percentUsed, resetsAt, resetsAvailable, resetsBadge, resetCount, resetExpiry, readAge
     case resetFiveHour, resetWeekly, resetPerModel, resetFull
+    case metricWeekly, metricFiveHour, metricAccessibilityReset
     // At its limit, and Sign in again on a signed-out login (HM-45, HM-47).
-    case usageLimitUntil, usageLimitNoTime, signInAgain
+    case usageLimitUntil, usageLimitNoTime, limitPill, limitPillUntil, statusLimited, signInAgain
 
     // The pop-up's two steps.
     case sheetTitle, stepPick, stepName
@@ -103,6 +104,7 @@ enum CredentialsCopy: OwnerFacingCopy {
         case .percentUsed: "{percent} used"
         case .resetsAt: "Resets {time}."
         case .resetsAvailable: "Available resets: {resets}"
+        case .resetsBadge: "Resets: {resets}"
         case .resetCount: "{count} {kind}"
         case .resetExpiry: "{reset}, expires {time}"
         case .readAge: "Last read {age}."
@@ -110,8 +112,14 @@ enum CredentialsCopy: OwnerFacingCopy {
         case .resetWeekly: "weekly"
         case .resetPerModel: "per-model"
         case .resetFull: "full"
+        case .metricWeekly: "Weekly"
+        case .metricFiveHour: "5-hour"
+        case .metricAccessibilityReset: "{percent} used, resets {time}"
         case .usageLimitUntil: "At its limit until {time}."
         case .usageLimitNoTime: "At its limit. {provider} did not say when it is available again."
+        case .limitPill: "Limit"
+        case .limitPillUntil: "Limit · {time}"
+        case .statusLimited: "At its limit"
         case .signInAgain: "Sign in again"
 
         case .sheetTitle: "Add credential"
