@@ -12,15 +12,17 @@ enum CodexAppServer {
 
     struct UsageReplies: Sendable {
         let rateLimits: Data
-        let usage: Data
+        let usage: Data?
     }
 
     static func usage(_ account: ReaderAccount) async -> UsageReplies? {
         await withSession(account) { child in
             let rateLimits = try await request(.rateLimits, id: 2, child: child)
-            let usage = try await request(.usage, id: 3, child: child)
+            let usage = try? await request(.usage, id: 3, child: child)
             let encoder = JSONEncoder()
-            return try UsageReplies(rateLimits: encoder.encode(rateLimits), usage: encoder.encode(usage))
+            return try UsageReplies(
+                rateLimits: encoder.encode(rateLimits),
+                usage: try usage.map { try encoder.encode($0) })
         }
     }
 

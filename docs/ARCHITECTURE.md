@@ -1531,10 +1531,10 @@ All nine contract entries remain provisional.
 
 | Provider | Source and evidence | Shipped reader |
 | --- | --- | --- |
-| Claude login | Step 0 recorded the Claude Code 2.1.325 usage envelope without a model turn. Quota grammar was unavailable. The reset cache has made-up settings fixtures only. | Unavailable. Refresh cannot select the provisional reader. |
-| Codex login | `codex app-server` over JSON lines. Generated protocol schema and one Step 0 session for CLI 0.169.0. | 0.169.0. Five-hour and weekly limits, usage summary when present, and eligible reset credits. |
-| Gemini login | Antigravity usage screen in the PRD, and a terminal-free 1.5.13 probe without prompt tokens. | Unavailable. |
-| Grok login | `grok usage --json` from tool help. | Unavailable. |
+| Claude login | `claude -p --verbose --input-format stream-json --output-format stream-json` (`control_request` `get_usage`) recorded against CLI 2.1.325 and 2.1.340, plus `.claude.json` fallback. | `2.1.325`, `2.1.340`. Session, weekly, per-model limits, extra usage when enabled, and reset credits (`cedar_ember` or cache). |
+| Codex login | `codex app-server` over JSON lines. Generated protocol schema and recorded sessions for CLI 0.169.0 and 0.174.0. | `0.169.0`, `0.174.0`. Five-hour, weekly, and per-model limits, optional usage summary, and eligible reset credits. |
+| Gemini login | `agy usage --json` recorded against Antigravity CLI 1.5.27 (`verified: false` in the contract pending full UI reconciliation). | `1.5.27`. Weekly, 5-hour, and third-party model group limits. |
+| Grok login | `grok agent stdio` JSON-RPC 2.0 (`initialize`, `_x.ai/billing`, and `_x.ai/auth/info` for facts) recorded against CLI 1.0.106. | `1.0.106`. Billing period window and reset, credit usage percent when reported, on-demand spend, and prepaid balance. |
 | OpenRouter token | Catalog GET, documentation and made replies. | Spending-use percentage, amount left and period usage when supplied. |
 | Claude API token | Catalog GET, documentation and made replies. | Requests remaining when the named header is present. |
 | OpenAI API token | Catalog GET, documentation and made replies. | Requests remaining when the named header is present. |
@@ -1547,10 +1547,10 @@ It requires a helper report in the last 90 seconds. A passed Add queues
 the first read. Refresh queues an active
 credential even if it has a recent reading. Refresh and the sweep end
 abandoned pickups after 90 seconds, so a lost pickup can be retried.
-The helper budgets 15 seconds for a read. The Codex usage session runs
-in an empty temporary working directory. It stops and reaps the child
-after collecting the required replies. Existing version and sign-in
-preflights keep their usual working directory.
+The helper budgets 15 seconds for a read. Each login usage session or
+command runs in an empty temporary working directory and stops and reaps
+the child after collecting the required replies. Existing version and
+sign-in preflights keep their usual working directory.
 [ADR 0018](adr/0018-usage-readers-and-their-tested-versions.md)
 
 ## Trust boundaries
@@ -1713,15 +1713,18 @@ the server. Security review starts here; see [SECURITY.md](../SECURITY.md).
   included, and the helper empties `runs/` when it starts, never following
   a link. [ADR 0024](adr/0024-tokens-through-opencode.md)
 - **Usage and account facts.** Readers treat replies as bounded, untrusted
-  input and keep no raw reply. The Codex session checks the account home
-  during initialization. Its request methods are `initialize`,
-  `account/read` with refresh disabled, `account/rateLimits/read` and
-  `account/usage/read`. Claude and Codex account facts supply plan and
-  email on Add and Verify. The API keeps each in the credential row and
-  filters both from request logs. The provisional Claude cache reads one
-  entry from a regular `.claude.json` under the account folder, keeps its
-  fetch time and reset value in memory, and retains no file contents.
-  The API checks reading identity, time, schema and field bounds.
+  input and keep no raw reply. Claude runs stream-JSON `get_usage`
+  control requests under `CLAUDE_CONFIG_DIR`. The Codex session checks the
+  account home during initialization and runs `initialize`, `account/read`
+  with refresh disabled, `account/rateLimits/read` and `account/usage/read`.
+  Gemini runs `agy usage --json`. Grok runs `grok agent stdio` (`initialize`
+  and `_x.ai/billing`, plus `_x.ai/auth/info` for facts). Claude, Codex and
+  Grok account facts supply plan and email on Add and Verify. The API keeps
+  each in the credential row and filters both from request logs. The
+  provisional Claude cache reads one entry from a regular `.claude.json`
+  under the account folder, keeps its fetch time and reset value in memory,
+  and retains no file contents. The API checks reading identity, time, schema
+  and field bounds.
 - **The helper's reports are checked against what the seat holds.** A
   limit or sign-out report must name a credential that is an added login,
   a seat with a credential, and exactly one task, review or job; it is refused

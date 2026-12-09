@@ -1710,10 +1710,10 @@ extension Provider {
     /// Tool versions this reader was tested against.
     public var testedToolVersions: [String] {
         switch self {
-        case .claude: return []
-        case .codex: return ["0.169.0"]
-        case .gemini: return []
-        case .grok: return []
+        case .claude: return ["2.1.325", "2.1.340"]
+        case .codex: return ["0.169.0", "0.174.0"]
+        case .gemini: return ["1.5.27"]
+        case .grok: return ["1.0.106"]
         case .claudeApi: return []
         case .openaiApi: return []
         case .geminiApi: return []
@@ -1725,10 +1725,10 @@ extension Provider {
     /// Figure labels this reader may report.
     public var figureLabels: [String] {
         switch self {
-        case .claude: return ["Week, all models", "Week, per model", "5-hour session"]
-        case .codex: return ["5-hour window", "Weekly window", "Lifetime tokens", "Peak daily tokens"]
-        case .gemini: return []
-        case .grok: return []
+        case .claude: return ["Week, all models", "Week, per model", "5-hour session", "Extra usage"]
+        case .codex: return ["5-hour window", "Weekly window", "Lifetime tokens", "Peak daily tokens", "Per-model limit"]
+        case .gemini: return ["Weekly", "5-hour", "Per-model quota"]
+        case .grok: return ["Weekly limit", "Monthly limit", "On-demand spend", "Credits remaining"]
         case .claudeApi: return ["Requests remaining"]
         case .openaiApi: return ["Requests remaining"]
         case .geminiApi: return []

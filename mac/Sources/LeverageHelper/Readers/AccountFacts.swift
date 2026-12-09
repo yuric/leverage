@@ -13,7 +13,10 @@ struct AccountFacts: Sendable {
 
     init(read: @escaping Read) { self.read = read }
 
-    init(testedCodexVersions: [String] = Provider.codex.testedToolVersions) {
+    init(
+        testedCodexVersions: [String] = Provider.codex.testedToolVersions,
+        testedGrokVersions: [String] = Provider.grok.testedToolVersions
+    ) {
         read = { account in
             switch account.entry.harness {
             case .claudeCode:
@@ -25,7 +28,12 @@ struct AccountFacts: Sendable {
                       let facts = reply["account"], facts["type"] == .string("chatgpt")
                 else { return Result() }
                 return Self.fields(plan: facts["planType"], email: facts["email"])
-            case .agy, .grok, .opencode, nil:
+            case .grok:
+                guard VersionGate.accepts(account.tool.version, testedVersions: testedGrokVersions),
+                      let replies = await GrokAgentStdio.accountFacts(account)
+                else { return Result() }
+                return Self.grokFacts(authInfo: replies.authInfo, billing: replies.billing)
+            case .agy, .opencode, nil:
                 return Result()
             }
         }
@@ -51,9 +59,43 @@ struct AccountFacts: Sendable {
         return fields(plan: reply["subscriptionType"], email: reply["email"])
     }
 
+    static func grokFacts(authInfo: Data?, billing: Data?) -> Result {
+        let decoder = JSONDecoder()
+        let auth = authInfo.flatMap { try? decoder.decode([String: JSONValue].self, from: $0) }
+        let bill = billing.flatMap { try? decoder.decode([String: JSONValue].self, from: $0) }
+        let email = auth?["email"] ?? auth?["user"]?["email"]
+        let plan = bill?["subscription_tier"] ?? bill?["subscriptionTier"]
+        return fields(plan: plan, email: email)
+    }
+
     private static func fields(plan: JSONValue?, email: JSONValue?) -> Result {
         Result(
-            plan: plan?.stringValue.flatMap { $0.unicodeScalars.count <= 40 ? $0 : nil },
-            email: email?.stringValue.flatMap { $0.unicodeScalars.count <= 254 ? $0 : nil })
+            plan: plan?.stringValue.flatMap(cleanPlan),
+            email: email?.stringValue.flatMap(cleanEmail))
+    }
+
+    private static func cleanPlan(_ raw: String) -> String? {
+        let redacted = Redaction.redactSensitiveText(
+            raw, includeEmails: true, strippingControls: true, preservingNewlines: false)
+        let collapsed = redacted
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !collapsed.isEmpty, collapsed.unicodeScalars.count <= 40 else { return nil }
+        return collapsed
+    }
+
+    private static func cleanEmail(_ raw: String) -> String? {
+        guard !raw.isEmpty, raw.unicodeScalars.count <= 24_000,
+              !raw.unicodeScalars.contains(where: {
+                  CharacterSet.controlCharacters.contains($0) || CharacterSet.whitespacesAndNewlines.contains($0)
+              })
+        else { return nil }
+        let cleaned = Redaction.redactSensitiveText(raw, includeEmails: false)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, cleaned.unicodeScalars.count <= 254,
+              !cleaned.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) })
+        else { return nil }
+        return cleaned
     }
 }

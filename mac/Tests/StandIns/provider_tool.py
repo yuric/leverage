@@ -1155,13 +1155,24 @@ def opencode(argv):
 # the shape of their usage files are in usage_tool.py.
 def usage_command(tool, argv):
     app_server = tool == "codex" and argv == ["app-server"]
-    if not (app_server or argv == ["--version"]
-            or tool == "claude" and prompt_of(argv, "-p", "--print") == "/usage"):
+    claude_stream = (
+        tool == "claude" and "-p" in argv
+        and option(argv, "--input-format") == "stream-json"
+        and option(argv, "--output-format") == "stream-json"
+    )
+    claude_legacy = tool == "claude" and prompt_of(argv, "-p", "--print") == "/usage"
+    gemini_usage = tool == "agy" and argv == ["usage", "--json"]
+    grok_stdio = tool == "grok" and argv == ["agent", "stdio"]
+    if not (app_server or claude_stream or claude_legacy or gemini_usage or grok_stdio or argv == ["--version"]):
         return None
     dispatch = runpy.run_path(os.path.join(ROOT, "usage_tool.py"))["dispatch"]
+    log_name = (
+        "grok-agent-stdio.jsonl" if grok_stdio
+        else ("claude-usage.jsonl" if claude_stream else "app-server.jsonl")
+    )
     return dispatch(tool, argv, scenario().get("usage") or [], REPLIES,
-                    account_of(tool), app_server and signed_in(tool),
-                    lambda message: record_json("app-server.jsonl", message))
+                    account_of(tool), signed_in(tool),
+                    lambda message: record_json(log_name, message))
 
 
 # --- The runner ---------------------------------------------------------------

@@ -3,7 +3,7 @@
     {
       "provider": "claude",
       "kind": "login",
-      "read_from": "claude -p /usage --output-format json",
+      "read_from": "claude -p --verbose --input-format stream-json --output-format stream-json (control_request get_usage)",
       "figures": [
         {
           "label": "Week, all models",
@@ -19,6 +19,11 @@
           "label": "5-hour session",
           "kind": "limit",
           "window": "five_hour"
+        },
+        {
+          "label": "Extra usage",
+          "kind": "limit",
+          "window": "spend"
         }
       ],
       "also_reports": [],
@@ -30,16 +35,19 @@
           "per_model",
           "full"
         ],
-        "source": "cachedUsageUtilization.utilization.cedar_ember in .claude.json in the account's settings folder; behind a version check, 0 only when present and empty"
+        "source": "rate_limits.cedar_ember in the get_usage control response (resets_left_total, or empty list or object for 0), falling back to cachedUsageUtilization.utilization.cedar_ember in .claude.json"
       },
       "capture": {
-        "usage": "none",
+        "usage": "recorded",
         "limit": "none",
         "sign_out": "none"
       },
       "provisional": true,
       "verified": true,
-      "tested_tool_versions": [],
+      "tested_tool_versions": [
+        "2.1.325",
+        "2.1.340"
+      ],
       "prd_source": "PRD, What each account shows",
       "example_reading": {
         "credential_id": "00000000-0000-4000-8000-000000000101",
@@ -125,6 +133,11 @@
           "label": "Peak daily tokens",
           "kind": "activity",
           "window": null
+        },
+        {
+          "label": "Per-model limit",
+          "kind": "limit",
+          "window": "per_model"
         }
       ],
       "also_reports": [],
@@ -142,7 +155,10 @@
       },
       "provisional": true,
       "verified": true,
-      "tested_tool_versions": ["0.169.0"],
+      "tested_tool_versions": [
+        "0.169.0",
+        "0.174.0"
+      ],
       "prd_source": "PRD, What each account shows",
       "example_reading": {
         "credential_id": "00000000-0000-4000-8000-000000000102",
@@ -215,31 +231,72 @@
     {
       "provider": "gemini",
       "kind": "login",
-      "read_from": "Antigravity's usage screen, captured from the terminal",
-      "figures": [],
-      "also_reports": [
-        "what the usage screen shows (not yet captured)"
+      "read_from": "agy usage --json",
+      "figures": [
+        {
+          "label": "Weekly",
+          "kind": "limit",
+          "window": "weekly"
+        },
+        {
+          "label": "5-hour",
+          "kind": "limit",
+          "window": "five_hour"
+        },
+        {
+          "label": "Per-model quota",
+          "kind": "limit",
+          "window": "per_model"
+        }
       ],
+      "also_reports": [],
       "resets": {
         "available": false,
         "kinds": [],
         "source": null
       },
       "capture": {
-        "usage": "none",
+        "usage": "recorded",
         "limit": "none",
         "sign_out": "none"
       },
       "provisional": true,
       "verified": false,
-      "tested_tool_versions": [],
+      "tested_tool_versions": [
+        "1.5.27"
+      ],
       "prd_source": "PRD, What each account shows",
       "example_reading": {
         "credential_id": "00000000-0000-4000-8000-000000000103",
         "observed_at": "2026-01-01T00:00:00Z",
-        "state": "unavailable",
-        "tool_version": null,
-        "figures": [],
+        "state": "ok",
+        "tool_version": "0.0.0-example",
+        "figures": [
+          {
+            "label": "Weekly",
+            "kind": "limit",
+            "window": "weekly",
+            "percent_used": 81.0,
+            "reset_at": "2026-01-05T00:00:00Z",
+            "value": null
+          },
+          {
+            "label": "5-hour",
+            "kind": "limit",
+            "window": "five_hour",
+            "percent_used": 17.7,
+            "reset_at": "2026-01-01T05:00:00Z",
+            "value": null
+          },
+          {
+            "label": "Per-model quota",
+            "kind": "limit",
+            "window": "per_model",
+            "percent_used": 0,
+            "reset_at": null,
+            "value": null
+          }
+        ],
         "resets": null
       },
       "example_limit_report": {
@@ -266,10 +323,31 @@
     {
       "provider": "grok",
       "kind": "login",
-      "read_from": "grok usage --json",
-      "figures": [],
+      "read_from": "grok agent stdio over standard input and output: _x.ai/billing",
+      "figures": [
+        {
+          "label": "Weekly limit",
+          "kind": "limit",
+          "window": "weekly"
+        },
+        {
+          "label": "Monthly limit",
+          "kind": "limit",
+          "window": "weekly"
+        },
+        {
+          "label": "On-demand spend",
+          "kind": "limit",
+          "window": "spend"
+        },
+        {
+          "label": "Credits remaining",
+          "kind": "allowance",
+          "window": null
+        }
+      ],
       "also_reports": [
-        "what the usage command shows (not yet captured)"
+        "subscription tier"
       ],
       "resets": {
         "available": false,
@@ -277,20 +355,47 @@
         "source": null
       },
       "capture": {
-        "usage": "none",
+        "usage": "recorded",
         "limit": "none",
         "sign_out": "none"
       },
       "provisional": true,
-      "verified": false,
-      "tested_tool_versions": [],
+      "verified": true,
+      "tested_tool_versions": [
+        "1.0.106"
+      ],
       "prd_source": "PRD, What each account shows",
       "example_reading": {
         "credential_id": "00000000-0000-4000-8000-000000000104",
         "observed_at": "2026-01-01T00:00:00Z",
-        "state": "unavailable",
-        "tool_version": null,
-        "figures": [],
+        "state": "ok",
+        "tool_version": "0.0.0-example",
+        "figures": [
+          {
+            "label": "Weekly limit",
+            "kind": "limit",
+            "window": "weekly",
+            "percent_used": null,
+            "reset_at": "2026-01-08T00:00:00Z",
+            "value": "Free"
+          },
+          {
+            "label": "On-demand spend",
+            "kind": "limit",
+            "window": "spend",
+            "percent_used": 25.0,
+            "reset_at": "2026-01-08T00:00:00Z",
+            "value": null
+          },
+          {
+            "label": "Credits remaining",
+            "kind": "allowance",
+            "window": null,
+            "percent_used": null,
+            "reset_at": null,
+            "value": 15.0
+          }
+        ],
         "resets": null
       },
       "example_limit_report": {

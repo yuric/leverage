@@ -135,7 +135,7 @@ struct UsageRead: Sendable {
             timeLimit: min(timings.commandLimit, deadline - ContinuousClock.now))
         try Task.checkCancellation()
         if status == .signedOut { observation.reading = UsageReading(state: .signedOut) }
-        guard status == .signedIn else { return observation }
+        guard status == .signedIn || status == .noStatusCommand else { return observation }
 
         // Each reader starts in an empty folder, including when several
         // accounts are read at the same time.

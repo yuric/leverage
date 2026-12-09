@@ -82,10 +82,38 @@ struct UsageReadTests {
         let rig = try HelperRig()
         let readings = Self.recordReadings(rig)
         let read = UsageRead(api: rig.api, settings: rig.settings, timings: fastTimings, http: ProviderHTTP(),
-                             vault: MemoryTokenVault(), log: quietLog)
+                             vault: MemoryTokenVault(), log: quietLog, readers: { _ in nil })
         _ = await read.run(loginRequest(UUID(), provider: .gemini))
         #expect(readings.value.first?.state == .unavailable)
         #expect(try rig.tools.calls().isEmpty)
+    }
+
+    @Test("a provider with no status command proceeds to its usage reader and distinguishes signed in from signed out",
+          arguments: [true, false])
+    func noStatusCommandProceedsToReader(signedIn: Bool) async throws {
+        let rig = try HelperRig()
+        let readings = Self.recordReadings(rig)
+        if signedIn {
+            try rig.tools.signIn("agy")
+        }
+        try rig.tools.write(scenario: .init(usage: [
+            .init(tool: "agy", version: "1.5.27"),
+        ]))
+        var timings = fastTimings
+        timings.readLimit = Patience.scaled(.seconds(30))
+        let read = UsageRead(
+            api: rig.api, settings: rig.settings, timings: timings, http: ProviderHTTP(),
+            vault: MemoryTokenVault(), log: quietLog)
+
+        let result = await read.run(loginRequest(UUID(), provider: .gemini))
+        #expect(result.outcome == .finished)
+        let reading = try #require(readings.value.first)
+        #expect(reading.state == (signedIn ? .ok : .signedOut))
+        if signedIn {
+            #expect(!reading.figures.isEmpty)
+        } else {
+            #expect(reading.figures.isEmpty)
+        }
     }
 
     @Test("a login reader without a tested version does not start the tool")

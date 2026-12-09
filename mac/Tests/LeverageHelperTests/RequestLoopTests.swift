@@ -667,7 +667,9 @@ struct RequestLoopTests {
                 .completed(.object([:]), key: key.value, command: .reportReading)
             }
         }
-        let runtime = HelperRuntime(api: rig.api, settings: rig.settings, timings: fastTimings, log: quietLog)
+        let runtime = HelperRuntime(
+            api: rig.api, settings: rig.settings, timings: fastTimings, log: quietLog,
+            usageReaders: { _ in nil })
 
         let result = await runtime.handle(helperRequest(
             .readUsage, credential: UUID(), params: .init(provider: .gemini, credentialKind: .login)))

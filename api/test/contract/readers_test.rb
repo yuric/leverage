@@ -45,6 +45,16 @@ class ReadersTest < Minitest::Test
     assert_equal false, by_provider.fetch("gemini")["verified"], "every Gemini fact is unverified (PRD)"
   end
 
+  def test_all_login_readers_record_usage_captures_with_tested_versions
+    %w[claude codex gemini grok].each do |provider|
+      reader = by_provider.fetch(provider)
+      assert_equal "recorded", reader.dig("capture", "usage"), provider
+      refute_empty reader.fetch("tested_tool_versions"), provider
+      assert_equal "ok", reader.dig("example_reading", "state"), provider
+      refute_empty reader.dig("example_reading", "figures"), provider
+    end
+  end
+
   # PRD L624: each capture records its tool version, and each reader names
   # the versions it was tested against. A reader that claims a recorded
   # capture names at least one.

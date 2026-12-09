@@ -241,15 +241,18 @@ public enum ProviderCatalog {
         switch harness {
         case .claudeCode:
             return LoginUsageSource(
-                source: Evidenced("Claude Code usage report and reset entry", .prd),
-                arguments: Evidenced(["-p", "/usage", "--output-format", "json"], .prd),
+                source: Evidenced("Claude Code stream-json control_request get_usage and reset cache", .probe),
+                arguments: Evidenced([
+                    "-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json",
+                    "--no-session-persistence", "--permission-mode", "dontAsk",
+                    "--strict-mcp-config", "--setting-sources", "user", "--tools", "",
+                ], .probe),
                 details: [
-                    Evidenced("Week for all models, week per model, and 5-hour session", .prd),
-                    Evidenced("-p and --output-format json worked with another prompt", .probe),
+                    Evidenced("control_request subtype get_usage", .probe),
+                    Evidenced("rate_limits.limits and classic keys (seven_day, five_hour, model_scoped, extra_usage)", .probe),
+                    Evidenced("rate_limits.cedar_ember.resets_left_total", .probe),
                     Evidenced("cachedUsageUtilization.utilization.cedar_ember", .prd),
                     Evidenced(".claude.json in CLAUDE_CONFIG_DIR", .probe),
-                    Evidenced("Whether the entry is kept in that file", .unverified),
-                    Evidenced("Whether /usage starts a model turn", .unverified),
                 ])
         case .codex:
             return LoginUsageSource(
@@ -260,8 +263,8 @@ public enum ProviderCatalog {
                     Evidenced("initialized", .schema),
                     Evidenced("account/rateLimits/read", .schema),
                     Evidenced("account/usage/read", .schema),
-                    Evidenced("5-hour and weekly windows, lifetime tokens, peak daily tokens", .prd),
-                    Evidenced("rateLimits.primary and rateLimits.secondary", .schema),
+                    Evidenced("5-hour and weekly windows, per-model limits, lifetime tokens, peak daily tokens", .prd),
+                    Evidenced("rateLimits.primary, rateLimits.secondary and rateLimitsByLimitId", .schema),
                     Evidenced("usedPercent, resetsAt, windowDurationMins", .schema),
                     Evidenced("rateLimitResetCredits.availableCount", .schema),
                     Evidenced("rateLimitResetCredits.credits[].expiresAt", .schema),
@@ -271,14 +274,21 @@ public enum ProviderCatalog {
                 ])
         case .agy:
             return LoginUsageSource(
-                source: Evidenced("Antigravity interactive /usage", .documented),
-                arguments: Evidenced(nil, .help),
-                details: [Evidenced("Antigravity's usage screen", .prd)])
+                source: Evidenced("Antigravity CLI usage JSON", .probe),
+                arguments: Evidenced(["usage", "--json"], .probe),
+                details: [
+                    Evidenced("command.data.groups[].buckets[]", .probe),
+                    Evidenced("remaining_fraction and reset_time", .probe),
+                ])
         case .grok:
             return LoginUsageSource(
-                source: Evidenced("grok usage --json", .help),
-                arguments: Evidenced(nil, .help),
-                details: [Evidenced("Requires the tool's background service", .help)])
+                source: Evidenced("Grok Build agent stdio JSON-RPC", .probe),
+                arguments: Evidenced(["agent", "stdio"], .probe),
+                details: [
+                    Evidenced("initialize", .probe),
+                    Evidenced("_x.ai/billing", .probe),
+                    Evidenced("_x.ai/auth/info", .probe),
+                ])
         case .opencode:
             // opencode runs only tokens, whose usage is read from the
             // provider's API (`TokenReaders`), never from the tool.

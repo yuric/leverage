@@ -26,10 +26,12 @@ enum UsageReaders {
     /// The usage reader of the harness that runs the provider's logins.
     static func reader(for provider: Provider) -> (any UsageReader)? {
         switch ProviderTables.generated.harness(for: provider)?.harness {
+        case .claudeCode: ClaudeUsageReader()
         case .codex: CodexUsageReader()
-        // Claude Code's recorded envelope has no recoverable quota grammar.
+        case .agy: GeminiUsageReader()
+        case .grok: GrokUsageReader()
         // opencode runs only tokens, whose usage the token readers read.
-        case .claudeCode, .agy, .grok, .opencode, nil: nil
+        case .opencode, nil: nil
         }
     }
 }

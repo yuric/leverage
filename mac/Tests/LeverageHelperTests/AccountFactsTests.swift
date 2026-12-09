@@ -77,11 +77,11 @@ struct AccountFactsTests {
         }
     }
 
-    @Test("Gemini and Grok Verify return neither account fact", arguments: [Provider.gemini, .grok])
+    @Test("Verify returns neither account fact for Gemini", arguments: [Provider.gemini])
     func providersWithoutFacts(provider: Provider) async throws {
         let rig = try HelperRig()
         let credential = UUID()
-        try rig.tools.signIn(provider == .gemini ? "agy" : "grok")
+        try rig.tools.signIn("agy")
         let log = CapturedLog()
 
         let result = await verify(provider, credential: credential, rig: rig, log: log.log)
@@ -90,6 +90,121 @@ struct AccountFactsTests {
         #expect(result.plan == nil)
         #expect(result.accountEmail == nil)
         #expect(!log.text.contains(StandIns.statusEmail))
+    }
+
+    @Test("Verify reads facts only for a known Grok version", arguments: [true, false])
+    func grokFacts(known: Bool) async throws {
+        let rig = try HelperRig()
+        let credential = UUID()
+        try rig.tools.signIn("grok")
+        let reply = try Self.grokFactsReply(rig.tools)
+        try rig.tools.write(scenario: .init(usage: [
+            .init(tool: "grok", version: known ? "grok 1.0.106" : "grok 0.1.0"),
+            .init(tool: "grok", reply: reply),
+        ]))
+        let log = CapturedLog()
+
+        let result = await verify(.grok, credential: credential, rig: rig, log: log.log)
+
+        #expect(result.outcome == .finished)
+        let calls = try rig.tools.calls()
+        let stdioCalls = calls.filter { $0.argv == ["agent", "stdio"] }
+        #expect(stdioCalls.count == (known ? 1 : 0))
+        if known {
+            let cwd = try #require(stdioCalls.first?.cwd)
+            #expect(cwd != rig.settings.supportFolder.path)
+            #expect(!FileManager.default.fileExists(atPath: cwd))
+            #expect(result.plan == "standin-grok-plan")
+            #expect(result.accountEmail == StandIns.statusEmail)
+            #expect(!log.text.contains(StandIns.statusEmail))
+            #expect(!log.text.contains("subscription_tier"))
+        } else {
+            #expect(result.plan == nil)
+            #expect(result.accountEmail == nil)
+        }
+    }
+
+    @Test("Grok facts drop oversized or empty fields independently")
+    func grokFactBounds() {
+        let longPlan = String(repeating: "p", count: 41)
+        let longEmail = String(repeating: "e", count: 255)
+        let planTooLong = AccountFacts.grokFacts(
+            authInfo: Data(#"{"user":{"email":"\#(StandIns.statusEmail)"}}"#.utf8),
+            billing: Data(#"{"subscription_tier":"\#(longPlan)"}"#.utf8))
+        #expect(planTooLong.plan == nil)
+        #expect(planTooLong.email == StandIns.statusEmail)
+
+        let emailTooLong = AccountFacts.grokFacts(
+            authInfo: Data(#"{"email":"\#(longEmail)"}"#.utf8),
+            billing: Data(#"{"subscriptionTier":"supergrok"}"#.utf8))
+        #expect(emailTooLong.plan == "supergrok")
+        #expect(emailTooLong.email == nil)
+
+        let empty = AccountFacts.grokFacts(
+            authInfo: Data(#"{"email":""}"#.utf8),
+            billing: Data(#"{"subscription_tier":""}"#.utf8))
+        #expect(empty.plan == nil)
+        #expect(empty.email == nil)
+    }
+
+    @Test("plan and email reject or redact NUL bytes, newlines, ANSI escapes, home paths, and tokens")
+    func sanitizesPlanAndEmail() {
+        let withControl = AccountFacts.claudeStatus(Data("""
+            {"loggedIn":true,"subscriptionType":"m\\u0000ax\\npro\\u001b[31m","email":"person@example.invalid\\u0000"}
+            """.utf8))
+        #expect(withControl.plan == "max pro")
+        #expect(withControl.email == nil)
+
+        let newlineEmail = AccountFacts.claudeStatus(Data("""
+            {"loggedIn":true,"subscriptionType":"pro","email":"person@example.invalid\\n"}
+            """.utf8))
+        #expect(newlineEmail.plan == "pro")
+        #expect(newlineEmail.email == nil)
+
+        let whitespaceEmail = AccountFacts.grokFacts(
+            authInfo: Data(#"{"email":"person name@example.invalid"}"#.utf8),
+            billing: Data(#"{"subscription_tier":"Free"}"#.utf8))
+        #expect(whitespaceEmail.plan == "Free")
+        #expect(whitespaceEmail.email == nil)
+
+        let claudeKey = "sk-" + String(repeating: "Z", count: 19) + "1"
+        let secretPlan = AccountFacts.claudeStatus(Data("""
+            {"loggedIn":true,"subscriptionType":"/Users/made-up/max \(claudeKey)","email":"owner@example.invalid"}
+            """.utf8))
+        #expect(secretPlan.plan == "/Users/[removed]/max [removed]")
+        #expect(secretPlan.email == "owner@example.invalid")
+
+        let grokKey = "xai-" + String(repeating: "Z", count: 19) + "1"
+        let tokenInEmail = AccountFacts.grokFacts(
+            authInfo: Data(#"{"email":"\#(grokKey)"}"#.utf8),
+            billing: Data(#"{"subscription_tier":"x-api-key: secret123"}"#.utf8))
+        #expect(tokenInEmail.plan == "x-api-key: [removed]")
+        #expect(tokenInEmail.email == "[removed]")
+
+        let homePathEmail = AccountFacts.grokFacts(
+            authInfo: Data(#"{"email":"/Users/made-up/account"}"#.utf8),
+            billing: nil)
+        #expect(homePathEmail.email == "/Users/[removed]/account")
+
+        let gluedPlan = AccountFacts.claudeStatus(Data("""
+            {"loggedIn":true,"subscriptionType":"pro\\u001b[31m\(claudeKey)","email":"owner@example.invalid"}
+            """.utf8))
+        #expect(gluedPlan.plan == "pro[removed]")
+
+        let gluedHomePlan = AccountFacts.claudeStatus(Data("""
+            {"loggedIn":true,"subscriptionType":"pro\\u001b[31m/Users/made-up/work","email":"owner@example.invalid"}
+            """.utf8))
+        #expect(gluedHomePlan.plan == "pro/Users/[removed]/work")
+
+        let gluedHeaderPlan = AccountFacts.claudeStatus(Data("""
+            {"loggedIn":true,"subscriptionType":"pro\\u0000x-api-key: rawSecret123","email":"owner@example.invalid"}
+            """.utf8))
+        #expect(gluedHeaderPlan.plan == "prox-api-key: [removed]")
+
+        let splitTokenPlan = AccountFacts.claudeStatus(Data("""
+            {"loggedIn":true,"subscriptionType":"sk-\\u001b[31m\(String(repeating: "Z", count: 19))1","email":"owner@example.invalid"}
+            """.utf8))
+        #expect(splitTokenPlan.plan == "[removed]")
     }
 
     @Test("Claude status drops oversized fields independently and ignores signed-out replies")
@@ -128,8 +243,24 @@ struct AccountFactsTests {
     private func verify(_ provider: Provider, credential: UUID, rig: HelperRig, log: Log) async -> HelperRequestResult {
         let checks = AddChecks(
             api: rig.api, settings: rig.settings, timings: fastTimings, prober: FixedPrompt(answer: true),
-            log: log, facts: AccountFacts(testedCodexVersions: ["0.169.0"]))
+            log: log, facts: AccountFacts(testedCodexVersions: ["0.169.0"], testedGrokVersions: ["1.0.106"]))
         return await checks.verify(helperRequest(
             .verify, credential: credential, params: .init(provider: provider, credentialKind: .login)))
+    }
+
+    private static func grokFactsReply(_ tools: StandInTools) throws -> String {
+        let source = tools.replies.appendingPathComponent("grok/usage-ok.json")
+        let dest = "grok/usage-facts-test.json"
+        var fixture = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: source))
+        guard case .object(var session) = fixture["session"],
+              case .object(var billing) = session["_x.ai/billing"]?["result"] else {
+            return "grok/usage-ok.json"
+        }
+        session["_x.ai/auth/info"] = .object(["result": .object(["email": .string(StandIns.statusEmail)])])
+        billing["subscription_tier"] = .string("standin-grok-plan")
+        session["_x.ai/billing"] = .object(["result": .object(billing)])
+        fixture["session"] = .object(session)
+        try JSONEncoder().encode(fixture).write(to: tools.replies.appendingPathComponent(dest), options: .atomic)
+        return dest
     }
 }

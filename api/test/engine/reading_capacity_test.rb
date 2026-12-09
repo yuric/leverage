@@ -157,6 +157,29 @@ class ReadingCapacityTest < ActiveSupport::TestCase
     assert shown?([ limit("five_hour", 1), limit("weekly", 100) ])
   end
 
+  test "an unclassified login limit is never cleared by spend-only or per-model-only readings" do
+    report_limit(window: nil)
+
+    refute shown?([ limit("spend", 25) ])
+    refute shown?([ limit("weekly", nil), limit("spend", 25) ])
+    refute shown?([ limit("per_model", 0) ])
+  end
+
+  test "an unclassified API token limit can still be cleared by a spend figure" do
+    token = @scenario.token_credential(provider: "openrouter", run_spend_ceiling: "2.00")
+    @scenario.limit_credential(token, since: @limited_since, window: nil)
+    reading = @scenario.reading(token, observed_at: @scenario.context.at + 1.second, state: "ok",
+      figures: [ limit("spend", 25) ], created_at: @scenario.context.at + 2.seconds)
+
+    assert Leverage::ReadingCapacity.shown?(token, reading)
+  end
+
+  test "an explicit spend refusal on a login is still cleared by room in spend" do
+    report_limit(window: "spend")
+
+    assert shown?([ limit("spend", 25) ])
+  end
+
   private
 
   def report_limit(window: "five_hour", reset_after: nil)

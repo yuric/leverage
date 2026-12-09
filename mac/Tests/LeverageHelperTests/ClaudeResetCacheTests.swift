@@ -78,6 +78,16 @@ struct ClaudeResetCacheTests {
         }
     }
 
+    @Test("resets_left_total in cedar_ember returns 0 or full resets count")
+    func resetsLeftTotal() {
+        let zero = Data(#"{"\#(name)":{"fetchedAtMs":1798761600000,"utilization":{"cedar_ember":{"resets_left_total":0}}}}"#.utf8)
+        #expect(ClaudeResetCache.read(data: zero, now: now) == [])
+        let three = Data(#"{"\#(name)":{"fetchedAtMs":1798761600000,"utilization":{"cedar_ember":{"resets_left_total":3}}}}"#.utf8)
+        #expect(ClaudeResetCache.read(data: three, now: now) == [Reset(count: 3, kind: .full, expiresAt: nil)])
+        let negative = Data(#"{"\#(name)":{"fetchedAtMs":1798761600000,"utilization":{"cedar_ember":{"resets_left_total":-1}}}}"#.utf8)
+        #expect(ClaudeResetCache.read(data: negative, now: now) == nil)
+    }
+
     @Test("ten minutes is inclusive and a fetch after the read cannot count")
     func clockBounds() {
         let file = Data(#"{"\#(name)":\#(entry)}"#.utf8)

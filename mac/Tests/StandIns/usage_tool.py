@@ -11,6 +11,7 @@ import time
 
 
 CODEX_METHODS = {"initialize", "account/read", "account/rateLimits/read", "account/usage/read"}
+GROK_METHODS = {"initialize", "_x.ai/auth/info", "_x.ai/billing"}
 WAIT_LIMIT_SECONDS = 600
 MAX_LINE = 1024 * 1024
 
@@ -35,6 +36,53 @@ def claude_usage(replies, directive, account):
     reply = reply_file(replies, "claude", directive["reply"])
     sys.stdout.write(reply["stdout"])
     sys.stderr.write(reply["stderr"])
+    return reply["exit_status"]
+
+
+def claude_stream_usage(replies, directive, account, signed_in, record):
+    if directive.get("settings") and account:
+        value = reply_file(replies, "claude", directive["settings"])["settings"]
+        place_settings(account, value, directive.get("stale_settings", False))
+    if directive.get("never_answers"):
+        wait_for_stop()
+        return 0
+    rel = directive.get("reply") or ("claude/usage-get-usage.json" if signed_in else "claude/usage-signed-out.json")
+    reply = reply_file(replies, "claude", rel)
+    exit_status = reply["exit_status"]
+    for line in received_lines():
+        try:
+            request = json.loads(line)
+        except ValueError:
+            request = None
+        if not isinstance(request, dict):
+            continue
+        record(request)
+        if request.get("type") == "control_request" and request.get("request", {}).get("subtype") == "get_usage":
+            stdout = reply["stdout"]
+            if stdout and not stdout.endswith("\n"):
+                stdout += "\n"
+            sys.stdout.write(stdout)
+            sys.stdout.flush()
+            sys.stderr.write(reply["stderr"])
+            sys.stderr.flush()
+            if "control_response" not in stdout:
+                return exit_status
+            for _ in received_lines():
+                pass
+            return exit_status
+    return exit_status
+
+
+def gemini_usage(replies, directive, signed_in):
+    if directive.get("never_answers"):
+        wait_for_stop()
+        return 0
+    rel = directive.get("reply") or ("gemini/usage-ok.json" if signed_in else "gemini/usage-signed-out.json")
+    reply = reply_file(replies, "gemini", rel)
+    sys.stdout.write(reply["stdout"])
+    sys.stdout.flush()
+    sys.stderr.write(reply["stderr"])
+    sys.stderr.flush()
     return reply["exit_status"]
 
 
@@ -133,11 +181,47 @@ def app_server(replies, directive, account, signed_in, record):
     return 0
 
 
+def grok_agent_stdio(replies, directive, signed_in, record):
+    rel = directive.get("reply")
+    if not rel:
+        rel = "grok/usage-ok.json" if signed_in else "grok/usage-signed-out.json"
+    fixture = reply_file(replies, "grok", rel) if not directive.get("never_answers") else None
+    for line in received_lines():
+        try:
+            request = json.loads(line)
+        except ValueError:
+            request = None
+        if not isinstance(request, dict):
+            send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid request"}})
+            continue
+        record(request)
+        if "id" not in request:
+            continue
+        req_id = request.get("id")
+        method = request.get("method")
+        if not isinstance(method, str) or method not in GROK_METHODS:
+            send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": "Method not found"}})
+            continue
+        if fixture is None:
+            wait_for_stop()
+            return 0
+        if method == "initialize":
+            for unsolicited in fixture.get("server_messages", []):
+                send(unsolicited)
+        response = fixture["session"].get(method)
+        if response is None:
+            send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": "Method not found"}})
+            continue
+        send({"jsonrpc": "2.0", "id": req_id, **response})
+    return 0
+
+
 def dispatch(tool, argv, directives, replies, account, signed_in, record):
-    directive = next((
-        entry for entry in directives if entry.get("tool") == tool
-        and (os.path.realpath(entry["account"]) if entry.get("account") else None) == account
-    ), {})
+    directive = {}
+    for entry in directives:
+        if (entry.get("tool") == tool
+                and (os.path.realpath(entry["account"]) if entry.get("account") else None) == account):
+            directive.update(entry)
     if argv == ["--version"]:
         if "version" in directive:
             print(directive["version"])
@@ -145,6 +229,12 @@ def dispatch(tool, argv, directives, replies, account, signed_in, record):
         return None
     if tool == "codex":
         return app_server(replies, directive, account, signed_in, record)
+    if tool == "grok" and argv == ["agent", "stdio"]:
+        return grok_agent_stdio(replies, directive, signed_in, record)
+    if tool == "agy" and argv == ["usage", "--json"]:
+        return gemini_usage(replies, directive, signed_in)
+    if tool == "claude" and "--input-format" in argv and "stream-json" in argv:
+        return claude_stream_usage(replies, directive, account, signed_in, record)
     if directive:
         return claude_usage(replies, directive, account)
     return None

@@ -48,6 +48,24 @@ def usage_reply(provider="codex", basis="made_from_schema"):
         }}
     if provider == "claude":
         return {"meta": meta, "exit_status": 0, "stdout": json.dumps({"session_id": marker}), "stderr": ""}
+    if provider == "gemini":
+        meta["tool"] = "agy"
+        meta["command"] = ["usage", "--json"]
+        body = {"status": "SUCCESS", "marker": marker,
+                "command": {"name": "usage", "data": {"groups": [{"name": "Gemini Models", "buckets": [
+                    {"id": "gemini-weekly", "name": "Weekly Limit Remaining", "window": "weekly",
+                     "remaining_fraction": 0.5, "reset_time": "2026-12-15T00:00:00Z"}]}]}}}
+        return {"meta": meta, "exit_status": 0, "stdout": json.dumps(body) + "\n", "stderr": "", "marker": marker}
+    if provider == "grok":
+        meta["command"] = ["agent", "stdio"]
+        return {"meta": meta, "marker": marker, "session": {
+            "initialize": {"result": {"protocolVersion": 1,
+                                      "agentInfo": {"name": "grok-build", "version": f"1.0.106 {marker}"},
+                                      "defaultAuthMethodId": "<scrubbed>", "authMethods": []}},
+            "_x.ai/auth/info": {"result": {"email": "<scrubbed>"}},
+            "_x.ai/billing": {"result": {"config": {"currentPeriod": {
+                "type": "USAGE_PERIOD_TYPE_WEEKLY", "start": "2026-12-07T00:00:00+00:00",
+                "end": "2026-12-14T00:00:00+00:00"}}, "subscription_tier": "<scrubbed>"}}}}
     return {"meta": meta, "status": 200, "headers": {}, "body": {}, "marker": marker}
 
 
@@ -599,6 +617,35 @@ class CheckReplyFixtures(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode, 1)
         self.assertNotIn("madeup@example.invalid", result.stdout + result.stderr)
+
+    def test_gemini_and_grok_usage_replies_validate_shape_and_scrubbed_fields(self):
+        for provider in ("gemini", "grok"):
+            with self.subTest(provider=provider), tempfile.TemporaryDirectory() as folder:
+                self.root = folder
+                self.put_usage(usage_reply(provider, "made_from_recorded"))
+                self.assert_passes()
+        with tempfile.TemporaryDirectory() as folder:
+            self.root = folder
+            reply = usage_reply("grok", "made_from_recorded")
+            reply["session"]["_x.ai/auth/info"]["result"]["email"] = "owner@example.invalid"
+            self.assert_usage_fails(reply, hidden="owner@example.invalid")
+        with tempfile.TemporaryDirectory() as folder:
+            self.root = folder
+            reply = usage_reply("grok", "made_from_recorded")
+            reply["session"]["unknown/method"] = {"result": {}}
+            self.assert_usage_fails(reply)
+        with tempfile.TemporaryDirectory() as folder:
+            self.root = folder
+            reply = usage_reply("gemini", "made_from_recorded")
+            body = json.loads(reply["stdout"])
+            body["command"]["name"] = "private-cmd"
+            reply["stdout"] = json.dumps(body) + "\n"
+            self.assert_usage_fails(reply, hidden="private-cmd")
+        with tempfile.TemporaryDirectory() as folder:
+            self.root = folder
+            reply = usage_reply("gemini", "made_from_recorded")
+            reply["session"] = {}
+            self.assert_usage_fails(reply)
 
 
 if __name__ == "__main__":
