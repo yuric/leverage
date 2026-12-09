@@ -147,6 +147,7 @@ python3 -I scripts/test_check_rules.py
 python3 -I scripts/test_changelog.py
 python3 -I scripts/test_check_imports.py
 python3 -I scripts/test_check_home_paths.py
+python3 -I scripts/test_hygiene_scan.py
 python3 -I scripts/check_image_secrets.py
 python3 -I scripts/test_check_image_secrets.py
 python3 -I scripts/test_ci_code_changed.py
