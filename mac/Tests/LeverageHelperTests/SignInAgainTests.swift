@@ -70,34 +70,35 @@ struct SignInAgainTests {
         #expect(!captured.text.contains(StandIns.statusOrganisation))
     }
 
-    @Test("Gemini launches one interactive login, opens Google OAuth once, writes the pasted code, and verifies")
-    func geminiPasteCodeSignIn() async throws {
+    @Test("Gemini runs agy acp loopback login without local browser opening or code paste, and verifies")
+    func geminiACPSignIn() async throws {
         let rig = try HelperRig()
         let request = request(.gemini)
         let credential = try #require(request.credentialID)
-        let pendingCodes = PendingSignInCodes()
         let openedURLs = Locked<[URL]>([])
-        let signer = Task {
-            _ = await eventually {
-                !openedURLs.value.isEmpty
-                    && rig.progress(of: request.id).contains { $0.state == .waitingForSignIn }
-            }
-            await pendingCodes.insert("valid-standin-code", credentialID: credential)
-        }
 
         let result = await SignInAgain(
             api: rig.api, settings: rig.settings, timings: fastTimings, prober: StandInPrompt(), log: quietLog,
-            pendingSignInCodes: pendingCodes,
             openSignInURL: { url in openedURLs.update { $0.append(url) }; return true }
         ).run(request)
-        await signer.value
 
         #expect(result.outcome == .finished)
         #expect(result.checks == allPassed)
-        #expect(openedURLs.value.count == 1)
-        let prompts = try rig.tools.calls().filter { $0.tool == "agy" && $0.argv.first == "-p" }
-        #expect(prompts.count == 2)
+        #expect(openedURLs.value.isEmpty)
+        let calls = try rig.tools.calls().filter { $0.tool == "agy" }
+        #expect(calls.filter { $0.argv == ["acp"] }.count == 1)
+        #expect(calls.filter { $0.argv.first == "-p" }.count == 2)
         #expect(rig.folders.existing(for: credential) == nil)
+    }
+
+    @Test("Gemini Sign in again falls back to oauth-business when personal plans are disallowed")
+    func geminiACPEnterpriseFallbackSignInAgain() async throws {
+        let rig = try HelperRig()
+        try rig.tools.write(scenario: StandInScenario(agyAcp: .init(personalIneligibleOnPrompt: true)))
+        let result = await signInAgain(rig).run(request(.gemini))
+        #expect(result.outcome == .finished)
+        #expect(result.checks == allPassed)
+        #expect(try rig.tools.calls().filter { $0.tool == "agy" && $0.argv == ["acp"] }.count == 2)
     }
 
     @Test("an account that is signed in already opens no sign-in, and the checks pass")
@@ -117,6 +118,7 @@ struct SignInAgainTests {
     @Test("a sign-in that never comes fails the sign-in check when the wait ends")
     func neverSignedIn() async throws {
         let rig = try HelperRig()
+        try rig.tools.write(scenario: StandInScenario(agyAcp: .init(neverAnswersAuthenticate: true)))
         var timings = fastTimings
         timings.waitAtMost = .milliseconds(600)
         let request = request(.gemini)

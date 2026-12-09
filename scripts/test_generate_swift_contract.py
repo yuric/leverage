@@ -553,6 +553,23 @@ def check_descriptors(cases):
     code, out, _, _ = run_descriptors(other_evidence)
     cases.check("evidence levels other than the kit's Evidence fail", code == 1 and "evidence levels" in out, out)
 
+    cases.check(
+        "agy generates ACP sign-in arguments and auth methods without terminal paste",
+        'acpAuthMethods: ["oauth-personal", "oauth-business"]' in swift
+        and re.search(
+            r'harness: \.agy,(?:\n.*?)*?signIn: Evidenced\(SignIn\(arguments: \["acp"\], '
+            r'opensBrowserItself: \.yes, readsFromTerminal: \.no, '
+            r'acpAuthMethods: \["oauth-personal", "oauth-business"\]\), \.probe\)',
+            swift,
+        ) is not None,
+    )
+
+    def empty_acp_args(providers, harnesses, schemas):
+        edit(harnesses / "agy.json", lambda d: d["tool"]["sign_in"].update(arguments=[]))
+    code, out, _, _ = run_descriptors(empty_acp_args)
+    cases.check("acp_auth_methods without non-empty arguments fails",
+                code == 1 and "acp_auth_methods" in out and "arguments" in out, out)
+
     check_token_descriptors(cases, swift)
 
 

@@ -1,9 +1,9 @@
 import Foundation
-import LeverageKit
 import LeverageTestSupport
 import Testing
 
 @testable import LeverageHelper
+@testable import LeverageKit
 
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -70,188 +70,277 @@ struct AddChecksTests {
         }
     }
 
-    @Test("Gemini launches one interactive login, opens the verified Google URL once, writes the pasted code without polling prompts, and passes")
-    func geminiPasteCodeSignIn() async throws {
+    @Test("Gemini launches agy acp oauth-personal, skips local open/paste, verifies readiness, and logs nothing sensitive")
+    func geminiACPOAuthPersonalHappyPath() async throws {
         let rig = try HelperRig()
         let request = addRequest(.gemini)
         let credential = try #require(request.credentialID)
-        let pendingCodes = PendingSignInCodes()
         let captured = CapturedLog()
         let openedURLs = Locked<[URL]>([])
         var checks = AddChecks(api: rig.api, settings: rig.settings, timings: fastTimings,
                                prober: StandInPrompt(), log: captured.log)
-        checks.pendingSignInCodes = pendingCodes
         checks.openSignInURL = { url in
             openedURLs.update { $0.append(url) }
             return true
         }
-        let code = "4/0AeanS0madeUpStandInCode"
-        let paster = Task {
-            _ = await eventually {
-                !openedURLs.value.isEmpty
-                    && rig.progress(of: request.id).contains { $0.state == .waitingForSignIn }
-            }
-            await pendingCodes.insert(code, credentialID: credential)
-        }
 
         let result = await checks.add(request)
-        await paster.value
 
         #expect(allPassed(result))
-        #expect(openedURLs.value.count == 1)
-        #expect(openedURLs.value.first?.host == "accounts.google.com")
+        #expect(openedURLs.value.isEmpty)
         let calls = try rig.tools.calls().filter { $0.tool == "agy" }
-        let loginCalls = calls.filter { $0.argv.isEmpty && $0.env["AGY_CLI_CDE_AUTH_ACTION"] == "login" }
-        #expect(loginCalls.count == 1)
+        let acpCalls = calls.filter { $0.argv == ["acp"] }
+        #expect(acpCalls.count == 1)
+        #expect(acpCalls.allSatisfy {
+            $0.env["AGY_CLI_CDE_AUTH_ACTION"] == nil
+                && $0.env["SSH_CONNECTION"] == nil
+                && $0.env["SSH_CLIENT"] == nil
+                && $0.env["SSH_TTY"] == nil
+        })
         let prompts = calls.filter { $0.argv.first == "-p" }
-        // Only the initial check (signed out) and the post-code verification check (signed in);
-        // zero background -p polls while waiting and no AGY_CLI_CDE_AUTH_ACTION leaked into -p runs.
+        // Only the initial check (signed out) and the post-authenticate probe (signed in).
         #expect(prompts.count == 2)
-        #expect(prompts.allSatisfy { $0.env["AGY_CLI_CDE_AUTH_ACTION"] == nil })
+        let acpLog = rig.tools.state.appendingPathComponent("acp-server.jsonl")
+        let messages = try String(contentsOf: acpLog, encoding: .utf8).split(separator: "\n").map {
+            try JSONDecoder().decode([String: JSONValue].self, from: Data($0.utf8))
+        }
+        #expect(messages.count == 2)
+        #expect(messages[0]["method"] == .string("initialize"))
+        #expect(messages[0]["params"]?["protocolVersion"]?.intValue == 1)
+        #expect(messages[1]["method"] == .string("authenticate"))
+        #expect(messages[1]["params"]?["methodId"] == .string("oauth-personal"))
         let states = rig.progress(of: request.id).filter { $0.check == .signedIn }.map(\.state)
         #expect(states.contains(.waitingForSignIn))
         #expect(states.last == .passed)
-        #expect(!captured.text.contains(code))
-        #expect(!captured.text.contains("accounts.google.com"))
-        #expect(!rig.everythingSent().contains(code))
+        #expect(!captured.text.contains("oauth-personal"))
+        #expect(!rig.everythingSent().contains("oauth-personal"))
         // Antigravity is one sign-in for the Mac: no folder is made for it.
         #expect(rig.folders.existing(for: credential) == nil)
     }
 
-    @Test("Gemini retries cleanly within the sign-in window when a pasted authorization code is rejected")
-    func geminiInvalidCodeThenRetry() async throws {
+    @Test("Gemini falls back from oauth-personal to oauth-business when agy -p reports personal plans are disallowed",
+          arguments: [false, true])
+    func geminiACPEnterpriseFallback(ineligibleOnStderr: Bool) async throws {
         let rig = try HelperRig()
+        try rig.tools.write(scenario: StandInScenario(agyAcp: .init(
+            personalIneligibleOnPrompt: true, ineligibleOnStderr: ineligibleOnStderr)))
+        let captured = CapturedLog()
+        let loggedChecks = AddChecks(api: rig.api, settings: rig.settings, timings: fastTimings,
+                                     prober: StandInPrompt(), log: captured.log)
         let request = addRequest(.gemini)
-        let credential = try #require(request.credentialID)
-        let pendingCodes = PendingSignInCodes()
-        let openedCount = Locked(0)
-        var checks = AddChecks(api: rig.api, settings: rig.settings, timings: fastTimings,
-                               prober: StandInPrompt(), log: quietLog)
-        checks.pendingSignInCodes = pendingCodes
-        checks.openSignInURL = { _ in
-            openedCount.update { $0 += 1 }
-            return true
-        }
-        let paster = Task {
-            _ = await eventually { openedCount.value == 1 }
-            await pendingCodes.insert("invalid-standin-code", credentialID: credential)
-            _ = await eventually { openedCount.value == 2 }
-            await pendingCodes.insert("valid-standin-code", credentialID: credential)
-        }
 
-        let result = await checks.add(request)
-        await paster.value
+        let result = await loggedChecks.add(request)
 
         #expect(allPassed(result))
-        #expect(openedCount.value == 2)
+        let acpCalls = try rig.tools.calls().filter { $0.tool == "agy" && $0.argv == ["acp"] }
+        #expect(acpCalls.count == 2)
+        let acpLog = rig.tools.state.appendingPathComponent("acp-server.jsonl")
+        let methods = try String(contentsOf: acpLog, encoding: .utf8).split(separator: "\n").map {
+            try JSONDecoder().decode([String: JSONValue].self, from: Data($0.utf8))
+        }.compactMap { $0["method"]?.stringValue == "authenticate" ? $0["params"]?["methodId"]?.stringValue : nil }
+        #expect(methods == ["oauth-personal", "oauth-business"])
+        #expect(!captured.text.contains("Personal plans are not allowed"))
+        #expect(!rig.everythingSent().contains("Personal plans are not allowed"))
     }
 
-    @Test("Gemini refuses a disallowed sign-in URL without opening the browser or logging it")
-    func geminiRefusesDisallowedURL() async throws {
+    @Test("Gemini ACP skips notifications and falls back to oauth-business when oauth-personal returns an enterprise error")
+    func geminiACPNotificationsAndErrorFallback() async throws {
         let rig = try HelperRig()
-        let fakeURL = "https://evil.example.invalid/phish?secret=1"
-        let agyTool = rig.tools.tool("agy")
-        let script = """
-            #!/bin/sh
-            if [ "$1" = "--version" ]; then echo "0.0.1-standin"; exit 0; fi
-            if [ "$1" = "-p" ]; then echo '{"status":"ERROR","response":"","error":"not authenticated"}'; exit 1; fi
-            echo "Visit \(fakeURL)"
-            exit 0
-            """
-        try Data(script.utf8).write(to: agyTool)
-        let opened = Locked(false)
+        try rig.tools.write(scenario: StandInScenario(agyAcp: .init(
+            notifications: true, personalError: "Personal plans are not allowed for this Google Account")))
         let captured = CapturedLog()
-        var checks = AddChecks(api: rig.api, settings: rig.settings, timings: fastTimings,
+        let checks = AddChecks(api: rig.api, settings: rig.settings, timings: fastTimings,
                                prober: StandInPrompt(), log: captured.log)
-        checks.openSignInURL = { _ in
-            opened.value = true
-            return true
-        }
 
         let result = await checks.add(addRequest(.gemini))
 
-        #expect(result.outcome == .failed)
-        #expect(result.checks.last == HelperCheckResult(check: .signedIn, passed: false, failure: .notSignedIn))
-        #expect(!opened.value)
-        #expect(!captured.text.contains("evil.example.invalid"))
+        #expect(allPassed(result))
+        let acpCalls = try rig.tools.calls().filter { $0.tool == "agy" && $0.argv == ["acp"] }
+        #expect(acpCalls.count == 2)
+        #expect(!captured.text.contains("Personal plans are not allowed"))
+        #expect(!captured.text.contains("session/update"))
     }
 
-    @Test("a Gemini sign-in that never comes fails as not signed in when the wait ends")
+    @Test("Gemini stops cleanly without looping when account lacks Antigravity access or oauth-business fails")
+    func geminiIneligibleStopsWithoutLooping() async throws {
+        // 1. No Antigravity access: stops after oauth-personal without retrying or switching to oauth-business.
+        let noAccessRig = try HelperRig()
+        try noAccessRig.tools.write(scenario: StandInScenario(agyAcp: .init(noAccessOnPrompt: true)))
+        let noAccessRequest = addRequest(.gemini)
+        let noAccessCaptured = CapturedLog()
+        let noAccessResult = await AddChecks(
+            api: noAccessRig.api, settings: noAccessRig.settings, timings: fastTimings,
+            prober: StandInPrompt(), log: noAccessCaptured.log
+        ).add(noAccessRequest)
+
+        #expect(noAccessResult.outcome == .failed)
+        #expect(noAccessResult.checks.last == HelperCheckResult(check: .signedIn, passed: false, failure: .notSignedIn))
+        #expect(try noAccessRig.tools.calls().filter { $0.tool == "agy" && $0.argv == ["acp"] }.count == 1)
+        #expect(!noAccessCaptured.text.contains("doesn't have access"))
+
+        // 2. Enterprise fallback rejected by oauth-business error: stops after oauth-business.
+        let deniedRig = try HelperRig()
+        try deniedRig.tools.write(scenario: StandInScenario(agyAcp: .init(
+            personalIneligibleOnPrompt: true, businessError: "No enterprise license available")))
+        let deniedCaptured = CapturedLog()
+        let deniedResult = await AddChecks(
+            api: deniedRig.api, settings: deniedRig.settings, timings: fastTimings,
+            prober: StandInPrompt(), log: deniedCaptured.log
+        ).add(addRequest(.gemini))
+
+        #expect(deniedResult.outcome == .failed)
+        #expect(deniedResult.checks.last == HelperCheckResult(check: .signedIn, passed: false, failure: .notSignedIn))
+        #expect(try deniedRig.tools.calls().filter { $0.tool == "agy" && $0.argv == ["acp"] }.count == 2)
+        #expect(!deniedCaptured.text.contains("No enterprise license available"))
+    }
+
+    @Test("a Gemini sign-in that never answers fails as not signed in when the wait ends")
     func geminiNeverSignedIn() async throws {
         let rig = try HelperRig()
+        try rig.tools.write(scenario: StandInScenario(agyAcp: .init(neverAnswersAuthenticate: true)))
         var timings = fastTimings
         timings.waitAtMost = .milliseconds(600)
         let request = addRequest(.gemini)
-        let opened = Locked(0)
-        var checks = rig.checks(timings: timings)
-        checks.openSignInURL = { _ in
-            opened.update { $0 += 1 }
-            return true
-        }
 
-        let result = await checks.add(request)
+        let result = await rig.checks(timings: timings).add(request)
 
-        #expect(opened.value == 1)
         #expect(result.outcome == .failed)
         #expect(result.checks.last == HelperCheckResult(check: .signedIn, passed: false, failure: .notSignedIn))
         #expect(rig.progress(of: request.id).last
             == HelperCheckProgress(check: .signedIn, state: .failed, failure: .notSignedIn))
     }
 
-    @Test("cancelling Gemini sign-in while agy is exchanging a submitted code stops the child promptly without calling look again")
-    func geminiCancelDuringCodeExchangeStopsChild() async throws {
+    @Test("cancelling Gemini sign-in mid-authenticate stops the agy acp child promptly")
+    func geminiCancelDuringACPSessionStopsChild() async throws {
         let rig = try HelperRig()
-        let traceFile = rig.folder.url.appendingPathComponent("agy-cancel-trace.txt")
-        let agyTool = rig.tools.tool("agy")
-        let script = """
-            #!/bin/sh
-            if [ "$1" = "--version" ]; then echo "0.0.1-standin"; exit 0; fi
-            if [ "$1" = "-p" ]; then
-                echo "probe" >> '\(traceFile.path)'
-                echo '{"status":"ERROR","response":"","error":"authentication required"}'
-                exit 1
-            fi
-            echo "https://accounts.google.com/o/oauth2/auth?client_id=test"
-            IFS= read -r _code
-            echo "code_read" >> '\(traceFile.path)'
-            sleep 30
-            exit 0
-            """
-        try Data(script.utf8).write(to: agyTool)
-
+        try rig.tools.write(scenario: StandInScenario(agyAcp: .init(neverAnswersAuthenticate: true)))
         var timings = fastTimings
         timings.waitAtMost = .seconds(30)
-        let pendingCodes = PendingSignInCodes()
-        let opened = Locked(false)
         let startedAt = ContinuousClock.now
-        var checks = AddChecks(api: rig.api, settings: rig.settings, timings: timings,
-                               prober: StandInPrompt(), log: quietLog)
-        checks.pendingSignInCodes = pendingCodes
-        checks.openSignInURL = { _ in
-            opened.value = true
-            return true
-        }
         let request = addRequest(.gemini)
-        let credential = try #require(request.credentialID)
+        let acpLog = rig.tools.state.appendingPathComponent("acp-server.jsonl")
 
-        let task = Task { await checks.add(request) }
-        #expect(await eventually { opened.value })
-        await pendingCodes.insert("4/0AeanS0blockingExchangeCode", credentialID: credential)
+        let task = Task { await rig.checks(timings: timings).add(request) }
         #expect(await eventually {
-            ((try? String(contentsOf: traceFile, encoding: .utf8)) ?? "").contains("code_read")
+            ((try? String(contentsOf: acpLog, encoding: .utf8)) ?? "").contains("\"authenticate\"")
         })
         task.cancel()
         let result = await task.value
 
         #expect(ContinuousClock.now - startedAt < .seconds(5))
         #expect(result.outcome == .failed)
-        let events = ((try? String(contentsOf: traceFile, encoding: .utf8)) ?? "").split(separator: "\n")
-        #expect(events.filter { $0 == "probe" }.count == 1)
+        let prompts = try rig.tools.calls().filter { $0.tool == "agy" && $0.argv.first == "-p" }
+        #expect(prompts.count == 1)
+    }
+
+    @Test("Gemini sign-in environment strips SSH variables and keeps /usr/bin:/bin in PATH")
+    func geminiSignInEnvironmentExcludesSSHAndIncludesUsrBin() throws {
+        let rig = try HelperRig()
+        var settings = rig.settings
+        settings.environment["SSH_CONNECTION"] = "192.0.2.1 12345 192.0.2.2 22"
+        settings.environment["SSH_CLIENT"] = "192.0.2.1 12345 22"
+        settings.environment["SSH_TTY"] = "/dev/ttys001"
+        let entry = try #require(ProviderCatalog.entry(for: "gemini"))
+
+        let withToolDir = ToolLocator(settings: settings, timings: fastTimings)
+            .signInEnvironment(entry, toolPath: rig.tools.tool("agy").path, accountFolder: nil)
+        #expect(withToolDir["SSH_CONNECTION"] == nil)
+        #expect(withToolDir["SSH_CLIENT"] == nil)
+        #expect(withToolDir["SSH_TTY"] == nil)
+        #expect(withToolDir["PATH"]?.split(separator: ":").suffix(2) == ["/usr/bin", "/bin"])
+
+        settings.toolDir = nil
+        let prodEnv = ToolLocator(settings: settings, timings: fastTimings)
+            .signInEnvironment(entry, toolPath: "/usr/local/bin/agy", accountFolder: nil)
+        #expect(prodEnv["SSH_CONNECTION"] == nil)
+        #expect(prodEnv["SSH_CLIENT"] == nil)
+        #expect(prodEnv["SSH_TTY"] == nil)
+        #expect(prodEnv["PATH"]?.contains("/usr/bin:/bin") == true)
+    }
+
+    @Test("terminal-code SignIn validates OAuth URLs, handles code retry, cancels cleanly, and skips duplicate open when opensBrowserItself is yes in production")
+    func terminalCodeAndSkipDuplicateOpen() async throws {
+        let rig = try HelperRig()
+        let fakeURL = "https://evil.example.invalid/phish?secret=1"
+        let customScript = rig.folder.url.appendingPathComponent("terminal-tool.sh")
+        let terminalEntry = ProviderEntry(
+            id: "terminal-test", displayName: "Terminal Test", toolDisplayName: "Terminal Test",
+            toolName: "terminal-tool", accountFolderVariable: Evidenced(nil, .help),
+            version: Evidenced(["--version"], .probe),
+            status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help),
+            signIn: Evidenced(
+                SignIn(
+                    arguments: [], opensBrowserItself: .yes, readsFromTerminal: .yes,
+                    urlHosts: ["accounts.google.com"]),
+                .probe),
+            installer: Evidenced(nil, .documented),
+            environment: Evidenced([], .probe))
+
+        let phishBody = """
+            #!/bin/sh
+            echo "Visit \(fakeURL)"
+            exit 0
+            """
+        try Data(phishBody.utf8).write(to: customScript)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: customScript.path)
+        let openedPhish = Locked(false)
+        let captured = CapturedLog()
+        let phishWindow = SignInWindow(
+            locator: ToolLocator(settings: rig.settings, timings: fastTimings), timings: fastTimings,
+            log: captured.log, openURL: { _ in openedPhish.value = true; return true })
+        let phishResult = await phishWindow.waitForSignIn(
+            terminalEntry, tool: LocatedTool(path: customScript.path, version: "1.0"), accountFolder: nil,
+            credentialID: UUID(), look: { false })
+        #expect(!phishResult)
+        #expect(!openedPhish.value)
+        #expect(!captured.text.contains("evil.example.invalid"))
+
+        // Retry + cancel-free happy path without openSignInURL override and toolDir == nil:
+        // opensBrowserItself == .yes must NOT attempt /usr/bin/open on top of the tool.
+        let prodScript = rig.folder.url.appendingPathComponent("terminal-prod.sh")
+        let attemptsFile = rig.folder.url.appendingPathComponent("terminal-attempts.txt")
+        let signedInMarker = rig.folder.url.appendingPathComponent("terminal-signed-in")
+        let body = """
+            #!/bin/sh
+            echo "https://accounts.google.com/o/oauth2/auth?client_id=test"
+            IFS= read -r code
+            echo "$code" >> '\(attemptsFile.path)'
+            if [ "$code" = "good-code" ]; then
+                touch '\(signedInMarker.path)'
+                exit 0
+            fi
+            exit 1
+            """
+        try Data(body.utf8).write(to: prodScript)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: prodScript.path)
+
+        var prodSettings = rig.settings
+        prodSettings.toolDir = nil
+        let pendingCodes = PendingSignInCodes()
+        let cred = UUID()
+        let paster = Task {
+            _ = await eventually { FileManager.default.fileExists(atPath: prodScript.path) }
+            try? await Task.sleep(for: .milliseconds(50))
+            await pendingCodes.insert("bad-code", credentialID: cred)
+            _ = await eventually {
+                ((try? String(contentsOf: attemptsFile, encoding: .utf8)) ?? "").contains("bad-code")
+            }
+            await pendingCodes.insert("good-code", credentialID: cred)
+        }
+        let prodWindow = SignInWindow(
+            locator: ToolLocator(settings: prodSettings, timings: fastTimings),
+            timings: fastTimings, pendingCodes: pendingCodes, log: quietLog)
+        let ok = await prodWindow.waitForSignIn(
+            terminalEntry, tool: LocatedTool(path: prodScript.path, version: "1.0"), accountFolder: nil,
+            credentialID: cred, look: { FileManager.default.fileExists(atPath: signedInMarker.path) })
+        await paster.value
+        #expect(ok)
     }
 
     @Test("extractSignInURL strips CSI final bytes and OSC sequences, rejects HTTP, and preserves invalid character rejection")
     func signInURLExtractionAndANSIStripping() {
-        let signIn = ProviderCatalog.entry(for: "gemini")!.signIn.value
+        let signIn = SignIn(
+            arguments: [], opensBrowserItself: .yes, readsFromTerminal: .yes, urlHosts: ["accounts.google.com"])
         let validURL = "https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=test"
         let ansiLine = "\u{1B}]0;Sign in\u{07}\u{1B}[?25l\u{1B}[1;34m\u{1B}[0~\(validURL)\u{1B}[0m\u{1B}]8;;\u{1B}\\"
         #expect(SignInWindow.extractSignInURL(from: ansiLine, allowing: signIn)?.absoluteString == validURL)

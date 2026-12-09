@@ -761,6 +761,14 @@ def load_descriptors(registry, providers_folder, harnesses_folder, schemas_folde
             if not is_home_folder(folder):
                 raise Problem(f"harnesses/{name}.json: tool.extra_search_folders {folder!r} is not a folder "
                               "inside the home folder (relative, no . or .. part)")
+        sign_in = harness.get("tool", {}).get("sign_in", {})
+        if "acp_auth_methods" in sign_in:
+            methods = sign_in["acp_auth_methods"]
+            args = sign_in.get("arguments")
+            if not (isinstance(args, list) and len(args) > 0):
+                raise Problem(f"harnesses/{name}.json: tool.sign_in.acp_auth_methods requires non-empty arguments")
+            if not (isinstance(methods, list) and len(methods) > 0):
+                raise Problem(f"harnesses/{name}.json: tool.sign_in.acp_auth_methods must be a non-empty list")
         check_key_facts(name, harness)
         check_subagent_facts(name, harness)
     for name, descriptor in providers.items():
@@ -1108,6 +1116,8 @@ def harness_swift(descriptor):
         ))
     if "url_hosts" in sign_in:
         sign_in_fields.append(("urlHosts", swift_strings(sign_in["url_hosts"])))
+    if "acp_auth_methods" in sign_in:
+        sign_in_fields.append(("acpAuthMethods", swift_strings(sign_in["acp_auth_methods"])))
     sign_in_text = "SignIn(" + ", ".join(f"{label}: {value}" for label, value in sign_in_fields) + ")"
     installer = tool["installer"]
     if installer is None:

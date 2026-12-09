@@ -66,10 +66,26 @@ struct ProviderTablesTests {
         #expect(Provider.allCases.filter(tables.canReview) == [.claude, .codex, .grok] + tokens)
     }
 
-    @Test("every login has a sign-in command and only Antigravity reads a pasted sign-in code from standard input")
+    @Test("every login has a sign-in command and none reads a pasted sign-in code from standard input")
     func signInCommand() {
         #expect(logins.filter { !tables.hasSignInCommand($0) }.isEmpty)
-        #expect(logins.filter(tables.readsSignInCodeFromTerminal) == [.gemini])
+        #expect(logins.filter(tables.readsSignInCodeFromTerminal).isEmpty)
+
+        let terminal = HarnessDescriptor(
+            harness: .agy, displayName: "Made-up", runtime: .cliTool, acceptedLogins: [.gemini],
+            acceptedTokenWireFamilies: [], canReview: false, canAct: true, canRunCommands: true,
+            tool: HarnessTool(
+                name: "agy", accountFolderVariable: Evidenced(nil, .help),
+                version: Evidenced(["--version"], .probe),
+                status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help),
+                signIn: Evidenced(
+                    SignIn(arguments: [], opensBrowserItself: .yes, readsFromTerminal: .yes), .probe),
+                installer: Evidenced(nil, .documented),
+                environment: Evidenced([], .probe),
+                extraSearchFolders: Evidenced([], .prd)))
+        let custom = ProviderTables(
+            providers: tables.providers, harnesses: tables.harnesses.map { $0.harness == .agy ? terminal : $0 })
+        #expect(logins.filter(custom.readsSignInCodeFromTerminal) == [.gemini])
     }
 
     @Test("a choice starts on the first provider that runs work")

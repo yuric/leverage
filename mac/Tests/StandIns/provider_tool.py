@@ -9,6 +9,7 @@ and talks to the stand-in only through files beside it, in `state/`:
   state/scenario.json        written by the test (below)
   state/calls.jsonl          one line per run: tool, argv, cwd, env
   state/app-server.jsonl     one line per message received by Codex
+  state/acp-server.jsonl     one line per JSON-RPC request received by agy acp
   state/counters.json        how many review prompts have been answered,
                              and each account's work prompts
   state/signed-in-<tool>     the sign-in of a tool with one sign-in for the
@@ -311,13 +312,30 @@ def sign_out(tool):
         pass
 
 
-def sign_in(tool):
-    """Plays the owner signing in in the provider's window: one second."""
-    time.sleep(SIGN_IN_SECONDS)
+def write_sign_in_mark(tool):
     path = mark_file(tool)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as handle:
         handle.write("signed in\n")
+
+
+def sign_in(tool):
+    """Plays the owner signing in in the provider's window: one second."""
+    time.sleep(SIGN_IN_SECONDS)
+    write_sign_in_mark(tool)
+
+
+def set_agy_mode(mode):
+    with open(state_path("agy-mode"), "w", encoding="utf-8") as handle:
+        handle.write(mode)
+
+
+def get_agy_mode():
+    try:
+        with open(state_path("agy-mode"), encoding="utf-8") as handle:
+            return handle.read().strip()
+    except FileNotFoundError:
+        return "ok"
 
 
 # --- Reply files and directives --------------------------------------------
@@ -816,25 +834,112 @@ def codex(argv):
     return 2
 
 
+def send_acp(payload):
+    sys.stdout.write(json.dumps(payload) + "\n")
+    sys.stdout.flush()
+
+
+def agy_acp(acp):
+    while True:
+        line = sys.stdin.readline()
+        if not line:
+            return 0
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            message = json.loads(stripped)
+        except ValueError:
+            send_acp({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+            return 1
+        if not isinstance(message, dict):
+            send_acp({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}})
+            return 1
+        record_json("acp-server.jsonl", message)
+        req_id = message.get("id")
+        if message.get("jsonrpc") != "2.0":
+            send_acp({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32600, "message": "Invalid Request"}})
+            continue
+        method = message.get("method")
+        params = message.get("params") if isinstance(message.get("params"), dict) else {}
+        if method == "initialize":
+            pv = params.get("protocolVersion")
+            if type(pv) is not int or pv < 1:
+                send_acp({"jsonrpc": "2.0", "id": req_id,
+                          "error": {"code": -32602, "message": "protocolVersion must be a positive integer"}})
+                continue
+            if acp.get("notifications"):
+                send_acp({"jsonrpc": "2.0", "method": "session/update", "params": {"phase": "initialized"}})
+            methods = acp.get("auth_methods")
+            if methods is None:
+                methods = ["oauth-personal", "oauth-business"]
+            auth_methods = [{"id": m, "name": m, "description": m} for m in methods]
+            send_acp({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": 1,
+                    "agentInfo": {"name": "Antigravity ACP Server", "version": VERSIONS["agy"]},
+                    "authMethods": auth_methods,
+                },
+            })
+        elif method == "authenticate":
+            method_id = params.get("methodId")
+            if not isinstance(method_id, str) or not method_id:
+                send_acp({"jsonrpc": "2.0", "id": req_id,
+                          "error": {"code": -32602, "message": "methodId is required"}})
+                continue
+            if any(os.environ.get(var) for var in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY")):
+                send_acp({"jsonrpc": "2.0", "id": req_id,
+                          "error": {"code": -32000, "message": "Cannot open browser in an SSH session"}})
+                continue
+            if acp.get("notifications"):
+                send_acp({"jsonrpc": "2.0", "method": "session/update", "params": {"phase": "authenticating"}})
+            if acp.get("never_answers_authenticate"):
+                time.sleep(60)
+                return 0
+            delay = float(acp.get("wait_seconds", 0.05))
+            if delay > 0:
+                time.sleep(delay)
+            if method_id == "oauth-personal":
+                if acp.get("personal_error"):
+                    send_acp({"jsonrpc": "2.0", "id": req_id,
+                              "error": {"code": -32000, "message": acp["personal_error"]}})
+                    continue
+                if acp.get("personal_ineligible_on_prompt"):
+                    set_agy_mode("personal-ineligible")
+                elif acp.get("no_access_on_prompt"):
+                    set_agy_mode("no-access")
+                else:
+                    set_agy_mode("ok")
+                write_sign_in_mark("agy")
+                send_acp({"jsonrpc": "2.0", "id": req_id, "result": {}})
+            elif method_id == "oauth-business":
+                if acp.get("business_error"):
+                    send_acp({"jsonrpc": "2.0", "id": req_id,
+                              "error": {"code": -32000, "message": acp["business_error"]}})
+                    continue
+                if acp.get("no_access_on_prompt"):
+                    set_agy_mode("no-access")
+                else:
+                    set_agy_mode("ok")
+                write_sign_in_mark("agy")
+                send_acp({"jsonrpc": "2.0", "id": req_id, "result": {}})
+            else:
+                send_acp({"jsonrpc": "2.0", "id": req_id,
+                          "error": {"code": -32602, "message": f"Unknown auth method: {method_id}"}})
+        else:
+            send_acp({"jsonrpc": "2.0", "id": req_id,
+                      "error": {"code": -32601, "message": f"Method not found: {method}"}})
+
+
 def agy(argv):
     if argv == ["--version"]:
         print(VERSIONS["agy"])
         return 0
-    if argv == [] and os.environ.get("AGY_CLI_CDE_AUTH_ACTION") == "login":
-        print("\x1b[1mPlease visit the following URL to authorize the application:\x1b[0m\n", flush=True)
-        print("\x1b[34mhttps://accounts.google.com/o/oauth2/auth?client_id=standin\x1b[0m\n", flush=True)
-        print("Enter the authorization code:", flush=True)
-        line = sys.stdin.readline()
-        code = line.strip() if line else ""
-        if not code or code.startswith("invalid"):
-            print(
-                'Authentication failed: failed to exchange authorization code for token: '
-                'oauth2: "invalid_grant" "Malformed auth code."',
-                flush=True,
-            )
-            return 1
-        sign_in("agy")
-        return 0
+    acp = scenario().get("agy_acp") or {}
+    if argv == ["acp"]:
+        return agy_acp(acp)
     prompt = prompt_of(argv, "-p", "--print", "--prompt")
     if prompt is not None:
         directive = directive_for("agy", prompt)
@@ -842,6 +947,27 @@ def agy(argv):
         # file is made up.
         if not signed_in("agy"):
             return play("agy", "run-signed-out.json")
+        mode = get_agy_mode()
+        if mode == "personal-ineligible":
+            if acp.get("ineligible_on_stderr"):
+                print(json.dumps({
+                    "conversation_id": "", "status": "ERROR", "response": "",
+                    "error": "authentication failed or timed out", "num_turns": 0,
+                }))
+                print("Error: Personal plans are not allowed for this Google Account.\n"
+                      "error: authentication failed or timed out", file=sys.stderr)
+                return 1
+            print(json.dumps({
+                "conversation_id": "", "status": "ERROR", "response": "",
+                "error": "Personal plans are not allowed for this Google Account.", "num_turns": 0,
+            }))
+            return 1
+        if mode == "no-access":
+            print(json.dumps({
+                "conversation_id": "", "status": "ERROR", "response": "",
+                "error": "This Google Account doesn't have access to Antigravity", "num_turns": 0,
+            }))
+            return 1
         if directive:
             return play_directive(directive)
         refused = refuse_unisolated("agy", argv, prompt, os.getcwd())

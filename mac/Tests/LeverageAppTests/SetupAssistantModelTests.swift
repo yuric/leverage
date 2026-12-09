@@ -667,9 +667,45 @@ struct SetupAssistantModelTests {
         #expect(rig.model.screen == .welcome)
     }
 
-    @Test("Gemini paste-code flow during setup submits the authorization code locally and Cancel sends cancel_request")
-    func geminiSignInCodePasteAndCancel() async throws {
+    @Test("Gemini waits in browser without showing paste-code input during setup and Cancel sends cancel_request")
+    func geminiBrowserSignInAndCancelDuringSetup() async throws {
         let rig = await AssistantRig.make()
+        let checkID = helperRequestID
+        rig.owner.script { answers in
+            answers.addCredential = { request, key in
+                .completed(
+                    AddCredentialResult(credentialID: request.credentialID, helperRequestID: checkID),
+                    key: key.value, command: .addCredential)
+            }
+            answers.helperRequest = { id, _, _ in
+                Fixtures.request(id, state: .pickedUp,
+                                 progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1)
+            }
+        }
+        rig.model.next()
+        rig.model.pick(.gemini)
+        let attempt = try #require(rig.model.attempt)
+        attempt.name = "Personal"
+        let task = Task { await rig.model.signIn() }
+        #expect(await ShellFixtures.eventually { attempt.signInNote != nil })
+        #expect(!attempt.showsSignInCodeInput)
+        #expect(attempt.signInNote == CredentialsCopy.waitingSignIn.text)
+        #expect(Fixtures.draws(SetupLoginScreen(model: rig.model), width: 620, height: 520))
+
+        rig.model.cancelSignIn()
+        await task.value
+        #expect(rig.model.attempt == nil)
+        #expect(await ShellFixtures.eventually {
+            rig.runtime.fakeHelper.messages.value.contains {
+                if case .cancelRequest(let req) = $0 { return req == checkID }
+                return false
+            }
+        })
+    }
+
+    @Test("readsFromTerminal paste-code flow during setup submits the authorization code locally and Cancel sends cancel_request")
+    func terminalCodePasteAndCancelDuringSetup() async throws {
+        let rig = await AssistantRig.make(tables: ProviderTables.madeUp(harnessFor: .gemini, readsFromTerminal: .yes))
         let checkID = helperRequestID
         rig.owner.script { answers in
             answers.addCredential = { request, key in

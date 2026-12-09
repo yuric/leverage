@@ -63,11 +63,11 @@ public struct StatusCheck: Equatable, Sendable {
     }
 }
 
-/// The provider's own sign-in command (plan PV-4). Either the helper runs
-/// it with standard input closed at EOF while polling status, or (when
-/// `readsFromTerminal == .yes`) starts one interactive session, opens the
-/// browser to its verified URL, and writes the owner's pasted code once to
-/// standard input.
+/// The provider's own sign-in command (plan PV-4). Depending on the
+/// descriptor, the helper runs an ACP JSON-RPC stdio session (`usesACP`),
+/// starts one interactive terminal-code session (`readsFromTerminal == .yes`),
+/// or launches the sign-in command with standard input closed at EOF while
+/// polling status.
 public struct SignIn: Equatable, Sendable {
     /// The arguments after the program; nil when the tool has none.
     public let arguments: [String]?
@@ -81,16 +81,22 @@ public struct SignIn: Equatable, Sendable {
     /// Allowed HTTPS hosts for an OAuth authorization URL printed on
     /// standard output during sign-in.
     public let urlHosts: [String]
+    /// Ordered ACP `authenticate` method IDs when sign-in drives an ACP stdio
+    /// JSON-RPC session (e.g., `["oauth-personal", "oauth-business"]`).
+    public let acpAuthMethods: [String]
+
+    public var usesACP: Bool { !acpAuthMethods.isEmpty }
 
     public init(
         arguments: [String]?, opensBrowserItself: Knowledge, readsFromTerminal: Knowledge,
-        setEnvironment: [String: String] = [:], urlHosts: [String] = []
+        setEnvironment: [String: String] = [:], urlHosts: [String] = [], acpAuthMethods: [String] = []
     ) {
         self.arguments = arguments
         self.opensBrowserItself = opensBrowserItself
         self.readsFromTerminal = readsFromTerminal
         self.setEnvironment = setEnvironment
         self.urlHosts = urlHosts
+        self.acpAuthMethods = acpAuthMethods
     }
 
     /// True for an HTTPS address on a listed host, with no user, password,
@@ -364,8 +370,10 @@ public enum ProviderCatalog {
 
     /// The environment of a provider's sign-in command: `toolEnvironment`
     /// plus `signIn.setEnvironment`, still never replacing `PATH` or the
-    /// account folder variable. Regular runs and probes never receive
-    /// `signIn.setEnvironment`.
+    /// account folder variable. For ACP sign-in commands that launch the
+    /// user's browser directly, `SSH_CONNECTION`, `SSH_CLIENT`, and `SSH_TTY`
+    /// are excluded so tools do not assume a headless SSH session. Regular
+    /// runs and probes never receive `signIn.setEnvironment`.
     public static func signInEnvironment(
         for entry: ProviderEntry,
         from parent: [String: String],
@@ -374,9 +382,15 @@ public enum ProviderCatalog {
         supportFolder: String,
         toolDir: String? = nil
     ) -> [String: String] {
-        buildEnvironment(
+        var environment = buildEnvironment(
             for: entry, from: parent, toolFolder: toolFolder, accountFolder: accountFolder,
             supportFolder: supportFolder, toolDir: toolDir, extraSettings: entry.signIn.value.setEnvironment)
+        if entry.signIn.value.usesACP {
+            for key in ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"] {
+                environment.removeValue(forKey: key)
+            }
+        }
+        return environment
     }
 
     private static func buildEnvironment(

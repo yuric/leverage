@@ -224,7 +224,7 @@ final class SetupAssistantModel {
         guard showsTiles, attempt?.isWorking != true,
               let tile = tiles.first(where: { $0.provider == provider }), !tile.isAdded else { return }
         stopSignIn()
-        let made = AddCredentialModel(api: api, onAdded: {}, timing: timing, helper: helper)
+        let made = AddCredentialModel(api: api, onAdded: {}, timing: timing, helper: helper, tables: tables)
         made.pick(provider)
         attempt = made
     }

@@ -235,6 +235,32 @@ struct ProviderTablesAppTests {
 
 extension ProviderTables {
     /// The generated tables with the harness that runs `provider` made up
+    /// to answer `readsFromTerminal` (for `SignInCodeEntryView` tests).
+    static func madeUp(harnessFor provider: Provider, readsFromTerminal: Knowledge) -> ProviderTables {
+        let generated = ProviderTables.generated
+        return ProviderTables(providers: generated.providers, harnesses: generated.harnesses.map { harness in
+            guard harness.acceptedLogins.contains(provider), let tool = harness.tool else { return harness }
+            let signIn = SignIn(
+                arguments: tool.signIn.value.arguments,
+                opensBrowserItself: tool.signIn.value.opensBrowserItself,
+                readsFromTerminal: readsFromTerminal,
+                setEnvironment: tool.signIn.value.setEnvironment,
+                urlHosts: tool.signIn.value.urlHosts,
+                acpAuthMethods: readsFromTerminal == .yes ? [] : tool.signIn.value.acpAuthMethods)
+            let updatedTool = HarnessTool(
+                name: tool.name, accountFolderVariable: tool.accountFolderVariable, version: tool.version,
+                status: tool.status, signIn: Evidenced(signIn, tool.signIn.evidence), installer: tool.installer,
+                environment: tool.environment, extraSearchFolders: tool.extraSearchFolders,
+                keyVariable: tool.keyVariable, setEnvironment: tool.setEnvironment)
+            return HarnessDescriptor(
+                harness: harness.harness, displayName: harness.displayName, runtime: harness.runtime,
+                acceptedLogins: harness.acceptedLogins, acceptedTokenWireFamilies: harness.acceptedTokenWireFamilies,
+                canReview: harness.canReview, canAct: harness.canAct, canRunCommands: harness.canRunCommands,
+                tool: updatedTool)
+        })
+    }
+
+    /// The generated tables with the harness that runs `provider` made up
     /// to answer `canReview`.
     static func madeUp(harnessFor provider: Provider, canReview: Bool) -> ProviderTables {
         let generated = ProviderTables.generated

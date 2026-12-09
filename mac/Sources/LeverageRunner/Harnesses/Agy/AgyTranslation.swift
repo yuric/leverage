@@ -109,12 +109,40 @@ struct AgyTranslation: IsolatedHarnessTranslation {
         return ReplyReading.outcome(errorText: errorText, signedOutPhrases: Self.signedOutPhrases)
     }
 
+    static let diagnosticPhrases = [
+        "personal plans are not allowed",
+        "doesn't have access to antigravity",
+        "eligibility check failed",
+    ]
+
     func failureDetail(_ run: ToolRunRecord) -> String? {
-        if let reply = ReplyReading.jsonObjects(in: run.outputText).last,
-           reply["status"] as? String != "SUCCESS",
-           let error = HarnessTranslations.trimmedNonEmpty(reply["error"]) {
-            return error
+        let reply = ReplyReading.jsonObjects(in: run.outputText).last
+        let jsonError = (reply?["status"] as? String != "SUCCESS")
+            ? HarnessTranslations.trimmedNonEmpty(reply?["error"])
+            : nil
+        if let jsonError, Self.matchesDiagnosticPhrase(jsonError) {
+            return jsonError
+        }
+        if let stderrLine = Self.diagnosticLine(in: run.errorText) {
+            return stderrLine
+        }
+        if let jsonError {
+            return jsonError
+        }
+        if let stdoutLine = Self.diagnosticLine(in: run.outputText) {
+            return stdoutLine
         }
         return HarnessTranslations.defaultFailureDetail(run)
+    }
+
+    private static func matchesDiagnosticPhrase(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return diagnosticPhrases.contains { lower.contains($0) }
+    }
+
+    private static func diagnosticLine(in text: String) -> String? {
+        text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .last { !$0.isEmpty && matchesDiagnosticPhrase($0) }
     }
 }
