@@ -1,4 +1,5 @@
 import AppKit
+import LeverageKit
 import SwiftUI
 
 /// The mockup's design tokens (`docs/design/mockup.html`, section 1): colours,
@@ -48,6 +49,11 @@ enum Tokens {
         static let text = pair(0x1A1E29, 0xF2F4FA)
         static let text2 = pair(0x444C60, 0xBAC1D6)
         static let ok = pair(0x1C8A52, 0x57D08F)
+        static let waitBar = pair(0xD98218, 0xF5B95B)
+        static let stopBar = pair(0xD9532F, 0xF27D5B)
+        static let track = pair(0x1A1E29, 0xFFFFFF, lightAlpha: 0.09, darkAlpha: 0.085)
+        static let lineSoft = pair(0x1A1E29, 0xFFFFFF, lightAlpha: 0.07, darkAlpha: 0.07)
+        static let muted = pair(0x6B7280, 0x848DA8)
         static let placeholder = pair(0x6B7280, 0x9AA3BC)
         static let primary = pair(0x0A63E0, 0x1F6FEB)
         static let primaryForeground = pair(0xFFFFFF, 0xFFFFFF)
@@ -110,6 +116,37 @@ enum Tokens {
             case .info: pair(0x0B4AA8, 0xC2DAFF)
             case .stop: pair(0x8A3A0B, 0xFFCBAA)
             case .plain: pair(0x1A1E29, 0xF2F4FA)
+            }
+        }
+    }
+
+    /// Light and dark badge tints for each provider family.
+    enum ProviderMark {
+        struct Tint: Equatable, Sendable {
+            let background: Color
+            let foreground: Color
+        }
+
+        static func tint(for group: ProviderGroup) -> Tint {
+            switch group {
+            case .anthropic:
+                Tint(
+                    background: Palette.pair(0xD8723E, 0xD8895E, lightAlpha: 0.14, darkAlpha: 0.17),
+                    foreground: Palette.pair(0xB44C18, 0xFFBF9C))
+            case .openai:
+                Tint(
+                    background: Palette.pair(0x1F6FEB, 0x9CB8FF, lightAlpha: 0.11, darkAlpha: 0.15),
+                    foreground: Palette.pair(0x1B4EA8, 0xCEDBFF))
+            case .google:
+                Tint(
+                    background: Palette.pair(0x5865F2, 0x687DEA, lightAlpha: 0.13, darkAlpha: 0.21),
+                    foreground: Palette.pair(0x3B4CCA, 0xA8BFFF))
+            case .xai:
+                Tint(
+                    background: Palette.pair(0x1A1E29, 0xDADFFE, lightAlpha: 0.08, darkAlpha: 0.13),
+                    foreground: Palette.pair(0x1A1E29, 0xF8F9FF))
+            default: // .openrouter and any future ProviderGroup
+                Tint(background: Palette.inset, foreground: Palette.text2)
             }
         }
     }
