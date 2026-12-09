@@ -68,37 +68,55 @@ struct LocalChannel: Sendable {
             log.warning("could not open the local channel")
             return
         }
-        let (chunks, continuation) = AsyncStream<Data>.makeStream()
+        let (chunks, continuation) = AsyncStream<SecretChunk>.makeStream()
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .global())
         source.setCancelHandler { _ = close(fd) }
         source.setEventHandler {
             var bytes = [UInt8](repeating: 0, count: 4096)
-            let count = read(fd, &bytes, bytes.count)
+            let count = bytes.withUnsafeMutableBytes { buffer -> Int in
+                guard let base = buffer.baseAddress else { return -1 }
+                return read(fd, base, buffer.count)
+            }
+            defer {
+                bytes.withUnsafeMutableBytes { buffer in
+                    _ = buffer.initializeMemory(as: UInt8.self, repeating: 0)
+                }
+            }
             if count > 0 {
-                continuation.yield(Data(bytes.prefix(count)))
+                let chunk = bytes.withUnsafeBytes { ptr in
+                    SecretChunk(Data(bytes: ptr.baseAddress!, count: count))
+                }
+                continuation.yield(chunk)
             } else if count == 0 || errno != EINTR {
                 continuation.finish()
                 source.cancel()
             }
         }
         source.resume()
-        defer { source.cancel() }
+        defer {
+            continuation.finish()
+            source.cancel()
+        }
 
         var line = Data()
+        defer { line.resetBytes(in: 0..<line.count) }
         var oversized = false
         for await chunk in chunks {
+            defer { chunk.zero() }
             if Task.isCancelled { return }
-            for byte in chunk {
+            for byte in chunk.data {
                 if byte == 0x0A {
                     if oversized {
                         log.warning("invalid local message")
                     } else {
                         await receive(line)
                     }
+                    line.resetBytes(in: 0..<line.count)
                     line.removeAll(keepingCapacity: true)
                     oversized = false
                 } else if !oversized {
                     if line.count == Self.lineLimit {
+                        line.resetBytes(in: 0..<line.count)
                         line.removeAll(keepingCapacity: true)
                         oversized = true
                     } else {
@@ -106,9 +124,26 @@ struct LocalChannel: Sendable {
                     }
                 }
             }
+            chunk.zero()
         }
         if !Task.isCancelled && (oversized || !line.isEmpty) {
             log.warning("invalid local message")
+        }
+    }
+
+    private final class SecretChunk: @unchecked Sendable {
+        private(set) var data: Data
+
+        init(_ data: Data) {
+            self.data = data
+        }
+
+        deinit { zero() }
+
+        func zero() {
+            guard !data.isEmpty else { return }
+            data.resetBytes(in: 0..<data.count)
+            data.removeAll(keepingCapacity: false)
         }
     }
 
@@ -122,6 +157,10 @@ struct LocalChannel: Sendable {
             await cleanup.acceptToken(ProviderToken(provider: provider, value: token), credentialID: id)
         case .forget(let id):
             await cleanup.forget(id)
+        case .cancelRequest(let requestID):
+            await cleanup.cancelRequest(requestID)
+        case .signInCode(let id, let code):
+            await cleanup.acceptSignInCode(code, credentialID: id)
         case .hostedSession(let token):
             hostedSession.set(token)
             log.info("received the hosted session")

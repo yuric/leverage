@@ -11,51 +11,64 @@ struct NeedsYouOptions: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(row.solutions.enumerated()), id: \.offset) { index, solution in
-                let label = NeedsYouCopy.numbered(index + 1, text: solution.text)
-                if let entry = NumberedPick(row: row, solution: solution).mention,
-                   index == 0 || row.solutions[index - 1].shownValues["mention_id"] != solution.shownValues["mention_id"] {
-                    OwnerMentionSource(entry: entry)
-                }
-                if solution.choice == .other {
-                    other(label: label)
-                } else {
-                    Button(label) {
-                        selectRow()
-                        Task { await model.pick(number: index + 1, on: row, sourceID: sourceID) }
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(row.solutions.enumerated()), id: \.offset) { index, solution in
+                    let label = NeedsYouCopy.numbered(index + 1, text: solution.text)
+                    if let entry = NumberedPick(row: row, solution: solution).mention,
+                       index == 0 || row.solutions[index - 1].shownValues["mention_id"] != solution.shownValues["mention_id"] {
+                        OwnerMentionSource(entry: entry)
                     }
-                    .accessibilityLabel(label)
-                    if solution.recommended {
-                        Text(NeedsYouCopy.recommended.text).font(.caption.bold())
-                        if let reason = solution.attributedReason { Text(verbatim: reason).font(.caption) }
-                    }
-                }
-            }
-            if sourceID != nil {
-                if let progress = model.progressLine(row.id) { Text(verbatim: progress).font(.caption) }
-                if let failure = model.failure(for: row.id) {
-                    Text(verbatim: failure).foregroundStyle(Tokens.Tone.stop.foreground)
-                }
-            }
-            if let response = row.item?.latestResponse {
-                Text(verbatim: response.text)
-                Text(verbatim: response.readAt == nil ? NeedsYouCopy.saved.text : NeedsYouCopy.readBy.filled(
-                    ["agent": row.item?.agentName ?? NeedsYouCopy.anAgent.text])).font(.caption)
-            }
-            ForEach(row.item?.notes ?? row.localNotes) { note in
-                if let text = note.text {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(verbatim: text)
-                        Text(note.createdAt, format: .dateTime).font(.caption)
+                    if solution.choice == .other {
+                        other(label: label)
+                    } else {
+                        Button(label) {
+                            selectRow()
+                            Task { await model.pick(number: index + 1, on: row, sourceID: sourceID) }
+                        }
+                        .accessibilityLabel(label)
+                        if solution.recommended {
+                            Text(NeedsYouCopy.recommended.text).font(.caption.bold())
+                            if let reason = solution.attributedReason { Text(verbatim: reason).font(.caption) }
+                        }
                     }
                 }
+                if sourceID != nil {
+                    if let progress = model.progressLine(row.id) { Text(verbatim: progress).font(.caption) }
+                    if let failure = model.failure(for: row.id) {
+                        Text(verbatim: failure).foregroundStyle(Tokens.Tone.stop.foreground)
+                    }
+                }
+                if let response = row.item?.latestResponse {
+                    Text(verbatim: response.text)
+                    Text(verbatim: response.readAt == nil ? NeedsYouCopy.saved.text : NeedsYouCopy.readBy.filled(
+                        ["agent": row.item?.agentName ?? NeedsYouCopy.anAgent.text])).font(.caption)
+                }
+                ForEach(row.item?.notes ?? row.localNotes) { note in
+                    if let text = note.text {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(verbatim: text)
+                            Text(note.createdAt, format: .dateTime).font(.caption)
+                        }
+                    }
+                }
+                if row.hasTaskComment || model.commentedItems.contains(row.id) {
+                    Text(NeedsYouCopy.addedComment.text).font(.caption.bold())
+                    Text(NeedsYouCopy.closingCondition(row.kind)).font(.caption)
+                }
             }
-            if row.hasTaskComment || model.commentedItems.contains(row.id) {
-                Text(NeedsYouCopy.addedComment.text).font(.caption.bold())
-                Text(NeedsYouCopy.closingCondition(row.kind)).font(.caption)
+            .disabled(model.isBusy(row.id))
+            if sourceID != nil, model.isWaitingForSignInCode(row.id) {
+                SignInCodeEntryView(
+                    code: Binding(
+                        get: { model.signInCodeInput(for: row.id) },
+                        set: { model.setSignInCodeInput($0, for: row.id) }),
+                    canSubmit: model.canSubmitSignInCode(row.id),
+                    error: model.signInCodeFailure(for: row.id),
+                    onSubmit: { Task { await model.submitSignInCode(for: row.id) } },
+                    onDisappearDiscard: { model.discardSignInCodeInput(for: row.id) }
+                )
             }
         }
-        .disabled(model.isBusy(row.id))
         .onChange(of: model.otherFocus == row.id && model.otherSourceID == sourceID, initial: true) { _, requested in
             if requested { editingOther = true }
         }

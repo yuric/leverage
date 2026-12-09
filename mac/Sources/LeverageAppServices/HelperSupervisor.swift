@@ -107,11 +107,12 @@ public actor HelperSupervisor: HelperSupervising {
     }
 
     private func write(_ message: LocalHelperMessage, to child: RunningSubprocess) async throws {
-        let line = try message.encodeLine()
+        var line = try message.encodeLine()
+        defer { line.resetBytes(in: 0..<line.count) }
         // Cancelling a session write stops its child. The write to this
         // shared helper must survive cancellation of the caller.
         do {
-            try await Task { try await child.writeLine(line) }.value
+            try await Task { [line] in try await child.writeLine(line) }.value
         } catch {
             // The child can close its input before the supervisor sees it exit.
             throw HelperSendError.notRunning

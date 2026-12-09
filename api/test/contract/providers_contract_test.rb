@@ -463,10 +463,21 @@ class ProvidersContractTest < Minitest::Test
   def test_set_environment_never_names_the_key_or_account_folder_variable
     harnesses.each do |name, descriptor|
       tool = descriptor["tool"] || {}
-      named = tool.fetch("set_environment", {}).keys
+      named = tool.fetch("set_environment", {}).keys + tool.dig("sign_in", "set_environment")&.keys.to_a
       [ tool["key_variable"], tool["account_folder_variable"] ].compact.each do |variable|
         refute_includes named, variable, name
       end
+    end
+  end
+
+  def test_sign_in_set_environment_and_url_hosts_schema_guards
+    agy = harnesses.fetch("agy")
+    assert_equal({ "AGY_CLI_CDE_AUTH_ACTION" => "login" }, agy.dig("tool", "sign_in", "set_environment"))
+    assert_equal([ "accounts.google.com" ], agy.dig("tool", "sign_in", "url_hosts"))
+    %w[PATH HOME TMPDIR LANG USER LEVERAGE_HELPER_TOKEN DYLD_INSERT_LIBRARIES LD_PRELOAD].each do |name|
+      bad_sign_in = agy["tool"]["sign_in"].merge("set_environment" => { name => "1" })
+      doctored = agy.merge("tool" => agy["tool"].merge("sign_in" => bad_sign_in))
+      refute_empty meta_errors("harnesses", doctored), name
     end
   end
 

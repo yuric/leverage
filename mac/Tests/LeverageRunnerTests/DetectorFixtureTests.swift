@@ -297,6 +297,16 @@ struct DetectorFixtureTests {
         #expect(detector.outcome(of: .process(record), at: Self.endedAt) == .limit(window: .fiveHour, resetAt: nil))
     }
 
+    @Test("Antigravity reporting authentication required on standard error alongside a generic JSON error is a sign-out")
+    func agyAuthenticationRequiredOnStderrIsSignedOut() throws {
+        let stdout = #"{"conversation_id":"","status":"ERROR","response":"","error":"authentication failed or timed out","num_turns":0}"#
+        let stderr = "Error: authentication required. Run 'agy' to log in, then retry.\nerror: authentication failed or timed out\n"
+        let record = ToolRunRecord(
+            termination: .exited(1), standardOutput: Data(stdout.utf8), standardError: Data(stderr.utf8), endedBy: nil)
+        let detector = try Self.translation(for: .gemini)
+        #expect(detector.outcome(of: .process(record), at: Self.endedAt) == .signedOut)
+    }
+
     // MARK: The stand-ins play the same files
 
     /// One tool's work prompt as its translation runs it, closely enough for the

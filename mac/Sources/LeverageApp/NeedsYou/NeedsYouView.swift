@@ -177,11 +177,24 @@ struct NeedsYouRowView: View {
             if let rule = row.ruleName { detail(NeedsYouCopy.ruleLabel.text, rule) }
             if let reason = row.reason { detail(NeedsYouCopy.reasonLabel.text, reason) }
             if let waiting = model.progressLine(row.id) {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(verbatim: waiting)
-                        .font(.system(size: Tokens.FontSize.small))
-                        .foregroundStyle(Tokens.Palette.text2)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(verbatim: waiting)
+                            .font(.system(size: Tokens.FontSize.small))
+                            .foregroundStyle(Tokens.Palette.text2)
+                    }
+                    if model.isWaitingForSignInCode(row.id) {
+                        SignInCodeEntryView(
+                            code: Binding(
+                                get: { model.signInCodeInput(for: row.id) },
+                                set: { model.setSignInCodeInput($0, for: row.id) }),
+                            canSubmit: model.canSubmitSignInCode(row.id),
+                            error: model.signInCodeFailure(for: row.id),
+                            onSubmit: { Task { await model.submitSignInCode(for: row.id) } },
+                            onDisappearDiscard: { model.discardSignInCodeInput(for: row.id) }
+                        )
+                    }
                 }
             } else if model.confirmingCancel == row.id {
                 VStack(alignment: .leading, spacing: 8) {

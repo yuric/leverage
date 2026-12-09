@@ -159,7 +159,7 @@ struct ProviderCatalogTests {
             .documented))
     }
 
-    @Test("Gemini: one sign-in for the Mac, no status or sign-in command")
+    @Test("Gemini: one sign-in for the Mac, interactive login with URL host allow-list and pasted code")
     func gemini() throws {
         let gemini = try entry("gemini")
         // The PRD says Antigravity keeps one sign-in for the Mac, and
@@ -168,9 +168,26 @@ struct ProviderCatalogTests {
         #expect(gemini.environment == Evidenced([], .probe))
         #expect(gemini.status == Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help))
         #expect(gemini.signIn == Evidenced(
-            SignIn(arguments: nil, opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help))
+            SignIn(
+                arguments: [], opensBrowserItself: .yes, readsFromTerminal: .yes,
+                setEnvironment: ["AGY_CLI_CDE_AUTH_ACTION": "login"],
+                urlHosts: ["accounts.google.com"]),
+            .probe))
         #expect(gemini.installer.value?.url.absoluteString == "https://antigravity.google/cli/install.sh")
         #expect(gemini.installer.evidence == .documented)
+    }
+
+    @Test("a sign-in authorization address must be HTTPS on a host its sign-in entry lists", arguments: [
+        ("https://accounts.google.com/o/oauth2/auth?client_id=test", true),
+        ("http://accounts.google.com/o/oauth2/auth", false),
+        ("https://accounts.google.com.evil.example.invalid/auth", false),
+        ("https://user@accounts.google.com/o/oauth2/auth", false),
+        ("https://accounts.google.com:8443/o/oauth2/auth", false),
+        ("file:///tmp/oauth", false),
+    ])
+    func signInURLHosts(address: String, permitted: Bool) throws {
+        let signIn = try entry("gemini").signIn.value
+        #expect(signIn.permits(URL(string: address)!) == permitted)
     }
 
     @Test("Grok: treated as one sign-in for the Mac, status from its text, signed binary installer")
@@ -236,6 +253,12 @@ struct ProviderCatalogTests {
         #expect(Set(gemini.keys) == ["PATH", "HOME", "TMPDIR", "LANG"])
         #expect(gemini["PATH"] == "/Users/someone/.local/bin:/support/tools/gemini:/opt/homebrew/bin"
             + ":/usr/local/bin:/usr/bin:/bin")
+
+        let geminiSignIn = ProviderCatalog.signInEnvironment(
+            for: try entry("gemini"), from: parent, toolFolder: "/Users/someone/.local/bin",
+            accountFolder: nil, supportFolder: "/support")
+        #expect(geminiSignIn["AGY_CLI_CDE_AUTH_ACTION"] == "login")
+        #expect(geminiSignIn["PATH"] == gemini["PATH"])
     }
 
     @Test("every Grok Build the helper or the runner starts has its own updater off, and no other tool gets the variable")

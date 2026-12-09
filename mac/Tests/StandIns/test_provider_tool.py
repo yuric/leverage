@@ -181,10 +181,11 @@ class StandInTestCase(unittest.TestCase):
         env.update(extra)
         return env
 
-    def run_tool(self, tool, *argv, env=None, cwd=None, timeout=30):
+    def run_tool(self, tool, *argv, env=None, cwd=None, input_text=None, timeout=30):
         return subprocess.run([os.path.join(self.root, "bin", tool), *argv], env=env or self.env(),
-                              cwd=cwd or self.work, stdin=subprocess.DEVNULL, capture_output=True,
-                              text=True, timeout=timeout)
+                              cwd=cwd or self.work,
+                              input=input_text, stdin=subprocess.DEVNULL if input_text is None else None,
+                              capture_output=True, text=True, timeout=timeout)
 
     def state(self, *parts):
         return os.path.join(self.root, "state", *parts)
@@ -255,13 +256,21 @@ class VersionsAndStatus(StandInTestCase):
         self.assertNotIn("You are not authenticated.", signed.stdout)
         self.assertIn("standin.owner@example.invalid", signed.stdout)
 
-    def test_agy_has_no_sign_in_command_and_signs_in_by_a_mark_file(self):
+    def test_agy_login_opens_oauth_url_and_exchanges_pasted_code(self):
         self.assertNotEqual(self.run_tool("agy", "login").returncode, 0)
         prompt = ["-p", "Reply with the single word ready.", "--output-format", "json"]
         signed_out = self.run_tool("agy", *prompt)
         self.assertNotEqual(signed_out.returncode, 0)
-        os.makedirs(self.state(), exist_ok=True)
-        open(self.state("signed-in-agy"), "w").close()
+
+        login_env = self.env(AGY_CLI_CDE_AUTH_ACTION="login")
+        rejected = self.run_tool("agy", env=login_env, input_text="invalid-standin-code\n")
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("https://accounts.google.com/o/oauth2/auth", rejected.stdout)
+        self.assertIn("invalid_grant", rejected.stdout)
+        self.assertNotEqual(self.run_tool("agy", *prompt).returncode, 0)
+
+        accepted = self.run_tool("agy", env=login_env, input_text="valid-standin-code\n")
+        self.assertEqual(accepted.returncode, 0)
         signed_in = self.run_tool("agy", *prompt)
         self.assertEqual(signed_in.returncode, 0)
         answer = json.loads(signed_in.stdout)
