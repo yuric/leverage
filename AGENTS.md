@@ -63,6 +63,10 @@ ADR as waiting for the owner.
 - **Never commit secrets or real home paths** in code, docs, tests, fixtures,
   or commit messages (`scripts/check_home_paths.py`).
 - **Stay in scope (`AR-001`)** and **declare/pin dependencies (`AR-004`)**.
+- **Codebase hygiene:** for periodic or requested maintenance sweeps, follow
+  the [codebase-hygiene skill](.agents/skills/codebase-hygiene/SKILL.md) on
+  dedicated branches; never run opportunistic repo-wide refactors inside
+  unrelated feature or bugfix pull requests (`AR-001`).
 - **Security findings** go through [SECURITY.md](SECURITY.md), never public PRs
   or issues.
 
