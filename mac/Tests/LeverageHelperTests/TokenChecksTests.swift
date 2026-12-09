@@ -16,25 +16,25 @@ struct TokenChecksTests {
     private let host = "api.x.ai"
 
     @Test("token_works classifies provider responses and saves only a passing add", arguments: [
-        (200, "{}", nil as HelperCheckFailure?),
-        (200, "{\"api_key_blocked\":true}", .rejected),
-        (200, "{\"api_key_disabled\":true}", .rejected),
-        (200, "{\"team_blocked\":true}", .rejected),
-        (401, "{}", .rejected), (403, "{}", .rejected), (503, "{}", .noAnswer),
-        (200, "invalid", .noAnswer), (302, "{}", .noAnswer),
+        (200, "{}", nil as HelperCheckFailure?, nil as String?),
+        (200, "{\"api_key_blocked\":true}", .rejected, "api_key_blocked"),
+        (200, "{\"api_key_disabled\":true}", .rejected, "api_key_disabled"),
+        (200, "{\"team_blocked\":true}", .rejected, "team_blocked"),
+        (401, "{}", .rejected, "HTTP 401"), (403, "{}", .rejected, "HTTP 403"), (503, "{}", .noAnswer, "HTTP 503"),
+        (200, "invalid", .noAnswer, "invalid"), (302, "{}", .noAnswer, nil),
     ])
-    func response(status: Int, body: String, failure: HelperCheckFailure?) async throws {
-        try await exercise(answer: .init(status: status, json: body), failure: failure)
+    func response(status: Int, body: String, failure: HelperCheckFailure?, detail: String?) async throws {
+        try await exercise(answer: .init(status: status, json: body), failure: failure, detail: detail)
     }
 
     @Test("a failed connection and a timeout are distinct")
     func transportFailures() async throws {
-        try await exercise(answer: .failure(.cannotConnectToHost), failure: .unreachable)
-        try await exercise(answer: .failure(.timedOut), failure: .timedOut)
-        try await exercise(answer: .failure(.badServerResponse), failure: .noAnswer)
+        try await exercise(answer: .failure(.cannotConnectToHost), failure: .unreachable, detail: nil)
+        try await exercise(answer: .failure(.timedOut), failure: .timedOut, detail: nil)
+        try await exercise(answer: .failure(.badServerResponse), failure: .noAnswer, detail: nil)
     }
 
-    private func exercise(answer: StubURLProtocol.Answer, failure: HelperCheckFailure?) async throws {
+    private func exercise(answer: StubURLProtocol.Answer, failure: HelperCheckFailure?, detail: String?) async throws {
         let rig = try HelperRig()
         let credential = UUID()
         let pending = PendingTokens()
@@ -55,8 +55,9 @@ struct TokenChecksTests {
             .run(provider, credentialID: credential, adding: true, check: &check)
 
         #expect(result.outcome == (failure == nil ? .finished : .failed))
-        #expect(result.checks == [HelperCheckResult(check: .tokenWorks, passed: failure == nil, failure: failure)])
+        #expect(result.checks == [HelperCheckResult(check: .tokenWorks, passed: failure == nil, failure: failure, detail: detail)])
         #expect(rig.progress(of: request.id).map(\.state) == [.waiting, .running, failure == nil ? .passed : .failed])
+        #expect(rig.progress(of: request.id).last?.detail == detail)
         #expect(!alreadyStored.value)
         let saved = try vault.read(credentialID: credential)
         #expect(saved == nil ? failure != nil : failure == nil)
@@ -297,5 +298,40 @@ struct TokenChecksTests {
             #expect(result.checks == [HelperCheckResult(check: .tokenWorks, passed: false, failure: failure)])
         }
         #expect(StubURLProtocol.requests(host: host).isEmpty)
+    }
+
+    @Test("token_works extracts JSON error fields, strips token values and paths, and bounds detail")
+    func errorDetailExtractionAndRedaction() async throws {
+        let longMessage = String(repeating: "x", count: 1200)
+        let bodies: [(Int, String, HelperCheckFailure, String)] = [
+            (401, #"{"error":{"message":"Bad key LVRG-TOKEN-000000000702 at /Users/someone-made-up/key"}}"#,
+             .rejected, "HTTP 401: Bad key [removed] at /Users/[removed]/key"),
+            (403, #"{"error":"Forbidden Cookie: sid=secret"}"#,
+             .rejected, "HTTP 403: Forbidden Cookie: [removed]"),
+            (429, #"{"message":"Rate limited for owner@example.invalid"}"#,
+             .noAnswer, "HTTP 429: Rate limited for [email removed]"),
+            (500, #"{"detail":"Upstream x-api-key: rawSecret123 failed"}"#,
+             .noAnswer, "HTTP 500: Upstream x-api-key: [removed] failed"),
+            (400, #"{"error":{"message":"\#(longMessage)"}}"#,
+             .noAnswer, "HTTP 400: " + String(repeating: "x", count: 989) + "…"),
+        ]
+        for (status, json, failure, expected) in bodies {
+            try await exercise(answer: .init(status: status, json: json), failure: failure, detail: expected)
+        }
+
+        // Unextracted sibling body fields (like request_id) are ignored, and current home folder is redacted.
+        try await exercise(
+            answer: .init(status: 401, json: #"{"request_id":"LVRG-REPLY-60002c000003","error":{"message":"Unauthorized token"}}"#),
+            failure: .rejected,
+            detail: "HTTP 401: Unauthorized token")
+        let homePath = FileManager.default.homeDirectoryForCurrentUser.path
+        let trimmedHome = homePath.hasSuffix("/") ? String(homePath.dropLast()) : homePath
+        if !trimmedHome.isEmpty {
+            let escapedHome = trimmedHome.replacingOccurrences(of: "/", with: "\\/")
+            try await exercise(
+                answer: .init(status: 403, json: #"{"error":{"message":"Reading \#(trimmedHome)/.key and \#(escapedHome)/.tok"}}"#),
+                failure: .rejected,
+                detail: "HTTP 403: Reading [removed]/.key and [removed]/.tok")
+        }
     }
 }

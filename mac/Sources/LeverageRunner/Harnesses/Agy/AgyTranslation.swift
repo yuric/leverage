@@ -108,4 +108,13 @@ struct AgyTranslation: IsolatedHarnessTranslation {
         let errorText = [error, run.errorText].filter { !$0.isEmpty }.joined(separator: "\n")
         return ReplyReading.outcome(errorText: errorText, signedOutPhrases: Self.signedOutPhrases)
     }
+
+    func failureDetail(_ run: ToolRunRecord) -> String? {
+        if let reply = ReplyReading.jsonObjects(in: run.outputText).last,
+           reply["status"] as? String != "SUCCESS",
+           let error = HarnessTranslations.trimmedNonEmpty(reply["error"]) {
+            return error
+        }
+        return HarnessTranslations.defaultFailureDetail(run)
+    }
 }

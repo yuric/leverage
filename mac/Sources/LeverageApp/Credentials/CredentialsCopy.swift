@@ -43,6 +43,7 @@ enum CredentialsCopy: OwnerFacingCopy {
 
     // One line for a check that failed.
     case failNotInstalled, failNotSignedIn, failNoAnswer, failRejected, failUnreachable, failTimedOut, failedGeneric
+    case errorDetails
 
     var text: String {
         switch self {
@@ -180,6 +181,7 @@ enum CredentialsCopy: OwnerFacingCopy {
         case .failUnreachable: "{tool} could not be reached. Check this Mac's internet connection."
         case .failTimedOut: "{tool} took too long."
         case .failedGeneric: "Something stopped the checks. Try again."
+        case .errorDetails: "Details"
         }
     }
 }

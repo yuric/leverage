@@ -132,4 +132,14 @@ struct ClaudeCodeTranslation: IsolatedHarnessTranslation {
         }
         return ReplyReading.outcome(errorText: errorText, signedOutPhrases: Self.signedOutPhrases)
     }
+
+    func failureDetail(_ run: ToolRunRecord) -> String? {
+        let objects = ReplyReading.jsonObjects(in: run.outputText)
+        if let result = objects.last(where: { $0["type"] as? String == "result" }),
+           HarnessTranslations.flag(result["is_error"]) == true,
+           let message = HarnessTranslations.trimmedNonEmpty(result["result"]) {
+            return message
+        }
+        return HarnessTranslations.defaultFailureDetail(run)
+    }
 }

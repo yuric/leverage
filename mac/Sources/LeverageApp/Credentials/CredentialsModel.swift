@@ -53,6 +53,7 @@ final class CredentialsModel {
     private var submittingSignInCodes: Set<UUID> = []
     private var signInCodeFailures: [UUID: String] = [:]
     private var failures: [UUID: String] = [:]
+    private var failureDetails: [UUID: String] = [:]
     private var refreshFailures: [UUID: (at: Date, line: String)] = [:]
     private(set) var pendingRemoval: CredentialRow?
     /// The unfinished login the owner asked to remove and has not yet confirmed.
@@ -151,6 +152,8 @@ final class CredentialsModel {
     }
 
     func failure(for id: UUID) -> String? { failures[id] ?? refreshFailures[id]?.line }
+
+    func failureDetail(for id: UUID) -> String? { failureDetails[id] }
 
     func progress(for id: UUID) -> String? {
         if removing.contains(id) { return CredentialsCopy.removing.text }
@@ -304,6 +307,7 @@ final class CredentialsModel {
               removing.insert(id).inserted else { return }
         defer { removing.remove(id) }
         failures[id] = nil
+        failureDetails[id] = nil
         actionFailure = nil
         let key: IdempotencyKey
         if let previous = removeKeys[id], previous.pending == pending {
@@ -365,6 +369,7 @@ final class CredentialsModel {
         removeKeys[id] = nil
         renameKeys[id] = nil
         failures[id] = nil
+        failureDetails[id] = nil
         refreshFailures[id] = nil
         // A read already underway may have seen the row just before removal.
         generation += 1
@@ -413,6 +418,7 @@ final class CredentialsModel {
         var credentialID: UUID?
         let follower = HelperRequestFollower(api: api, timing: timing)
         let failure: String?
+        let failureDetail: String?
         do {
             let request = try await follower.follow(
                 requestID, giveUpAfter: action == .refresh ? timing.quickGiveUpAfter : timing.giveUpAfter
@@ -420,22 +426,32 @@ final class CredentialsModel {
                 guard credentialID == nil, let id = request.credentialID else { return }
                 credentialID = id
                 batchRows[requestID] = id
-                if action == .refresh { refreshFailures[id] = nil } else { failures[id] = nil }
+                if action == .refresh {
+                    refreshFailures[id] = nil
+                } else {
+                    failures[id] = nil
+                    failureDetails[id] = nil
+                }
             }
             if let request, request.succeeded {
                 failure = nil
+                failureDetail = nil
             } else if action == .refresh {
                 failure = CredentialsCopy.unavailable.text
+                failureDetail = nil
             } else if let request, let row = rows.first(where: { $0.id == credentialID }) {
                 failure = verificationFailure(request, row: row)
+                failureDetail = request.postSignInFailureDetail
             } else {
                 failure = CredentialsCopy.failedGeneric.text
+                failureDetail = nil
             }
         } catch is CancellationError {
             batchRows[requestID] = nil
             return
         } catch {
             failure = ShellCopy.sentence(for: error).text
+            failureDetail = nil
         }
 
         batchRows[requestID] = nil
@@ -447,6 +463,7 @@ final class CredentialsModel {
                         refreshFailures[id] = (now(), failure)
                     } else {
                         failures[id] = failure
+                        failureDetails[id] = failureDetail
                     }
                 }
             } else {
@@ -468,6 +485,7 @@ final class CredentialsModel {
         guard let row = rows.first(where: { $0.id == id }), canVerify(id) else { return }
         verifying.insert(id)
         failures[id] = nil
+        failureDetails[id] = nil
         defer { verifying.remove(id) }
         let key = verifyKeys[id] ?? IdempotencyKey()
         verifyKeys[id] = key
@@ -480,6 +498,7 @@ final class CredentialsModel {
                 if let request = try await follower.follow(requestID, giveUpAfter: timing.giveUpAfter),
                    !request.succeeded {
                     failures[id] = verificationFailure(request, row: row)
+                    failureDetails[id] = request.postSignInFailureDetail
                 }
             }
             await load()
@@ -498,6 +517,7 @@ final class CredentialsModel {
         guard let row = rows.first(where: { $0.id == id }), row.canSignInAgain, canVerify(id) else { return }
         signingIn.insert(id)
         failures[id] = nil
+        failureDetails[id] = nil
         defer {
             signingIn.remove(id)
             signInCodeWaiting.remove(id)
@@ -518,6 +538,7 @@ final class CredentialsModel {
                     }
                 ), !request.succeeded {
                     failures[id] = CredentialsCopy.failureLine(for: request, provider: row.provider)
+                    failureDetails[id] = request.postSignInFailureDetail
                 }
             }
             signingIn.remove(id)

@@ -2033,6 +2033,158 @@ struct AddCredentialModelTests {
         gemini.cancel()
         await pasteTask.value
     }
+
+    @Test("HelperRequest postSignInFailureDetail keeps test_prompt and token_works details, prefers result over progress, and drops pre-sign-in or blank details")
+    func helperRequestPostSignInDetail() {
+        let promptRequest = Fixtures.request(
+            requestID, state: .failed,
+            progress: [Fixtures.progress(.testPrompt, .failed, failure: .noAnswer)],
+            result: HelperRequestResult(
+                outcome: .failed,
+                checks: [HelperCheckResult(check: .testPrompt, passed: false, failure: .noAnswer, detail: "Result detail")],
+                toolVersion: nil)).request
+        // Fallback precedence: result check detail wins over progress detail.
+        let bothRequest = HelperRequest(
+            id: requestID, kind: .runAddChecks, state: .failed, requestedAt: Date(),
+            result: HelperRequestResult(
+                outcome: .failed,
+                checks: [HelperCheckResult(check: .testPrompt, passed: false, failure: .noAnswer, detail: "From result")],
+                toolVersion: nil),
+            progress: [HelperCheckProgress(check: .testPrompt, state: .failed, failure: .noAnswer, detail: "From progress")])
+        #expect(bothRequest.failedCheck?.detail == "From result")
+        #expect(bothRequest.postSignInFailureDetail == "From result")
+        #expect(promptRequest.postSignInFailureDetail == "Result detail")
+
+        let progressOnly = HelperRequest(
+            id: requestID, kind: .runAddChecks, state: .failed, requestedAt: Date(),
+            result: nil,
+            progress: [HelperCheckProgress(check: .tokenWorks, state: .failed, failure: .rejected, detail: "HTTP 401")])
+        #expect(progressOnly.postSignInFailureDetail == "HTTP 401")
+
+        for check in [HelperCheck.toolInstalled, .signedIn, .readingTaken] {
+            let disallowed = HelperRequest(
+                id: requestID, kind: .verify, state: .failed, requestedAt: Date(),
+                result: HelperRequestResult(
+                    outcome: .failed,
+                    checks: [HelperCheckResult(check: check, passed: false, failure: .notSignedIn, detail: "hidden")],
+                    toolVersion: nil))
+            #expect(disallowed.postSignInFailureDetail == nil)
+        }
+
+        let blank = HelperRequest(
+            id: requestID, kind: .runAddChecks, state: .failed, requestedAt: Date(),
+            result: HelperRequestResult(
+                outcome: .failed,
+                checks: [HelperCheckResult(check: .testPrompt, passed: false, failure: .noAnswer, detail: "  \n  ")],
+                toolVersion: nil))
+        #expect(blank.postSignInFailureDetail == nil)
+
+        // Mismatched check between progress and result never pairs one check's detail with another's check type.
+        let mismatchedSignedInProgress = HelperRequest(
+            id: requestID, kind: .runAddChecks, state: .failed, requestedAt: Date(),
+            result: HelperRequestResult(
+                outcome: .failed,
+                checks: [HelperCheckResult(check: .testPrompt, passed: false, failure: .noAnswer, detail: "Prompt detail")],
+                toolVersion: nil),
+            progress: [HelperCheckProgress(check: .signedIn, state: .failed, failure: .notSignedIn)])
+        #expect(mismatchedSignedInProgress.failedCheck?.check == .signedIn)
+        #expect(mismatchedSignedInProgress.failedCheck?.detail == nil)
+        #expect(mismatchedSignedInProgress.postSignInFailureDetail == nil)
+
+        let mismatchedPromptProgress = HelperRequest(
+            id: requestID, kind: .runAddChecks, state: .failed, requestedAt: Date(),
+            result: HelperRequestResult(
+                outcome: .failed,
+                checks: [HelperCheckResult(check: .signedIn, passed: false, failure: .notSignedIn, detail: "Leaked")],
+                toolVersion: nil),
+            progress: [HelperCheckProgress(check: .testPrompt, state: .failed, failure: .noAnswer)])
+        #expect(mismatchedPromptProgress.failedCheck?.check == .testPrompt)
+        #expect(mismatchedPromptProgress.failedCheck?.detail == nil)
+        #expect(mismatchedPromptProgress.postSignInFailureDetail == nil)
+    }
+
+    @Test("AddCredentialModel surfaces post-sign-in failureDetail, clears it on Retry, and ignores pre-sign-in detail")
+    func addFailureDetailLifecycle() async {
+        let testPromptFail = Fixtures.request(
+            requestID, state: .failed,
+            progress: [HelperCheckProgress(check: .testPrompt, state: .failed, failure: .noAnswer, detail: "Model quota exhausted")],
+            result: Fixtures.finished(.failed, failing: [
+                HelperCheckResult(check: .testPrompt, passed: false, failure: .noAnswer, detail: "Model quota exhausted"),
+            ]))
+        let model = makeModel(owner(answers: [testPromptFail, passing()]))
+        await start(model, .claude)
+        await model.signIn()
+        #expect(model.failureDetail == "Model quota exhausted")
+
+        await model.retry()
+        #expect(model.step == .done)
+        #expect(model.failureDetail == nil)
+
+        // Failed token_works populates failureDetail; retrying and succeeding clears it.
+        let tokenFail = Fixtures.request(
+            requestID, state: .failed,
+            result: Fixtures.finished(.failed, failing: [
+                HelperCheckResult(check: .tokenWorks, passed: false, failure: .rejected, detail: "HTTP 401: Unauthorized"),
+            ]))
+        let tokenModel = makeModel(owner(answers: [tokenFail, passing()]))
+        await start(tokenModel, .openrouter)
+        tokenModel.token = Self.madeUpToken
+        await tokenModel.addToken()
+        #expect(tokenModel.failureDetail == "HTTP 401: Unauthorized")
+
+        await tokenModel.retry()
+        #expect(tokenModel.step == .done)
+        #expect(tokenModel.failureDetail == nil)
+
+        // Signed-in failure keeps failureDetail nil even if a detail string was present.
+        let signInFail = Fixtures.request(
+            requestID, state: .failed,
+            result: Fixtures.finished(.failed, failing: [
+                HelperCheckResult(check: .signedIn, passed: false, failure: .notSignedIn, detail: "ignored"),
+            ]))
+        let loginModel = makeModel(owner(answers: [signInFail]))
+        await start(loginModel, .codex)
+        await loginModel.signIn()
+        #expect(loginModel.failure != nil)
+        #expect(loginModel.failureDetail == nil)
+    }
+
+    @Test("AddCredentialForm renders collapsed Details by default, expands within 440x520, and keeps Cancel and Retry visible")
+    func failureDetailsDisclosureLayoutAndToggle() async throws {
+        let longDetail = (1...20).map { "line \($0): provider returned HTTP 429 rate_limit_exceeded" }.joined(separator: "\n")
+        let failedPrompt = Fixtures.request(
+            requestID, state: .failed,
+            result: Fixtures.finished(.failed, failing: [
+                HelperCheckResult(check: .testPrompt, passed: false, failure: .noAnswer, detail: longDetail),
+            ]))
+        let model = makeModel(owner(answers: [failedPrompt]))
+        await start(model, .codex)
+        await model.signIn()
+
+        // Collapsed by default: "Details", "Cancel", "Retry" visible, detail body hidden.
+        for scheme in [ColorScheme.light, .dark] {
+            let probe = HostedViewProbe(AddCredentialForm(model: model, cancel: {}), width: 440, height: 520, scheme: scheme)
+            let screenText = try probe.text()
+            #expect(screenText.contains("details"))
+            #expect(screenText.contains("cancel"))
+            #expect(screenText.contains("retry"))
+            #expect(!screenText.contains("rate_limit_exceeded"))
+        }
+
+        // Expanding "Details" shows bounded detail text while keeping Cancel and Retry visible inside 440x520.
+        let interactive = HostedViewProbe(AddCredentialForm(model: model, cancel: {}), width: 440, height: 520)
+        try interactive.click(containing: "Details")
+        let expandedText = try interactive.text()
+        #expect(expandedText.contains("rate_limit_exceeded"))
+        #expect(expandedText.contains("cancel"))
+        #expect(expandedText.contains("retry"))
+
+        // Also check pre-expanded dark mode draw via FailureDetailsDisclosure directly.
+        #expect(Fixtures.draws(
+            FailureDetailsDisclosure(detail: longDetail, expanded: true)
+                .frame(width: 400)
+                .environment(\.colorScheme, .dark)))
+    }
 }
 
 /// Let the fake deliver a successful local send after the model cancels.

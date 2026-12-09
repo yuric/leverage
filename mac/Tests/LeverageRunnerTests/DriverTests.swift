@@ -627,6 +627,108 @@ struct ProbeTests {
         _ = await Probe.run(environment: setup.environment(test), log: Log(component: "probe-test", write: lines.add))
         #expect(!lines.all.contains { $0.contains(StandIns.statusEmail) || $0.contains("ready\"") })
     }
+
+    @Test("harness failureDetail extracts each harness's error and falls back cleanly")
+    func harnessFailureDetails() {
+        func record(exitCode: Int32 = 1, stdout: String = "", stderr: String = "") -> ToolRunRecord {
+            ToolRunRecord(
+                termination: .exited(exitCode), standardOutput: Data(stdout.utf8), standardError: Data(stderr.utf8))
+        }
+
+        // Codex: turn.failed -> error / item.completed error -> default (stderr then stdout).
+        let codex = CodexTranslation()
+        let codexBoth = """
+        {"type":"error","message":"reconnecting"}
+        {"type":"turn.failed","error":{"message":"usage limit reached"}}
+        """
+        #expect(codex.failureDetail(record(stdout: codexBoth, stderr: "stderr noise")) == "usage limit reached")
+        let codexItemErr = """
+        {"type":"error","message":"early"}
+        {"type":"item.completed","item":{"type":"error","message":"model unavailable"}}
+        """
+        #expect(codex.failureDetail(record(stdout: codexItemErr)) == "model unavailable")
+        #expect(codex.failureDetail(record(stderr: "banner\nauth missing\n")) == "auth missing")
+
+        // Claude: is_error result -> default.
+        let claude = ClaudeCodeTranslation()
+        let claudeErr = #"{"type":"result","is_error":true,"result":"credit balance too low"}"#
+        #expect(claude.failureDetail(record(stdout: claudeErr, stderr: "ignored stderr")) == "credit balance too low")
+        #expect(claude.failureDetail(record(stdout: #"{"type":"result","is_error":false,"result":"ok"}"#,
+                                           stderr: "cli crashed")) == "cli crashed")
+
+        // Agy: JSON error when status != SUCCESS -> default.
+        let agy = AgyTranslation()
+        #expect(agy.failureDetail(record(stdout: #"{"status":"FAILED","error":"auth expired"}"#)) == "auth expired")
+        #expect(agy.failureDetail(record(stdout: #"{"status":"SUCCESS"}"#, stderr: "signal noise")) == "signal noise")
+
+        // Grok: JSON error message -> stderr -> stdout.
+        let grok = GrokTranslation()
+        #expect(grok.failureDetail(record(stdout: #"{"type":"error","message":"xAI quota exhausted"}"#))
+            == "xAI quota exhausted")
+        #expect(grok.failureDetail(record(stderr: "warn\nbad proxy\n")) == "bad proxy")
+        #expect(grok.failureDetail(record(stdout: "You are not authenticated.")) == "You are not authenticated.")
+
+        // OpenCode default: last non-empty stderr else stdout.
+        let opencode = OpenCodeTranslation(provider: .openrouter)
+        #expect(opencode.failureDetail(record(stdout: "out", stderr: "err1\nerr2\n ")) == "err2")
+        #expect(opencode.failureDetail(record(stdout: "out1\nout2\n")) == "out2")
+    }
+
+    @Test("failed and non-ready probes emit one sanitized JSON error line to stdout and log nothing")
+    func failedProbeEmitsRedactedErrorLine() async throws {
+        let setup = try DriverTests.Setup()
+        let test = DriverTests.cases[1] // codex
+        try setup.tools.write(scenario: StandInScenario(directives: [
+            .reply("codex/run-failed.json", tool: "codex", account: setup.account, onPrompt: 1),
+        ]))
+        let logs = LockedLines()
+        let output = LockedLines()
+
+        let code = await Probe.run(
+            environment: setup.environment(test),
+            log: Log(component: "probe-test", write: logs.add),
+            write: output.add)
+
+        #expect(code == 1)
+        let lines = output.all.joined().split(whereSeparator: \.isNewline).map(String.init)
+        #expect(lines.count == 1)
+        let decoded = try JSONDecoder().decode([String: String].self, from: Data(lines[0].utf8))
+        let errorText = try #require(decoded["error"])
+        #expect(!errorText.isEmpty)
+        #expect(!errorText.contains(setup.folder.url.path))
+        #expect(!errorText.contains(setup.account.path))
+        #expect(!logs.all.contains { $0.contains(errorText) })
+
+        // Non-ready answer: exits 1, redacts secrets/emails/paths from answer text, logs nothing of output.
+        let agy = DriverTests.cases[2] // agy / gemini
+        let mock = setup.folder.path("mock-agy.sh")
+        try Data("""
+        #!/bin/sh
+        printf '{"status":"SUCCESS","response":"Cannot answer in \(setup.folder.url.path) for owner@example.invalid Bearer secretBearerToken01"}\\n'
+        exit 0
+        """.utf8).write(to: mock)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mock.path)
+        var env = setup.environment(agy)
+        env["LEVERAGE_TOOL_PATH"] = mock.path
+        let agyLogs = LockedLines()
+        let agyOut = LockedLines()
+
+        let agyCode = await Probe.run(
+            environment: env,
+            log: Log(component: "probe-test", write: agyLogs.add),
+            write: agyOut.add)
+
+        #expect(agyCode == 1)
+        let agyLines = agyOut.all.joined().split(whereSeparator: \.isNewline).map(String.init)
+        #expect(agyLines.count == 1)
+        let agyDecoded = try JSONDecoder().decode([String: String].self, from: Data(agyLines[0].utf8))
+        let agyError = try #require(agyDecoded["error"])
+        #expect(agyError.contains("Cannot answer in"))
+        #expect(!agyError.contains(setup.folder.url.path))
+        #expect(!agyError.contains("owner@example.invalid"))
+        #expect(!agyError.contains("secretBearerToken01"))
+        #expect(!agyLogs.all.contains { $0.contains("Cannot answer") })
+    }
 }
 
 final class LockedLines: @unchecked Sendable {

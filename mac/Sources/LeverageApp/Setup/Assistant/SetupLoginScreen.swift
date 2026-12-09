@@ -232,6 +232,9 @@ private struct SignInChecks: View {
             }
             if let line = attempt.failure {
                 AssistantProblem(text: line)
+                if let detail = attempt.failureDetail {
+                    FailureDetailsDisclosure(detail: detail)
+                }
             }
             HStack(spacing: 8) {
                 if attempt.canRetry {

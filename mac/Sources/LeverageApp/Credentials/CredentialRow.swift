@@ -231,6 +231,9 @@ struct CredentialRowView: View {
                     .font(.system(size: Tokens.FontSize.small, weight: .medium))
                     .foregroundStyle(Tokens.Tone.stop.foreground)
             }
+            if let detail = model.failureDetail(for: row.id) {
+                FailureDetailsDisclosure(detail: detail)
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)

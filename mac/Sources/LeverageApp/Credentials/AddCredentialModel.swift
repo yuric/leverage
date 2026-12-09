@@ -160,6 +160,8 @@ final class AddCredentialModel {
     private(set) var installFailure: String?
     /// The one line a failed try leaves, shown with Retry.
     private(set) var failure: String?
+    /// Bounded, redacted diagnostic detail for failed post-sign-in checks.
+    private(set) var failureDetail: String?
     private(set) var isWorking = false
     /// Why Add token refused one more API token: the plan's count is
     /// reached (FR-193). The pop-up shows it with See plans.
@@ -263,6 +265,7 @@ final class AddCredentialModel {
         }
         selection = selected
         failure = nil
+        failureDetail = nil
         planRefusal = nil
         resetChecks()
         offerTokenModels()
@@ -314,6 +317,7 @@ final class AddCredentialModel {
     func back() {
         guard step == .nameIt, !isWorking else { return }
         planRefusal = nil
+        failureDetail = nil
         discardTokenInput()
         step = .pickProvider
     }
@@ -391,6 +395,7 @@ final class AddCredentialModel {
         installAsk = nil
         installFinished = false
         installFailure = nil
+        failureDetail = nil
     }
 
     /// Sign in for a login: Add credential, then follow the helper's checks.
@@ -484,6 +489,7 @@ final class AddCredentialModel {
         }
         isWorking = true
         failure = nil
+        failureDetail = nil
         nameLine = nil
         resetChecks()
         step = .checking
@@ -614,6 +620,7 @@ final class AddCredentialModel {
             guard let end else {
                 failure = isToken ? AddTokenCopy.failureLine(for: .timedOut, provider: providerName)
                     : CredentialsCopy.failTimedOut.filled(["tool": ProviderNames.tool(provider)])
+                failureDetail = nil
                 return
             }
             if isToken {
@@ -625,12 +632,14 @@ final class AddCredentialModel {
             }
             if end.succeeded {
                 if isToken { discardTokenInput() }
+                failureDetail = nil
                 step = .done
                 onAdded()
             } else {
                 failure = isToken && end.failedCheck?.failure != .notInstalled
                     ? AddTokenCopy.failureLine(for: end.failedCheck?.failure, provider: providerName)
                     : CredentialsCopy.failureLine(for: end, provider: provider)
+                failureDetail = end.postSignInFailureDetail
             }
         } catch is CancellationError {
             return
@@ -695,6 +704,7 @@ final class AddCredentialModel {
                 // The next Sign in is a new owner action with its own id.
                 credentialID = UUID()
                 failure = nil
+                failureDetail = nil
                 returnToName(CredentialsCopy.setupEnded.text)
                 return
             }
@@ -706,9 +716,13 @@ final class AddCredentialModel {
                 await runChecks(request)
             } else {
                 failure = CredentialsCopy.retrySetup.text
+                failureDetail = nil
             }
         } catch {
-            if !Task.isCancelled { failure = ShellCopy.sentence(for: error).text }
+            if !Task.isCancelled {
+                failure = ShellCopy.sentence(for: error).text
+                failureDetail = nil
+            }
         }
     }
 

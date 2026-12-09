@@ -10,12 +10,14 @@ module Leverage
       # outcome is report_request_result's.
       #
       # What the schema cannot say is 422 invalid: a failure code is set
-      # exactly when the check failed, and an install offer only on
-      # tool_installed while it waits for the owner or after it failed. A
-      # request of another kind, or one that has finished or failed, is
-      # invalid_state; an unknown one 404.
+      # exactly when the check failed, an optional diagnostic detail goes
+      # only with a failed post-sign-in check (test_prompt or token_works),
+      # and an install offer only on tool_installed while it waits for the
+      # owner or after it failed. A request of another kind, or one that has
+      # finished or failed, is invalid_state; an unknown one 404.
       #
-      # Params: "id" (the request), "check", "state", "failure", "install".
+      # Params: "id" (the request), "check", "state", "failure",
+      # "install", optional "detail".
       #
       # Hosted apps (the re-review, N3): a snapshot_work, build_image,
       # deploy_app, set_share or remove_app request takes the step the
@@ -36,6 +38,7 @@ module Leverage
         KINDS = %w[run_add_checks verify open_sign_in].freeze
         UNFINISHED = %w[queued picked_up].freeze
         INSTALL_STATES = %w[waiting_for_install failed].freeze
+        DETAIL_CHECKS = %w[test_prompt token_works].freeze
         STEPS = { HostedApps::SNAPSHOT => %w[snapshot], HostedApps::BUILD => %w[build],
                   HostedApps::DEPLOY_APP => %w[upload start_database health_check],
                   HostedApps::SET_SHARE => %w[share], HostedApps::REMOVE_APP => %w[remove],
@@ -52,7 +55,7 @@ module Leverage
           else
             raise Invalid, "Only a hosted apps request reports a step" if params.key?("step")
 
-            @entry = params.slice("check", "state", "failure", "install")
+            @entry = params.slice("check", "state", "failure", "install", "detail")
             check_entry
           end
         end
@@ -86,6 +89,10 @@ module Leverage
         def check_entry
           failed = @entry["state"] == "failed"
           raise Invalid, "A failure code goes with a failed check only" if failed != !@entry["failure"].nil?
+          unless @entry["detail"].nil?
+            allowed = failed && DETAIL_CHECKS.include?(@entry["check"])
+            raise Invalid, "A failure detail goes with a failed post-sign-in check only" unless allowed
+          end
           return if @entry["install"].nil?
           return if @entry["check"] == "tool_installed" && INSTALL_STATES.include?(@entry["state"])
 

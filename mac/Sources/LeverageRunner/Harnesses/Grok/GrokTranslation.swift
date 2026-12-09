@@ -185,4 +185,11 @@ struct GrokTranslation: IsolatedHarnessTranslation {
               outcome(of: .process(run), at: Date()) == .failed else { return nil }
         return "Grok stopped: \(code)"
     }
+
+    func failureDetail(_ run: ToolRunRecord) -> String? {
+        if let message = Self.errorMessages(of: run).last.flatMap({ HarnessTranslations.trimmedNonEmpty($0) }) {
+            return message
+        }
+        return HarnessTranslations.defaultFailureDetail(run)
+    }
 }

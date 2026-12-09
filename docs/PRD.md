@@ -826,7 +826,11 @@ The app then runs the checks itself through the helper, ticks each one off, save
   closing Add or relaunching the app. Retry replaces the attempt, Edit name
   corrects the reserved name, and Remove releases it. These actions write no
   credential event. Only the successful check adds a usable login.
-- **A failed check** stays in the pop-up with one line saying what failed and one Retry button.
+- **A failed check** stays in the pop-up with one line saying what failed and
+  one Retry button; when a post-sign-in check (`test_prompt` or a token's
+  validity check) fails, a collapsed Details disclosure shows bounded, redacted
+  provider or tool error text on demand, also on Credentials and Setup failure
+  messages.
 - Add and Rename trim surrounding whitespace. Names must contain a character other than whitespace and are unique within a provider and kind, including accounts whose add checks are running. Keeping the same name writes no event.
 
 ### What each account shows

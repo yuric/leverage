@@ -15,9 +15,10 @@ class ReportRequestProgressTest < ActiveSupport::TestCase
       params: { "provider" => "claude", "credential_kind" => "login" })
   end
 
-  def progress(check, state, failure: nil, install: nil, request: @request, **options)
-    helper_command("report_request_progress",
-      { "id" => request.id, "check" => check, "state" => state, "failure" => failure, "install" => install }, **options)
+  def progress(check, state, failure: nil, install: nil, detail: nil, include_detail: false, request: @request, **options)
+    body = { "id" => request.id, "check" => check, "state" => state, "failure" => failure, "install" => install }
+    body["detail"] = detail if include_detail || !detail.nil?
+    helper_command("report_request_progress", body, **options)
   end
 
   test "each check's latest state is kept, in the order the checks were first reported, with no event" do
@@ -100,6 +101,30 @@ class ReportRequestProgressTest < ActiveSupport::TestCase
     assert_raises(T::NotFound) do
       helper_command("report_request_progress",
         { "id" => SecureRandom.uuid, "check" => "signed_in", "state" => "running", "failure" => nil, "install" => nil })
+    end
+  end
+
+  test "a failure detail on a failed post-sign-in check is kept as reported" do
+    assert_completed(progress("test_prompt", "failed", failure: "no_answer", detail: "Provider rate limit"))
+
+    assert_equal [ {
+      "check" => "test_prompt", "state" => "failed", "failure" => "no_answer", "install" => nil,
+      "detail" => "Provider rate limit"
+    } ], @request.reload.progress
+  end
+
+  test "a failure detail on a check that has not failed is invalid" do
+    %w[waiting running passed].each do |state|
+      assert_raises(T::Invalid, state) { progress("test_prompt", state, detail: "unexpected") }
+    end
+  end
+
+  test "a failure detail on a pre-sign-in or unrelated failed check is invalid" do
+    %w[tool_installed signed_in reading_taken].each do |check_name|
+      failure = check_name == "tool_installed" ? "not_installed" : "not_signed_in"
+      assert_raises(T::Invalid, check_name) do
+        progress(check_name, "failed", failure: failure, detail: "should not be recorded")
+      end
     end
   end
 end

@@ -51,7 +51,8 @@ struct TokenEndToEndTests {
             #expect(grokReading.state == .ok && grokReading.figures.isEmpty && grokReading.resets == nil)
 
             let retryID = UUID()
-            try await add(rejected, id: retryID, name: "Retry", helper: helper, owner: owner, failure: .rejected)
+            try await add(rejected, id: retryID, name: "Retry", helper: helper, owner: owner, failure: .rejected,
+                          detail: "HTTP 401: Unauthorized token")
             let failedRows = try await owner.credentials().credentials
             #expect(failedRows.allSatisfy { $0.credential.id != retryID })
             let failedEvents = try await owner.events(afterSeq: 0, limit: 500, wait: nil).events
@@ -153,7 +154,7 @@ struct TokenEndToEndTests {
 
     private func add(
         _ sample: Sample, id: UUID, name: String, helper: RunningHelper, owner: OwnerClient,
-        failure: HelperCheckFailure? = nil
+        failure: HelperCheckFailure? = nil, detail: String? = nil
     ) async throws {
         try await helper.send(.token(credentialID: id, provider: sample.provider, token: sample.marker))
         let request = AddCredentialRequest(credentialID: id, kind: .apiToken, provider: sample.provider,
@@ -167,7 +168,7 @@ struct TokenEndToEndTests {
         // Every token provider carries out work, so opencode is checked first (ADR 0024).
         let expected = [
             HelperCheckResult(check: .toolInstalled, passed: true),
-            HelperCheckResult(check: .tokenWorks, passed: failure == nil, failure: failure),
+            HelperCheckResult(check: .tokenWorks, passed: failure == nil, failure: failure, detail: detail),
         ]
         try #require(check.result?.checks == expected)
         try #require(check.state == (failure == nil ? .finished : .failed))

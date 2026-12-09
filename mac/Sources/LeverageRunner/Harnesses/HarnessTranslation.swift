@@ -84,6 +84,10 @@ protocol HarnessTranslation: Detector {
     /// The transcript note of a failed run no rule of the harness names,
     /// or nil. The default is nil: the driver's own failure note says it.
     func stoppedNote(_ run: ToolRunRecord) -> String?
+    /// Bounded provider or tool diagnostic extracted from a failed run for
+    /// post-sign-in `test_prompt` failures. Default reads the last non-empty
+    /// line of standard error (or standard output).
+    func failureDetail(_ run: ToolRunRecord) -> String?
 }
 
 /// What one tool run's output showed, read by its harness's translation
@@ -156,6 +160,7 @@ extension HarnessTranslation {
     func watch(line: Data) -> OutputLine { .nothing }
     func refusal(toolVersion version: String?) -> String? { nil }
     func stoppedNote(_ run: ToolRunRecord) -> String? { nil }
+    func failureDetail(_ run: ToolRunRecord) -> String? { HarnessTranslations.defaultFailureDetail(run) }
 }
 
 enum HarnessTranslations {
@@ -247,6 +252,25 @@ enum HarnessTranslations {
     static func string(_ value: Any?) -> String? {
         guard let text = value as? String, !text.isEmpty else { return nil }
         return text
+    }
+
+    /// The trimmed non-empty text of a JSON string value, or nil.
+    static func trimmedNonEmpty(_ value: Any?) -> String? {
+        guard let text = value as? String else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Last non-empty line in `stderr`, else `stdout`.
+    static func defaultFailureDetail(_ run: ToolRunRecord) -> String? {
+        lastNonEmptyLine(in: run.errorText) ?? lastNonEmptyLine(in: run.outputText)
+    }
+
+    /// Last line with non-whitespace characters, trimmed.
+    static func lastNonEmptyLine(in text: String) -> String? {
+        text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .last { !$0.isEmpty }
     }
 
     /// The Boolean value of a JSON field, or nil.

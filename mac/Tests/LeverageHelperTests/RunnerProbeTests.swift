@@ -71,4 +71,39 @@ struct RunnerProbeTests {
 
         #expect(!answered)
     }
+
+    @Test("a probe that emits JSON error parses and re-sanitizes detail while non-JSON stdout stays nil")
+    func parsesAndReSanitizesProbeDetail() async throws {
+        let rig = try HelperRig()
+        let folder = try rig.folders.createFresh(for: UUID())
+        let entry = ProviderCatalog.entry(for: "codex")!
+        let tool = LocatedTool(path: rig.tools.tool("codex").path, version: "1")
+
+        let script = rig.folder.path("probe-detail.sh")
+        let payload = #"{"error":"Bad request in \#(folder.path) or \#(rig.settings.supportFolder.path) at /Users/someone-made-up/key x-api-key: rawSecret999"}"#
+        try Data("""
+            #!/bin/sh
+            printf '%s\\n' '\(payload)'
+            exit 1
+            """.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        rig.settings.runnerPath = script.path
+
+        let outcome = await RunnerProbe(timings: fastTimings).probe(
+            entry, tool: tool, accountFolder: folder, settings: rig.settings)
+
+        #expect(!outcome.answered)
+        let detail = try #require(outcome.detail)
+        #expect(detail.contains("Bad request"))
+        #expect(!detail.contains(folder.path))
+        #expect(!detail.contains(rig.settings.supportFolder.path))
+        #expect(!detail.contains("someone-made-up"))
+        #expect(!detail.contains("rawSecret999"))
+
+        // Non-JSON stdout returns detail: nil without crashing.
+        rig.settings.runnerPath = try probeScript(rig, exitCode: 1).path
+        let plain = await RunnerProbe(timings: fastTimings).probe(
+            entry, tool: tool, accountFolder: folder, settings: rig.settings)
+        #expect(plain == ProbeOutcome(answered: false, detail: nil))
+    }
 }

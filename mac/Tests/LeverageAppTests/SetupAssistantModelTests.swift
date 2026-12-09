@@ -232,6 +232,27 @@ struct SetupAssistantModelTests {
         #expect(keys.count == 2 && keys[0] != keys[1])
     }
 
+    @Test("a failed test_prompt during setup carries attempt failureDetail and clears it on Retry")
+    func setupAttemptFailureDetail() async {
+        let rig = await AssistantRig.make()
+        let promptFail = Fixtures.request(
+            helperRequestID, state: .failed,
+            result: Fixtures.finished(.failed, failing: [
+                HelperCheckResult(check: .testPrompt, passed: false, failure: .noAnswer, detail: "Rate limit in setup"),
+            ]))
+        scriptLogin(rig.owner, answers: [promptFail, passing()], after: SetupFixtures.oneLogin)
+        rig.model.next()
+        rig.model.pick(.claude)
+        rig.model.attempt?.name = "Personal"
+        await rig.model.signIn()
+
+        #expect(rig.model.attempt?.failureDetail == "Rate limit in setup")
+
+        await rig.model.retry()
+        #expect(rig.model.attempt == nil)
+        #expect(rig.model.canContinue)
+    }
+
     @Test("setup resumes a timed-out Add after installing and shows the login")
     func installedToolResumesSetup() async {
         let rig = await AssistantRig.make()

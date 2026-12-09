@@ -77,14 +77,28 @@ extension HelperRequest {
         }
     }
 
-    /// The check that failed and why, from the progress the helper reported
-    /// or else from its result.
-    var failedCheck: (check: HelperCheck, failure: HelperCheckFailure?)? {
-        if let progress = self.progress.last(where: { $0.state == .failed }) {
-            return (progress.check, progress.failure)
+    /// The check that failed, why, and any reported diagnostic detail, from the
+    /// result or the progress the helper reported.
+    var failedCheck: (check: HelperCheck, failure: HelperCheckFailure?, detail: String?)? {
+        if let failedProgress = progress.last(where: { $0.state == .failed }) {
+            let matchingResult = result?.checks.first(where: { !$0.passed && $0.check == failedProgress.check })
+            return (failedProgress.check, failedProgress.failure, matchingResult?.detail ?? failedProgress.detail)
         }
-        if let check = result?.checks.first(where: { !$0.passed }) { return (check.check, check.failure) }
+        if let failedResult = result?.checks.first(where: { !$0.passed }) {
+            return (failedResult.check, failedResult.failure, failedResult.detail)
+        }
         return nil
+    }
+
+    /// Bounded, redacted diagnostic detail surfaced only for failed
+    /// post-sign-in checks (`test_prompt` or `token_works`).
+    var postSignInFailureDetail: String? {
+        guard let failed = failedCheck,
+              failed.check == .testPrompt || failed.check == .tokenWorks,
+              let trimmed = failed.detail?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty
+        else { return nil }
+        return trimmed
     }
 }
 

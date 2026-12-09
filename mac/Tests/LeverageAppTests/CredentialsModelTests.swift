@@ -1017,4 +1017,75 @@ struct CredentialsModelTests {
         #expect(Fixtures.draws(RosterView().environment(context)))
         #expect(Fixtures.draws(CredentialsView().environment(context)))
     }
+
+    @Test("Verify, Verify all and Sign in again keep post-sign-in failure details per row and clear on retry or removal")
+    func rowFailureDetails() async throws {
+        let tokenID = UUID(uuidString: "55555555-5555-4555-8555-555555555555")!
+        let tokenCred = Fixtures.token(tokenID, name: "OpenRouter", provider: .openrouter, position: 3)
+        let reqVerify = UUID()
+        let reqSignIn = UUID()
+        let owner = owner([
+            Fixtures.credential(Fixtures.loginID, name: "Personal"),
+            Fixtures.credential(Fixtures.secondLoginID, name: "Team", provider: .codex, state: .signedOut),
+            tokenCred,
+        ])
+        let verifyDetail = Locked<String?>("HTTP 401: Unauthorized token")
+        owner.script {
+            $0.verifyCredential = { _, key in Fixtures.plain(.verifyCredential, key: key, helperRequest: reqVerify) }
+            $0.signInAgain = { _, key in Fixtures.plain(.signInAgain, key: key, helperRequest: reqSignIn) }
+            $0.removeCredential = { _, key in Fixtures.plain(.removeCredential, key: key) }
+            $0.helperRequest = { id, _, _ in
+                if id == reqVerify {
+                    if let detail = verifyDetail.value {
+                        return Fixtures.request(
+                            id, kind: .verify, state: .failed,
+                            result: Fixtures.finished(.failed, failing: [
+                                HelperCheckResult(check: .tokenWorks, passed: false, failure: .rejected, detail: detail),
+                            ]), credential: tokenID)
+                    }
+                    return Fixtures.request(id, kind: .verify, state: .finished, result: Fixtures.finished(), credential: tokenID)
+                }
+                return Fixtures.request(
+                    id, kind: .openSignIn, state: .failed,
+                    result: Fixtures.finished(.failed, failing: [
+                        HelperCheckResult(check: .testPrompt, passed: false, failure: .noAnswer, detail: "Prompt timed out on server"),
+                    ]), credential: Fixtures.secondLoginID)
+            }
+        }
+        let model = makeModel(owner)
+        await model.load()
+
+        // Token Verify failure sets failureDetail(for:).
+        await model.verify(tokenID)
+        #expect(model.failureDetail(for: tokenID) == "HTTP 401: Unauthorized token")
+
+        // CredentialRowView renders Details even when duplicate tokenStopped line matches row.usage.
+        let tokenRow = try #require(model.rows.first { $0.id == tokenID })
+        let rowProbe = HostedViewProbe(
+            CredentialRowView(row: tokenRow, model: model, rename: {}),
+            width: 500, height: 220)
+        #expect(try rowProbe.text().contains("details"))
+
+        // Sign in again test_prompt failure sets failureDetail(for:).
+        await model.signInAgain(Fixtures.secondLoginID)
+        #expect(model.failureDetail(for: Fixtures.secondLoginID) == "Prompt timed out on server")
+
+        // Verify success clears failureDetail(for:).
+        verifyDetail.value = nil
+        await model.verify(tokenID)
+        #expect(model.failureDetail(for: tokenID) == nil)
+
+        // Verify all failure populates failureDetails and Removal clears it.
+        verifyDetail.value = "HTTP 503: Upstream error"
+        owner.script {
+            $0.verifyAllCredentials = { key in
+                .completed(QueuedRequests(helperRequestIDs: [reqVerify]), key: key.value, command: .verifyCredential)
+            }
+        }
+        await model.verifyAll()
+        #expect(model.failureDetail(for: tokenID) == "HTTP 503: Upstream error")
+
+        await model.remove(tokenID)
+        #expect(model.failureDetail(for: tokenID) == nil)
+    }
 }

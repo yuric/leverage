@@ -21143,7 +21143,7 @@
       "HelperCheckResult": {
         "type": "object",
         "additionalProperties": false,
-        "description": "One check of Add credential or Verify. `failure` is a code, never provider text.",
+        "description": "One check of Add credential, Verify or Sign in again. `failure` is a closed code, never provider text. Optional `detail` holds a bounded, redacted provider or tool diagnostic on failed post-sign-in checks (`test_prompt`, `token_works`), or null.",
         "properties": {
           "check": {
             "type": "string",
@@ -21174,6 +21174,13 @@
               "provider_mismatch",
               null
             ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1000
           }
         },
         "required": [
@@ -26675,7 +26682,7 @@
       "HelperCheckProgress": {
         "type": "object",
         "additionalProperties": false,
-        "description": "One check's state while a request runs (milestone 2 plan IN-23). `failure` is a code, never provider text, and is set only when `state` is `failed`. `install` is set only on tool_installed while it waits for the owner to confirm an install, or when it failed because Leverage cannot install the tool.",
+        "description": "One check's state while a request runs (milestone 2 plan IN-23). `failure` is a closed code, never provider text, and is set only when `state` is `failed`. Optional `detail` holds a bounded, redacted provider or tool diagnostic on failed post-sign-in checks (`test_prompt`, `token_works`), and is null or omitted otherwise. `install` is set only on tool_installed while it waits for the owner to confirm an install, or when it failed because Leverage cannot install the tool.",
         "properties": {
           "check": {
             "type": "string",
@@ -26724,6 +26731,13 @@
                 "type": "null"
               }
             ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1000
           }
         },
         "required": [
