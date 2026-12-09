@@ -185,6 +185,26 @@ struct AccountFactsTests {
             authInfo: Data(#"{"email":"/Users/made-up/account"}"#.utf8),
             billing: nil)
         #expect(homePathEmail.email == "/Users/[removed]/account")
+
+        let gluedPlan = AccountFacts.claudeStatus(Data("""
+            {"loggedIn":true,"subscriptionType":"pro\\u001b[31m\(claudeKey)","email":"owner@example.invalid"}
+            """.utf8))
+        #expect(gluedPlan.plan == "pro[removed]")
+
+        let gluedHomePlan = AccountFacts.claudeStatus(Data("""
+            {"loggedIn":true,"subscriptionType":"pro\\u001b[31m/Users/made-up/work","email":"owner@example.invalid"}
+            """.utf8))
+        #expect(gluedHomePlan.plan == "pro/Users/[removed]/work")
+
+        let gluedHeaderPlan = AccountFacts.claudeStatus(Data("""
+            {"loggedIn":true,"subscriptionType":"pro\\u0000x-api-key: rawSecret123","email":"owner@example.invalid"}
+            """.utf8))
+        #expect(gluedHeaderPlan.plan == "prox-api-key: [removed]")
+
+        let splitTokenPlan = AccountFacts.claudeStatus(Data("""
+            {"loggedIn":true,"subscriptionType":"sk-\\u001b[31m\(String(repeating: "Z", count: 19))1","email":"owner@example.invalid"}
+            """.utf8))
+        #expect(splitTokenPlan.plan == "[removed]")
     }
 
     @Test("Claude status drops oversized fields independently and ignores signed-out replies")

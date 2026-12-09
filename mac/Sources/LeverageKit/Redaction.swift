@@ -39,15 +39,32 @@ public enum Redaction {
         }
     }
 
+    /// Bounded ANSI CSI sequence (SGR colors, cursor moves, erase codes, etc.).
+    private static let rawCSI = #"\x{1B}\[[0-9;?]{0,16}[ -/]{0,4}[@-~]"#
+
+    /// Matches `prefix` first so regex engines skip lookbehinds everywhere
+    /// `prefix` does not appear, then verifies the character immediately before
+    /// `prefix` is not a `nonWord` character (or is a bounded ANSI CSI sequence).
+    private static func afterBoundary(_ prefix: String, nonWord: String) -> String {
+        "(?:(?<!\(nonWord)(?:\(prefix)))|(?<=\(rawCSI)(?:\(prefix))))"
+    }
+
+    /// Matches any of `literals` (ordered longest-first) followed by its own
+    /// `afterBoundary` check so a shorter hyphenated suffix (e.g. `cookie`
+    /// inside `set-cookie`) never triggers a false negative lookbehind hit.
+    private static func anyAfterBoundary(_ literals: [String], nonWord: String) -> String {
+        "(?:" + literals.map { $0 + afterBoundary($0, nonWord: nonWord) }.joined(separator: "|") + ")"
+    }
+
     /// `prefix`, a pattern of bounded length, where a token with a short
     /// or common prefix may start: not after a letter or digit, except
     /// right after an escaped `\n`, `\r` or `\t` in JSON text, or after a
-    /// terminal colour code, raw or JSON-escaped. The prefix comes first,
+    /// terminal CSI sequence, raw or JSON-escaped. The prefix comes first,
     /// so the look back is made only where it is found.
     private static func atStart(_ prefix: String) -> String {
         let prefix = "(?:\(prefix))"
         return prefix + "(?:(?<![A-Za-z0-9]\(prefix))" + #"|(?<=\\[nrt]"# + prefix + ")"
-            + #"|(?<=\x{1B}\[[0-9;]{0,16}m"# + prefix + ")" + #"|(?<=\\u001[bB]\[[0-9;]{0,16}m"# + prefix + "))"
+            + "|(?<=\(rawCSI)\(prefix))" + #"|(?<=\\u001[bB]\[[0-9;]{0,16}m"# + prefix + "))"
     }
 
     /// The names of keys whose value is a secret, in any case and with or
@@ -71,6 +88,8 @@ public enum Redaction {
     /// Sendable everywhere this builds (Linux), and logging is not on a hot
     /// path.
     private static let authHeaderPrefix = #"(?:proxy-)?authorization"#
+    private static let authHeaderLiterals = ["proxy-authorization", "authorization"]
+    private static let authHeaderMatched = anyAfterBoundary(authHeaderLiterals, nonWord: "[A-Za-z0-9_-]")
     private static let authPlaceholderGuard = #"(?![\\$%<{\[(])"#
     private static let authEmptyWordGuard = #"(?!bearer(?:[ \t\r\n"'`\\]|$)|null\b|true\b|false\b|undefined\b)"#
 
@@ -130,11 +149,11 @@ public enum Redaction {
              "$1[removed]", keptBeforeMark: "$1"),
         Rule(#"(?i)(\\""# + authHeaderPrefix + #"\\"[ \t]{0,16}+[:=][ \t]{0,16}+\\""# + authEmptyWordGuard + #"(?:[A-Za-z][A-Za-z0-9_-]{0,31}+[ \t]{1,16}+)?+)"# + authPlaceholderGuard + #"(?:\\\\(?:\\["\\]|[^\\])|\\[^"\\]|[^\\"\r\n]){1,65536}+"#,
              "$1[removed]", keptBeforeMark: "$1"),
-        Rule(#"(?i)(?<![A-Za-z0-9_-])("# + authHeaderPrefix + #"[ \t]{0,16}+[:=][ \t]{0,16}+(["'`])"# + authEmptyWordGuard + #"(?:[A-Za-z][A-Za-z0-9_-]{0,31}+[ \t]{1,16}+)?+)"# + authPlaceholderGuard + #"(?:\\.|(?!\2)[^\\\r\n]){1,65536}+"#,
+        Rule("(?i)(" + authHeaderMatched + #"[ \t]{0,16}+[:=][ \t]{0,16}+(["'`])"# + authEmptyWordGuard + #"(?:[A-Za-z][A-Za-z0-9_-]{0,31}+[ \t]{1,16}+)?+)"# + authPlaceholderGuard + #"(?:\\.|(?!\2)[^\\\r\n]){1,65536}+"#,
              "$1[removed]", keptBeforeMark: "$1"),
-        Rule(#"(?i)(?<![A-Za-z0-9_-])("# + authHeaderPrefix + #"[ \t]{0,16}+[:=][ \t]{0,16}+\\""# + authEmptyWordGuard + #"(?:[A-Za-z][A-Za-z0-9_-]{0,31}+[ \t]{1,16}+)?+)"# + authPlaceholderGuard + #"(?:\\\\(?:\\["\\]|[^\\])|\\[^"\\]|[^\\"\r\n]){1,65536}+"#,
+        Rule("(?i)(" + authHeaderMatched + #"[ \t]{0,16}+[:=][ \t]{0,16}+\\""# + authEmptyWordGuard + #"(?:[A-Za-z][A-Za-z0-9_-]{0,31}+[ \t]{1,16}+)?+)"# + authPlaceholderGuard + #"(?:\\\\(?:\\["\\]|[^\\])|\\[^"\\]|[^\\"\r\n]){1,65536}+"#,
              "$1[removed]", keptBeforeMark: "$1"),
-        Rule(#"(?i)(?<![A-Za-z0-9_-])("# + authHeaderPrefix + #"[ \t]{0,16}+[:=][ \t]{0,16}+"# + authEmptyWordGuard + #"(?:[A-Za-z][A-Za-z0-9_-]{0,31}+[ \t]{1,16}+)?+)"# + authPlaceholderGuard + #"(?:="(?:\\.|[^"\r\n\\]){0,4096}+"|='(?:\\.|[^'\r\n\\]){0,4096}+'|(?!\\[rn])\\.|[^\r\n"'`\\]){1,65536}+"#,
+        Rule("(?i)(" + authHeaderMatched + #"[ \t]{0,16}+[:=][ \t]{0,16}+"# + authEmptyWordGuard + #"(?:[A-Za-z][A-Za-z0-9_-]{0,31}+[ \t]{1,16}+)?+)"# + authPlaceholderGuard + #"(?:="(?:\\.|[^"\r\n\\]){0,4096}+"|='(?:\\.|[^'\r\n\\]){0,4096}+'|(?!\\[rn])\\.|[^\r\n"'`\\]){1,65536}+"#,
              "$1[removed]", keptBeforeMark: "$1"),
         // Otherwise only a bearer value that looks like a credential: the
         // word "bearer" in prose, a path and a placeholder are left.
@@ -200,6 +219,12 @@ public enum Redaction {
     }
 
     private static let detailHeaderKeys = #"(?:set-cookie|cookie|x-api-key|x-goog-api-key|anthropic-api-key)"#
+    private static let detailHeaderMatched = anyAfterBoundary(
+        ["set-cookie", "cookie", "x-api-key", "x-goog-api-key", "anthropic-api-key"],
+        nonWord: "[A-Za-z0-9_-]")
+    private static let cookieHeaderMatched = anyAfterBoundary(["set-cookie", "cookie"], nonWord: "[A-Za-z0-9_-]")
+    private static let apiKeyHeaderMatched = anyAfterBoundary(
+        ["x-api-key", "x-goog-api-key", "anthropic-api-key"], nonWord: "[A-Za-z0-9_-]")
     private static let detailHeaderRules: [Rule] = [
         // 1. Quoted key + quoted value (JSON / dictionary): "x-api-key": "...", 'cookie': '...'
         Rule(#"(?i)((["'])"# + detailHeaderKeys + #"\2[ \t]{0,16}+[:=][ \t]{0,16}+(["']))"# + authPlaceholderGuard + #"(?:\\.|(?!\3)[^\\\r\n]){1,65536}+"#,
@@ -208,18 +233,20 @@ public enum Redaction {
         Rule(#"(?i)(\\""# + detailHeaderKeys + #"\\"[ \t]{0,16}+[:=][ \t]{0,16}+\\")"# + authPlaceholderGuard + #"(?:\\\\(?:\\["\\]|[^\\])|\\[^"\\]|[^\\"\r\n]){1,65536}+"#,
              "$1[removed]"),
         // 3. Unquoted key + quoted value (plain or JSON-escaped): x-api-key: "...", x-api-key='...', Cookie: "..."
-        Rule(#"(?i)(?<![A-Za-z0-9_-])("# + detailHeaderKeys + #"[ \t]{0,16}+[:=][ \t]{0,16}+(["'`]))"# + authPlaceholderGuard + #"(?:\\.|(?!\2)[^\\\r\n]){1,65536}+"#,
+        Rule("(?i)(" + detailHeaderMatched + #"[ \t]{0,16}+[:=][ \t]{0,16}+(["'`]))"# + authPlaceholderGuard + #"(?:\\.|(?!\2)[^\\\r\n]){1,65536}+"#,
              "$1[removed]"),
-        Rule(#"(?i)(?<![A-Za-z0-9_-])("# + detailHeaderKeys + #"[ \t]{0,16}+[:=][ \t]{0,16}+\\")"# + authPlaceholderGuard + #"(?:\\\\(?:\\["\\]|[^\\])|\\[^"\\]|[^\\"\r\n]){1,65536}+"#,
+        Rule("(?i)(" + detailHeaderMatched + #"[ \t]{0,16}+[:=][ \t]{0,16}+\\")"# + authPlaceholderGuard + #"(?:\\\\(?:\\["\\]|[^\\])|\\[^"\\]|[^\\"\r\n]){1,65536}+"#,
              "$1[removed]"),
         // 4. Unquoted Cookie / Set-Cookie header line (supports RFC 6265 quoted values like session="secret"; Path=/)
-        Rule(#"(?i)(?<![A-Za-z0-9_-])((?:set-cookie|cookie)[ \t]{0,16}+[:=][ \t]{0,16}+)(?![ \t]*(?:\[removed\]|[\r\n"'`\\]|$))(?:="(?:\\.|[^"\r\n\\]){0,4096}+"|='(?:\\.|[^'\r\n\\]){0,4096}+'|(?!\\[rn])\\.|[^\r\n"'`\\]){1,65536}+"#,
+        Rule("(?i)(" + cookieHeaderMatched + #"[ \t]{0,16}+[:=][ \t]{0,16}+)(?![ \t]*(?:\[removed\]|[\r\n"'`\\]|$))(?:="(?:\\.|[^"\r\n\\]){0,4096}+"|='(?:\\.|[^'\r\n\\]){0,4096}+'|(?!\\[rn])\\.|[^\r\n"'`\\]){1,65536}+"#,
              "$1[removed]"),
         // 5. Unquoted API-key header value: x-api-key: rawSecret123
-        Rule(#"(?i)(?<![A-Za-z0-9_-])((?:x-api-key|x-goog-api-key|anthropic-api-key)[ \t]{0,16}+[:=][ \t]{0,16}+)(?![ \t]*(?:\[removed\]|[\r\n"'`\\,;\])}]|$))[^\s"'`,;\\\]})]{1,65536}+"#,
+        Rule("(?i)(" + apiKeyHeaderMatched + #"[ \t]{0,16}+[:=][ \t]{0,16}+)(?![ \t]*(?:\[removed\]|[\r\n"'`\\,;\])}]|$))[^\s"'`,;\\\]})]{1,65536}+"#,
              "$1[removed]"),
     ]
-    private static let homePathRule = Rule(#"(?<![\w.-])(\\?/)(Users|home)\1([A-Za-z0-9._-]+)"#, "$1$2$1[removed]")
+    private static let homePathRule = Rule(
+        #"(\\?/)(Users|home)"# + afterBoundary(#"(?:\\?/)(?:Users|home)"#, nonWord: #"[\w.-]"#) + #"\1([A-Za-z0-9._-]+)"#,
+        "$1$2$1[removed]")
 
     /// Produces deduplicated, longest-first path strings (both raw and
     /// JSON-escaped `\/` variants) suitable for `removing:` in
@@ -324,7 +351,7 @@ public enum Redaction {
         return result
     }
 
-    private static let ansiCSIRule = Rule(#"\x{1B}\[[0-9;?]*[ -/]*[@-~]"#, "")
+    private static let ansiCSIRule = Rule(rawCSI, "")
 
     /// Strips ANSI CSI escape sequences and `\0` bytes, replacing remaining
     /// control characters (optionally preserving `\n` as a line delimiter)
@@ -348,15 +375,10 @@ public enum Redaction {
         return output
     }
 
-    /// `text` bounded to `24_000` scalars, stripped of `\0`, tokens,
-    /// cookie/API-key headers, local home paths, and optionally emails.
-    public static func redactSensitiveText(
-        _ text: String, removing secrets: [String] = [], includeEmails: Bool = true
+    private static func applySensitiveRules(
+        to text: String, removing secrets: [String], includeEmails: Bool
     ) -> String {
-        let bounded = text.unicodeScalars.count > 24_000
-            ? String(text.unicodeScalars.prefix(24_000))
-            : text
-        var result = bounded.replacingOccurrences(of: "\0", with: "")
+        var result = text
         for secret in secrets where !secret.isEmpty {
             result = result.replacingOccurrences(of: secret, with: "[removed]")
         }
@@ -370,6 +392,32 @@ public enum Redaction {
             result = apply(rule, to: result, template: rule.template)
         }
         return apply(homePathRule, to: result, template: homePathRule.template)
+    }
+
+    /// Two-pass sensitive redaction bounded to `24_000` scalars:
+    /// Pass 1 runs secret, header, and home-path rules before deleting `\0`
+    /// or ANSI CSI so stripping control bytes never glues a preceding word
+    /// onto a token/path/header boundary. It then strips `\0` (and optionally
+    /// ANSI CSI and control characters), and Pass 2 re-runs all rules plus
+    /// optional email redaction to catch tokens/paths split across stripped bytes.
+    public static func redactSensitiveText(
+        _ text: String,
+        removing secrets: [String] = [],
+        includeEmails: Bool = true,
+        strippingControls: Bool = false,
+        preservingNewlines: Bool = false
+    ) -> String {
+        let bounded = text.unicodeScalars.count > 24_000
+            ? String(text.unicodeScalars.prefix(24_000))
+            : text
+        let result = applySensitiveRules(to: bounded, removing: secrets, includeEmails: false)
+        let stripped = strippingControls
+            ? strippingControlCharacters(result, preservingNewlines: preservingNewlines)
+            : result.replacingOccurrences(of: "\0", with: "")
+        if stripped != result {
+            return applySensitiveRules(to: stripped, removing: secrets, includeEmails: includeEmails)
+        }
+        return includeEmails ? redactingEmails(in: stripped) : stripped
     }
 
     /// `text` sanitized for optional display on a failed post-sign-in

@@ -27,18 +27,17 @@ enum UsageParsing {
         return min(100.0, (raw * 10.0).rounded() / 10.0)
     }
 
-    /// Redacts secrets, emails, sensitive headers, and home paths, strips control
-    /// characters, collapses whitespace, and bounds output and fallback to
-    /// `maxScalars` Unicode scalars.
+    /// Redacts secrets, emails, sensitive headers, and home paths using two-pass
+    /// boundary-safe redaction, strips control characters and ANSI escapes,
+    /// collapses whitespace, and bounds output and fallback to `maxScalars`.
     static func sanitizeLabel(_ raw: String, fallback: String? = nil, maxScalars: Int = maxLabelScalars) -> String? {
         guard maxScalars > 0 else { return nil }
-        let clampedFallback = fallback.flatMap { clampScalars($0, maxScalars: maxScalars) }
-        let boundedRaw = raw.unicodeScalars.count > 24_000
-            ? String(raw.unicodeScalars.prefix(24_000))
-            : raw
-        let preStripped = Redaction.strippingControlCharacters(boundedRaw, preservingNewlines: true)
-        let redacted = Redaction.redactSensitiveText(preStripped, includeEmails: true)
-        let flat = Redaction.strippingControlCharacters(redacted, preservingNewlines: false)
+        let clampedFallback = fallback.flatMap {
+            sanitizeLabel($0, fallback: nil, maxScalars: maxScalars)
+        }
+        let redacted = Redaction.redactSensitiveText(
+            raw, includeEmails: true, strippingControls: true, preservingNewlines: false)
+        let flat = redacted
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
         return clampScalars(flat, maxScalars: maxScalars) ?? clampedFallback
@@ -54,18 +53,22 @@ enum UsageParsing {
 
     /// Builds `"<base> (<tag>)"` while guaranteeing the combined string stays within `maxLabelScalars`.
     static func taggedLabel(base: String, tag: String, fallback: String) -> String {
+        let safeFallback = sanitizeLabel(fallback, fallback: nil, maxScalars: maxLabelScalars) ?? "Limit"
         let cleanTag = sanitizeLabel(tag, fallback: nil, maxScalars: maxLabelScalars) ?? ""
         guard !cleanTag.isEmpty else {
-            return sanitizeLabel(base, fallback: fallback) ?? fallback
+            return sanitizeLabel(base, fallback: safeFallback) ?? safeFallback
         }
         let suffix = " (\(cleanTag))"
         let suffixScalars = suffix.unicodeScalars.count
         if suffixScalars >= maxLabelScalars {
-            return String(suffix.unicodeScalars.prefix(maxLabelScalars)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return clampScalars(suffix, maxScalars: maxLabelScalars) ?? safeFallback
         }
         let allowedBase = maxLabelScalars - suffixScalars
-        let cleanBase = sanitizeLabel(base, fallback: fallback, maxScalars: allowedBase)
-            ?? String(fallback.unicodeScalars.prefix(allowedBase))
+        let cleanBase = sanitizeLabel(base, fallback: safeFallback, maxScalars: allowedBase)
+            ?? clampScalars(safeFallback, maxScalars: allowedBase)
+        guard let cleanBase, !cleanBase.isEmpty else {
+            return cleanTag
+        }
         return cleanBase + suffix
     }
 

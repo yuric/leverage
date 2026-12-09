@@ -386,4 +386,56 @@ struct LogTests {
         #expect(String(decoding: resultData, as: UTF8.self).contains("\"detail\":\"HTTP 401: Unauthorized\""))
         #expect(try decoder.decode(HelperCheckResult.self, from: resultData) == withDetailResult)
     }
+
+    @Test("redactSensitiveText prevents ANSI CSI and NUL boundary-gluing while catching split tokens in linear time")
+    func boundaryGluingAndSplitTokens() {
+        let skToken = "sk-" + String(repeating: "Z", count: 19) + "1"
+        let xaiToken = "xai-" + String(repeating: "Z", count: 19) + "1"
+        let googleKey = "AIza" + "SyA1234567890" + "12345"
+        let npmKey = "npm_" + String(repeating: "a", count: 36)
+        let awsKey = "AKIA" + "ABCDEFGHIJKLMNOP"
+        let apiHeader = "x-api-" + "key: rawSecret123"
+        let basicAuth = "Authorization: " + "Basic " + "dXNlcj" + "pwYXNz"
+
+        let cases: [(input: String, forbidden: [String], expected: String?)] = [
+            ("Model\u{001B}[31m" + xaiToken, [xaiToken], "Model[removed]"),
+            ("Model\u{001B}[0m" + xaiToken, [xaiToken], "Model[removed]"),
+            ("Model\u{001B}[31m" + skToken, [skToken], "Model[removed]"),
+            ("Model\0" + xaiToken, [xaiToken], "Model[removed]"),
+            ("Model\u{001B}[31m" + googleKey, [googleKey], "Model[removed]"),
+            ("Model\u{001B}[31m" + npmKey, [npmKey], "Model[removed]"),
+            ("Model\u{001B}[31m" + awsKey, [awsKey], "Model[removed]"),
+            ("foo\u{001B}[31m/Users/made-up/work", ["made-up"], "foo/Users/[removed]/work"),
+            ("foo\u{001B}[31m" + apiHeader, ["rawSecret123"], "foox-api-key: [removed]"),
+            ("foo\u{001B}[31m" + basicAuth, ["dXNlcj" + "pwYXNz"], "fooAuthorization: Basic [removed]"),
+            ("foo\0" + skToken, [skToken], "foo[removed]"),
+            ("foo\0/Users/made-up/work", ["made-up"], "foo/Users/[removed]/work"),
+            ("foo\0" + apiHeader, ["rawSecret123"], "foox-api-key: [removed]"),
+            ("sk-\u{001B}[31m" + String(repeating: "Z", count: 19) + "1", [skToken], "[removed]"),
+            ("/Users\0/made-up/work", ["made-up"], "/Users/[removed]/work"),
+            ("foo \u{001B}[31mperson@example.invalid", ["person@example.invalid"], "foo [email removed]"),
+        ]
+        for entry in cases {
+            let clean = Redaction.redactSensitiveText(
+                entry.input, includeEmails: true, strippingControls: true, preservingNewlines: false)
+            for secret in entry.forbidden {
+                #expect(!clean.contains(secret), "leaked \(secret) in \(clean)")
+            }
+            if let expected = entry.expected {
+                #expect(clean == expected, "for \(entry.input)")
+            }
+        }
+
+        let errorDetail = Redaction.sanitizeErrorDetail("foo\0" + apiHeader)
+        #expect(errorDetail == "foox-api-key: [removed]")
+
+        let noisy24k = String(repeating: "a\u{001B}[31mb\0", count: 2_600) + xaiToken
+        let clock = ContinuousClock()
+        let elapsed = clock.measure {
+            let result = Redaction.redactSensitiveText(
+                noisy24k, includeEmails: true, strippingControls: true, preservingNewlines: false)
+            #expect(!result.contains(xaiToken))
+        }
+        #expect(elapsed < .milliseconds(100), "took \(elapsed)")
+    }
 }

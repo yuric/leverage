@@ -75,12 +75,9 @@ struct AccountFacts: Sendable {
     }
 
     private static func cleanPlan(_ raw: String) -> String? {
-        let bounded = raw.unicodeScalars.count > 24_000
-            ? String(raw.unicodeScalars.prefix(24_000))
-            : raw
-        let preStripped = Redaction.strippingControlCharacters(bounded, preservingNewlines: true)
-        let redacted = Redaction.redactSensitiveText(preStripped, includeEmails: true)
-        let collapsed = Redaction.strippingControlCharacters(redacted, preservingNewlines: false)
+        let redacted = Redaction.redactSensitiveText(
+            raw, includeEmails: true, strippingControls: true, preservingNewlines: false)
+        let collapsed = redacted
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)

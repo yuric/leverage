@@ -95,4 +95,47 @@ struct UsageParsingTests {
         #expect(hugeFallback?.unicodeScalars.count == 20)
         #expect(UsageParsing.sanitizeLabel("", fallback: "Fallback", maxScalars: 0) == nil)
     }
+
+    @Test("sanitizeLabel defeats ANSI/NUL boundary-gluing, catches split secrets, and cleans taggedLabel fallbacks")
+    func adversarialBoundaryGluingAndFallbacks() {
+        let skToken = "sk-" + String(repeating: "Z", count: 19) + "1"
+        let xaiToken = "xai-" + String(repeating: "Z", count: 19) + "1"
+        let googleKey = "AIza" + "SyA1234567890" + "12345"
+        let npmKey = "npm_" + String(repeating: "a", count: 36)
+        let awsKey = "AKIA" + "ABCDEFGHIJKLMNOP"
+        let apiHeader = "x-api-" + "key: rawSecret123"
+        let basicAuth = "Authorization: " + "Basic " + "dXNlcj" + "pwYXNz"
+
+        let vectors: [(String, String)] = [
+            ("Model\u{001B}[31m" + xaiToken, "Model[removed]"),
+            ("Model\u{001B}[0m" + xaiToken, "Model[removed]"),
+            ("Model\u{001B}[31m" + skToken, "Model[removed]"),
+            ("Model\0" + xaiToken, "Model[removed]"),
+            ("Model\u{001B}[31m" + googleKey, "Model[removed]"),
+            ("Model\u{001B}[31m" + npmKey, "Model[removed]"),
+            ("Model\u{001B}[31m" + awsKey, "Model[removed]"),
+            ("foo\u{001B}[31m/Users/made-up/work", "foo/Users/[removed]/work"),
+            ("foo\u{001B}[31m" + apiHeader, "foox-api-key: [removed]"),
+            ("foo\u{001B}[31m" + basicAuth, "fooAuthorization: Basic [removed]"),
+            ("foo\0" + skToken, "foo[removed]"),
+            ("foo\0/Users/made-up/work", "foo/Users/[removed]/work"),
+            ("foo\0" + apiHeader, "foox-api-key: [removed]"),
+            ("sk-\u{001B}[31m" + String(repeating: "Z", count: 19) + "1", "[removed]"),
+            ("/Users\0/made-up/work", "/Users/[removed]/work"),
+        ]
+        for (input, expected) in vectors {
+            #expect(UsageParsing.sanitizeLabel(input, fallback: "Fallback") == expected, "failed for \(input)")
+        }
+
+        // A-R2-L1: taggedLabel sanitizes dirty/control-only fallbacks instead of splicing raw text.
+        #expect(UsageParsing.taggedLabel(base: "", tag: "", fallback: " \n\t\0 ") == "Limit")
+        #expect(UsageParsing.taggedLabel(base: "", tag: "Weekly", fallback: "  \u{001B}[31mQuo\0ta\n ") == "Quota (Weekly)")
+        let tightTag = String(repeating: "t", count: 72)
+        let dirtyBaseResult = UsageParsing.taggedLabel(base: "", tag: tightTag, fallback: "  Per\nModel\0Name ")
+        #expect(!dirtyBaseResult.contains("\0") && !dirtyBaseResult.contains("\n"))
+        #expect(dirtyBaseResult.unicodeScalars.count <= 80)
+
+        let secretFallback = UsageParsing.sanitizeLabel("", fallback: "/Users/made-up/" + skToken)
+        #expect(secretFallback == "/Users/[removed]/[removed]")
+    }
 }
