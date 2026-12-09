@@ -89,10 +89,10 @@ struct RunnerProbe: TestPrompting {
             timeLimit: timings.probeLimit, gracePeriod: timings.stopGrace)
         guard let result = try? await Subprocess.run(request) else { return ProbeOutcome(answered: false) }
         if result.succeeded { return ProbeOutcome(answered: true) }
-        let sensitivePaths = [accountFolder?.path, settings.supportFolder.path]
-            .compactMap { $0 }
-            .filter { !$0.isEmpty }
-            .sorted { $0.count > $1.count }
+        let sensitivePaths = Redaction.pathSecrets([
+            accountFolder?.path, settings.supportFolder.path, settings.environment[EnvironmentKeys.home],
+            FileManager.default.homeDirectoryForCurrentUser.path,
+        ])
         let detail = Self.parseErrorDetail(from: result.standardOutput, removing: sensitivePaths)
         return ProbeOutcome(answered: false, detail: detail)
     }

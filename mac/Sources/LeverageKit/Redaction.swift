@@ -70,6 +70,10 @@ public enum Redaction {
     /// patterns are compiled where they are used: NSRegularExpression is not
     /// Sendable everywhere this builds (Linux), and logging is not on a hot
     /// path.
+    private static let authHeaderPrefix = #"(?:proxy-)?authorization"#
+    private static let authPlaceholderGuard = #"(?![\\$%<{\[(])"#
+    private static let authEmptyWordGuard = #"(?!bearer(?:[ \t\r\n"'`\\]|$)|null\b|true\b|false\b|undefined\b)"#
+
     private static let tokenRules: [Rule] = [
         // A private key block, whole; its body never runs into the next
         // `-----`, so a header with no END line is cheap to give up on.
@@ -81,8 +85,8 @@ public enum Redaction {
         // a `|`.
         Rule(keyHeader + #"(?:(?:[ \t]*(?:\r?\n|\\r\\n|\\n))++[ \t>+|]{0,16}+(?:[A-Za-z][A-Za-z-]{0,30}:[ \t][^\r\n\\]{0,256}+|(?:[A-Za-z0-9+/=]|\\/){1,4096}+)){1,4096}+"#,
              "[removed]"),
-        Rule(#"((?:lv[sho]|lwg)_)[A-Za-z0-9_\-]{8,4096}"#, "$1[removed]"),
-        Rule(#"lht2\.[A-Za-z0-9_-]{1,512}\.[A-Za-z0-9_-]{1,512}"#, "lht2.[removed]"),
+        Rule(#"((?:lv[sho]|lwg)_)[A-Za-z0-9_\-]{8,4096}+"#, "$1[removed]"),
+        Rule(#"lht2\.[A-Za-z0-9_-]{1,512}+\.[A-Za-z0-9_-]{1,512}+"#, "lht2.[removed]"),
         // A JWT (a Codex or ChatGPT access token), also after word
         // characters: a match starts only where a run of token characters
         // starts, keeping up to 64 of them before `eyJ`, so a long run is
@@ -92,41 +96,55 @@ public enum Redaction {
         // A Google access token, dots and all.
         Rule(#"ya29\.[A-Za-z0-9._-]{20,4096}+"#, "[removed]"),
         // GitHub, npm and AWS access key id tokens.
-        Rule(#"gh[pousr]_[A-Za-z0-9]{36,255}"#, "[removed]"),
-        Rule(#"github_pat_[A-Za-z0-9_]{22,255}"#, "[removed]"),
-        Rule(atStart("npm_") + #"[A-Za-z0-9]{36}(?![A-Za-z0-9])"#, "[removed]"),
-        Rule(atStart("AKIA|ASIA") + #"[0-9A-Z]{16}(?![A-Za-z0-9])"#, "[removed]"),
+        Rule(#"gh[pousr]_[A-Za-z0-9]{36,255}+"#, "[removed]"),
+        Rule(#"github_pat_[A-Za-z0-9_]{22,255}+"#, "[removed]"),
+        Rule(atStart("npm_") + #"[A-Za-z0-9]{36}+(?![A-Za-z0-9])"#, "[removed]"),
+        Rule(atStart("AKIA|ASIA") + #"[0-9A-Z]{16}+(?![A-Za-z0-9])"#, "[removed]"),
         // The password of a URL, up to the last `@` before its host, also
         // with JSON-escaped slashes; its scheme, user and host stay. A `?`,
         // `#` or `,` ends it: `host:3000?email=a@b` holds no password.
         Rule(#"(:(?:\\?/){2}[^/\s:@\\"'`]{0,256}+:)[^\s/\\"'`?#,]{1,256}(?=@)"#, "$1[removed]", keptBeforeMark: "$1"),
+        // Sensitive URL query parameter values (such as `?key=...` or `&token=...`).
+        Rule(#"(?i)([?&](?:api_key|apikey|access_token|client_secret|key|token|secret|password|auth)=)"# + authPlaceholderGuard + #"[^\s&"'`<>#\\]{1,65536}+"#,
+             "$1[removed]", keptBeforeMark: "$1"),
         // The value of a secret-named key in JSON or dictionary text, double
         // or single quoted (a credentials file, a tool call's input); the
         // key stays.
-        Rule(#"(?i)((["'])"# + secretKeys + #"\2\s{0,16}:\s{0,16}(["']))(?:\\.|(?!\3)[^\\\r\n]){1,65536}+"#,
+        Rule(#"(?i)((["'])"# + secretKeys + #"\2\s{0,16}+:\s{0,16}+(["']))(?:\\.|(?!\3)[^\\\r\n]){1,65536}+"#,
              "$1[removed]", keptBeforeMark: "$1"),
         // The same in JSON-escaped text, where its quotes are `\"`, a
         // quote or backslash of the value's own is `\\\"` or `\\\\`, and
         // another escape (`\/`, `\n`) stands for one character.
-        Rule(#"(?i)(\\""# + secretKeys + #"\\"\s{0,16}:\s{0,16}\\")(?:\\\\(?:\\["\\]|[^\\])|\\[^"\\]|[^\\"\r\n]){1,65536}+"#,
+        Rule(#"(?i)(\\""# + secretKeys + #"\\"\s{0,16}+:\s{0,16}+\\")(?:\\\\(?:\\["\\]|[^\\])|\\[^"\\]|[^\\"\r\n]){1,65536}+"#,
              "$1[removed]", keptBeforeMark: "$1"),
-        // The value of an Authorization header, whatever its shape and
-        // however its key is quoted; not a placeholder in code, such as
-        // `\(token)`, `${token}`, `<token>` or `%s`.
-        Rule(#"(?i)(authorization(?:\\?["'])?[ \t]{0,16}[:=][ \t]{0,16}(?:\\?["'`])?[ \t]{0,16}bearer[ \t]{1,16})(?![\\$%<{\[(])(?:\\/|[^\s"'`,;\\]){1,65536}+"#,
+        // Authorization and Proxy-Authorization headers (Bearer with quoted or
+        // unquoted token, plus Basic, Token, ApiKey, Digest and other schemes),
+        // skipping code placeholders such as `\(token)`, `${token}`, `<token>` or `%s`.
+        Rule(#"(?i)("# + authHeaderPrefix + #"(?:\\?["'])?[ \t]{0,16}+[:=][ \t]{0,16}+(?:["'`])?[ \t]{0,16}+bearer[ \t]{1,16}+(["']))"# + authPlaceholderGuard + #"(?:\\.|(?!\2)[^\\\r\n]){1,65536}+"#,
+             "$1[removed]", keptBeforeMark: "$1"),
+        Rule(#"(?i)("# + authHeaderPrefix + #"(?:\\?["'])?[ \t]{0,16}+[:=][ \t]{0,16}+(?:\\?["'`])?[ \t]{0,16}+bearer[ \t]{1,16}+\\")"# + authPlaceholderGuard + #"(?:\\\\(?:\\["\\]|[^\\])|\\[^"\\]|[^\\"\r\n]){1,65536}+"#,
+             "$1[removed]", keptBeforeMark: "$1"),
+        Rule(#"(?i)("# + authHeaderPrefix + #"(?:\\?["'])?[ \t]{0,16}+[:=][ \t]{0,16}+(?:\\?["'`])?[ \t]{0,16}+bearer[ \t]{1,16}+)"# + authPlaceholderGuard + #"(?:\\/|[^\s"'`,;\\]){1,65536}+"#,
+             "$1[removed]", keptBeforeMark: "$1"),
+        Rule(#"(?i)((["'])"# + authHeaderPrefix + #"\2[ \t]{0,16}+[:=][ \t]{0,16}+(["'])"# + authEmptyWordGuard + #"(?:[A-Za-z][A-Za-z0-9_-]{0,31}+[ \t]{1,16}+)?+)"# + authPlaceholderGuard + #"(?:\\.|(?!\3)[^\\\r\n]){1,65536}+"#,
+             "$1[removed]", keptBeforeMark: "$1"),
+        Rule(#"(?i)(\\""# + authHeaderPrefix + #"\\"[ \t]{0,16}+[:=][ \t]{0,16}+\\""# + authEmptyWordGuard + #"(?:[A-Za-z][A-Za-z0-9_-]{0,31}+[ \t]{1,16}+)?+)"# + authPlaceholderGuard + #"(?:\\\\(?:\\["\\]|[^\\])|\\[^"\\]|[^\\"\r\n]){1,65536}+"#,
+             "$1[removed]", keptBeforeMark: "$1"),
+        Rule(#"(?i)(?<![A-Za-z0-9_-])("# + authHeaderPrefix + #"[ \t]{0,16}+[:=][ \t]{0,16}+(["'`])"# + authEmptyWordGuard + #"(?:[A-Za-z][A-Za-z0-9_-]{0,31}+[ \t]{1,16}+)?+)"# + authPlaceholderGuard + #"(?:\\.|(?!\2)[^\\\r\n]){1,65536}+"#,
+             "$1[removed]", keptBeforeMark: "$1"),
+        Rule(#"(?i)(?<![A-Za-z0-9_-])("# + authHeaderPrefix + #"[ \t]{0,16}+[:=][ \t]{0,16}+\\""# + authEmptyWordGuard + #"(?:[A-Za-z][A-Za-z0-9_-]{0,31}+[ \t]{1,16}+)?+)"# + authPlaceholderGuard + #"(?:\\\\(?:\\["\\]|[^\\])|\\[^"\\]|[^\\"\r\n]){1,65536}+"#,
+             "$1[removed]", keptBeforeMark: "$1"),
+        Rule(#"(?i)(?<![A-Za-z0-9_-])("# + authHeaderPrefix + #"[ \t]{0,16}+[:=][ \t]{0,16}+"# + authEmptyWordGuard + #"(?:[A-Za-z][A-Za-z0-9_-]{0,31}+[ \t]{1,16}+)?+)"# + authPlaceholderGuard + #"(?:="(?:\\.|[^"\r\n\\]){0,4096}+"|='(?:\\.|[^'\r\n\\]){0,4096}+'|(?!\\[rn])\\.|[^\r\n"'`\\]){1,65536}+"#,
              "$1[removed]", keptBeforeMark: "$1"),
         // Otherwise only a bearer value that looks like a credential: the
         // word "bearer" in prose, a path and a placeholder are left.
-        Rule(#"(?i)(bearer[ \t]{1,16})[A-Za-z0-9_.~+/=-]{16,65536}+"#, "$1[removed]", keptBeforeMark: "$1",
+        Rule(#"(?i)(bearer[ \t]{1,16}+)[A-Za-z0-9_.~+/=-]{16,65536}+"#, "$1[removed]", keptBeforeMark: "$1",
              accepts: looksLikeBearerCredential),
         // Provider keys: sk- and xai- keys are 20 or more characters with a
         // digit, which their look-alikes in code (`sk-toolbar-wrapper`) lack.
         Rule(atStart("sk-|xai-") + #"[A-Za-z0-9_-]{20,512}+"#, "[removed]",
              accepts: { $0.contains { $0.isASCII && $0.isNumber } }),
         Rule(atStart("AIza") + #"[A-Za-z0-9_-]{16,512}+"#, "[removed]"),
-    ]
-    private static let rules = tokenRules + [
-        Rule(#"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)+"#, "[email removed]"),
     ]
 
     /// Whether the value of a match of `bearer <value>` looks like a
@@ -181,17 +199,130 @@ public enum Redaction {
         return result
     }
 
+    private static let detailHeaderKeys = #"(?:set-cookie|cookie|x-api-key|x-goog-api-key|anthropic-api-key)"#
     private static let detailHeaderRules: [Rule] = [
-        Rule(#"(?i)((["'])(?:set-cookie|cookie|x-api-key|x-goog-api-key|anthropic-api-key)\2[ \t]{0,16}:[ \t]{0,16}(["']))(?:\\.|(?!\3)[^\\\r\n]){1,65536}+"#,
+        // 1. Quoted key + quoted value (JSON / dictionary): "x-api-key": "...", 'cookie': '...'
+        Rule(#"(?i)((["'])"# + detailHeaderKeys + #"\2[ \t]{0,16}+[:=][ \t]{0,16}+(["']))"# + authPlaceholderGuard + #"(?:\\.|(?!\3)[^\\\r\n]){1,65536}+"#,
              "$1[removed]"),
-        Rule(#"(?i)(\\"(?:set-cookie|cookie|x-api-key|x-goog-api-key|anthropic-api-key)\\"[ \t]{0,16}:[ \t]{0,16}\\")(?:\\\\(?:\\["\\]|[^\\])|\\[^"\\]|[^\\"\r\n]){1,65536}+"#,
+        // 2. JSON-escaped quoted key + JSON-escaped value: \"x-api-key\": \"...\"
+        Rule(#"(?i)(\\""# + detailHeaderKeys + #"\\"[ \t]{0,16}+[:=][ \t]{0,16}+\\")"# + authPlaceholderGuard + #"(?:\\\\(?:\\["\\]|[^\\])|\\[^"\\]|[^\\"\r\n]){1,65536}+"#,
              "$1[removed]"),
-        Rule(#"(?i)(?<![A-Za-z0-9_-])((?:set-cookie|cookie)[ \t]{0,16}[:=][ \t]{0,16})(?![ \t]*(?:\[removed\]|[\r\n"'`\\]|$))(?:[^\r\n"'`\\]|\\.){1,65536}+"#,
+        // 3. Unquoted key + quoted value (plain or JSON-escaped): x-api-key: "...", x-api-key='...', Cookie: "..."
+        Rule(#"(?i)(?<![A-Za-z0-9_-])("# + detailHeaderKeys + #"[ \t]{0,16}+[:=][ \t]{0,16}+(["'`]))"# + authPlaceholderGuard + #"(?:\\.|(?!\2)[^\\\r\n]){1,65536}+"#,
              "$1[removed]"),
-        Rule(#"(?i)(?<![A-Za-z0-9_-])((?:x-api-key|x-goog-api-key|anthropic-api-key)[ \t]{0,16}[:=][ \t]{0,16})(?![ \t]*(?:\[removed\]|[\r\n"'`\\,;\])}]|$))[^\s"'`,;\\\]})]{1,65536}+"#,
+        Rule(#"(?i)(?<![A-Za-z0-9_-])("# + detailHeaderKeys + #"[ \t]{0,16}+[:=][ \t]{0,16}+\\")"# + authPlaceholderGuard + #"(?:\\\\(?:\\["\\]|[^\\])|\\[^"\\]|[^\\"\r\n]){1,65536}+"#,
+             "$1[removed]"),
+        // 4. Unquoted Cookie / Set-Cookie header line (supports RFC 6265 quoted values like session="secret"; Path=/)
+        Rule(#"(?i)(?<![A-Za-z0-9_-])((?:set-cookie|cookie)[ \t]{0,16}+[:=][ \t]{0,16}+)(?![ \t]*(?:\[removed\]|[\r\n"'`\\]|$))(?:="(?:\\.|[^"\r\n\\]){0,4096}+"|='(?:\\.|[^'\r\n\\]){0,4096}+'|(?!\\[rn])\\.|[^\r\n"'`\\]){1,65536}+"#,
+             "$1[removed]"),
+        // 5. Unquoted API-key header value: x-api-key: rawSecret123
+        Rule(#"(?i)(?<![A-Za-z0-9_-])((?:x-api-key|x-goog-api-key|anthropic-api-key)[ \t]{0,16}+[:=][ \t]{0,16}+)(?![ \t]*(?:\[removed\]|[\r\n"'`\\,;\])}]|$))[^\s"'`,;\\\]})]{1,65536}+"#,
              "$1[removed]"),
     ]
-    private static let homePathRule = Rule(#"(?<![\w.-])/(Users|home)/([A-Za-z0-9._-]+)"#, "/$1/[removed]")
+    private static let homePathRule = Rule(#"(?<![\w.-])(\\?/)(Users|home)\1([A-Za-z0-9._-]+)"#, "$1$2$1[removed]")
+
+    /// Produces deduplicated, longest-first path strings (both raw and
+    /// JSON-escaped `\/` variants) suitable for `removing:` in
+    /// `sanitizeErrorDetail`, skipping empty strings and `"/"`.
+    public static func pathSecrets(_ paths: [String?]) -> [String] {
+        var unique: Set<String> = []
+        for case let path? in paths where !path.isEmpty {
+            let trimmed = path.hasSuffix("/") ? String(path.dropLast()) : path
+            guard !trimmed.isEmpty, trimmed != "/" else { continue }
+            unique.insert(trimmed)
+            let escaped = trimmed.replacingOccurrences(of: "/", with: "\\/")
+            if escaped != trimmed { unique.insert(escaped) }
+        }
+        return unique.sorted { $0.count > $1.count }
+    }
+
+    private static func isEmailLocalByte(_ byte: UInt8) -> Bool {
+        switch byte {
+        case UInt8(ascii: "A")...UInt8(ascii: "Z"),
+             UInt8(ascii: "a")...UInt8(ascii: "z"),
+             UInt8(ascii: "0")...UInt8(ascii: "9"),
+             UInt8(ascii: "."), UInt8(ascii: "_"), UInt8(ascii: "%"),
+             UInt8(ascii: "+"), UInt8(ascii: "-"):
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isEmailDomainByte(_ byte: UInt8) -> Bool {
+        switch byte {
+        case UInt8(ascii: "A")...UInt8(ascii: "Z"),
+             UInt8(ascii: "a")...UInt8(ascii: "z"),
+             UInt8(ascii: "0")...UInt8(ascii: "9"),
+             UInt8(ascii: "-"):
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Linear-time replacement for `[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)+`
+    /// avoiding backtracking stalls on long non-email strings.
+    private static func redactingEmails(in text: String) -> String {
+        let bytes = Array(text.utf8)
+        let atByte = UInt8(ascii: "@")
+        guard bytes.contains(atByte) else { return text }
+
+        let dotByte = UInt8(ascii: ".")
+        var result = ""
+        result.reserveCapacity(text.count)
+        var cursor = 0
+        var index = 0
+
+        while index < bytes.count {
+            guard bytes[index] == atByte else {
+                index += 1
+                continue
+            }
+            var localStart = index
+            while localStart > cursor && isEmailLocalByte(bytes[localStart - 1]) {
+                localStart -= 1
+            }
+            guard localStart < index else {
+                index += 1
+                continue
+            }
+            var scan = index + 1
+            let labelStart = scan
+            while scan < bytes.count && isEmailDomainByte(bytes[scan]) {
+                scan += 1
+            }
+            guard scan > labelStart else {
+                index += 1
+                continue
+            }
+            var domainEnd = scan
+            var dotGroups = 0
+            while scan < bytes.count && bytes[scan] == dotByte {
+                var afterDot = scan + 1
+                let nextLabelStart = afterDot
+                while afterDot < bytes.count && isEmailDomainByte(bytes[afterDot]) {
+                    afterDot += 1
+                }
+                guard afterDot > nextLabelStart else { break }
+                dotGroups += 1
+                domainEnd = afterDot
+                scan = afterDot
+            }
+            guard dotGroups > 0 else {
+                index += 1
+                continue
+            }
+            result += String(decoding: bytes[cursor..<localStart], as: UTF8.self)
+            result += "[email removed]"
+            cursor = domainEnd
+            index = domainEnd
+        }
+
+        if cursor == 0 { return text }
+        result += String(decoding: bytes[cursor..<bytes.count], as: UTF8.self)
+        return result
+    }
 
     /// `text` sanitized for optional display on a failed post-sign-in
     /// credential check: bounded to a prefix window first so huge outputs do
@@ -227,9 +358,9 @@ public enum Redaction {
         for secret in secrets where !secret.isEmpty {
             result = result.replacingOccurrences(of: secret, with: "[removed]")
         }
-        for rule in rules {
+        for rule in tokenRules {
             result = apply(rule, to: result, template: rule.template)
         }
-        return result
+        return redactingEmails(in: result)
     }
 }

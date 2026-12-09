@@ -16,8 +16,8 @@
   },
   "status": 401,
   "headers": {},
-  "marker": "LVRG-REPLY-60002c000009",
   "body": {
+    "request_id": "LVRG-REPLY-60002c000009",
     "error": {
       "message": "Unauthorized token"
     }

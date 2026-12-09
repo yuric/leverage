@@ -235,6 +235,13 @@ class CredentialsTest < ActionDispatch::IntegrationTest
     assert_response_matches_contract
     assert_equal "invalid", response.parsed_body.dig("error", "code")
 
+    call("report_request_progress", token: @helper, ids: id_path(request_id), key: new_key("pre-signin-progress-detail"),
+      body: { "check" => "signed_in", "state" => "failed", "failure" => "not_signed_in", "install" => nil,
+              "detail" => "must reject" })
+    assert_response :unprocessable_content
+    assert_response_matches_contract
+    assert_equal "invalid", response.parsed_body.dig("error", "code")
+
     call("report_request_progress", token: @helper, ids: id_path(request_id), key: new_key("overlong-detail"),
       body: { "check" => "test_prompt", "state" => "failed", "failure" => "no_answer", "install" => nil,
               "detail" => "x" * 1001 }, check_request: false)
@@ -254,6 +261,16 @@ class CredentialsTest < ActionDispatch::IntegrationTest
     }
     call("report_request_result", token: @helper, ids: id_path(request_id), key: new_key("passed-detail"),
       body: { "result" => passed_with_detail })
+    assert_response :unprocessable_content
+    assert_response_matches_contract
+    assert_equal "invalid", response.parsed_body.dig("error", "code")
+
+    signed_in_with_detail = {
+      "outcome" => "failed", "tool_version" => nil, "plan" => nil, "account_email" => nil,
+      "checks" => [ { "check" => "signed_in", "passed" => false, "failure" => "not_signed_in", "detail" => "must reject" } ]
+    }
+    call("report_request_result", token: @helper, ids: id_path(request_id), key: new_key("pre-signin-result-detail"),
+      body: { "result" => signed_in_with_detail })
     assert_response :unprocessable_content
     assert_response_matches_contract
     assert_equal "invalid", response.parsed_body.dig("error", "code")

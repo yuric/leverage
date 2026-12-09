@@ -283,6 +283,80 @@ struct LogTests {
         let hugeSanitized = try #require(Redaction.sanitizeErrorDetail(huge))
         #expect(!hugeSanitized.contains("tokenBeforeCut001"))
         #expect(hugeSanitized.unicodeScalars.count <= 1000)
+
+        // Unquoted header keys with quoted values & RFC 6265 quoted cookie values.
+        let quotedHeaders = #"""
+        x-api-key: "rawSecret123"
+        x-api-key='rawSecret456'
+        Cookie: "session=superSecret123; theme=dark"
+        Cookie: session="rfc6265Secret"; Path=/; Secure
+        Set-Cookie: sid="setCookieSecret789"; HttpOnly; SameSite=Lax
+        {"msg": "Cookie: k=\"escapedSecret\"; Path=/", "ok": true}
+        """#
+        let sanitizedHeaders = try #require(Redaction.sanitizeErrorDetail(quotedHeaders))
+        for leaked in ["rawSecret123", "rawSecret456", "superSecret123", "rfc6265Secret", "setCookieSecret789", "escapedSecret"] {
+            #expect(!sanitizedHeaders.contains(leaked), "leaked \(leaked) in \(sanitizedHeaders)")
+        }
+        #expect(sanitizedHeaders.contains(#""ok": true"#))
+        #expect(Redaction.sanitizeErrorDetail(sanitizedHeaders) == sanitizedHeaders)
+
+        // Non-Bearer Authorization, Proxy-Authorization, and quoted Bearer headers.
+        let authCases = [
+            (#"Authorization: Bearer "mySecretToken123""#, "mySecretToken123"),
+            ("Authorization: Bearer 'mySingleToken123'", "mySingleToken123"),
+            (#"{"authorization": "Bearer \"jsonEscapedBearer\""}"#, "jsonEscapedBearer"),
+            ("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+            ("Proxy-Authorization: Basic cHJveHk6cGFzcw==", "cHJveHk6cGFzcw=="),
+            ("Authorization: Token opaqueToken999", "opaqueToken999"),
+            ("Authorization: ApiKey apiKeySecret888", "apiKeySecret888"),
+            (#"Authorization: Digest username="alice", response="deadbeef1234""#, "deadbeef1234"),
+            (#"{"Proxy-Authorization": "Basic dXNlcjpwYXNz"}"#, "dXNlcjpwYXNz"),
+        ]
+        for (input, secret) in authCases {
+            let clean = try #require(Redaction.sanitizeErrorDetail(input))
+            #expect(!clean.contains(secret), "leaked \(secret) from \(input): \(clean)")
+            #expect(Redaction.sanitizeErrorDetail(clean) == clean)
+            #expect(Redaction.redact(clean) == clean)
+        }
+
+        // URL query parameter secrets across sensitive keys, while preserving benign params.
+        let urlInput = "GET https://api.example.invalid/v1?key=AIzaUrlKey1&api_key=val2&apikey=val3"
+            + "&token=val4&access_token=val5&client_secret=val6&secret=val7&password=val8&auth=val9&model=gpt-5"
+        let cleanUrl = try #require(Redaction.sanitizeErrorDetail(urlInput))
+        for secret in ["AIzaUrlKey1", "val2", "val3", "val4", "val5", "val6", "val7", "val8", "val9"] {
+            #expect(!cleanUrl.contains(secret), "leaked query param \(secret) in \(cleanUrl)")
+        }
+        #expect(cleanUrl.contains("model=gpt-5"))
+        #expect(Redaction.sanitizeErrorDetail(cleanUrl) == cleanUrl)
+
+        // JSON-escaped home paths & usernames containing spaces via pathSecrets.
+        let escapedHome = #"{"error":"failed at \/Users\/alice\/.codex\/auth and \/home\/bob\/work for https:\/\/example.invalid\/Users\/alice\/docs"}"#
+        let cleanEscapedHome = try #require(Redaction.sanitizeErrorDetail(escapedHome))
+        #expect(!cleanEscapedHome.contains(#"at \/Users\/alice"#))
+        #expect(!cleanEscapedHome.contains(#"\/home\/bob"#))
+        #expect(cleanEscapedHome.contains(#"\/Users\/[removed]\/.codex"#))
+        #expect(cleanEscapedHome.contains(#"\/home\/[removed]\/work"#))
+        #expect(cleanEscapedHome.contains(#"https:\/\/example.invalid\/Users\/alice\/docs"#))
+
+        let spacedPaths = Redaction.pathSecrets(["/Users/made-up user", "/"])
+        let spacedInput = #"error in /Users/made-up user/.config and "\/Users\/made-up user\/cache""#
+        let cleanSpaced = try #require(Redaction.sanitizeErrorDetail(spacedInput, removing: spacedPaths))
+        #expect(!cleanSpaced.contains("made-up user"))
+    }
+
+    @Test("sanitizeErrorDetail and email redaction avoid quadratic ReDoS on 24k adversarial strings")
+    func sanitizeErrorDetailNoReDoS() throws {
+        let clock = ContinuousClock()
+        let plainLong = String(repeating: "a", count: 24_000)
+        let dottedAt = String(repeating: "a.b-", count: 5_000) + "@foo"
+        let manyAts = String(repeating: "a@", count: 12_000)
+        for sample in [plainLong, dottedAt, manyAts] {
+            let elapsed = clock.measure {
+                _ = Redaction.sanitizeErrorDetail(sample)
+                _ = Redaction.redact(sample)
+            }
+            #expect(elapsed < .milliseconds(500), "took \(elapsed) for length \(sample.count)")
+        }
     }
 
     @Test("HelperCheckProgress and HelperCheckResult omit nil detail and round-trip present detail")

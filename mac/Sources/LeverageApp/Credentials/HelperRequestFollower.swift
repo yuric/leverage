@@ -80,14 +80,12 @@ extension HelperRequest {
     /// The check that failed, why, and any reported diagnostic detail, from the
     /// result or the progress the helper reported.
     var failedCheck: (check: HelperCheck, failure: HelperCheckFailure?, detail: String?)? {
-        let failedResult = result?.checks.first(where: { !$0.passed })
-        let failedProgress = self.progress.last(where: { $0.state == .failed })
-        let detail = failedResult?.detail ?? failedProgress?.detail
-        if let failedProgress {
-            return (failedProgress.check, failedProgress.failure, detail)
+        if let failedProgress = progress.last(where: { $0.state == .failed }) {
+            let matchingResult = result?.checks.first(where: { !$0.passed && $0.check == failedProgress.check })
+            return (failedProgress.check, failedProgress.failure, matchingResult?.detail ?? failedProgress.detail)
         }
-        if let failedResult {
-            return (failedResult.check, failedResult.failure, detail)
+        if let failedResult = result?.checks.first(where: { !$0.passed }) {
+            return (failedResult.check, failedResult.failure, failedResult.detail)
         }
         return nil
     }

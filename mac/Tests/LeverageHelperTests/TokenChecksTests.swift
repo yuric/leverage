@@ -318,5 +318,20 @@ struct TokenChecksTests {
         for (status, json, failure, expected) in bodies {
             try await exercise(answer: .init(status: status, json: json), failure: failure, detail: expected)
         }
+
+        // Unextracted sibling body fields (like request_id) are ignored, and current home folder is redacted.
+        try await exercise(
+            answer: .init(status: 401, json: #"{"request_id":"LVRG-REPLY-60002c000003","error":{"message":"Unauthorized token"}}"#),
+            failure: .rejected,
+            detail: "HTTP 401: Unauthorized token")
+        let homePath = FileManager.default.homeDirectoryForCurrentUser.path
+        let trimmedHome = homePath.hasSuffix("/") ? String(homePath.dropLast()) : homePath
+        if !trimmedHome.isEmpty {
+            let escapedHome = trimmedHome.replacingOccurrences(of: "/", with: "\\/")
+            try await exercise(
+                answer: .init(status: 403, json: #"{"error":{"message":"Reading \#(trimmedHome)/.key and \#(escapedHome)/.tok"}}"#),
+                failure: .rejected,
+                detail: "HTTP 403: Reading [removed]/.key and [removed]/.tok")
+        }
     }
 }

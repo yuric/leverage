@@ -104,7 +104,7 @@ class ReportRequestProgressTest < ActiveSupport::TestCase
     end
   end
 
-  test "a failure detail on a failed check is kept as reported" do
+  test "a failure detail on a failed post-sign-in check is kept as reported" do
     assert_completed(progress("test_prompt", "failed", failure: "no_answer", detail: "Provider rate limit"))
 
     assert_equal [ {
@@ -116,6 +116,15 @@ class ReportRequestProgressTest < ActiveSupport::TestCase
   test "a failure detail on a check that has not failed is invalid" do
     %w[waiting running passed].each do |state|
       assert_raises(T::Invalid, state) { progress("test_prompt", state, detail: "unexpected") }
+    end
+  end
+
+  test "a failure detail on a pre-sign-in or unrelated failed check is invalid" do
+    %w[tool_installed signed_in reading_taken].each do |check_name|
+      failure = check_name == "tool_installed" ? "not_installed" : "not_signed_in"
+      assert_raises(T::Invalid, check_name) do
+        progress(check_name, "failed", failure: failure, detail: "should not be recorded")
+      end
     end
   end
 end

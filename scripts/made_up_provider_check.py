@@ -299,7 +299,7 @@ def step_usage_replies(root):
           json.loads(json.dumps(models).replace(marker("usage-ok"), marker("usage-no-header"))),
           {"state": "ok", "figures": [], "resets": None}, "usage-no-header")
     usage("usage-signed-out.json", "Unauthorized token", 401, {},
-          {"error": {"message": marker("usage-signed-out")}},
+          {"request_id": marker("usage-signed-out"), "error": {"message": "Unauthorized token"}},
           {"state": "signed_out", "figures": [], "resets": None}, "usage-signed-out")
 
 

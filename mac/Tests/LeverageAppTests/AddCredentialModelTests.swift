@@ -1880,6 +1880,29 @@ struct AddCredentialModelTests {
                 checks: [HelperCheckResult(check: .testPrompt, passed: false, failure: .noAnswer, detail: "  \n  ")],
                 toolVersion: nil))
         #expect(blank.postSignInFailureDetail == nil)
+
+        // Mismatched check between progress and result never pairs one check's detail with another's check type.
+        let mismatchedSignedInProgress = HelperRequest(
+            id: requestID, kind: .runAddChecks, state: .failed, requestedAt: Date(),
+            result: HelperRequestResult(
+                outcome: .failed,
+                checks: [HelperCheckResult(check: .testPrompt, passed: false, failure: .noAnswer, detail: "Prompt detail")],
+                toolVersion: nil),
+            progress: [HelperCheckProgress(check: .signedIn, state: .failed, failure: .notSignedIn)])
+        #expect(mismatchedSignedInProgress.failedCheck?.check == .signedIn)
+        #expect(mismatchedSignedInProgress.failedCheck?.detail == nil)
+        #expect(mismatchedSignedInProgress.postSignInFailureDetail == nil)
+
+        let mismatchedPromptProgress = HelperRequest(
+            id: requestID, kind: .runAddChecks, state: .failed, requestedAt: Date(),
+            result: HelperRequestResult(
+                outcome: .failed,
+                checks: [HelperCheckResult(check: .signedIn, passed: false, failure: .notSignedIn, detail: "Leaked")],
+                toolVersion: nil),
+            progress: [HelperCheckProgress(check: .testPrompt, state: .failed, failure: .noAnswer)])
+        #expect(mismatchedPromptProgress.failedCheck?.check == .testPrompt)
+        #expect(mismatchedPromptProgress.failedCheck?.detail == nil)
+        #expect(mismatchedPromptProgress.postSignInFailureDetail == nil)
     }
 
     @Test("AddCredentialModel surfaces post-sign-in failureDetail, clears it on Retry, and ignores pre-sign-in detail")

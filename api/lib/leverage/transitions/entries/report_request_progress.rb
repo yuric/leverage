@@ -11,10 +11,10 @@ module Leverage
       #
       # What the schema cannot say is 422 invalid: a failure code is set
       # exactly when the check failed, an optional diagnostic detail goes
-      # only with a failed check, and an install offer only on
-      # tool_installed while it waits for the owner or after it failed. A
-      # request of another kind, or one that has finished or failed, is
-      # invalid_state; an unknown one 404.
+      # only with a failed post-sign-in check (test_prompt or token_works),
+      # and an install offer only on tool_installed while it waits for the
+      # owner or after it failed. A request of another kind, or one that has
+      # finished or failed, is invalid_state; an unknown one 404.
       #
       # Params: "id" (the request), "check", "state", "failure",
       # "install", optional "detail".
@@ -38,6 +38,7 @@ module Leverage
         KINDS = %w[run_add_checks verify open_sign_in].freeze
         UNFINISHED = %w[queued picked_up].freeze
         INSTALL_STATES = %w[waiting_for_install failed].freeze
+        DETAIL_CHECKS = %w[test_prompt token_works].freeze
         STEPS = { HostedApps::SNAPSHOT => %w[snapshot], HostedApps::BUILD => %w[build],
                   HostedApps::DEPLOY_APP => %w[upload start_database health_check],
                   HostedApps::SET_SHARE => %w[share], HostedApps::REMOVE_APP => %w[remove],
@@ -88,7 +89,10 @@ module Leverage
         def check_entry
           failed = @entry["state"] == "failed"
           raise Invalid, "A failure code goes with a failed check only" if failed != !@entry["failure"].nil?
-          raise Invalid, "A failure detail goes with a failed check only" if !@entry["detail"].nil? && !failed
+          unless @entry["detail"].nil?
+            allowed = failed && DETAIL_CHECKS.include?(@entry["check"])
+            raise Invalid, "A failure detail goes with a failed post-sign-in check only" unless allowed
+          end
           return if @entry["install"].nil?
           return if @entry["check"] == "tool_installed" && INSTALL_STATES.include?(@entry["state"])
 

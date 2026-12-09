@@ -16,6 +16,7 @@ enum Probe {
         environment: [String: String], log: Log, write: (String) -> Void = RunnerEnd.standardOutput
     ) async -> Int32 {
         let home = environment[EnvironmentKeys.home] ?? NSHomeDirectory()
+        let homeSecrets = Redaction.pathSecrets([home])
         let configuration: RunConfiguration
         let driver: any ToolDriver
         do {
@@ -25,7 +26,7 @@ enum Probe {
             driver = try RunDrivers.driver(for: configuration)
         } catch {
             log.error("probe: \(error)")
-            emitError("\(error)", removing: [home], write: write)
+            emitError("\(error)", removing: homeSecrets, write: write)
             return 1
         }
         let provider = configuration.provider.rawValue
@@ -38,17 +39,14 @@ enum Probe {
                 at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         } catch {
             log.error("probe: no folder to run the check in")
-            emitError("no folder to run the check in", removing: [home], write: write)
+            emitError("no folder to run the check in", removing: homeSecrets, write: write)
             return 1
         }
         defer { try? FileManager.default.removeItem(at: folder) }
 
-        let sensitivePaths = [
+        let sensitivePaths = Redaction.pathSecrets([
             folder.path, configuration.tool?.accountFolder, configuration.supportFolder, configuration.home,
-        ]
-            .compactMap { $0 }
-            .filter { !$0.isEmpty }
-            .sorted { $0.count > $1.count }
+        ])
 
         do {
             switch try await driver.execute(ToolRunRequest(prompt: Prompts.ready, folder: folder, purpose: .check)) {

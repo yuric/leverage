@@ -190,7 +190,6 @@ struct GrokTranslation: IsolatedHarnessTranslation {
         if let message = Self.errorMessages(of: run).last.flatMap({ HarnessTranslations.trimmedNonEmpty($0) }) {
             return message
         }
-        return HarnessTranslations.lastNonEmptyLine(in: run.errorText)
-            ?? HarnessTranslations.defaultFailureDetail(run)
+        return HarnessTranslations.defaultFailureDetail(run)
     }
 }

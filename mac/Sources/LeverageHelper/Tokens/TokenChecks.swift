@@ -50,7 +50,8 @@ struct TokenChecks: Sendable {
             try Task.checkCancellation()
             let reply = try await http.get(token.provider, token: token.value, timeout: timeout)
             if let failure = Self.failure(of: reply, provider: token.provider) {
-                let detail = Self.failureDetail(of: reply, provider: token.provider, removing: [token.value])
+                let secrets = [token.value] + Redaction.pathSecrets([FileManager.default.homeDirectoryForCurrentUser.path])
+                let detail = Self.failureDetail(of: reply, provider: token.provider, removing: secrets)
                 return await check.fail(.tokenWorks, failure, detail: detail)
             }
             try Task.checkCancellation()

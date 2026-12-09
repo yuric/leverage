@@ -106,7 +106,10 @@ module Leverage
         def validate_checks
           @report["checks"].each do |check|
             raise Invalid, "Each check needs an object" unless check.is_a?(Hash)
-            raise Invalid, "A failure detail goes with a failed check only" if check["passed"] == true && !check["detail"].nil?
+            next if check["detail"].nil?
+
+            allowed = check["passed"] == false && ReportRequestProgress::DETAIL_CHECKS.include?(check["check"])
+            raise Invalid, "A failure detail goes with a failed post-sign-in check only" unless allowed
           end
         end
 

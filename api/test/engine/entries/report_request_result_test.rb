@@ -498,4 +498,16 @@ class ReportRequestResultTest < ActiveSupport::TestCase
 
     assert_raises(T::Invalid) { report(request, result_body(outcome: "failed", checks: checks)) }
   end
+
+  test "a failure detail on a pre-sign-in failed check is invalid" do
+    %w[tool_installed signed_in reading_taken].each do |check_name|
+      _credential, request = adding
+      failure = check_name == "tool_installed" ? "not_installed" : "not_signed_in"
+      checks = [
+        { "check" => check_name, "passed" => false, "failure" => failure, "detail" => "should not be here" }
+      ]
+
+      assert_raises(T::Invalid, check_name) { report(request, result_body(outcome: "failed", checks: checks)) }
+    end
+  end
 end
