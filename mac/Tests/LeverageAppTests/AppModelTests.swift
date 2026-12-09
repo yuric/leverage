@@ -473,6 +473,15 @@ struct AppModelSessionTests {
         // The owner stays signed in for the next launch.
         #expect(rig.runtime.fakeSessions.token.value == ShellFixtures.madeUpSessionToken)
     }
+
+    @Test("bundledSourceUpdate returns nil when updateCheck environment key is off")
+    func bundledSourceUpdateDisabledByEnvironmentKey() async throws {
+        #expect(EnvironmentKeys.updateCheck == "LEVERAGE_UPDATE_CHECK")
+        let update = try await AppModel.bundledSourceUpdate(
+            environment: [EnvironmentKeys.updateCheck: "off"]
+        )
+        #expect(update == nil)
+    }
 }
 
 @MainActor

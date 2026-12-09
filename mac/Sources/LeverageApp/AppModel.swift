@@ -85,7 +85,7 @@ final class AppModel {
         runtime: any AppRuntime, makeOwnerAPI: @escaping @Sendable (URL, String?) -> any OwnerAPI,
         pollInterval: Duration = .milliseconds(500), hostedCheckInterval: Duration = .seconds(15 * 60),
         networkChanges: @escaping @Sendable () -> AsyncStream<Bool> = HostedNetworkMonitor.changes,
-        sourceUpdate: @escaping @MainActor () async throws -> ReleaseUpdate? = AppModel.bundledSourceUpdate,
+        sourceUpdate: @escaping @MainActor () async throws -> ReleaseUpdate? = { try await AppModel.bundledSourceUpdate() },
         installer: AppUpdateInstaller? = nil
     ) {
         self.runtime = runtime
@@ -174,8 +174,10 @@ final class AppModel {
         return false
     }
 
-    private static func bundledSourceUpdate() async throws -> ReleaseUpdate? {
-        guard ProcessInfo.processInfo.environment["LEVERAGE_UPDATE_CHECK"] != "off",
+    static func bundledSourceUpdate(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) async throws -> ReleaseUpdate? {
+        guard environment[EnvironmentKeys.updateCheck] != "off",
               Bundle.main.bundleIdentifier == "local.leverage.app",
               let info = Bundle.main.infoDictionary,
               let version = info["CFBundleShortVersionString"] as? String else { return nil }
