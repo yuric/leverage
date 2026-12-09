@@ -32,6 +32,8 @@ struct AddAndReadEndToEndTests {
         let ids = Set(logins.map(\.id))
         let hasCodex = !Provider.codex.testedToolVersions.isEmpty
         let hasClaude = !Provider.claude.testedToolVersions.isEmpty
+        let hasGemini = !Provider.gemini.testedToolVersions.isEmpty
+        let hasGrok = !Provider.grok.testedToolVersions.isEmpty
         var usage: [StandInScenario.UsageDirective] = []
         if let version = Provider.codex.testedToolVersions.first {
             usage.append(.init(tool: "codex", version: "codex-cli \(version)"))
@@ -43,7 +45,17 @@ struct AddAndReadEndToEndTests {
         if let version = Provider.claude.testedToolVersions.first {
             usage.append(.init(tool: "claude", version: "\(version) (Claude Code)"))
             usage.append(.init(tool: "claude", account: rig.handoffWorld.accountFolder(claudeOne.id),
+                               reply: "claude/usage-get-usage.json",
                                settings: "claude/usage-settings-empty-list.json"))
+            usage.append(.init(tool: "claude", account: rig.handoffWorld.accountFolder(claudeTwo.id),
+                               reply: try claudeReply(tools: rig.tools)))
+        }
+        if let version = Provider.gemini.testedToolVersions.first {
+            usage.append(.init(tool: "agy", version: version))
+        }
+        if let version = Provider.grok.testedToolVersions.first {
+            usage.append(.init(tool: "grok", version: "grok \(version)"))
+            usage.append(.init(tool: "grok", reply: try grokReply(tools: rig.tools)))
         }
         try rig.tools.write(scenario: .init(usage: usage))
         for login in logins {
@@ -68,10 +80,16 @@ struct AddAndReadEndToEndTests {
             case .codex where hasCodex:
                 #expect(row.credential.plan == "standin-codex-plan")
                 #expect(row.credential.accountEmail == StandIns.statusEmail)
+            case .grok where hasGrok:
+                #expect(row.credential.plan == "standin-grok-plan")
+                #expect(row.credential.accountEmail == StandIns.statusEmail)
             default:
                 #expect(row.credential.plan == nil && row.credential.accountEmail == nil)
             }
-            let hasReader = (login.provider == .codex && hasCodex) || (login.provider == .claude && hasClaude)
+            let hasReader = (login.provider == .codex && hasCodex)
+                || (login.provider == .claude && hasClaude)
+                || (login.provider == .gemini && hasGemini)
+                || (login.provider == .grok && hasGrok)
             if hasReader {
                 #expect(reading.state == .ok)
                 #expect(!reading.figures.isEmpty)
@@ -122,12 +140,21 @@ struct AddAndReadEndToEndTests {
             try rig.tools.write(scenario: .init(usage: usage))
         }
         let duringRefresh = try rig.tools.calls().dropFirst(beforeRefresh)
-        let enabledTools = Set([hasCodex ? "codex" : nil, hasClaude ? "claude" : nil].compactMap { $0 })
+        let enabledTools = Set([
+            hasCodex ? "codex" : nil,
+            hasClaude ? "claude" : nil,
+            hasGemini ? "agy" : nil,
+            hasGrok ? "grok" : nil,
+        ].compactMap { $0 })
+        let claudeUsageArgs = ProviderCatalog.loginUsage(for: .claudeCode).arguments.value ?? []
+        let geminiUsageArgs = ProviderCatalog.loginUsage(for: .agy).arguments.value ?? []
+        let grokUsageArgs = ProviderCatalog.loginUsage(for: .grok).arguments.value ?? []
         #expect(Set(duringRefresh.map(\.tool)) == enabledTools)
         #expect(duringRefresh.allSatisfy { call in
             call.argv == ["--version"] || call.argv == ["app-server"] ||
                 call.argv == ["login", "status"] || call.argv.prefix(2) == ["auth", "status"] ||
-                call.argv.contains("/usage")
+                call.argv == ["models"] || call.argv == claudeUsageArgs ||
+                call.argv == geminiUsageArgs || call.argv == grokUsageArgs
         })
 
         try await verifyAll(rig.owner, ids: ids)
@@ -202,6 +229,34 @@ struct AddAndReadEndToEndTests {
             result["rateLimits"] = .object(limits)
             session["account/rateLimits/read"] = .object(["result": .object(result)])
         }
+        fixture["session"] = .object(session)
+        try JSONEncoder().encode(fixture).write(to: tools.replies.appendingPathComponent(dest), options: .atomic)
+        return dest
+    }
+
+    private func claudeReply(tools: StandInTools) throws -> String {
+        let source = tools.replies.appendingPathComponent("claude/usage-get-usage.json")
+        let dest = "claude/usage-e2e-second.json"
+        var fixture = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: source))
+        guard let stdout = fixture["stdout"]?.stringValue else {
+            throw EndToEndFailure("the Claude usage fixture lacks stdout")
+        }
+        fixture["stdout"] = .string(stdout.replacingOccurrences(of: "\"percent_precise\":22.4", with: "\"percent_precise\":55.0"))
+        try JSONEncoder().encode(fixture).write(to: tools.replies.appendingPathComponent(dest), options: .atomic)
+        return dest
+    }
+
+    private func grokReply(tools: StandInTools) throws -> String {
+        let source = tools.replies.appendingPathComponent("grok/usage-ok.json")
+        let dest = "grok/usage-e2e-ok.json"
+        var fixture = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: source))
+        guard case .object(var session) = fixture["session"],
+              case .object(var billing) = session["_x.ai/billing"]?["result"] else {
+            throw EndToEndFailure("the Grok usage fixture lacks _x.ai/billing")
+        }
+        session["_x.ai/auth/info"] = .object(["result": .object(["email": .string(StandIns.statusEmail)])])
+        billing["subscription_tier"] = .string("standin-grok-plan")
+        session["_x.ai/billing"] = .object(["result": .object(billing)])
         fixture["session"] = .object(session)
         try JSONEncoder().encode(fixture).write(to: tools.replies.appendingPathComponent(dest), options: .atomic)
         return dest

@@ -28,16 +28,17 @@ struct LoginReaderFixtureTests {
 
         let meta: Meta
         let stdout: String?
-        let session: [String: MethodReply]?
+        let session: [String: JSONValue]?
         let settings: JSONValue?
 
-        struct MethodReply: Decodable {
-            let result: JSONValue?
+        func result(for method: String) throws -> Data {
+            guard let result = session?[method]?["result"], result != .null else { return Data() }
+            return try LeverageJSON.encoder().encode(result)
         }
 
-        func result(for method: String) throws -> Data {
-            guard let result = session?[method]?.result else { return Data() }
-            return try LeverageJSON.encoder().encode(result)
+        func rpcMessage(for method: String) throws -> Data {
+            guard let reply = session?[method] else { return Data() }
+            return try LeverageJSON.encoder().encode(reply)
         }
 
         static func load(_ url: URL) throws -> Reply {
@@ -45,7 +46,8 @@ struct LoginReaderFixtureTests {
         }
     }
 
-    @Test("every Claude and Codex usage reply matches its expected reading", arguments: [Provider.claude, .codex])
+    @Test("every login usage reply matches its expected reading",
+          arguments: [Provider.claude, .codex, .gemini, .grok])
     func usageFixtures(provider: Provider) throws {
         let folder = StandIns.replies.appendingPathComponent(provider.rawValue, isDirectory: true)
         let paths = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
@@ -58,21 +60,45 @@ struct LoginReaderFixtureTests {
             #expect(reply.meta.provider == provider, "\(filename)")
             #expect(reply.meta.kind == "usage", "\(filename)")
             let reading: UsageReading
-            if provider == .claude {
+            switch provider {
+            case .claude:
                 reading = try claudeReading(reply)
-            } else {
+            case .codex:
                 reading = try CodexUsageParser.parse(
                     rateLimits: reply.result(for: "account/rateLimits/read"),
                     usage: reply.result(for: "account/usage/read"))
+            case .gemini:
+                let stdout = try #require(reply.stdout)
+                if stdout.isEmpty, path.lastPathComponent == "usage-signed-out.json" {
+                    reading = UsageReading(state: .signedOut)
+                } else {
+                    reading = GeminiUsageParser.parse(Data(stdout.utf8))
+                }
+            case .grok:
+                reading = try GrokUsageParser.parse(reply.rpcMessage(for: "_x.ai/billing"))
+            default:
+                Issue.record("Unexpected login provider \(provider)")
+                return
             }
             #expect(reading.state == reply.meta.expect.state, "\(filename)")
             #expect(reading.figures == reply.meta.expect.figures, "\(filename)")
             #expect(reading.resets == reply.meta.expect.resets, "\(filename)")
-            #expect(reading.figures.allSatisfy { provider.figureLabels.contains($0.label) }, "\(filename)")
+            for figure in reading.figures {
+                if figure.window == .perModel {
+                    #expect(!figure.label.isEmpty && figure.label.unicodeScalars.count <= 80, "\(filename)")
+                    #expect(provider.figureLabels.contains {
+                        $0.localizedCaseInsensitiveContains("per model")
+                            || $0.localizedCaseInsensitiveContains("per-model")
+                    }, "\(filename)")
+                } else {
+                    #expect(provider.figureLabels.contains(figure.label), "\(filename): \(figure.label)")
+                }
+            }
         }
     }
 
-    @Test("logins without supported usage replies have no registered reader", arguments: [Provider.claude, .gemini, .grok])
+    @Test("API tokens have no login usage reader",
+          arguments: Provider.allCases.filter { $0.kind == .apiToken })
     func providersWithoutReaders(provider: Provider) {
         #expect(UsageReaders.reader(for: provider) == nil)
     }
@@ -81,10 +107,24 @@ struct LoginReaderFixtureTests {
     func readersFollowTheHarness() {
         for provider in Provider.allCases {
             let harness = ProviderTables.generated.harness(for: provider)?.harness
-            #expect((UsageReaders.reader(for: provider) is CodexUsageReader) == (harness == .codex), "\(provider)")
+            let reader = UsageReaders.reader(for: provider)
+            switch harness {
+            case .claudeCode: #expect(reader is ClaudeUsageReader, "\(provider)")
+            case .codex: #expect(reader is CodexUsageReader, "\(provider)")
+            case .agy: #expect(reader is GeminiUsageReader, "\(provider)")
+            case .grok: #expect(reader is GrokUsageReader, "\(provider)")
+            case .opencode, nil: #expect(reader == nil, "\(provider)")
+            }
             #expect(ProviderCatalog.entry(for: provider.rawValue)?.harness == harness, "\(provider)")
         }
+        #expect(ProviderCatalog.loginUsage(for: .claudeCode).arguments.value == [
+            "-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json",
+            "--no-session-persistence", "--permission-mode", "dontAsk",
+            "--strict-mcp-config", "--setting-sources", "user", "--tools", "",
+        ])
         #expect(ProviderCatalog.loginUsage(for: .codex).arguments.value == ["app-server"])
+        #expect(ProviderCatalog.loginUsage(for: .agy).arguments.value == ["usage", "--json"])
+        #expect(ProviderCatalog.loginUsage(for: .grok).arguments.value == ["agent", "stdio"])
     }
 
     private func claudeReading(_ reply: Reply) throws -> UsageReading {

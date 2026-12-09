@@ -1,0 +1,35 @@
+{
+  "meta": {
+    "provider": "claude",
+    "tool": "claude",
+    "tool_version": "2.1.340",
+    "date": "2026-12-09",
+    "kind": "usage",
+    "shows": "A fresh reset entry containing resets_left_total.",
+    "basis": "made_from_recorded",
+    "expect": {
+      "state": "ok",
+      "figures": [],
+      "resets": [
+        {
+          "count": 3,
+          "kind": "full",
+          "expires_at": null
+        }
+      ]
+    },
+    "marker": "LVRG-REPLY-c1a000000005",
+    "now": "2027-01-01T00:00:00Z"
+  },
+  "settings": {
+    "cachedUsageUtilization": {
+      "fetchedAtMs": 1798761600000,
+      "utilization": {
+        "cedar_ember": {
+          "resets_left_total": 3
+        }
+      }
+    }
+  },
+  "marker": "LVRG-REPLY-c1a000000005"
+}

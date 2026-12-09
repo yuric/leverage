@@ -54,7 +54,9 @@ def contract_providers():
 LOGIN_PROVIDERS, RESPONSE_HEADERS, HARNESS_FOLDERS = contract_providers()
 PROVIDERS = LOGIN_PROVIDERS | RESPONSE_HEADERS.keys()
 USAGE_BASES = {"made_from_recorded", "made_from_schema", "made_from_documentation", "made_from_prd"}
-SESSION_METHODS = {"initialize", "account/read", "account/usage/read", "account/rateLimits/read"}
+CODEX_SESSION_METHODS = {"initialize", "account/read", "account/usage/read", "account/rateLimits/read"}
+GROK_SESSION_METHODS = {"initialize", "_x.ai/billing", "_x.ai/auth/info"}
+SESSION_METHODS = CODEX_SESSION_METHODS | GROK_SESSION_METHODS
 OUTPUT_KEYS = {"stdout", "stderr", "exit_status"}
 BASES = {"recorded_no_login", "invented", "made_from_observed"}
 KINDS = {"run", "status"}
@@ -208,8 +210,11 @@ def usage_named_field(key):
 def usage_private_value(provider, path, value, marker):
     """Handle the few structural names shared with fields carrying private data."""
     key = path[-1]
+    if provider == "grok":
+        if path == ("session",) or (path[:-1] == ("session",) and key in GROK_SESSION_METHODS):
+            return False
     if provider == "codex":
-        if path == ("session",) or (path[:-1] == ("session",) and key in SESSION_METHODS):
+        if path == ("session",) or (path[:-1] == ("session",) and key in CODEX_SESSION_METHODS):
             return False  # The session shape is checked separately.
         account_path = ("session", "account/read", "result", "account")
         if path == account_path and isinstance(value, dict):
@@ -229,6 +234,33 @@ def usage_private_value(provider, path, value, marker):
             return not scrubbed(value, marker)
     if provider == "openrouter" and path == ("body", "data", "label"):
         return not scrubbed(value, marker)
+    if provider == "claude":
+        if path == ("stdout", "response", "request_id") and value == "u1":
+            return False
+        if (len(path) == 9 and path[:5] == ("stdout", "response", "response", "rate_limits", "limits")
+                and isinstance(path[5], int) and path[6] == "scope"
+                and path[7] in ("model", "surface") and path[8] == "display_name"):
+            return value is not None and not isinstance(value, str)
+        if (len(path) == 7 and path[:5] == ("stdout", "response", "response", "rate_limits", "model_scoped")
+                and isinstance(path[5], int) and path[6] == "display_name"):
+            return value is not None and not isinstance(value, str)
+    if provider == "gemini":
+        if path == ("stdout", "command", "name") and value == "usage":
+            return False
+        for prefix in (("stdout", "command", "data", "groups"), ("stdout", "groups")):
+            n = len(prefix)
+            if len(path) == n + 2 and path[:n] == prefix and isinstance(path[n], int) and path[n + 1] == "name":
+                return not isinstance(value, str)
+            if (len(path) == n + 4 and path[:n] == prefix and isinstance(path[n], int)
+                    and path[n + 1] == "buckets" and isinstance(path[n + 2], int)
+                    and path[n + 3] in ("id", "name")):
+                return not isinstance(value, str)
+    if provider == "grok":
+        if path == ("session", "initialize", "result", "agentInfo", "name"):
+            return not isinstance(value, str)
+        if (len(path) == 6 and path[:4] == ("session", "initialize", "result", "authMethods")
+                and isinstance(path[4], int) and path[5] in ("id", "name")):
+            return not isinstance(value, str)
     if isinstance(value, dict) and data_keyed_field(key):
         return False  # Its children are checked by their keys as well as their values.
     return usage_named_field(key) and not scrubbed(value, marker)
@@ -319,17 +351,18 @@ def usage_payload_problems(reply, provider):
                 or len({key.lower() for key in headers}) != len(headers)):
             found.append("headers must contain only this provider's named response headers with text values")
         return found
-    if provider == "codex" and keys in ({"session"}, {"session", "server_messages"}):
+    if provider in ("codex", "grok") and keys in ({"session"}, {"session", "server_messages"}):
         session = reply["session"]
-        if (isinstance(session, dict) and session and set(session) <= SESSION_METHODS
+        allowed_methods = CODEX_SESSION_METHODS if provider == "codex" else GROK_SESSION_METHODS
+        if (isinstance(session, dict) and session and set(session) <= allowed_methods
                 and all(isinstance(msg, dict) and (("result" in msg) != ("error" in msg)) for msg in session.values())
                 and isinstance(reply.get("server_messages", []), list)
                 and all(isinstance(msg, dict) for msg in reply.get("server_messages", []))):
             return []
-    if provider == "claude":
+    if provider in ("claude", "gemini"):
         if keys == OUTPUT_KEYS:
             return output_problems(reply)
-        if keys == {"settings"} and isinstance(reply["settings"], dict):
+        if provider == "claude" and keys == {"settings"} and isinstance(reply["settings"], dict):
             return []
     return ["usage payload has the wrong shape for its provider"]
 

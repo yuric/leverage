@@ -77,11 +77,11 @@ struct AccountFactsTests {
         }
     }
 
-    @Test("Gemini and Grok Verify return neither account fact", arguments: [Provider.gemini, .grok])
+    @Test("Verify returns neither account fact for Gemini", arguments: [Provider.gemini])
     func providersWithoutFacts(provider: Provider) async throws {
         let rig = try HelperRig()
         let credential = UUID()
-        try rig.tools.signIn(provider == .gemini ? "agy" : "grok")
+        try rig.tools.signIn("agy")
         let log = CapturedLog()
 
         let result = await verify(provider, credential: credential, rig: rig, log: log.log)
@@ -90,6 +90,57 @@ struct AccountFactsTests {
         #expect(result.plan == nil)
         #expect(result.accountEmail == nil)
         #expect(!log.text.contains(StandIns.statusEmail))
+    }
+
+    @Test("Verify reads facts only for a known Grok version", arguments: [true, false])
+    func grokFacts(known: Bool) async throws {
+        let rig = try HelperRig()
+        let credential = UUID()
+        try rig.tools.signIn("grok")
+        let reply = try Self.grokFactsReply(rig.tools)
+        try rig.tools.write(scenario: .init(usage: [
+            .init(tool: "grok", version: known ? "grok 1.0.106" : "grok 0.1.0"),
+            .init(tool: "grok", reply: reply),
+        ]))
+        let log = CapturedLog()
+
+        let result = await verify(.grok, credential: credential, rig: rig, log: log.log)
+
+        #expect(result.outcome == .finished)
+        let calls = try rig.tools.calls()
+        #expect(calls.filter { $0.argv == ["agent", "stdio"] }.count == (known ? 1 : 0))
+        if known {
+            #expect(result.plan == "standin-grok-plan")
+            #expect(result.accountEmail == StandIns.statusEmail)
+            #expect(!log.text.contains(StandIns.statusEmail))
+            #expect(!log.text.contains("subscription_tier"))
+        } else {
+            #expect(result.plan == nil)
+            #expect(result.accountEmail == nil)
+        }
+    }
+
+    @Test("Grok facts drop oversized or empty fields independently")
+    func grokFactBounds() {
+        let longPlan = String(repeating: "p", count: 41)
+        let longEmail = String(repeating: "e", count: 255)
+        let planTooLong = AccountFacts.grokFacts(
+            authInfo: Data(#"{"user":{"email":"\#(StandIns.statusEmail)"}}"#.utf8),
+            billing: Data(#"{"subscription_tier":"\#(longPlan)"}"#.utf8))
+        #expect(planTooLong.plan == nil)
+        #expect(planTooLong.email == StandIns.statusEmail)
+
+        let emailTooLong = AccountFacts.grokFacts(
+            authInfo: Data(#"{"email":"\#(longEmail)"}"#.utf8),
+            billing: Data(#"{"subscriptionTier":"supergrok"}"#.utf8))
+        #expect(emailTooLong.plan == "supergrok")
+        #expect(emailTooLong.email == nil)
+
+        let empty = AccountFacts.grokFacts(
+            authInfo: Data(#"{"email":""}"#.utf8),
+            billing: Data(#"{"subscription_tier":""}"#.utf8))
+        #expect(empty.plan == nil)
+        #expect(empty.email == nil)
     }
 
     @Test("Claude status drops oversized fields independently and ignores signed-out replies")
@@ -128,8 +179,24 @@ struct AccountFactsTests {
     private func verify(_ provider: Provider, credential: UUID, rig: HelperRig, log: Log) async -> HelperRequestResult {
         let checks = AddChecks(
             api: rig.api, settings: rig.settings, timings: fastTimings, prober: FixedPrompt(answer: true),
-            log: log, facts: AccountFacts(testedCodexVersions: ["0.169.0"]))
+            log: log, facts: AccountFacts(testedCodexVersions: ["0.169.0"], testedGrokVersions: ["1.0.106"]))
         return await checks.verify(helperRequest(
             .verify, credential: credential, params: .init(provider: provider, credentialKind: .login)))
+    }
+
+    private static func grokFactsReply(_ tools: StandInTools) throws -> String {
+        let source = tools.replies.appendingPathComponent("grok/usage-ok.json")
+        let dest = "grok/usage-facts-test.json"
+        var fixture = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: source))
+        guard case .object(var session) = fixture["session"],
+              case .object(var billing) = session["_x.ai/billing"]?["result"] else {
+            return "grok/usage-ok.json"
+        }
+        session["_x.ai/auth/info"] = .object(["result": .object(["email": .string(StandIns.statusEmail)])])
+        billing["subscription_tier"] = .string("standin-grok-plan")
+        session["_x.ai/billing"] = .object(["result": .object(billing)])
+        fixture["session"] = .object(session)
+        try JSONEncoder().encode(fixture).write(to: tools.replies.appendingPathComponent(dest), options: .atomic)
+        return dest
     }
 }

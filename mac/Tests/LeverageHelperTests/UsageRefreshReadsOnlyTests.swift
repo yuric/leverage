@@ -28,16 +28,15 @@ struct UsageRefreshReadsOnlyTests {
 
     // MARK: which readers there are
 
-    @Test("the registered login readers are Codex's alone, and every other login has none")
+    @Test("every login provider has a registered reader, and every token provider has an API reader")
     func registry() {
         var registered: [Provider] = []
         for provider in Provider.allCases where provider.kind == .login {
-            let harness = ProviderTables.generated.harness(for: provider)?.harness
             let reader = UsageReaders.reader(for: provider)
-            #expect((reader != nil) == (harness == .codex), "\(provider.rawValue)")
+            #expect(reader != nil, "\(provider.rawValue)")
             if reader != nil { registered.append(provider) }
         }
-        #expect(registered == [.codex])
+        #expect(registered == [.claude, .codex, .gemini, .grok])
         // Token usage has no login reader: it is read over HTTP, one provider at a time.
         for provider in Provider.allCases where provider.kind == .apiToken {
             #expect(UsageReaders.reader(for: provider) == nil, "\(provider.rawValue)")
@@ -102,6 +101,137 @@ struct UsageRefreshReadsOnlyTests {
         // The sign-in: every file of the account's folder is as it was, and the tool still says signed in.
         #expect(try Self.snapshot(of: folder) == before)
         #expect(rig.tools.isSignedIn("codex", accountFolder: folder))
+    }
+
+    @Test("a Claude refresh runs only version, status and stream-json get_usage, and keeps sign-in intact")
+    func claudeRefresh() async throws {
+        let rig = try HelperRig()
+        let credential = UUID()
+        let folder = try rig.folders.createFresh(for: credential)
+        try rig.tools.signIn("claude", accountFolder: folder)
+        try rig.tools.write(scenario: .init(usage: [
+            .init(tool: "claude", version: "2.1.340 (Claude Code)"),
+            .init(tool: "claude", account: folder, reply: "claude/usage-extra-and-resets.json"),
+        ]))
+        let readings = UsageReadTests.recordReadings(rig)
+        let before = try Self.snapshot(of: folder)
+
+        var timings = fastTimings
+        timings.readLimit = Patience.scaled(.seconds(45))
+        var read = UsageRead(
+            api: rig.api, settings: rig.settings, timings: timings,
+            http: try ProviderHTTP(executableURL: URL(fileURLWithPath: "/test/LeverageHelper"), environment: [:],
+                                   standIn: RecordingProtocol.standIn),
+            vault: MemoryTokenVault(), log: quietLog, testedVersions: { $0 == .claude ? ["2.1.340"] : [] })
+        let frozen = Date(timeIntervalSince1970: 1_768_435_200)
+        read.now = { frozen }
+        let result = await read.run(loginRequest(credential, provider: .claude))
+
+        #expect(result.outcome == .finished)
+        let reading = try #require(readings.value.first)
+        #expect(reading.state == .ok)
+        #expect(!reading.figures.isEmpty)
+        #expect((reading.resets ?? []).reduce(0) { $0 + $1.count } == 2)
+
+        let entry = try #require(ProviderCatalog.entry(for: "claude"))
+        let usageArgs = try #require(ProviderCatalog.loginUsage(for: .claudeCode).arguments.value)
+        let allowed: [[String]] = [entry.version.value, try #require(entry.status.value.arguments), usageArgs]
+        let calls = try rig.tools.calls()
+        #expect(calls.map(\.argv) == allowed)
+        #expect(calls.allSatisfy { $0.tool == "claude" })
+
+        let requests = try Self.jsonlMessages(rig, name: "claude-usage.jsonl")
+        #expect(requests.count == 1)
+        #expect(requests.first?["type"]?.stringValue == "control_request")
+        #expect(requests.first?["request"]?["subtype"]?.stringValue == "get_usage")
+        let subtype = requests.first?["request"]?["subtype"]?.stringValue ?? ""
+        #expect(!Self.spending.contains { subtype.lowercased().contains($0) })
+
+        #expect(try Self.snapshot(of: folder) == before)
+        #expect(rig.tools.isSignedIn("claude", accountFolder: folder))
+    }
+
+    @Test("a Gemini refresh runs only version and agy usage --json, and keeps sign-in intact")
+    func geminiRefresh() async throws {
+        let rig = try HelperRig()
+        let credential = UUID()
+        try rig.tools.signIn("agy")
+        try rig.tools.write(scenario: .init(usage: [
+            .init(tool: "agy", version: "1.5.27"),
+            .init(tool: "agy", reply: "gemini/usage-ok.json"),
+        ]))
+        let readings = UsageReadTests.recordReadings(rig)
+        let signInFile = rig.tools.state.appendingPathComponent("signed-in-agy")
+        let before = try Data(contentsOf: signInFile)
+
+        var timings = fastTimings
+        timings.readLimit = Patience.scaled(.seconds(45))
+        let read = UsageRead(
+            api: rig.api, settings: rig.settings, timings: timings,
+            http: try ProviderHTTP(executableURL: URL(fileURLWithPath: "/test/LeverageHelper"), environment: [:],
+                                   standIn: RecordingProtocol.standIn),
+            vault: MemoryTokenVault(), log: quietLog, testedVersions: { $0 == .gemini ? ["1.5.27"] : [] })
+        let result = await read.run(loginRequest(credential, provider: .gemini))
+
+        #expect(result.outcome == .finished)
+        let reading = try #require(readings.value.first)
+        #expect(reading.state == .ok)
+        #expect(!reading.figures.isEmpty)
+
+        let entry = try #require(ProviderCatalog.entry(for: "gemini"))
+        let usageArgs = try #require(ProviderCatalog.loginUsage(for: .agy).arguments.value)
+        let calls = try rig.tools.calls()
+        #expect(calls.map(\.argv) == [entry.version.value, usageArgs])
+        #expect(calls.allSatisfy { $0.tool == "agy" })
+        for arg in usageArgs {
+            #expect(!Self.spending.contains { arg.lowercased().contains($0) })
+        }
+
+        #expect(try Data(contentsOf: signInFile) == before)
+        #expect(rig.tools.isSignedIn("agy"))
+    }
+
+    @Test("a Grok refresh runs only version, status and read-only agent stdio billing, and keeps sign-in intact")
+    func grokRefresh() async throws {
+        let rig = try HelperRig()
+        let credential = UUID()
+        try rig.tools.signIn("grok")
+        try rig.tools.write(scenario: .init(usage: [
+            .init(tool: "grok", version: "grok 1.0.106"),
+            .init(tool: "grok", reply: "grok/usage-credit-and-spend.json"),
+        ]))
+        let readings = UsageReadTests.recordReadings(rig)
+        let signInFile = rig.tools.state.appendingPathComponent("signed-in-grok")
+        let before = try Data(contentsOf: signInFile)
+
+        var timings = fastTimings
+        timings.readLimit = Patience.scaled(.seconds(45))
+        let read = UsageRead(
+            api: rig.api, settings: rig.settings, timings: timings,
+            http: try ProviderHTTP(executableURL: URL(fileURLWithPath: "/test/LeverageHelper"), environment: [:],
+                                   standIn: RecordingProtocol.standIn),
+            vault: MemoryTokenVault(), log: quietLog, testedVersions: { $0 == .grok ? ["1.0.106"] : [] })
+        let result = await read.run(loginRequest(credential, provider: .grok))
+
+        #expect(result.outcome == .finished)
+        let reading = try #require(readings.value.first)
+        #expect(reading.state == .ok)
+        #expect(!reading.figures.isEmpty)
+
+        let entry = try #require(ProviderCatalog.entry(for: "grok"))
+        let usageArgs = try #require(ProviderCatalog.loginUsage(for: .grok).arguments.value)
+        let calls = try rig.tools.calls()
+        #expect(calls.map(\.argv) == [entry.version.value, try #require(entry.status.value.arguments), usageArgs])
+        #expect(calls.allSatisfy { $0.tool == "grok" })
+
+        let methods = try Self.jsonlMessages(rig, name: "grok-agent-stdio.jsonl").compactMap { $0["method"]?.stringValue }
+        #expect(methods == [GrokAgentStdio.Method.initialize.rawValue, GrokAgentStdio.Method.billing.rawValue])
+        for method in methods {
+            #expect(!Self.spending.contains { method.lowercased().contains($0) })
+        }
+
+        #expect(try Data(contentsOf: signInFile) == before)
+        #expect(rig.tools.isSignedIn("grok"))
     }
 
     // MARK: the token readers
@@ -185,10 +315,14 @@ struct UsageRefreshReadsOnlyTests {
     }
 
     private static func appServerMethods(_ rig: HelperRig) throws -> [String] {
-        let file = rig.tools.state.appendingPathComponent("app-server.jsonl")
+        try jsonlMessages(rig, name: "app-server.jsonl").compactMap { $0["method"]?.stringValue }
+    }
+
+    private static func jsonlMessages(_ rig: HelperRig, name: String) throws -> [JSONValue] {
+        let file = rig.tools.state.appendingPathComponent(name)
         guard FileManager.default.fileExists(atPath: file.path) else { return [] }
-        return try String(contentsOf: file, encoding: .utf8).split(separator: "\n").compactMap {
-            try JSONDecoder().decode(JSONValue.self, from: Data($0.utf8))["method"]?.stringValue
+        return try String(contentsOf: file, encoding: .utf8).split(separator: "\n").map {
+            try JSONDecoder().decode(JSONValue.self, from: Data($0.utf8))
         }
     }
 

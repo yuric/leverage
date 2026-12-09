@@ -83,13 +83,17 @@ struct ProviderCatalogTests {
         #expect(api.responseHeaders == Evidenced(headers, .documented))
     }
 
-    @Test("Claude Code's usage report and Codex's app-server retain evidence for each fact")
+    @Test("all four login harnesses retain evidence for their live usage sources")
     func loginCommands() throws {
         let claude = ProviderCatalog.loginUsage(for: .claudeCode)
-        #expect(claude.arguments == Evidenced(["-p", "/usage", "--output-format", "json"], .prd))
+        #expect(claude.arguments == Evidenced([
+            "-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json",
+            "--no-session-persistence", "--permission-mode", "dontAsk",
+            "--strict-mcp-config", "--setting-sources", "user", "--tools", "",
+        ], .probe))
+        #expect(claude.details.contains(Evidenced("control_request subtype get_usage", .probe)))
         #expect(claude.details.contains(Evidenced("cachedUsageUtilization.utilization.cedar_ember", .prd)))
         #expect(claude.details.contains(Evidenced(".claude.json in CLAUDE_CONFIG_DIR", .probe)))
-        #expect(claude.details.contains(Evidenced("Whether the entry is kept in that file", .unverified)))
 
         let codex = ProviderCatalog.loginUsage(for: .codex)
         #expect(codex.arguments == Evidenced(["app-server"], .help))
@@ -98,14 +102,14 @@ struct ProviderCatalogTests {
         #expect(codex.details.contains(Evidenced("One JSON object per line", .unverified)))
     }
 
-    @Test("Antigravity's usage screen and Grok Build's help are descriptive sources", arguments: [
-        (Harness.agy, "Antigravity interactive /usage", Evidence.documented),
-        (Harness.grok, "grok usage --json", Evidence.help),
+    @Test("Antigravity and Grok Build usage sources carry their verified CLI arguments", arguments: [
+        (Harness.agy, "Antigravity CLI usage JSON", ["usage", "--json"], Evidence.probe),
+        (Harness.grok, "Grok Build agent stdio JSON-RPC", ["agent", "stdio"], Evidence.probe),
     ])
-    func loginSources(harness: Harness, source: String, evidence: Evidence) throws {
+    func loginSources(harness: Harness, source: String, arguments: [String], evidence: Evidence) throws {
         let usage = ProviderCatalog.loginUsage(for: harness)
         #expect(usage.source == Evidenced(source, evidence))
-        #expect(usage.arguments == Evidenced(nil, .help))
+        #expect(usage.arguments == Evidenced(arguments, evidence))
     }
 
     @Test("each entry names the harness that runs its login")

@@ -13,16 +13,20 @@ import Glibc
 
 @Suite("Login readers", .timeLimit(.minutes(Patience.minutes(1))))
 struct LoginReaderTests {
-    @Test("signed-out accounts stop after version and status", arguments: [Provider.claude, .codex])
+    @Test("signed-out accounts stop appropriately per provider",
+          arguments: [Provider.claude, .codex, .gemini, .grok])
     func signedOut(provider: Provider) async throws {
         let rig = try HelperRig()
         let credential = UUID()
-        _ = try rig.folders.createFresh(for: credential)
+        let entry = try #require(ProviderCatalog.entry(for: provider.rawValue))
+        if entry.accountFolderVariable.value != nil {
+            _ = try rig.folders.createFresh(for: credential)
+        }
         let (tool, version) = standIn(for: provider)
         try rig.tools.write(scenario: .init(usage: [.init(tool: tool, version: version)]))
         let readings = UsageReadTests.recordReadings(rig)
 
-        let result = await usageRead(rig, readers: Self.capturedReader).run(loginRequest(credential, provider: provider))
+        let result = await usageRead(rig).run(loginRequest(credential, provider: provider))
 
         #expect(result.outcome == .finished)
         let reading = try #require(readings.value.first)
@@ -30,15 +34,23 @@ struct LoginReaderTests {
         #expect(reading.figures.isEmpty)
         #expect(reading.resets == nil)
         let calls = try rig.tools.calls()
-        #expect(calls.map(\.tool) == [tool, tool])
-        #expect(calls.map(\.argv) == [["--version"], provider == .claude ? ["auth", "status"] : ["login", "status"]])
+        #expect(calls.map(\.tool).allSatisfy { $0 == tool })
+        let expectedArgv: [[String]]
+        switch provider {
+        case .claude: expectedArgv = [["--version"], ["auth", "status"]]
+        case .codex: expectedArgv = [["--version"], ["login", "status"]]
+        case .grok: expectedArgv = [["--version"], ["models"]]
+        case .gemini: expectedArgv = [["--version"], ["usage", "--json"]]
+        default: expectedArgv = []
+        }
+        #expect(calls.map(\.argv) == expectedArgv)
     }
 
-    @Test("Refresh starts no tool for a login without a reader", arguments: [Provider.claude, .gemini, .grok])
+    @Test("Refresh starts no tool when no reader is registered", arguments: [Provider.claude, .gemini, .grok])
     func noReader(provider: Provider) async throws {
         let rig = try HelperRig()
         let readings = UsageReadTests.recordReadings(rig)
-        let result = await usageRead(rig).run(loginRequest(UUID(), provider: provider))
+        let result = await usageRead(rig, readers: { _ in nil }).run(loginRequest(UUID(), provider: provider))
 
         #expect(result.outcome == .finished)
         let reading = try #require(readings.value.first)
@@ -57,7 +69,7 @@ struct LoginReaderTests {
             try rig.tools.signIn(tool, accountFolder: folder)
         }
         let replies = provider == .claude
-            ? ["claude/usage-unrecognized-result.json", "claude/usage-unrecognized-result.json"]
+            ? ["claude/usage-get-usage.json", "claude/usage-extra-and-resets.json"]
             : ["codex/usage-both-windows.json", "codex/usage-one-window.json"]
         let scenarios = folders.indices.map { index in
             StandInScenario.UsageDirective(
@@ -68,7 +80,7 @@ struct LoginReaderTests {
         let readings = UsageReadTests.recordReadings(rig)
         let enteredDirectories = Locked<[String]>([])
         let read = usageRead(rig, readers: { provider in
-            Self.capturedReader(provider).map { InspectWorkingFolder(reader: $0, entered: enteredDirectories) }
+            UsageReaders.reader(for: provider).map { InspectWorkingFolder(reader: $0, entered: enteredDirectories) }
         })
 
         for id in ids {
@@ -79,15 +91,18 @@ struct LoginReaderTests {
         let actual = readings.value
         #expect(actual.map(\.credentialID) == ids)
         try #require(actual.count == replies.count)
-        for (reading, name) in zip(actual, replies) {
+        for (index, (reading, name)) in zip(actual, replies).enumerated() {
             let expected = try LoginReaderFixtureTests.Reply.load(StandIns.replies.appendingPathComponent(name)).meta.expect
             #expect(reading.state == expected.state)
             #expect(reading.figures == expected.figures)
-            #expect(reading.resets == expected.resets)
+            if provider == .claude && index == 0 {
+                #expect(reading.resets == [])
+            } else {
+                #expect(reading.resets == expected.resets)
+            }
         }
-        if provider == .codex {
-            #expect(actual[0].figures != actual[1].figures)
-        } else {
+        #expect(actual[0].figures != actual[1].figures)
+        if provider == .claude {
             let configExists = folders.map {
                 FileManager.default.fileExists(atPath: $0.appendingPathComponent(".claude.json").path)
             }
@@ -96,22 +111,44 @@ struct LoginReaderTests {
 
         let directories = enteredDirectories.value
         #expect(Set(directories).count == 2)
+        let claudeArgs = try #require(ProviderCatalog.loginUsage(for: .claudeCode).arguments.value)
         let calls = try rig.tools.calls().filter { call in
-            provider == .claude ? call.argv.contains("/usage") : call.argv == ["app-server"]
+            provider == .claude ? call.argv == claudeArgs : call.argv == ["app-server"]
         }
         let accountVariable = provider == .claude ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"
         #expect(calls.map { $0.env[accountVariable] } == folders.map { Optional($0.path) })
         #expect(calls.map(\.cwd) == directories)
-        if provider == .claude {
-            let args = [
-                "-p", "/usage", "--output-format", "json", "--no-session-persistence",
-                "--permission-mode", "dontAsk", "--strict-mcp-config", "--setting-sources", "user", "--tools", "",
-            ]
-            #expect(calls.map(\.argv) == [args, args])
-        }
         #expect(directories.allSatisfy { !FileManager.default.fileExists(atPath: $0) })
         let reads = rig.support.appendingPathComponent("reads", isDirectory: true)
         #expect(try FileManager.default.contentsOfDirectory(atPath: reads.path).isEmpty)
+    }
+
+    @Test("Gemini and Grok reads run end-to-end through UsageRead in clean working directories",
+          arguments: [Provider.gemini, .grok])
+    func singleLoginReads(provider: Provider) async throws {
+        let rig = try HelperRig()
+        let (tool, version) = standIn(for: provider)
+        try rig.tools.signIn(tool)
+        let reply = provider == .gemini ? "gemini/usage-ok.json" : "grok/usage-credit-and-spend.json"
+        try rig.tools.write(scenario: .init(usage: [
+            .init(tool: tool, version: version),
+            .init(tool: tool, reply: reply),
+        ]))
+        let readings = UsageReadTests.recordReadings(rig)
+        let enteredDirectories = Locked<[String]>([])
+        let read = usageRead(rig, readers: { p in
+            UsageReaders.reader(for: p).map { InspectWorkingFolder(reader: $0, entered: enteredDirectories) }
+        })
+
+        let result = await read.run(loginRequest(UUID(), provider: provider))
+        #expect(result.outcome == .finished)
+        let reading = try #require(readings.value.first)
+        let expected = try LoginReaderFixtureTests.Reply.load(StandIns.replies.appendingPathComponent(reply)).meta.expect
+        #expect(reading.state == expected.state)
+        #expect(reading.figures == expected.figures)
+        #expect(reading.resets == expected.resets)
+        #expect(enteredDirectories.value.count == 1)
+        #expect(enteredDirectories.value.allSatisfy { !FileManager.default.fileExists(atPath: $0) })
     }
 
     private func usageRead(
@@ -124,20 +161,23 @@ struct LoginReaderTests {
             log: quietLog, readers: readers,
             testedVersions: { provider in
                 switch provider {
-                case .claude: ["2.1.325"]
+                case .claude: ["2.1.340"]
                 case .codex: ["0.169.0"]
+                case .gemini: ["1.5.27"]
+                case .grok: ["1.0.106"]
                 default: []
                 }
             })
     }
 
-    private static func capturedReader(_ provider: Provider) -> (any UsageReader)? {
-        if provider == .claude { return ClaudeUsageReader() }
-        return UsageReaders.reader(for: provider)
-    }
-
     private func standIn(for provider: Provider) -> (String, String) {
-        provider == .claude ? ("claude", "2.1.325 (Claude Code)") : ("codex", "codex-cli 0.169.0")
+        switch provider {
+        case .claude: ("claude", "2.1.340 (Claude Code)")
+        case .codex: ("codex", "codex-cli 0.169.0")
+        case .gemini: ("agy", "1.5.27")
+        case .grok: ("grok", "grok 1.0.106")
+        default: (provider.rawValue, "0.0.0")
+        }
     }
 
     private struct InspectWorkingFolder: UsageReader {

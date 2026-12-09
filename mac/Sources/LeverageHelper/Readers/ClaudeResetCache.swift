@@ -57,7 +57,25 @@ enum ClaudeResetCache {
             var resets = SettingsScanner(bytes: payload)
             guard let value = try? resets.member(named: "cedar_ember") else { return nil }
             let compact = payload[value].lazy.filter { !SettingsScanner.isSpace($0) }
-            return compact.elementsEqual("[]".utf8) || compact.elementsEqual("{}".utf8) ? [] : nil
+            if compact.elementsEqual("[]".utf8) || compact.elementsEqual("{}".utf8) { return [] }
+            guard compact.first == UInt8(ascii: "{"),
+                  let decoded = try? JSONDecoder().decode(JSONValue.self, from: Data(payload[value]))
+            else { return nil }
+            return parseCedarEmber(decoded)
+        }
+    }
+
+    static func parseCedarEmber(_ value: JSONValue?) -> [Reset]? {
+        guard let value else { return nil }
+        switch value {
+        case .array(let items):
+            return items.isEmpty ? [] : nil
+        case .object(let fields):
+            if fields.isEmpty { return [] }
+            guard let count = fields["resets_left_total"]?.intValue, count >= 0 else { return nil }
+            return count == 0 ? [] : [Reset(count: count, kind: .full, expiresAt: nil)]
+        default:
+            return nil
         }
     }
 }

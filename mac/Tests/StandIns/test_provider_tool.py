@@ -1811,17 +1811,26 @@ class UsageDirectives(StandInTestCase):
         self.assertEqual(self.records("app-server.jsonl"), requests)
 
     def test_a_usage_read_waits_without_an_answer_until_stopped(self):
-        for tool, variable, argv in (("claude", "CLAUDE_CONFIG_DIR", ["-p", "/usage"]),
-                                     ("codex", "CODEX_HOME", ["app-server"])):
-            with self.subTest(tool=tool):
-                account = self.account(tool)
-                self.write_scenario({"usage": [{"tool": tool, "account": account, "never_answers": True}]})
+        cases = (
+            ("claude", "CLAUDE_CONFIG_DIR", ["-p", "/usage"], None),
+            ("claude", "CLAUDE_CONFIG_DIR", ["-p", "--input-format", "stream-json", "--output-format", "stream-json"], None),
+            ("codex", "CODEX_HOME", ["app-server"], b'{"id":1,"method":"initialize"}\n'),
+            ("agy", None, ["usage", "--json"], None),
+            ("grok", None, ["agent", "stdio"], b'{"jsonrpc":"2.0","id":1,"method":"initialize"}\n'),
+        )
+        for tool, variable, argv, first_line in cases:
+            with self.subTest(tool=tool, argv=argv):
+                account = self.account(f"{tool}-{len(argv)}") if variable else None
+                directive = {"tool": tool, "never_answers": True}
+                if account:
+                    directive["account"] = account
+                self.write_scenario({"usage": [directive]})
+                env = self.env(**{variable: account}) if variable else self.env()
                 with subprocess.Popen([os.path.join(self.root, "bin", tool), *argv], cwd=self.work,
-                                      env=self.env(**{variable: account}), stdin=subprocess.PIPE,
-                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                                      env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
                     try:
-                        if tool == "codex":
-                            proc.stdin.write(b'{"id":1,"method":"initialize"}\n')
+                        if first_line:
+                            proc.stdin.write(first_line)
                             proc.stdin.flush()
                         with self.assertRaises(subprocess.TimeoutExpired):
                             proc.wait(timeout=1)
@@ -1832,6 +1841,54 @@ class UsageDirectives(StandInTestCase):
                         if proc.poll() is None:
                             proc.kill()
                             proc.wait()
+
+    def test_claude_stream_usage_records_control_request_and_replies(self):
+        account = self.account("claude-stream")
+        self.write_scenario({"usage": [{"tool": "claude", "account": account, "reply": "claude/usage-get-usage.json"}]})
+        request = {"type": "control_request", "request_id": "u1",
+                   "request": {"subtype": "get_usage", "skip_behaviors": True, "detached": True}}
+        proc = subprocess.run(
+            [os.path.join(self.root, "bin", "claude"), "-p", "--verbose", "--input-format", "stream-json",
+             "--output-format", "stream-json", "--no-session-persistence", "--permission-mode", "dontAsk",
+             "--strict-mcp-config", "--setting-sources", "user", "--tools", ""],
+            input=json.dumps(request) + "\n", text=True, capture_output=True, timeout=30,
+            cwd=self.work, env=self.env(CLAUDE_CONFIG_DIR=account),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        lines = [json.loads(line) for line in proc.stdout.splitlines() if line]
+        self.assertEqual(lines[-1]["type"], "control_response")
+        self.assertEqual(self.records("claude-usage.jsonl"), [request])
+
+    def test_agy_usage_json_plays_reply_and_respects_sign_in(self):
+        out = self.run_tool("agy", "usage", "--json")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("Please sign in to view account usage", out.stderr)
+
+        self.run_tool("agy", "acp", input_text=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}}) + "\n" + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "authenticate", "params": {"methodId": "oauth-personal"}}) + "\n")
+        ok = self.run_tool("agy", "usage", "--json")
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertEqual(json.loads(ok.stdout)["command"]["name"], "usage")
+
+    def test_grok_agent_stdio_answers_and_records_requests(self):
+        self.write_scenario({"usage": [{"tool": "grok", "reply": "grok/usage-credit-and-spend.json"}]})
+        requests = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}},
+            {"jsonrpc": "2.0", "id": 2, "method": "_x.ai/auth/info", "params": {}},
+            {"jsonrpc": "2.0", "id": 3, "method": "_x.ai/billing", "params": {}},
+            {"jsonrpc": "2.0", "id": 4, "method": "session/prompt", "params": {}},
+        ]
+        proc = subprocess.run(
+            [os.path.join(self.root, "bin", "grok"), "agent", "stdio"],
+            input="".join(json.dumps(item) + "\n" for item in requests),
+            text=True, capture_output=True, timeout=30, cwd=self.work, env=self.env(),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        responses = [json.loads(line) for line in proc.stdout.splitlines()]
+        self.assertEqual([r["id"] for r in responses], [1, 2, 3, 4])
+        self.assertEqual(responses[0]["result"]["agentInfo"]["name"], "grok-build")
+        self.assertIn("config", responses[2]["result"])
+        self.assertEqual(responses[3]["error"]["code"], -32601)
+        self.assertEqual(self.records("grok-agent-stdio.jsonl"), requests)
 
     def test_new_limit_replies_name_five_hours_without_a_reset(self):
         for provider in ("claude", "codex"):

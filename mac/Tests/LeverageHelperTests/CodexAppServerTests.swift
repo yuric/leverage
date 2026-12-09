@@ -82,6 +82,64 @@ struct CodexAppServerTests {
         ])
     }
 
+    @Test("an RPC error on account/usage/read still reports rate limits without token summary")
+    func usageErrorIsNonFatal() async throws {
+        let rig = try HelperRig()
+        let account = try makeAccount(rig, reply: "codex/usage-rate-limits-only.json")
+        let reading = try await CodexUsageReader().read(account)
+
+        #expect(reading.state == .ok)
+        #expect(reading.figures.map(\.label) == ["5-hour window", "Weekly window"])
+        #expect(try messages(rig).compactMap { $0["method"]?.stringValue } == [
+            "initialize", "initialized", "account/rateLimits/read", "account/usage/read",
+        ])
+    }
+
+    @Test("Codex parser handles rateLimitsByLimitId naming, disambiguation, clamping, missing summary, and figure cap")
+    func parserPerModelAndNilUsage() {
+        let rateLimits = """
+        {
+          "rateLimits": {
+            "limitId": "codex",
+            "primary": { "windowDurationMins": 300, "usedPercent": 20, "resetsAt": 1767243600 },
+            "secondary": { "windowDurationMins": 10080, "usedPercent": 10, "resetsAt": 1767830400 }
+          },
+          "rateLimitsByLimitId": {
+            "codex": { "limitId": "codex", "primary": { "windowDurationMins": 300, "usedPercent": 99 } },
+            "bucket_a": { "limitName": "Codex Spark", "primary": { "windowDurationMins": 300, "usedPercent": 115.4 } },
+            "bucket_b": {
+              "normalModelSlug": "gpt-5-mini",
+              "primary": { "windowDurationMins": 300, "usedPercent": 12.34 },
+              "secondary": { "windowDurationMins": 10080, "usedPercent": 45.67 }
+            },
+            "bucket_c": { "primary": { "windowDurationMins": 300, "usedPercent": 5 } },
+            "dup": { "limitId": "codex", "primary": { "windowDurationMins": 300, "usedPercent": 99 } }
+          }
+        }
+        """
+        let reading = CodexUsageParser.parse(rateLimits: Data(rateLimits.utf8), usage: nil)
+        #expect(reading.state == .ok)
+        #expect(reading.figures.map(\.label) == [
+            "5-hour window", "Weekly window", "Codex Spark", "gpt-5-mini (5h)", "gpt-5-mini (Weekly)", "bucket_c",
+        ])
+        #expect(reading.figures.map(\.window) == [.fiveHour, .weekly, .perModel, .perModel, .perModel, .perModel])
+        #expect(reading.figures.map(\.percentUsed) == [20, 10, 100, 12.3, 45.7, 5])
+
+        let noSummary = CodexUsageParser.parse(rateLimits: Data(rateLimits.utf8), usage: Data("{}".utf8))
+        #expect(noSummary == reading)
+
+        var buckets: [String: Any] = [:]
+        for idx in 0..<40 {
+            buckets[String(format: "m_%02d", idx)] = [
+                "limitName": "Model \(idx)",
+                "primary": ["windowDurationMins": 300, "usedPercent": 10],
+            ]
+        }
+        let many: [String: Any] = ["rateLimits": [:], "rateLimitsByLimitId": buckets]
+        let capped = CodexUsageParser.parse(rateLimits: try! JSONSerialization.data(withJSONObject: many), usage: nil)
+        #expect(capped.figures.count == 32)
+    }
+
     @Test("completed replies survive EOF, a shutdown error, or a server waiting after EOF",
           arguments: ["clean", "error", "wait", "truncated", "cancel"])
     func closesAndReaps(afterEOF: String) async throws {
