@@ -75,6 +75,16 @@ def quarantine(path):
     require(output('/usr/bin/xattr', '-p', key, path), 'Download quarantine is missing.')
 
 
+def clear_quarantine(path):
+    # Gatekeeper and notarization already passed on the quarantined bundle.
+    # Clear quarantine before launch so Launch Services does not prompt to open.
+    key = 'com.apple.quarantine'
+    run('/usr/bin/xattr', '-drs', key, path)
+    remaining = [line for line in output('/usr/bin/xattr', '-rs', path).splitlines()
+                 if line == key or line.endswith(f': {key}')]
+    require(not remaining, 'Download quarantine is still present before launch.')
+
+
 @contextmanager
 def mount(dmg):
     with tempfile.TemporaryDirectory(prefix='leverage-mount-') as folder:
@@ -182,8 +192,9 @@ def launch(app, support, build):
         # appears, after its release gate and native workspace startup succeed.
         mark = support / 'logs/app.log'
         deadline = time.monotonic() + 390
-        # A quarantined first launch runs from an App Translocation shadow.
-        # Accept it only once it is proven to be this installed candidate.
+        # Quarantine is cleared before launch so Launch Services runs
+        # executable directly; accept an App Translocation shadow only if
+        # macOS still creates one for this verified candidate.
         accepted = executable
         while time.monotonic() < deadline:
             pid, path = lock_process(support)
@@ -207,7 +218,7 @@ def launch(app, support, build):
                         'The running workspace does not match the hosted candidate.')
                 return
             time.sleep(2)
-        raise RuntimeError('CAIO did not show hosted sign-in. Check the CAIO GUI, ordinary Apple Open prompt, candidate record, and logs/native-workspace.log.')
+        raise RuntimeError('CAIO did not show hosted sign-in. Check the CAIO GUI, candidate record, and logs/native-workspace.log.')
     finally:
         stop_own_app(support, executable)
         wait_for_native_release(support)
@@ -235,7 +246,7 @@ def stage(path, build, source, expected):
         with mount(dmg) as mounted:
             run('ditto', '--rsrc', '--extattr', '--qtn', mounted, app)
         quarantine(app)
-        run('codesign', '--verify', '--deep', '--strict', '-R', requirement, app)
+        run('codesign', '--verify', '--deep', '--strict', '--check-notarization', '-R', f'{requirement} and notarized', app)
         run('/usr/sbin/spctl', '--assess', '--type', 'execute', app)
         with (app / 'Contents/Info.plist').open('rb') as info:
             props = plistlib.load(info)
@@ -247,6 +258,7 @@ def stage(path, build, source, expected):
         for name, binary in [('crane', app / 'Contents/MacOS/crane'),
                              ('NativeWorkspace', app / 'Contents/Helpers/Leverage Native Workspace.app/Contents/MacOS/NativeWorkspace')]:
             require(output('lipo', '-archs', binary) == 'arm64', f'{name} architecture mismatch.')
+        clear_quarantine(app)
         launch(app, Path(support), build)
         checked = docker_absent()
     return {'stage': 'hosted-sign-in', 'build_id': build, 'source_commit': source, 'gatekeeper': 'accepted',
