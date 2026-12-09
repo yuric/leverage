@@ -108,21 +108,21 @@ module Hosting
     # timeout. It is its own memo, so the default dependencies, whichever
     # was built first, never decide its wait.
     def guard_deps
-      @guard_deps ||= deps.dup.tap { |guard| guard.database = data_api(resume_wait: 0) }
+      @guard_deps ||= deps.dup.tap { |guard| guard.database = data_api(resume_wait: 0, config: guard.config) }
     end
 
     # The daily wake waits for a resume longer than one after a deeper
     # sleep has taken (Jobs::WAKE_WAIT), inside its function's timeout. Its
     # own memo, as the guard's.
     def wake_deps
-      @wake_deps ||= deps.dup.tap { |wake| wake.database = data_api(resume_wait: Jobs::WAKE_WAIT) }
+      @wake_deps ||= deps.dup.tap { |wake| wake.database = data_api(resume_wait: Jobs::WAKE_WAIT, config: wake.config) }
     end
 
     # A statement repeated for a resuming cluster is given only what is
     # left of the wait: a client with those connect and read timeouts,
     # never retried.
-    def data_api(resume_wait:)
-      return nil unless ENV["CLUSTER_ARN"]
+    def data_api(resume_wait:, config: Config.from_env)
+      return nil unless config.cluster_arn
 
       clients = Hash.new do |hash, (connect, read)|
         hash[[connect, read]] = ::Aws::RDSDataService::Client.new(region: REGION, http_open_timeout: connect,
@@ -130,7 +130,7 @@ module Hosting
                                                                   max_attempts: 1)
       end
       AwsAdapters::DataApi.new(
-        client: ::Aws::RDSDataService::Client.new(region: REGION), cluster_arn: ENV["CLUSTER_ARN"], secret_arn: ENV["CLUSTER_SECRET_ARN"],
+        client: ::Aws::RDSDataService::Client.new(region: REGION), cluster_arn: config.cluster_arn, secret_arn: config.cluster_secret_arn,
         resume_wait: resume_wait, client_for_timeout: ->(connect, read) { clients[[connect, read]] }
       )
     end
@@ -148,35 +148,35 @@ module Hosting
         Deps.new(
           config: config,
           store: Store.new(AwsAdapters::Dynamo.new(client: ::Aws::DynamoDB::Client.new(region: REGION), tables: {
-                                                     names: ENV["NAMES_TABLE"], records: ENV["RECORDS_TABLE"], figures: ENV["FIGURES_TABLE"]
+                                                     names: config.names_table, records: config.records_table, figures: config.figures_table
                                                    }, timed_client: AwsAdapters::Dynamo.timed_clients(region: REGION)),
                            # Every function that writes a name entry keeps the edge in step (EdgeSites).
-                           edge: ENV["EDGE_STORE_ARN"] && AwsAdapters::Edge.new(
-                             client: ::Aws::CloudFrontKeyValueStore::Client.new(region: REGION), arn: ENV["EDGE_STORE_ARN"]
+                           edge: config.edge_store_arn && AwsAdapters::Edge.new(
+                             client: ::Aws::CloudFrontKeyValueStore::Client.new(region: REGION), arn: config.edge_store_arn
                            ),
                            log: ->(line) { $stdout.puts(JSON.generate(line)) },
                            # The deployment: admission and the recount of
                            # the web app places follow the control
                            # function's revision (Generation,
                            # Store#initialize_web_places).
-                           build: ENV["CONTROL_FUNCTION_NAME"] &&
-                                  Generation.new(functions: functions, function_name: ENV["CONTROL_FUNCTION_NAME"])),
-          accounts: ENV["ACCOUNTS_URL"] && AccountsClient.new(
-            base_url: ENV["ACCOUNTS_URL"],
+                           build: config.control_function_name &&
+                                  Generation.new(functions: functions, function_name: config.control_function_name)),
+          accounts: config.accounts_url && AccountsClient.new(
+            base_url: config.accounts_url,
             identity: AwsAdapters::StsIdentity.new(credentials_provider: ::Aws::CredentialProviderChain.new.resolve)
           ),
           # The router needs no registry; elsewhere it is built on first use,
           # so a function that never uses it (the admin API) never waits on
           # STS for it.
-          registry: (Lazy.new { registry } unless timeouts),
+          registry: (Lazy.new { registry(config: config) } unless timeouts),
           functions: functions,
-          database: data_api(resume_wait: AwsAdapters::DataApi::RESUME_WAIT),
+          database: data_api(resume_wait: AwsAdapters::DataApi::RESUME_WAIT, config: config),
           signer: AwsAdapters::Signer.new(client: ::Aws::KMS::Client.new(region: REGION)),
-          sites: ENV["SITES_BUCKET"] && AwsAdapters::Sites.new(client: ::Aws::S3::Client.new(region: REGION), bucket: ENV["SITES_BUCKET"]),
-          logs: ENV["ROUTER_LOG_GROUP"] && AwsAdapters::Logs.new(client: ::Aws::CloudWatchLogs::Client.new(region: REGION),
-                                                                 log_group: ENV["ROUTER_LOG_GROUP"]),
-          metrics: ENV["CLUSTER_ID"] && AwsAdapters::Metrics.new(client: ::Aws::CloudWatch::Client.new(region: REGION),
-                                                                 cluster_id: ENV["CLUSTER_ID"]),
+          sites: config.sites_bucket && AwsAdapters::Sites.new(client: ::Aws::S3::Client.new(region: REGION), bucket: config.sites_bucket),
+          logs: config.router_log_group && AwsAdapters::Logs.new(client: ::Aws::CloudWatchLogs::Client.new(region: REGION),
+                                                                 log_group: config.router_log_group),
+          metrics: config.cluster_id && AwsAdapters::Metrics.new(client: ::Aws::CloudWatch::Client.new(region: REGION),
+                                                                 cluster_id: config.cluster_id),
           # One JSON line per call on standard output, which Lambda sends to
           # the function's log group (the router's is the figures' source).
           log: ->(line) { $stdout.puts(JSON.generate(line)) },
@@ -185,12 +185,12 @@ module Hosting
       end
     end
 
-    def registry
+    def registry(config: Config.from_env)
       sts = ::Aws::STS::Client.new(region: REGION)
       AwsAdapters::Registry.new(
         client: ::Aws::ECR::Client.new(region: REGION), sts: sts,
-        account_id: ENV["APPS_ACCOUNT_ID"] || sts.get_caller_identity.account, region: REGION,
-        push_role_arn: ENV["PUSH_ROLE_ARN"],
+        account_id: config.apps_account_id || sts.get_caller_identity.account, region: REGION,
+        push_role_arn: config.push_role_arn,
         ecr_for_credentials: lambda { |session|
           ::Aws::ECR::Client.new(region: REGION, credentials: ::Aws::Credentials.new(
             session.access_key_id, session.secret_access_key, session.session_token

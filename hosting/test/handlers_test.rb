@@ -109,4 +109,30 @@ class HandlersTest < Minitest::Test
     assert_equal "leverage-hosting-control", store.build.function_name
     assert_same Hosting::Handlers.deps.functions, store.build.functions
   end
+
+  def test_config_from_env_centralizes_handler_runtime_wiring
+    config = Hosting::Config.from_env(
+      "CLUSTER_ARN" => "arn:aws:rds:us-east-1:123456789012:cluster:made-up",
+      "CLUSTER_SECRET_ARN" => "arn:aws:secretsmanager:us-east-1:123456789012:secret:made-up",
+      "NAMES_TABLE" => "names-tbl",
+      "RECORDS_TABLE" => "records-tbl",
+      "FIGURES_TABLE" => "figures-tbl",
+      "EDGE_STORE_ARN" => "arn:aws:cloudfront::123456789012:key-value-store/made-up",
+      "CONTROL_FUNCTION_NAME" => "leverage-hosting-control",
+      "SITES_BUCKET" => "sites-bkt",
+      "ROUTER_LOG_GROUP" => "/aws/lambda/router",
+      "CLUSTER_ID" => "cluster-1",
+      "APPS_ACCOUNT_ID" => "123456789012",
+      "PUSH_ROLE_ARN" => "arn:aws:iam::123456789012:role/push"
+    )
+    assert_equal "names-tbl", config.names_table
+    assert_equal "records-tbl", config.records_table
+    assert_equal "figures-tbl", config.figures_table
+    assert_equal "sites-bkt", config.sites_bucket
+    assert_equal "/aws/lambda/router", config.router_log_group
+    assert_equal "cluster-1", config.cluster_id
+    assert_equal "123456789012", config.apps_account_id
+    assert_equal "arn:aws:iam::123456789012:role/push", config.push_role_arn
+    assert_equal "leverage-hosting-control", config.control_function_name
+  end
 end

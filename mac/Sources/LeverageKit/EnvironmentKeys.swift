@@ -98,6 +98,8 @@ public enum EnvironmentKeys {
     /// `off` keeps the app from asking for or posting a notification. Set
     /// by the smoke run and by nothing else (plan HM-27).
     public static let notifications = "LEVERAGE_NOTIFICATIONS"
+    /// `off` disables the bundled source update check on startup.
+    public static let updateCheck = "LEVERAGE_UPDATE_CHECK"
 
     // Read by `LeverageRunner eval` and `scripts/eval_rule.sh`, and by nothing
     // else (plan section 2.4).

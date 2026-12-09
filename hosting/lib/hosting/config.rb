@@ -6,6 +6,9 @@ module Hosting
     :app_role_arn, :app_subnet_ids, :app_security_group_id, :cluster_endpoint,
     :receipt_keys, :accounts_web_role_arn, :accounts_worker_role_arn, :hosting_token_keys, :web_app_places,
     :renames_enabled,
+    :cluster_arn, :cluster_secret_arn, :names_table, :records_table, :figures_table,
+    :edge_store_arn, :control_function_name, :sites_bucket, :router_log_group,
+    :cluster_id, :apps_account_id, :push_role_arn,
     keyword_init: true
   ) do
 
@@ -32,7 +35,19 @@ module Hosting
         # Renaming (HA-28) stays dark until this is "true": both rename
         # calls answer 404 until then, so the service can be released
         # before the Mac and the admin page offer Rename.
-        renames_enabled: env["RENAMES_ENABLED"] == "true"
+        renames_enabled: env["RENAMES_ENABLED"] == "true",
+        cluster_arn: env["CLUSTER_ARN"],
+        cluster_secret_arn: env["CLUSTER_SECRET_ARN"],
+        names_table: env["NAMES_TABLE"],
+        records_table: env["RECORDS_TABLE"],
+        figures_table: env["FIGURES_TABLE"],
+        edge_store_arn: env["EDGE_STORE_ARN"],
+        control_function_name: env["CONTROL_FUNCTION_NAME"],
+        sites_bucket: env["SITES_BUCKET"],
+        router_log_group: env["ROUTER_LOG_GROUP"],
+        cluster_id: env["CLUSTER_ID"],
+        apps_account_id: env["APPS_ACCOUNT_ID"],
+        push_role_arn: env["PUSH_ROLE_ARN"]
       )
     end
 

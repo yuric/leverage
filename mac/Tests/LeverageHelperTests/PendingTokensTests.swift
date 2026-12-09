@@ -123,4 +123,46 @@ private struct PendingTokenTestClock: Sendable {
             try Task.checkCancellation()
         })
     }
+
+    func pendingSignInCodes() -> PendingSignInCodes {
+        PendingSignInCodes(now: { start + elapsed.value }, sleep: { deadline in
+            _ = deadlines.update { $0.insert(deadline) }
+            while !canWake.value || start + elapsed.value < deadline {
+                try await Task.sleep(for: .milliseconds(1))
+            }
+            try Task.checkCancellation()
+        })
+    }
+}
+
+@Suite("Pending sign-in codes", .timeLimit(.minutes(Patience.minutes(1))))
+struct PendingSignInCodesTests {
+    private let credentialID = UUID()
+
+    @Test("delivers an early sign-in code within its 30s lifetime and expires past it")
+    func earlyArrivalAndExpiry() async throws {
+        let clock = PendingTokenTestClock()
+        let codes = clock.pendingSignInCodes()
+
+        await codes.insert("4/0A-valid-code-value", credentialID: credentialID)
+        let received = await codes.take(credentialID: credentialID, atMost: .seconds(5))
+        #expect(String(decoding: try #require(received).takeData(), as: UTF8.self) == "4/0A-valid-code-value")
+
+        await codes.insert("4/0A-stale-code-value", credentialID: credentialID)
+        try #require(await eventually { clock.scheduled(after: .seconds(30)) })
+        clock.canWake.value = false
+        clock.advance(by: .seconds(30))
+        let expiredTask = Task { await codes.take(credentialID: credentialID, atMost: .seconds(5)) }
+        defer { expiredTask.cancel() }
+        try #require(await eventually { clock.scheduled(after: .seconds(35)) })
+        clock.advance(by: .seconds(5))
+        clock.canWake.value = true
+        #expect(await expiredTask.value == nil)
+    }
+
+    @Test("zero-duration take returns nil immediately")
+    func zeroDurationTake() async {
+        let codes = PendingSignInCodes()
+        #expect(await codes.take(credentialID: credentialID, atMost: .zero) == nil)
+    }
 }

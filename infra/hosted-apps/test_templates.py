@@ -2473,8 +2473,11 @@ class WebAppPlacesCapTest(unittest.TestCase):
                 # No artifact follows its own key (ADR 0035, item 9).
                 self.assertNotIn("SERVICE_BUILD", environment)
         handlers = (self.LIB.parent.parent / "handlers.rb").read_text()
-        self.assertIn('ENV["CONTROL_FUNCTION_NAME"]', handlers)
+        config = (self.LIB / "config.rb").read_text()
+        self.assertIn('env["CONTROL_FUNCTION_NAME"]', config)
+        self.assertIn("config.control_function_name", handlers)
         self.assertNotIn('ENV["SERVICE_BUILD"]', handlers)
+        self.assertNotIn('env["SERVICE_BUILD"]', config)
         readme = (HERE / "README.md").read_text()
         rollback = readme[readme.index("## Rollback and teardown"):]
         rollback = " ".join(rollback[:rollback.index("\n- Stateful")].split())

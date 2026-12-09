@@ -1,6 +1,6 @@
 <h1>Your Leverage account</h1>
 <p>Signed in as <strong><%= @user.email_address %></strong>.</p>
-<% if ENV["LEVERAGE_PUBLIC_DOWNLOAD_ENABLED"] == "true" %>
+<% if @public_download_enabled %>
   <p><a href="https://ageoflever.com/download/mac">Download for Mac (Apple Silicon)</a></p>
   <p><a href="https://ageoflever.com/">Mac requirements and installation instructions</a></p>
 <% else %>

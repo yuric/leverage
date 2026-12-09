@@ -42,40 +42,7 @@ final class SignInCode: HidesToken, @unchecked Sendable {
 actor PendingSignInCodes: HidesToken {
     private static let earlyArrivalLifetime: Duration = .seconds(30)
 
-    private enum Payload: Sendable {
-        case code(SignInCode)
-        case waiter(CheckedContinuation<SignInCode?, Never>)
-
-        func clear() {
-            switch self {
-            case .code(let code):
-                code.zero()
-            case .waiter(let continuation):
-                continuation.resume(returning: nil)
-            }
-        }
-    }
-
-    private struct Slot: Sendable {
-        let id: UUID
-        let deadline: ContinuousClock.Instant
-        let payload: Payload
-        let timer: Task<Void, Never>
-
-        func finish(returning code: SignInCode? = nil) {
-            timer.cancel()
-            switch payload {
-            case .code(let stored):
-                if code == nil { stored.zero() }
-            case .waiter(let continuation):
-                continuation.resume(returning: code)
-            }
-        }
-    }
-
-    private let now: @Sendable () -> ContinuousClock.Instant
-    private let sleep: @Sendable (ContinuousClock.Instant) async throws -> Void
-    private var slots: [UUID: Slot] = [:]
+    private let rendezvous: PendingRendezvous<SignInCode>
 
     nonisolated var fieldsWithoutToken: [(String, String)] { [] }
 
@@ -85,83 +52,19 @@ actor PendingSignInCodes: HidesToken {
             try await ContinuousClock().sleep(until: $0)
         }
     ) {
-        self.now = now
-        self.sleep = sleep
+        rendezvous = PendingRendezvous(now: now, sleep: sleep, onDiscard: { $0.zero() })
     }
 
-    deinit {
-        for slot in slots.values { slot.finish() }
-    }
-
-    func insert(_ rawCode: String, credentialID: UUID) {
+    func insert(_ rawCode: String, credentialID: UUID) async {
         guard let code = SignInCode(rawCode) else { return }
-        let receivedAt = now()
-        if let slot = slots.removeValue(forKey: credentialID) {
-            if case .waiter = slot.payload, receivedAt < slot.deadline {
-                slot.finish(returning: code)
-                return
-            }
-            slot.finish()
-        }
-        schedule(.code(code), credentialID: credentialID, id: UUID(),
-                 deadline: receivedAt + Self.earlyArrivalLifetime)
+        await rendezvous.insert(code, credentialID: credentialID, lifetime: Self.earlyArrivalLifetime)
     }
 
     func take(credentialID: UUID, atMost: Duration) async -> SignInCode? {
-        guard atMost > .zero else { return nil }
-        let waiterID = UUID()
-        return await withTaskCancellationHandler {
-            let code: SignInCode? = await withCheckedContinuation { continuation in
-                guard !Task.isCancelled else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                let startedAt = now()
-                if let slot = slots[credentialID] {
-                    guard case .code(let buffered) = slot.payload else {
-                        continuation.resume(returning: nil)
-                        return
-                    }
-                    _ = slots.removeValue(forKey: credentialID)
-                    slot.timer.cancel()
-                    if startedAt < slot.deadline {
-                        continuation.resume(returning: buffered)
-                        return
-                    }
-                    buffered.zero()
-                }
-                schedule(.waiter(continuation), credentialID: credentialID, id: waiterID,
-                         deadline: startedAt + atMost)
-            }
-            if Task.isCancelled {
-                code?.zero()
-                return nil
-            }
-            return code
-        } onCancel: {
-            Task { await self.discard(credentialID: credentialID, ifCurrent: waiterID) }
-        }
+        await rendezvous.take(credentialID: credentialID, atMost: atMost)
     }
 
-    func discard(credentialID: UUID) {
-        slots.removeValue(forKey: credentialID)?.finish()
-    }
-
-    private func schedule(_ payload: Payload, credentialID: UUID, id: UUID, deadline: ContinuousClock.Instant) {
-        let timer = Task.detached { [weak self, sleep] in
-            do {
-                try await sleep(deadline)
-                try Task.checkCancellation()
-            } catch {
-                return
-            }
-            await self?.discard(credentialID: credentialID, ifCurrent: id)
-        }
-        slots[credentialID] = Slot(id: id, deadline: deadline, payload: payload, timer: timer)
-    }
-
-    private func discard(credentialID: UUID, ifCurrent id: UUID) {
-        guard slots[credentialID]?.id == id else { return }
-        discard(credentialID: credentialID)
+    func discard(credentialID: UUID) async {
+        await rendezvous.discard(credentialID: credentialID)
     }
 }
