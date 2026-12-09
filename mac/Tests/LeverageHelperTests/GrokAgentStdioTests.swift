@@ -116,6 +116,43 @@ struct GrokAgentStdioTests {
         #expect(await eventually { !isAlive(pids[1]) })
     }
 
+    @Test("accountFacts cancels cleanly during _x.ai/auth/info without sending _x.ai/billing")
+    func accountFactsCancelsCleanly() async throws {
+        let rig = try HelperRig()
+        let account = try makeAccount(rig)
+        let standIn = """
+            #!/usr/bin/env python3
+            import json, pathlib, sys, time
+
+            for line in sys.stdin:
+                call = json.loads(line)
+                method = call["method"]
+                pathlib.Path("seen.jsonl").open("a").write(method + "\\n")
+                if method == "initialize":
+                    print(json.dumps({"jsonrpc": "2.0", "id": call["id"], "result": {"defaultAuthMethodId": "oauth"}}), flush=True)
+                elif method == "_x.ai/auth/info":
+                    pathlib.Path("waiting-auth").touch()
+                    time.sleep(30)
+            """
+        let tool = rig.tools.tool("grok")
+        try Data(standIn.utf8).write(to: tool, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+
+        let work = account.workingDirectory
+        let task = Task { await GrokAgentStdio.accountFacts(account) }
+        defer { task.cancel() }
+        try #require(await eventually(within: 30) {
+            FileManager.default.fileExists(atPath: work.appendingPathComponent("waiting-auth").path)
+        })
+        task.cancel()
+        let result = await task.value
+        #expect(result == nil)
+        let seen = try String(contentsOf: work.appendingPathComponent("seen.jsonl"), encoding: .utf8)
+            .split(separator: "\n")
+            .map(String.init)
+        #expect(seen == ["initialize", "_x.ai/auth/info"])
+    }
+
     private func messages(_ rig: HelperRig) throws -> [JSONValue] {
         let file = rig.tools.state.appendingPathComponent("grok-agent-stdio.jsonl")
         guard FileManager.default.fileExists(atPath: file.path) else { return [] }

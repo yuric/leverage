@@ -44,9 +44,9 @@ enum GrokAgentStdio {
             guard try await initialize(child: child, deadline: account.deadline) == .authenticated else {
                 return AccountResult(authInfo: nil, billing: nil)
             }
-            let authLine = try? await sendRequest(
+            let authLine = try await sendRequest(
                 .authInfo, id: 2, params: .object([:]), child: child, deadline: account.deadline)
-            let billingLine = try? await sendRequest(
+            let billingLine = try await sendRequest(
                 .billing, id: 3, params: .object([:]), child: child, deadline: account.deadline)
             return AccountResult(
                 authInfo: authLine.flatMap(resultData),

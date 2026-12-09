@@ -197,4 +197,29 @@ struct ClaudeUsageParserTests {
         #expect(!isAlive(pids[0]))
         #expect(await eventually { !isAlive(pids[1]) })
     }
+
+    @Test("early exit with signed-out error before stdin write still reports signedOut")
+    func earlyExitSignedOut() async throws {
+        let rig = try HelperRig()
+        let folder = try rig.folders.createFresh(for: UUID())
+        let work = try rig.folder.folder("reads")
+        let entry = try #require(ProviderCatalog.entry(for: "claude"))
+        let toolURL = rig.tools.tool("claude")
+        let script = """
+            #!/bin/sh
+            printf 'Not logged in\\n' >&2
+            exit 1
+            """
+        try Data(script.utf8).write(to: toolURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: toolURL.path)
+
+        let located = LocatedTool(path: toolURL.path, version: "2.1.340")
+        let locator = ToolLocator(settings: rig.settings, timings: fastTimings)
+        let account = ReaderAccount(
+            entry: entry, tool: located, accountFolder: folder,
+            environment: locator.toolEnvironment(entry, toolPath: located.path, accountFolder: folder),
+            workingDirectory: work, deadline: ContinuousClock.now + fastTimings.commandLimit)
+        let reading = try await ClaudeUsageReader().read(account)
+        #expect(reading == UsageReading(state: .signedOut))
+    }
 }

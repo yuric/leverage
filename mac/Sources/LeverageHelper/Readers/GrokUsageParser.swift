@@ -71,18 +71,16 @@ enum GrokUsageParser {
     private static func parsePeriodEnd(
         currentPeriod: [String: JSONValue]?, config: [String: JSONValue]
     ) -> Date? {
-        if let rawEnd = currentPeriod?["end"], rawEnd != .null {
-            guard let text = rawEnd.stringValue else { return nil }
+        if let text = currentPeriod?["end"]?.stringValue {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                return UsageParsing.parseISO8601(trimmed)
+            if !trimmed.isEmpty, let date = UsageParsing.parseISO8601(trimmed) {
+                return date
             }
         }
-        if let rawBillingEnd = config["billingPeriodEnd"], rawBillingEnd != .null {
-            guard let text = rawBillingEnd.stringValue else { return nil }
+        if let text = config["billingPeriodEnd"]?.stringValue {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                return UsageParsing.parseISO8601(trimmed)
+            if !trimmed.isEmpty, let date = UsageParsing.parseISO8601(trimmed) {
+                return date
             }
         }
         return nil

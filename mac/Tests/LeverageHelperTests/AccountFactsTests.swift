@@ -108,8 +108,12 @@ struct AccountFactsTests {
 
         #expect(result.outcome == .finished)
         let calls = try rig.tools.calls()
-        #expect(calls.filter { $0.argv == ["agent", "stdio"] }.count == (known ? 1 : 0))
+        let stdioCalls = calls.filter { $0.argv == ["agent", "stdio"] }
+        #expect(stdioCalls.count == (known ? 1 : 0))
         if known {
+            let cwd = try #require(stdioCalls.first?.cwd)
+            #expect(cwd != rig.settings.supportFolder.path)
+            #expect(!FileManager.default.fileExists(atPath: cwd))
             #expect(result.plan == "standin-grok-plan")
             #expect(result.accountEmail == StandIns.statusEmail)
             #expect(!log.text.contains(StandIns.statusEmail))
@@ -141,6 +145,46 @@ struct AccountFactsTests {
             billing: Data(#"{"subscription_tier":""}"#.utf8))
         #expect(empty.plan == nil)
         #expect(empty.email == nil)
+    }
+
+    @Test("plan and email reject or redact NUL bytes, newlines, ANSI escapes, home paths, and tokens")
+    func sanitizesPlanAndEmail() {
+        let withControl = AccountFacts.claudeStatus(Data("""
+            {"loggedIn":true,"subscriptionType":"m\\u0000ax\\npro\\u001b[31m","email":"person@example.invalid\\u0000"}
+            """.utf8))
+        #expect(withControl.plan == "max pro")
+        #expect(withControl.email == nil)
+
+        let newlineEmail = AccountFacts.claudeStatus(Data("""
+            {"loggedIn":true,"subscriptionType":"pro","email":"person@example.invalid\\n"}
+            """.utf8))
+        #expect(newlineEmail.plan == "pro")
+        #expect(newlineEmail.email == nil)
+
+        let whitespaceEmail = AccountFacts.grokFacts(
+            authInfo: Data(#"{"email":"person name@example.invalid"}"#.utf8),
+            billing: Data(#"{"subscription_tier":"Free"}"#.utf8))
+        #expect(whitespaceEmail.plan == "Free")
+        #expect(whitespaceEmail.email == nil)
+
+        let claudeKey = "sk-" + String(repeating: "Z", count: 19) + "1"
+        let secretPlan = AccountFacts.claudeStatus(Data("""
+            {"loggedIn":true,"subscriptionType":"/Users/made-up/max \(claudeKey)","email":"owner@example.invalid"}
+            """.utf8))
+        #expect(secretPlan.plan == "/Users/[removed]/max [removed]")
+        #expect(secretPlan.email == "owner@example.invalid")
+
+        let grokKey = "xai-" + String(repeating: "Z", count: 19) + "1"
+        let tokenInEmail = AccountFacts.grokFacts(
+            authInfo: Data(#"{"email":"\#(grokKey)"}"#.utf8),
+            billing: Data(#"{"subscription_tier":"x-api-key: secret123"}"#.utf8))
+        #expect(tokenInEmail.plan == "x-api-key: [removed]")
+        #expect(tokenInEmail.email == "[removed]")
+
+        let homePathEmail = AccountFacts.grokFacts(
+            authInfo: Data(#"{"email":"/Users/made-up/account"}"#.utf8),
+            billing: nil)
+        #expect(homePathEmail.email == "/Users/[removed]/account")
     }
 
     @Test("Claude status drops oversized fields independently and ignores signed-out replies")

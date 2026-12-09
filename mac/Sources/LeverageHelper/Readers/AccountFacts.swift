@@ -70,7 +70,35 @@ struct AccountFacts: Sendable {
 
     private static func fields(plan: JSONValue?, email: JSONValue?) -> Result {
         Result(
-            plan: plan?.stringValue.flatMap { !$0.isEmpty && $0.unicodeScalars.count <= 40 ? $0 : nil },
-            email: email?.stringValue.flatMap { !$0.isEmpty && $0.unicodeScalars.count <= 254 ? $0 : nil })
+            plan: plan?.stringValue.flatMap(cleanPlan),
+            email: email?.stringValue.flatMap(cleanEmail))
+    }
+
+    private static func cleanPlan(_ raw: String) -> String? {
+        let bounded = raw.unicodeScalars.count > 24_000
+            ? String(raw.unicodeScalars.prefix(24_000))
+            : raw
+        let preStripped = Redaction.strippingControlCharacters(bounded, preservingNewlines: true)
+        let redacted = Redaction.redactSensitiveText(preStripped, includeEmails: true)
+        let collapsed = Redaction.strippingControlCharacters(redacted, preservingNewlines: false)
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !collapsed.isEmpty, collapsed.unicodeScalars.count <= 40 else { return nil }
+        return collapsed
+    }
+
+    private static func cleanEmail(_ raw: String) -> String? {
+        guard !raw.isEmpty, raw.unicodeScalars.count <= 24_000,
+              !raw.unicodeScalars.contains(where: {
+                  CharacterSet.controlCharacters.contains($0) || CharacterSet.whitespacesAndNewlines.contains($0)
+              })
+        else { return nil }
+        let cleaned = Redaction.redactSensitiveText(raw, includeEmails: false)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, cleaned.unicodeScalars.count <= 254,
+              !cleaned.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) })
+        else { return nil }
+        return cleaned
     }
 }

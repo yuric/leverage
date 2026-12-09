@@ -27,18 +27,29 @@ enum UsageParsing {
         return min(100.0, (raw * 10.0).rounded() / 10.0)
     }
 
-    /// Redacts sensitive tokens/emails, replaces control characters, trims whitespace,
-    /// and bounds the result to `maxScalars` Unicode scalars.
+    /// Redacts secrets, emails, sensitive headers, and home paths, strips control
+    /// characters, collapses whitespace, and bounds output and fallback to
+    /// `maxScalars` Unicode scalars.
     static func sanitizeLabel(_ raw: String, fallback: String? = nil, maxScalars: Int = maxLabelScalars) -> String? {
-        guard maxScalars > 0 else { return fallback }
-        let flat = raw.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) ? " " : String($0) }.joined()
-        let redacted = Redaction.redact(flat)
+        guard maxScalars > 0 else { return nil }
+        let clampedFallback = fallback.flatMap { clampScalars($0, maxScalars: maxScalars) }
+        let boundedRaw = raw.unicodeScalars.count > 24_000
+            ? String(raw.unicodeScalars.prefix(24_000))
+            : raw
+        let preStripped = Redaction.strippingControlCharacters(boundedRaw, preservingNewlines: true)
+        let redacted = Redaction.redactSensitiveText(preStripped, includeEmails: true)
+        let flat = Redaction.strippingControlCharacters(redacted, preservingNewlines: false)
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
-        guard !redacted.isEmpty else { return fallback }
-        let bounded = String(redacted.unicodeScalars.prefix(maxScalars))
+        return clampScalars(flat, maxScalars: maxScalars) ?? clampedFallback
+    }
+
+    private static func clampScalars(_ text: String, maxScalars: Int) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, maxScalars > 0 else { return nil }
+        let bounded = String(trimmed.unicodeScalars.prefix(maxScalars))
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return bounded.isEmpty ? fallback : bounded
+        return bounded.isEmpty ? nil : bounded
     }
 
     /// Builds `"<base> (<tag>)"` while guaranteeing the combined string stays within `maxLabelScalars`.

@@ -143,10 +143,17 @@ struct AddChecks: Sendable {
         }
         await run.pass(.testPrompt)
         if mode != .signInAgain, !Task.isCancelled {
-            run.facts = await facts.read(ReaderAccount(
-                entry: entry, tool: tool, accountFolder: folder,
-                environment: locator.toolEnvironment(entry, toolPath: tool.path, accountFolder: folder),
-                workingDirectory: settings.supportFolder, deadline: ContinuousClock.now + timings.commandLimit))
+            let work = settings.supportFolder.appendingPathComponent("reads", isDirectory: true)
+                .appendingPathComponent(UUID().contractString, isDirectory: true)
+            let files = FileManager.default
+            if (try? files.createDirectory(
+                at: work, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil {
+                defer { try? files.removeItem(at: work) }
+                run.facts = await facts.read(ReaderAccount(
+                    entry: entry, tool: tool, accountFolder: folder,
+                    environment: locator.toolEnvironment(entry, toolPath: tool.path, accountFolder: folder),
+                    workingDirectory: work, deadline: ContinuousClock.now + timings.commandLimit))
+            }
         }
         return run.result(.finished)
     }
@@ -262,7 +269,7 @@ struct CheckRun {
     func result(_ outcome: HelperRequestOutcome) -> HelperRequestResult {
         HelperRequestResult(
             outcome: outcome, checks: checks, toolVersion: toolVersion,
-            plan: facts.plan.flatMap { $0.count <= 40 ? $0 : nil },
-            accountEmail: facts.email.flatMap { $0.count <= 254 ? $0 : nil })
+            plan: facts.plan.flatMap { $0.unicodeScalars.count <= 40 ? $0 : nil },
+            accountEmail: facts.email.flatMap { $0.unicodeScalars.count <= 254 ? $0 : nil })
     }
 }

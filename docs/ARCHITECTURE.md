@@ -1527,6 +1527,7 @@ own default.
 
 The catalog distinguishes tool help, vendor documentation, generated
 protocol schema, a recorded developer probe and facts stated in the PRD.
+All nine contract entries remain provisional.
 
 | Provider | Source and evidence | Shipped reader |
 | --- | --- | --- |

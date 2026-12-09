@@ -60,7 +60,7 @@ struct CredentialRowTests {
 
     @Test("unavailable distinguishes a reader missing, a version mismatch and a temporary failure")
     func unavailable() {
-        #expect(row(provider: .gemini, reading: .unavailable).readingLine ==
+        #expect(row(provider: .gemini, reading: .unavailable, testedVersions: []).readingLine ==
                 "Unavailable. Leverage does not read usage for Gemini yet.")
         #expect(row(reading: .unavailable, version: "codex 9.8.7 (built)", testedVersions: ["v0.1.2"]).readingLine ==
                 "Unavailable. Leverage has not been checked with Codex 9.8.7 yet.")

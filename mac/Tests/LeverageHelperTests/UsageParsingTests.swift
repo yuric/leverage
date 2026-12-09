@@ -75,5 +75,24 @@ struct UsageParsingTests {
         let tagged = UsageParsing.taggedLabel(base: String(repeating: "a", count: 90), tag: "Weekly", fallback: "Quota")
         #expect(tagged.hasSuffix(" (Weekly)"))
         #expect(tagged.unicodeScalars.count <= 80)
+
+        let homePath = UsageParsing.sanitizeLabel("Model /Users/made-up/work and /home/someone/proj", fallback: "Fallback")
+        #expect(homePath == "Model /Users/[removed]/work and /home/[removed]/proj")
+
+        let headers = UsageParsing.sanitizeLabel("x-api-key: rawSecret123 cookie: sid=abc", fallback: "Fallback")
+        #expect(headers != nil)
+        #expect(!headers!.contains("rawSecret123"))
+        #expect(!headers!.contains("sid=abc"))
+
+        let ansiAndNul = UsageParsing.sanitizeLabel("\u{001B}[31mSon\0net\u{001B}[0m", fallback: "Fallback")
+        #expect(ansiAndNul == "Sonnet")
+
+        let huge = String(repeating: "a", count: 30_000) + " tail"
+        let boundedHuge = UsageParsing.sanitizeLabel(huge, fallback: "Fallback")
+        #expect(boundedHuge?.unicodeScalars.count == 80)
+
+        let hugeFallback = UsageParsing.sanitizeLabel("", fallback: String(repeating: "f", count: 100), maxScalars: 20)
+        #expect(hugeFallback?.unicodeScalars.count == 20)
+        #expect(UsageParsing.sanitizeLabel("", fallback: "Fallback", maxScalars: 0) == nil)
     }
 }

@@ -324,6 +324,54 @@ public enum Redaction {
         return result
     }
 
+    private static let ansiCSIRule = Rule(#"\x{1B}\[[0-9;?]*[ -/]*[@-~]"#, "")
+
+    /// Strips ANSI CSI escape sequences and `\0` bytes, replacing remaining
+    /// control characters (optionally preserving `\n` as a line delimiter)
+    /// with `replacement`.
+    public static func strippingControlCharacters(
+        _ text: String, preservingNewlines: Bool = false, replacement: String = " "
+    ) -> String {
+        let noCSI = apply(ansiCSIRule, to: text, template: "")
+        var output = ""
+        output.reserveCapacity(noCSI.count)
+        for scalar in noCSI.unicodeScalars {
+            if scalar == "\0" { continue }
+            if preservingNewlines, scalar == "\n" {
+                output.unicodeScalars.append(scalar)
+            } else if CharacterSet.controlCharacters.contains(scalar) {
+                output += replacement
+            } else {
+                output.unicodeScalars.append(scalar)
+            }
+        }
+        return output
+    }
+
+    /// `text` bounded to `24_000` scalars, stripped of `\0`, tokens,
+    /// cookie/API-key headers, local home paths, and optionally emails.
+    public static func redactSensitiveText(
+        _ text: String, removing secrets: [String] = [], includeEmails: Bool = true
+    ) -> String {
+        let bounded = text.unicodeScalars.count > 24_000
+            ? String(text.unicodeScalars.prefix(24_000))
+            : text
+        var result = bounded.replacingOccurrences(of: "\0", with: "")
+        for secret in secrets where !secret.isEmpty {
+            result = result.replacingOccurrences(of: secret, with: "[removed]")
+        }
+        for rule in tokenRules {
+            result = apply(rule, to: result, template: (rule.keptBeforeMark ?? "") + "[removed]")
+        }
+        if includeEmails {
+            result = redactingEmails(in: result)
+        }
+        for rule in detailHeaderRules {
+            result = apply(rule, to: result, template: rule.template)
+        }
+        return apply(homePathRule, to: result, template: homePathRule.template)
+    }
+
     /// `text` sanitized for optional display on a failed post-sign-in
     /// credential check: bounded to a prefix window first so huge outputs do
     /// not split redaction or stall matching, stripped of NUL bytes, passed
@@ -333,15 +381,7 @@ public enum Redaction {
         _ text: String, removing secrets: [String] = [], maximumScalars: Int = 1000
     ) -> String? {
         guard maximumScalars > 0 else { return nil }
-        let bounded = text.unicodeScalars.count > 24_000
-            ? String(text.unicodeScalars.prefix(24_000))
-            : text
-        var result = bounded.replacingOccurrences(of: "\0", with: "")
-        result = redact(result, removing: secrets)
-        for rule in detailHeaderRules {
-            result = apply(rule, to: result, template: rule.template)
-        }
-        result = apply(homePathRule, to: result, template: homePathRule.template)
+        let result = redactSensitiveText(text, removing: secrets, includeEmails: true)
         let trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let scalars = trimmed.unicodeScalars

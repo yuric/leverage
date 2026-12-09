@@ -88,5 +88,18 @@ struct GrokUsageParserTests {
 
         let negative = #"{"config":{"creditUsagePercent":-5,"onDemandCap":{"val":0},"prepaidBalance":{"val":0}}}"#
         #expect(GrokUsageParser.parse(Data(negative.utf8)) == UsageReading(state: .unavailable))
+
+        let fallbackEnd = """
+        {
+          "config": {
+            "currentPeriod": { "type": "USAGE_PERIOD_TYPE_WEEKLY", "end": "not-a-date" },
+            "billingPeriodEnd": "2026-12-14T10:30:34.740197+00:00"
+          },
+          "subscription_tier": "Free"
+        }
+        """
+        let reading = GrokUsageParser.parse(Data(fallbackEnd.utf8))
+        #expect(reading.state == .ok)
+        #expect(reading.figures.first?.resetAt == UsageParsing.parseISO8601("2026-12-14T10:30:34.740197+00:00"))
     }
 }

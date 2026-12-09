@@ -30,7 +30,15 @@ struct ClaudeUsageReader: UsageReader {
 
         return await withTaskCancellationHandler {
             do {
-                try await child.writeLine(Self.requestLine)
+                do {
+                    try await child.writeLine(Self.requestLine)
+                } catch {
+                    if error is CancellationError || Task.isCancelled || ContinuousClock.now >= account.deadline {
+                        throw error
+                    }
+                    // The child may have exited immediately with an auth error before reading stdin.
+                    child.closeInput()
+                }
                 var matchedLine: Data?
                 var fallbackLines: [Data] = []
                 var lineCount = 0
