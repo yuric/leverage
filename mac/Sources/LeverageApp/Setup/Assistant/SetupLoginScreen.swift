@@ -190,32 +190,34 @@ private struct SignInChecks: View {
                 .font(.system(size: Tokens.FontSize.small, weight: .semibold))
                 .foregroundStyle(Tokens.Palette.text2)
             AssistantList(items: attempt.checks, label: SetupAssistantCopy.checking.filled(["login": login])) { line in
-                HStack(alignment: .top, spacing: 10) {
-                    CheckMark(state: line.state)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(line.text)
-                            .font(.system(size: Tokens.FontSize.body))
-                        if line.check == .signedIn, let note = attempt.signInNote {
-                            AssistantMuted(text: note)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 10) {
+                        CheckMark(state: line.state)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(line.text)
+                                .font(.system(size: Tokens.FontSize.body))
+                            if line.check == .signedIn, let note = attempt.signInNote {
+                                AssistantMuted(text: note)
+                            }
                         }
-                        if line.check == .signedIn, attempt.showsSignInCodeInput {
-                            SignInCodeEntryView(
-                                code: $attempt.signInCodeInput,
-                                canSubmit: attempt.canSubmitSignInCode,
-                                error: attempt.signInCodeFailure,
-                                onSubmit: { Task { await attempt.submitSignInCode() } },
-                                onDisappearDiscard: { attempt.discardSignInCodeInput() }
-                            )
-                        }
+                        Spacer(minLength: 0)
+                        Text(stateWord(line.state))
+                            .font(.system(size: Tokens.FontSize.small, weight: .semibold))
+                            .foregroundStyle(Tokens.Palette.text2)
                     }
-                    Spacer(minLength: 0)
-                    Text(stateWord(line.state))
-                        .font(.system(size: Tokens.FontSize.small, weight: .semibold))
-                        .foregroundStyle(Tokens.Palette.text2)
+                    .accessibilityElement(children: .combine)
+                    if line.check == .signedIn, attempt.showsSignInCodeInput {
+                        SignInCodeEntryView(
+                            code: $attempt.signInCodeInput,
+                            canSubmit: attempt.canSubmitSignInCode,
+                            error: attempt.signInCodeFailure,
+                            onSubmit: { Task { await attempt.submitSignInCode() } },
+                            onDisappearDiscard: { attempt.discardSignInCodeInput() }
+                        )
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 11)
-                .accessibilityElement(children: .combine)
             }
             if let ask = attempt.installAsk {
                 AssistantNote(text: ask.text) {

@@ -734,4 +734,70 @@ struct RequestLoopTests {
         #expect(reported.value.first?.outcome == .failed)
         #expect(!running.isForgotten(queued.credentialID!))
     }
+
+    @Test("a request cancelled between start and attachWork still reports failed and never hangs picked_up")
+    func cancelRequestBetweenStartAndAttachWork() async throws {
+        let rig = try HelperRig()
+        let running = RunningRequests()
+        let credential = UUID()
+        let request = helperRequest(.runAddChecks, credential: credential, params: .init(provider: .gemini, credentialKind: .login))
+        let queue = Queue([.success(request)])
+        let reported = Locked<[HelperRequestResult]>([])
+        let workCancelled = Locked(false)
+        let enteredAttachHook = Gate()
+        let releaseAttachHook = Gate()
+
+        rig.api.script {
+            $0.next = { _ in try await queue.next() }
+            $0.reportRequestResult = { _, result, key in
+                reported.update { $0.append(result) }
+                return .completed(.object([:]), key: key.value, command: .reportRequestResult)
+            }
+        }
+        var loop = RequestLoop(api: rig.api, timings: fastTimings, log: quietLog, running: running) { _ in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            workCancelled.value = true
+            return nil
+        }
+        loop.beforeAttachWork = { id in
+            guard id == request.id else { return }
+            enteredAttachHook.release()
+            await releaseAttachHook.wait()
+        }
+
+        let loopTask = Task { await loop.run() }
+        await enteredAttachHook.wait()
+        let cancelled = running.cancelRequest(request.id)
+        releaseAttachHook.release()
+        await cancelled.awaitWork?()
+
+        #expect(await eventually { reported.value.count == 1 })
+        loopTask.cancel()
+        _ = await loopTask.value
+
+        #expect(cancelled.credentialID == credential)
+        #expect(workCancelled.value)
+        #expect(reported.value.first?.outcome == .failed)
+        #expect(!running.isForgotten(credential))
+    }
+
+    @Test("pendingCancels evicts only the oldest ID in FIFO order when exceeding capacity")
+    func pendingCancelsBoundedFIFO() {
+        let running = RunningRequests()
+        var ids: [UUID] = []
+        for _ in 0...RunningRequests.maxPendingCancels {
+            let id = UUID()
+            ids.append(id)
+            _ = running.cancelRequest(id)
+        }
+        let oldest = ids[0]
+        let secondOldest = ids[1]
+        let newest = ids[ids.count - 1]
+
+        #expect(!running.takePendingCancel(oldest))
+        #expect(running.takePendingCancel(secondOldest))
+        #expect(running.takePendingCancel(newest))
+    }
 }

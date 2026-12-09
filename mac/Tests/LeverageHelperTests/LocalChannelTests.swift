@@ -149,4 +149,15 @@ struct LocalChannelTests {
         #expect(!log.text.contains(secretCode))
         #expect(log.text.contains("invalid local message"))
     }
+
+    @Test("SignInCode rejects CRLF grapheme clusters, control bytes, Unicode line separators, and oversized codes")
+    func signInCodeValidation() {
+        let overLimit = String(repeating: "a", count: LocalHelperMessage.maxSignInCodeBytes + 1)
+        for bad in ["", "abc\r\ndef", "\0", "\u{001B}", "\u{007F}", "\u{0085}", "\u{2028}", "\u{2029}", overLimit] {
+            #expect(SignInCode(bad) == nil, "\(bad.debugDescription)")
+        }
+        let valid = SignInCode(String(repeating: "a", count: LocalHelperMessage.maxSignInCodeBytes))
+        #expect(valid != nil)
+        valid?.zero()
+    }
 }

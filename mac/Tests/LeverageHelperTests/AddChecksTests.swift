@@ -198,6 +198,69 @@ struct AddChecksTests {
             == HelperCheckProgress(check: .signedIn, state: .failed, failure: .notSignedIn))
     }
 
+    @Test("cancelling Gemini sign-in while agy is exchanging a submitted code stops the child promptly without calling look again")
+    func geminiCancelDuringCodeExchangeStopsChild() async throws {
+        let rig = try HelperRig()
+        let traceFile = rig.folder.url.appendingPathComponent("agy-cancel-trace.txt")
+        let agyTool = rig.tools.tool("agy")
+        let script = """
+            #!/bin/sh
+            if [ "$1" = "--version" ]; then echo "0.0.1-standin"; exit 0; fi
+            if [ "$1" = "-p" ]; then
+                echo "probe" >> '\(traceFile.path)'
+                echo '{"status":"ERROR","response":"","error":"authentication required"}'
+                exit 1
+            fi
+            echo "https://accounts.google.com/o/oauth2/auth?client_id=test"
+            IFS= read -r _code
+            echo "code_read" >> '\(traceFile.path)'
+            sleep 30
+            exit 0
+            """
+        try Data(script.utf8).write(to: agyTool)
+
+        var timings = fastTimings
+        timings.waitAtMost = .seconds(30)
+        let pendingCodes = PendingSignInCodes()
+        let opened = Locked(false)
+        let startedAt = ContinuousClock.now
+        var checks = AddChecks(api: rig.api, settings: rig.settings, timings: timings,
+                               prober: StandInPrompt(), log: quietLog)
+        checks.pendingSignInCodes = pendingCodes
+        checks.openSignInURL = { _ in
+            opened.value = true
+            return true
+        }
+        let request = addRequest(.gemini)
+        let credential = try #require(request.credentialID)
+
+        let task = Task { await checks.add(request) }
+        #expect(await eventually { opened.value })
+        await pendingCodes.insert("4/0AeanS0blockingExchangeCode", credentialID: credential)
+        #expect(await eventually {
+            ((try? String(contentsOf: traceFile, encoding: .utf8)) ?? "").contains("code_read")
+        })
+        task.cancel()
+        let result = await task.value
+
+        #expect(ContinuousClock.now - startedAt < .seconds(5))
+        #expect(result.outcome == .failed)
+        let events = ((try? String(contentsOf: traceFile, encoding: .utf8)) ?? "").split(separator: "\n")
+        #expect(events.filter { $0 == "probe" }.count == 1)
+    }
+
+    @Test("extractSignInURL strips CSI final bytes and OSC sequences, rejects HTTP, and preserves invalid character rejection")
+    func signInURLExtractionAndANSIStripping() {
+        let signIn = ProviderCatalog.entry(for: "gemini")!.signIn.value
+        let validURL = "https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=test"
+        let ansiLine = "\u{1B}]0;Sign in\u{07}\u{1B}[?25l\u{1B}[1;34m\u{1B}[0~\(validURL)\u{1B}[0m\u{1B}]8;;\u{1B}\\"
+        #expect(SignInWindow.extractSignInURL(from: ansiLine, allowing: signIn)?.absoluteString == validURL)
+        #expect(SignInWindow.extractSignInURL(
+            from: "http://accounts.google.com/o/oauth2/auth", allowing: signIn) == nil)
+        #expect(SignInWindow.extractSignInURL(
+            from: "https://accounts.google.com/bad\\path[1]invalid", allowing: signIn) == nil)
+    }
+
     // MARK: Missing tool
 
     @Test("a missing tool names what would be installed and from where, and fails when the wait ends")

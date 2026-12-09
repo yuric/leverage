@@ -225,7 +225,7 @@ final class NeedsYouModel {
     func canSubmitSignInCode(_ id: UUID) -> Bool {
         let trimmed = (signInCodeInputs[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return isWaitingForSignInCode(id) && !submittingSignInCodes.contains(id)
-            && !trimmed.isEmpty && !trimmed.contains("\n") && !trimmed.contains("\r")
+            && LocalHelperMessage.isValidSignInCode(trimmed)
     }
 
     func discardSignInCodeInput(for id: UUID) {
@@ -673,7 +673,6 @@ final class NeedsYouModel {
 
     private func applySignInProgress(_ request: HelperRequest, rowID: UUID, provider: Provider?) {
         let waiting = request.progress.last(where: { $0.check == .signedIn })?.state == .waitingForSignIn
-            || (request.progress.last(where: { $0.state == .waitingForSignIn })?.check == .signedIn)
         if waiting, let provider, tables.readsSignInCodeFromTerminal(provider) {
             signInCodeWaiting.insert(rowID)
         } else {

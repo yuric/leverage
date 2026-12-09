@@ -668,6 +668,7 @@ struct SetupAssistantModelTests {
         let task = Task { await rig.model.signIn() }
         #expect(await ShellFixtures.eventually { attempt.showsSignInCodeInput })
         #expect(attempt.signInNote == "Finish signing in to Antigravity in your browser, then paste the authorization code here.")
+        #expect(Fixtures.draws(SetupLoginScreen(model: rig.model), width: 620, height: 520))
 
         attempt.signInCodeInput = "4/0AeanS0setupCode"
         await attempt.submitSignInCode()

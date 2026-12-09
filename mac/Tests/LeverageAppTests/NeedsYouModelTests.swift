@@ -864,24 +864,42 @@ struct NeedsYouModelTests {
         let request = Fixtures.requestID
         let polls = Locked(0)
         let finishGate = Locked(false)
+        let waitingFlags = Locked<[Bool]>([])
+        let box = Locked<NeedsYouModel?>(nil)
         owner.script {
             $0.signInAgain = { _, key in AgentFixtures.plain(.signInAgain, key: key, helperRequest: request) }
             $0.helperRequest = { _, _, _ in
                 let poll = polls.update { $0 += 1; return $0 }
-                if poll == 1 {
+                if let rowID = await MainActor.run(body: { box.value?.rows.first?.id }) {
+                    let flag = await MainActor.run { box.value?.isWaitingForSignInCode(rowID) ?? false }
+                    waitingFlags.update { $0.append(flag) }
+                }
+                switch poll {
+                case 1:
                     return AgentFixtures.request(
                         request, kind: .openSignIn, state: .pickedUp,
                         progress: [AgentFixtures.progress(.signedIn, .waitingForSignIn)], updated: 1,
                         credential: Fixtures.credentialID)
+                case 2:
+                    while !finishGate.value { try? await Task.sleep(for: .milliseconds(10)) }
+                    return AgentFixtures.request(
+                        request, kind: .openSignIn, state: .pickedUp,
+                        progress: [
+                            AgentFixtures.progress(.signedIn, .waitingForSignIn),
+                            AgentFixtures.progress(.signedIn, .passed),
+                            AgentFixtures.progress(.testPrompt, .running),
+                        ], updated: 2,
+                        credential: Fixtures.credentialID)
+                default:
+                    return AgentFixtures.request(
+                        request, kind: .openSignIn, state: .finished, result: AgentFixtures.finished(), updated: 3,
+                        credential: Fixtures.credentialID)
                 }
-                while !finishGate.value { try? await Task.sleep(for: .milliseconds(10)) }
-                return AgentFixtures.request(
-                    request, kind: .openSignIn, state: .finished, result: AgentFixtures.finished(), updated: 2,
-                    credential: Fixtures.credentialID)
             }
         }
         let model = NeedsYouModel(
             api: owner, noteRead: { _ in }, openTask: { _, _ in }, timing: .quick, helper: runtime.helper)
+        box.update { $0 = model }
         await model.load()
         let id = try #require(model.rows.first?.id)
         let task = Task { await model.perform(.signInAgain, on: id) }
@@ -892,11 +910,18 @@ struct NeedsYouModelTests {
 
         model.setSignInCodeInput("4/0AeanS0needsYouCode", for: id)
         #expect(model.canSubmitSignInCode(id))
+        let overLimit = String(repeating: "a", count: LocalHelperMessage.maxSignInCodeBytes + 1)
+        for bad in ["abc\r\ndef", "\0", "\u{001B}", "\u{2028}", overLimit] {
+            model.setSignInCodeInput(bad, for: id)
+            #expect(!model.canSubmitSignInCode(id))
+        }
+        model.setSignInCodeInput("4/0AeanS0needsYouCode", for: id)
         await model.submitSignInCode(for: id)
         #expect(model.signInCodeInput(for: id).isEmpty)
 
         finishGate.value = true
         await task.value
+        #expect(waitingFlags.value.last == false)
         #expect(model.signInWaitingLine(id) == nil)
         #expect(!model.isWaitingForSignInCode(id))
         let messages = runtime.fakeHelper.messages.value

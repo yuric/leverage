@@ -29,6 +29,21 @@ public enum LocalHelperMessage: Sendable, HidesToken {
     /// How long the helper keeps a pasted token in memory, from when it
     /// arrives, for the Add request that checks it (CR-9).
     public static let pastedTokenLifetime: Duration = .seconds(60)
+    /// Maximum UTF-8 byte length of a pasted OAuth authorization code.
+    public static let maxSignInCodeBytes = 4096
+
+    /// Validates an OAuth authorization code at UTF-8 byte and Unicode scalar
+    /// level so CRLF grapheme clusters (`\r\n`), control bytes (`< 0x20`,
+    /// `0x7F`), Unicode line/paragraph separators (`U+0085`, `U+2028`,
+    /// `U+2029`), empty strings, and oversized inputs are all rejected.
+    public static func isValidSignInCode(_ code: String) -> Bool {
+        !code.isEmpty
+            && code.utf8.count <= maxSignInCodeBytes
+            && code.utf8.allSatisfy { $0 >= 0x20 && $0 != 0x7F }
+            && !code.unicodeScalars.contains {
+                $0.value == 0x0085 || $0.value == 0x2028 || $0.value == 0x2029
+            }
+    }
 
     public var fieldsWithoutToken: [(String, String)] {
         var fields = [("kind", kind.rawValue)]
@@ -53,7 +68,7 @@ public enum LocalHelperMessage: Sendable, HidesToken {
             message = WireMessage(version: kind.version, kind: kind, credentialID: nil, requestID: requestID,
                                   provider: nil, token: nil, code: nil)
         case .signInCode(let id, let code):
-            guard !code.isEmpty, !code.contains("\n"), !code.contains("\r") else {
+            guard Self.isValidSignInCode(code) else {
                 throw CodingError.invalidLine
             }
             message = WireMessage(version: kind.version, kind: kind, credentialID: id, requestID: nil,
@@ -98,7 +113,7 @@ public enum LocalHelperMessage: Sendable, HidesToken {
         case .signInCode:
             guard let id = message.credentialID, message.requestID == nil,
                   message.provider == nil, message.token == nil,
-                  let code = message.code, !code.isEmpty, !code.contains("\n"), !code.contains("\r") else {
+                  let code = message.code, Self.isValidSignInCode(code) else {
                 throw CodingError.invalidLine
             }
             return .signInCode(credentialID: id, code: code)

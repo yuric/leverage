@@ -102,9 +102,13 @@ struct SignInWindow: Sendable {
                 maximumOutputBytes: 64 << 10)
             guard let child = try? Subprocess.startSession(request) else { return false }
 
-            let url = await Self.readAuthorizationURL(from: child, allowing: entry.signIn.value)
-            guard let url else {
-                log?.warning("sign-in command offered no allowed authorization link")
+            let url = await withTaskCancellationHandler {
+                await Self.readAuthorizationURL(from: child, allowing: entry.signIn.value)
+            } onCancel: {
+                child.stop()
+            }
+            guard !Task.isCancelled, let url else {
+                if !Task.isCancelled { log?.warning("sign-in command offered no allowed authorization link") }
                 child.stop()
                 _ = await child.wait()
                 return false
@@ -125,13 +129,17 @@ struct SignInWindow: Sendable {
             }
 
             let sent = await Self.sendCode(code, to: child)
-            guard sent else {
+            guard !Task.isCancelled, sent else {
                 child.stop()
                 _ = await child.wait()
                 return false
             }
-            let exitResult = await child.wait()
-            if Task.isCancelled { return false }
+            let exitResult = await withTaskCancellationHandler {
+                await child.wait()
+            } onCancel: {
+                child.stop()
+            }
+            guard !Task.isCancelled else { return false }
             if exitResult.succeeded, await look() {
                 return true
             }
@@ -172,38 +180,61 @@ struct SignInWindow: Sendable {
             while let last = candidate.last, ".,)]>\"'".contains(last) {
                 candidate.removeLast()
             }
-            let lower = candidate.lowercased()
-            guard lower.hasPrefix("https://") || lower.hasPrefix("http://"),
-                  let url = URL(string: candidate) else { continue }
-            if signIn.permits(url) { return url }
+            guard candidate.lowercased().hasPrefix("https://"),
+                  let url = URL(string: candidate, encodingInvalidCharacters: false),
+                  signIn.permits(url) else { continue }
+            return url
         }
         return nil
     }
 
-    private static func stripANSI(_ text: String) -> String {
+    static func stripANSI(_ text: String) -> String {
+        let scalars = Array(text.unicodeScalars)
         var out = ""
-        var index = text.startIndex
-        while index < text.endIndex {
-            if text[index] == "\u{1B}" {
-                let next = text.index(after: index)
-                if next < text.endIndex, text[next] == "[" {
-                    var scan = text.index(after: next)
-                    while scan < text.endIndex, !text[scan].isLetter {
-                        scan = text.index(after: scan)
+        out.reserveCapacity(scalars.count)
+        var index = 0
+        while index < scalars.count {
+            if scalars[index].value == 0x1B, index + 1 < scalars.count {
+                let next = scalars[index + 1].value
+                if next == 0x5B {
+                    var scan = index + 2
+                    while scan < scalars.count, (0x20...0x3F).contains(scalars[scan].value) {
+                        scan += 1
                     }
-                    if scan < text.endIndex { scan = text.index(after: scan) }
+                    if scan < scalars.count, (0x40...0x7E).contains(scalars[scan].value) {
+                        scan += 1
+                    }
+                    index = scan
+                    continue
+                }
+                if next == 0x5D {
+                    var scan = index + 2
+                    while scan < scalars.count {
+                        if scalars[scan].value == 0x07 {
+                            scan += 1
+                            break
+                        }
+                        if scalars[scan].value == 0x1B,
+                           scan + 1 < scalars.count,
+                           scalars[scan + 1].value == 0x5C {
+                            scan += 2
+                            break
+                        }
+                        scan += 1
+                    }
                     index = scan
                     continue
                 }
             }
-            out.append(text[index])
-            index = text.index(after: index)
+            out.unicodeScalars.append(scalars[index])
+            index += 1
         }
         return out
     }
 
     private static func defaultOpenURL(toolDir: String?, environment: [String: String]) -> OpenURL {
         { url in
+            guard url.absoluteString.hasPrefix("https://") else { return false }
             if let toolDir, !toolDir.isEmpty {
                 let standInOpen = URL(fileURLWithPath: toolDir).appendingPathComponent("open").path
                 var isDir: ObjCBool = false

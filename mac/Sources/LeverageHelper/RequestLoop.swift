@@ -31,6 +31,10 @@ struct RequestLoop: Sendable {
 
     typealias Unaccepted = @Sendable (HelperRequest, HelperRequestResult) async -> Void
 
+    /// Optional seam invoked after a request task starts and before `work`
+    /// attaches, for testing pre-attach request cancellation races.
+    var beforeAttachWork: (@Sendable (UUID) async -> Void)? = nil
+
     init(
         api: any HelperAPI, timings: HelperTimings, log: Log, running: RunningRequests = RunningRequests(),
         onUnaccepted: @escaping Unaccepted = { _, _ in }, handle: @escaping Handle
@@ -71,7 +75,7 @@ struct RequestLoop: Sendable {
             guard let request = next.request else { continue }
             running.start(request) {
                 guard !Task.isCancelled else { return }
-                if running.takePendingCancel(request.id) {
+                if running.takePendingCancel(request.id) || running.wasCancelledByRequest(request.id) {
                     log.info("cancelled queued \(request.kind.rawValue) request \(request.id.contractString)")
                     if let cancelled = Self.cancelledResult(for: request) {
                         await deliver(KeptResults.Entry(request: request, result: cancelled, key: IdempotencyKey()))
@@ -80,6 +84,7 @@ struct RequestLoop: Sendable {
                 }
                 log.info("doing \(request.kind.rawValue) request \(request.id.contractString)")
                 let work = Task { [handle] in await handle(request) }
+                await beforeAttachWork?(request.id)
                 running.attachWork(work, for: request.id)
                 let result = await work.value
                 if Task.isCancelled {
@@ -287,6 +292,8 @@ final class RunningRequests: @unchecked Sendable {
     private var forgotten: Set<UUID> = []
     private var cancelledRequests: Set<UUID> = []
     private var pendingCancels: Set<UUID> = []
+    private var pendingCancelOrder: [UUID] = []
+    static let maxPendingCancels = 1024
 
     func start(_ request: HelperRequest, _ work: @escaping @Sendable () async -> Void) {
         lock.withLock {
@@ -303,9 +310,8 @@ final class RunningRequests: @unchecked Sendable {
 
     func attachWork(_ workTask: Task<HelperRequestResult?, Never>, for requestID: UUID) {
         let shouldCancel = lock.withLock { () -> Bool in
-            if cancelledRequests.contains(requestID) { return true }
             tasks[requestID]?.workTask = workTask
-            return false
+            return cancelledRequests.contains(requestID)
         }
         if shouldCancel { workTask.cancel() }
     }
@@ -330,7 +336,13 @@ final class RunningRequests: @unchecked Sendable {
     }
 
     func takePendingCancel(_ requestID: UUID) -> Bool {
-        lock.withLock { pendingCancels.remove(requestID) != nil }
+        lock.withLock {
+            guard pendingCancels.remove(requestID) != nil else { return false }
+            if let index = pendingCancelOrder.firstIndex(of: requestID) {
+                pendingCancelOrder.remove(at: index)
+            }
+            return true
+        }
     }
 
     /// Cancels a single running request without forgetting its credential,
@@ -338,8 +350,13 @@ final class RunningRequests: @unchecked Sendable {
     func cancelRequest(_ requestID: UUID) -> (credentialID: UUID?, awaitWork: (@Sendable () async -> Void)?) {
         lock.withLock {
             guard let running = tasks[requestID] else {
-                if pendingCancels.count >= 1024 { pendingCancels.removeAll() }
-                pendingCancels.insert(requestID)
+                if pendingCancels.insert(requestID).inserted {
+                    pendingCancelOrder.append(requestID)
+                    if pendingCancelOrder.count > Self.maxPendingCancels {
+                        let evicted = pendingCancelOrder.removeFirst()
+                        pendingCancels.remove(evicted)
+                    }
+                }
                 return (nil, nil)
             }
             cancelledRequests.insert(requestID)
@@ -347,7 +364,9 @@ final class RunningRequests: @unchecked Sendable {
                 workTask.cancel()
                 return (running.credentialID, { _ = await workTask.value })
             } else {
-                running.task.cancel()
+                // Leave the outer request task uncancelled so it notices the
+                // pre-attach cancel, skips or cancels `workTask`, and delivers
+                // `cancelledResult` instead of leaving `helper_request` stuck.
                 return (running.credentialID, { await running.task.value })
             }
         }

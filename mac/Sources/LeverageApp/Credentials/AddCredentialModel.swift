@@ -143,7 +143,9 @@ final class AddCredentialModel {
     var ceiling = ""
     /// Pasted authorization code for terminal-interactive sign-in; cleared
     /// immediately on submit, completion, failure, cancel, or dismiss.
-    var signInCodeInput = ""
+    var signInCodeInput = "" {
+        didSet { if signInCodeInput != oldValue { signInCodeFailure = nil } }
+    }
     private(set) var showsSignInCodeInput = false
     private(set) var isSubmittingSignInCode = false
     private(set) var signInCodeFailure: String?
@@ -327,9 +329,7 @@ final class AddCredentialModel {
     /// Whether Submit can be pressed for a pasted authorization code.
     var canSubmitSignInCode: Bool {
         showsSignInCodeInput && !isSubmittingSignInCode
-            && !trimmedSignInCode.isEmpty
-            && !trimmedSignInCode.contains("\n")
-            && !trimmedSignInCode.contains("\r")
+            && LocalHelperMessage.isValidSignInCode(trimmedSignInCode)
     }
 
     /// Whether Sign in (or Retry) can be pressed.
@@ -505,7 +505,14 @@ final class AddCredentialModel {
         // The slot addToken reserved is given back unless the server may
         // have taken Add; once it has, the check holds it (FR-193).
         var holdsReservedSlot = isToken && tokenCheck == nil
-        defer { if holdsReservedSlot { tokenAdds.notTaken(request.credentialID) } }
+        defer {
+            if holdsReservedSlot { tokenAdds.notTaken(request.credentialID) }
+            if !isToken {
+                showsSignInCodeInput = false
+                signInNote = nil
+                discardSignInCodeInput()
+            }
+        }
         // Retry sends the same Add under the same key while it is unsettled.
         var addUnsettled = false
         if isToken && tokenCheck == nil {
@@ -615,8 +622,6 @@ final class AddCredentialModel {
                 tokenAdds.release(request.credentialID)
             } else {
                 currentLoginCheck = nil
-                showsSignInCodeInput = false
-                discardSignInCodeInput()
             }
             if end.succeeded {
                 if isToken { discardTokenInput() }
@@ -754,7 +759,6 @@ final class AddCredentialModel {
         }
         if !isToken {
             let waitingForSignIn = request.progress.last(where: { $0.check == .signedIn })?.state == .waitingForSignIn
-                || (request.progress.last(where: { $0.state == .waitingForSignIn })?.check == .signedIn)
             let readsCode = tables.readsSignInCodeFromTerminal(provider)
             showsSignInCodeInput = waitingForSignIn && readsCode
             if !showsSignInCodeInput {

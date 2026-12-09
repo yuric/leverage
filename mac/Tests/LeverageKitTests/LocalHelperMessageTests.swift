@@ -186,20 +186,38 @@ struct LocalHelperMessageTests {
         }
         #expect(id == credentialID && decoded == authCode)
 
-        for bad in ["", "bad\ncode", "bad\rcode"] {
+        let atLimit = String(repeating: "a", count: LocalHelperMessage.maxSignInCodeBytes)
+        let overLimit = String(repeating: "a", count: LocalHelperMessage.maxSignInCodeBytes + 1)
+        #expect(LocalHelperMessage.isValidSignInCode(atLimit))
+        #expect(try !LocalHelperMessage.signInCode(credentialID: credentialID, code: atLimit).encodeLine().isEmpty)
+
+        let invalidCodes = [
+            "", "bad\ncode", "bad\rcode", "abc\r\ndef",
+            "bad\u{0000}code", "bad\u{001B}code", "bad\u{007F}code",
+            "bad\u{0085}code", "bad\u{2028}code", "bad\u{2029}code",
+            overLimit,
+        ]
+        for bad in invalidCodes {
+            #expect(!LocalHelperMessage.isValidSignInCode(bad), "\(bad.debugDescription)")
             #expect(throws: LocalHelperMessage.CodingError.invalidLine) {
                 try LocalHelperMessage.signInCode(credentialID: credentialID, code: bad).encodeLine()
             }
         }
-        for refused in [
+        let jsonInvalidCodes = [
             #"{"version":1,"kind":"sign_in_code","credential_id":"\#(credentialID)"}"#,
             #"{"version":1,"kind":"sign_in_code","credential_id":"\#(credentialID)","code":""}"#,
             #"{"version":1,"kind":"sign_in_code","credential_id":"\#(credentialID)","code":"a\nb"}"#,
+            #"{"version":1,"kind":"sign_in_code","credential_id":"\#(credentialID)","code":"abc\r\ndef"}"#,
+            #"{"version":1,"kind":"sign_in_code","credential_id":"\#(credentialID)","code":"a\u0000b"}"#,
+            #"{"version":1,"kind":"sign_in_code","credential_id":"\#(credentialID)","code":"a\u001Bb"}"#,
+            #"{"version":1,"kind":"sign_in_code","credential_id":"\#(credentialID)","code":"a\u2028b"}"#,
+            #"{"version":1,"kind":"sign_in_code","credential_id":"\#(credentialID)","code":"\#(overLimit)"}"#,
             #"{"version":2,"kind":"sign_in_code","credential_id":"\#(credentialID)","code":"\#(authCode)"}"#,
             #"{"version":1,"kind":"sign_in_code","code":"\#(authCode)"}"#,
             #"{"version":1,"kind":"sign_in_code","credential_id":"\#(credentialID)","code":"\#(authCode)","provider":"gemini"}"#,
-        ] {
-            #expect(refuses(Data(refused.utf8)), "\(refused)")
+        ]
+        for refused in jsonInvalidCodes {
+            #expect(refuses(Data(refused.utf8)), "\(refused.prefix(120))")
         }
 
         let message = LocalHelperMessage.signInCode(credentialID: credentialID, code: authCode)

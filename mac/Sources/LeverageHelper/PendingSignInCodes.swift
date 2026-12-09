@@ -11,7 +11,7 @@ final class SignInCode: HidesToken, @unchecked Sendable {
     nonisolated var fieldsWithoutToken: [(String, String)] { [] }
 
     init?(_ raw: String) {
-        guard !raw.isEmpty, !raw.contains("\n"), !raw.contains("\r") else { return nil }
+        guard LocalHelperMessage.isValidSignInCode(raw) else { return nil }
         bytes = Array(raw.utf8)
     }
 

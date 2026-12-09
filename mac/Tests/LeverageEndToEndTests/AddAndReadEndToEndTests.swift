@@ -219,6 +219,7 @@ struct AddAndReadEndToEndTests {
             }
             let request = try await rig.owner.helperRequest(id: id, wait: 10, changedAfter: changed).request
             if request.progress.contains(where: { $0.check == .signedIn && $0.state == .waitingForSignIn }) {
+                try rig.folder.record(secrets: ["standin-e2e-code"])
                 try await rig.helper.send(.signInCode(credentialID: login.id, code: "standin-e2e-code"))
                 break
             }

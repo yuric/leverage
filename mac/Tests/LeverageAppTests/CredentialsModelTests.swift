@@ -813,6 +813,7 @@ struct CredentialsModelTests {
         let request = requestID
         let runtime = FakeAppRuntime()
         let lines = Locked<[String?]>([])
+        let waitingFlags = Locked<[Bool]>([])
         let polls = Locked(0)
         let waitingGate = Locked(false)
         let owner = owner([Fixtures.credential(Fixtures.geminiLoginID, name: "Work", provider: .gemini, state: .signedOut)])
@@ -821,15 +822,26 @@ struct CredentialsModelTests {
             $0.signInAgain = { _, key in Fixtures.plain(.signInAgain, key: key, helperRequest: request) }
             $0.helperRequest = { _, _, _ in
                 let lineBefore = await MainActor.run { box.value?.signInWaitingLine(Fixtures.geminiLoginID) }
+                let flagBefore = await MainActor.run { box.value?.isWaitingForSignInCode(Fixtures.geminiLoginID) ?? false }
                 lines.update { $0.append(lineBefore) }
-                let poll = polls.update { $0 += 1; return $0 }
-                if poll == 1 {
+                waitingFlags.update { $0.append(flagBefore) }
+                switch polls.update({ $0 += 1; return $0 }) {
+                case 1:
                     return Fixtures.request(
                         request, kind: .openSignIn, state: .pickedUp,
                         progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1)
+                case 2:
+                    while !waitingGate.value { try? await Task.sleep(for: .milliseconds(10)) }
+                    return Fixtures.request(
+                        request, kind: .openSignIn, state: .pickedUp,
+                        progress: [
+                            Fixtures.progress(.signedIn, .waitingForSignIn),
+                            Fixtures.progress(.signedIn, .passed),
+                            Fixtures.progress(.testPrompt, .running),
+                        ], updated: 2)
+                default:
+                    return Fixtures.request(request, kind: .openSignIn, state: .finished, result: Fixtures.finished(), updated: 3)
                 }
-                while !waitingGate.value { try? await Task.sleep(for: .milliseconds(10)) }
-                return Fixtures.request(request, kind: .openSignIn, state: .finished, result: Fixtures.finished(), updated: 2)
             }
         }
         let model = makeModel(owner, runtime: runtime)
@@ -843,6 +855,12 @@ struct CredentialsModelTests {
 
         model.setSignInCodeInput("4/0AeanS0credRowCode", for: Fixtures.geminiLoginID)
         #expect(model.canSubmitSignInCode(Fixtures.geminiLoginID))
+        let overLimit = String(repeating: "a", count: LocalHelperMessage.maxSignInCodeBytes + 1)
+        for bad in ["abc\r\ndef", "\0", "\u{001B}", "\u{2028}", overLimit] {
+            model.setSignInCodeInput(bad, for: Fixtures.geminiLoginID)
+            #expect(!model.canSubmitSignInCode(Fixtures.geminiLoginID))
+        }
+        model.setSignInCodeInput("4/0AeanS0credRowCode", for: Fixtures.geminiLoginID)
         await model.submitSignInCode(for: Fixtures.geminiLoginID)
         #expect(model.signInCodeInput(for: Fixtures.geminiLoginID).isEmpty)
 
@@ -850,6 +868,7 @@ struct CredentialsModelTests {
         await task.value
 
         #expect(lines.value.first == CredentialsCopy.verifying.text)
+        #expect(waitingFlags.value.last == false)
         #expect(model.signInWaitingLine(Fixtures.geminiLoginID) == nil)
         #expect(!model.isWaitingForSignInCode(Fixtures.geminiLoginID))
         let messages = runtime.fakeHelper.messages.value

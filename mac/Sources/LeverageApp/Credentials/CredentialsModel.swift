@@ -116,7 +116,7 @@ final class CredentialsModel {
     func canSubmitSignInCode(_ id: UUID) -> Bool {
         let trimmed = (signInCodeInputs[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return isWaitingForSignInCode(id) && !submittingSignInCodes.contains(id)
-            && !trimmed.isEmpty && !trimmed.contains("\n") && !trimmed.contains("\r")
+            && LocalHelperMessage.isValidSignInCode(trimmed)
     }
 
     func discardSignInCodeInput(for id: UUID) {
@@ -534,7 +534,6 @@ final class CredentialsModel {
 
     private func applySignInProgress(_ request: HelperRequest, for id: UUID, provider: Provider) {
         let waiting = request.progress.last(where: { $0.check == .signedIn })?.state == .waitingForSignIn
-            || (request.progress.last(where: { $0.state == .waitingForSignIn })?.check == .signedIn)
         if waiting && tables.readsSignInCodeFromTerminal(provider) {
             signInCodeWaiting.insert(id)
         } else {
