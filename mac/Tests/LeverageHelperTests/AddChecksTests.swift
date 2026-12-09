@@ -161,6 +161,80 @@ struct AddChecksTests {
         #expect(!captured.text.contains("session/update"))
     }
 
+    @Test("Gemini ACP falls back across all administrator policy messages on ACP error and stderr probe")
+    func geminiACPAdminPolicyFallbacks() async throws {
+        let policyMessages = [
+            "Personal plans are disabled by administrator policy.",
+            "Consumer account sign-in is disabled by administrator policy.",
+            "Personal plans are not available for enterprise SSO sign-in.",
+            "An enterprise license is required by administrator policy.",
+            "Stored plan is not permitted by administrator policy.",
+        ]
+        for policyMessage in policyMessages {
+            // 1. JSON-RPC error from oauth-personal triggers oauth-business fallback.
+            let acpRig = try HelperRig()
+            try acpRig.tools.write(scenario: StandInScenario(agyAcp: .init(personalError: policyMessage)))
+            let acpResult = await acpRig.checks().add(addRequest(.gemini))
+            #expect(allPassed(acpResult))
+            #expect(try acpRig.tools.calls().filter { $0.tool == "agy" && $0.argv == ["acp"] }.count == 2)
+
+            // 2. Generic JSON error ("Eligibility check failed") must not shadow policy message on stderr.
+            let promptRig = try HelperRig()
+            try promptRig.tools.write(scenario: StandInScenario(agyAcp: .init(
+                personalIneligibleOnPrompt: true,
+                ineligibleOnStderr: true,
+                ineligibleMessage: policyMessage,
+                ineligibleJsonError: "Eligibility check failed")))
+            let promptResult = await promptRig.checks().add(addRequest(.gemini))
+            #expect(allPassed(promptResult))
+            #expect(try promptRig.tools.calls().filter { $0.tool == "agy" && $0.argv == ["acp"] }.count == 2)
+        }
+    }
+
+    @Test("Gemini ACP still verifies readiness if agy acp teardown exits non-zero or hits the shutdown watchdog")
+    func geminiACPSlowOrNonZeroTeardownStillVerifies() async throws {
+        // Non-zero exit on stdin EOF after authenticate returned result: {} still runs probe() and succeeds.
+        let nonZeroRig = try HelperRig()
+        try nonZeroRig.tools.write(scenario: StandInScenario(agyAcp: .init(eofExitCode: 2)))
+        let nonZeroResult = await nonZeroRig.checks().add(addRequest(.gemini))
+        #expect(allPassed(nonZeroResult))
+        #expect(try nonZeroRig.tools.calls().filter { $0.tool == "agy" && $0.argv == ["acp"] }.count == 1)
+
+        // Hang past the 5s shutdown watchdog after authenticate persisted the credential -> terminated and probed cleanly.
+        let watchdogRig = try HelperRig()
+        try watchdogRig.tools.write(scenario: StandInScenario(agyAcp: .init(hangOnEofSeconds: 10)))
+        let watchdogResult = await watchdogRig.checks().add(addRequest(.gemini))
+        #expect(allPassed(watchdogResult))
+        #expect(try watchdogRig.tools.calls().filter { $0.tool == "agy" && $0.argv == ["acp"] }.count == 1)
+    }
+
+    @Test("Gemini ACP skips straight to oauth-business when initialize omits oauth-personal, and fails cleanly if neither is offered")
+    func geminiACPAdvertisedAuthMethodsFiltering() async throws {
+        // Omitting oauth-personal while advertising oauth-business transitions directly without calling authenticate(oauth-personal).
+        let businessOnlyRig = try HelperRig()
+        try businessOnlyRig.tools.write(scenario: StandInScenario(agyAcp: .init(authMethods: ["oauth-business"])))
+        let businessResult = await businessOnlyRig.checks().add(addRequest(.gemini))
+        #expect(allPassed(businessResult))
+        let acpLog = businessOnlyRig.tools.state.appendingPathComponent("acp-server.jsonl")
+        let methods = try String(contentsOf: acpLog, encoding: .utf8).split(separator: "\n").map {
+            try JSONDecoder().decode([String: JSONValue].self, from: Data($0.utf8))
+        }.compactMap { $0["method"]?.stringValue == "authenticate" ? $0["params"]?["methodId"]?.stringValue : nil }
+        #expect(methods == ["oauth-business"])
+
+        // Advertising neither oauth-personal nor oauth-business fails after initialize with zero loops.
+        let unsupportedRig = try HelperRig()
+        try unsupportedRig.tools.write(scenario: StandInScenario(agyAcp: .init(authMethods: ["gemini-api-key"])))
+        let unsupportedResult = await unsupportedRig.checks().add(addRequest(.gemini))
+        #expect(unsupportedResult.outcome == .failed)
+        #expect(unsupportedResult.checks.last == HelperCheckResult(check: .signedIn, passed: false, failure: .notSignedIn))
+        #expect(try unsupportedRig.tools.calls().filter { $0.tool == "agy" && $0.argv == ["acp"] }.count == 1)
+        let unsupportedLog = unsupportedRig.tools.state.appendingPathComponent("acp-server.jsonl")
+        let unsupportedMessages = try String(contentsOf: unsupportedLog, encoding: .utf8).split(separator: "\n").map {
+            try JSONDecoder().decode([String: JSONValue].self, from: Data($0.utf8))
+        }
+        #expect(unsupportedMessages.map { $0["method"]?.stringValue } == ["initialize"])
+    }
+
     @Test("Gemini stops cleanly without looping when account lacks Antigravity access or oauth-business fails")
     func geminiIneligibleStopsWithoutLooping() async throws {
         // 1. No Antigravity access: stops after oauth-personal without retrying or switching to oauth-business.

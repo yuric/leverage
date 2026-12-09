@@ -13,9 +13,19 @@ struct SignInProbeResult: Equatable, Sendable {
         self.personalPlansDisallowed = personalPlansDisallowed
     }
 
+    static let personalPlanDisallowedPhrases = [
+        "personal plans are not allowed",
+        "personal plans are disabled by administrator policy",
+        "consumer account sign-in is disabled by administrator policy",
+        "personal plans are not available for enterprise sso sign-in",
+        "an enterprise license is required by administrator policy",
+        "stored plan is not permitted by administrator policy",
+    ]
+
     static func personalPlansDisallowed(in detail: String?) -> Bool {
         guard let detail else { return false }
-        return detail.localizedCaseInsensitiveContains("personal plans are not allowed")
+        let lower = detail.lowercased()
+        return personalPlanDisallowedPhrases.contains { lower.contains($0) }
     }
 }
 

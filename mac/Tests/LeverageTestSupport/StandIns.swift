@@ -362,26 +362,36 @@ public struct StandInScenario: Encodable, Sendable {
         public var notifications: Bool?
         public var personalIneligibleOnPrompt: Bool?
         public var ineligibleOnStderr: Bool?
+        public var ineligibleMessage: String?
+        public var ineligibleJsonError: String?
         public var noAccessOnPrompt: Bool?
         public var personalError: String?
         public var businessError: String?
         public var neverAnswersAuthenticate: Bool?
         public var waitSeconds: Double?
+        public var hangOnEofSeconds: Double?
+        public var eofExitCode: Int?
 
         public init(
             authMethods: [String]? = nil, notifications: Bool? = nil, personalIneligibleOnPrompt: Bool? = nil,
-            ineligibleOnStderr: Bool? = nil, noAccessOnPrompt: Bool? = nil, personalError: String? = nil,
-            businessError: String? = nil, neverAnswersAuthenticate: Bool? = nil, waitSeconds: Double? = nil
+            ineligibleOnStderr: Bool? = nil, ineligibleMessage: String? = nil,
+            ineligibleJsonError: String? = nil, noAccessOnPrompt: Bool? = nil, personalError: String? = nil,
+            businessError: String? = nil, neverAnswersAuthenticate: Bool? = nil, waitSeconds: Double? = nil,
+            hangOnEofSeconds: Double? = nil, eofExitCode: Int? = nil
         ) {
             self.authMethods = authMethods
             self.notifications = notifications
             self.personalIneligibleOnPrompt = personalIneligibleOnPrompt
             self.ineligibleOnStderr = ineligibleOnStderr
+            self.ineligibleMessage = ineligibleMessage
+            self.ineligibleJsonError = ineligibleJsonError
             self.noAccessOnPrompt = noAccessOnPrompt
             self.personalError = personalError
             self.businessError = businessError
             self.neverAnswersAuthenticate = neverAnswersAuthenticate
             self.waitSeconds = waitSeconds
+            self.hangOnEofSeconds = hangOnEofSeconds
+            self.eofExitCode = eofExitCode
         }
     }
 

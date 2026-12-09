@@ -843,7 +843,10 @@ def agy_acp(acp):
     while True:
         line = sys.stdin.readline()
         if not line:
-            return 0
+            hang = float(acp.get("hang_on_eof_seconds", 0))
+            if hang > 0:
+                time.sleep(hang)
+            return int(acp.get("eof_exit_code", 0))
         stripped = line.strip()
         if not stripped:
             continue
@@ -949,17 +952,19 @@ def agy(argv):
             return play("agy", "run-signed-out.json")
         mode = get_agy_mode()
         if mode == "personal-ineligible":
+            message = acp.get("ineligible_message", "Personal plans are not allowed for this Google Account.")
             if acp.get("ineligible_on_stderr"):
                 print(json.dumps({
                     "conversation_id": "", "status": "ERROR", "response": "",
-                    "error": "authentication failed or timed out", "num_turns": 0,
+                    "error": acp.get("ineligible_json_error", "authentication failed or timed out"),
+                    "num_turns": 0,
                 }))
-                print("Error: Personal plans are not allowed for this Google Account.\n"
+                print(f"Error: {message}\n"
                       "error: authentication failed or timed out", file=sys.stderr)
                 return 1
             print(json.dumps({
                 "conversation_id": "", "status": "ERROR", "response": "",
-                "error": "Personal plans are not allowed for this Google Account.", "num_turns": 0,
+                "error": message, "num_turns": 0,
             }))
             return 1
         if mode == "no-access":

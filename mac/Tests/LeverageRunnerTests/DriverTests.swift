@@ -656,7 +656,7 @@ struct ProbeTests {
         #expect(claude.failureDetail(record(stdout: #"{"type":"result","is_error":false,"result":"ok"}"#,
                                            stderr: "cli crashed")) == "cli crashed")
 
-        // Agy: JSON error when status != SUCCESS -> specific eligibility/access stderr line -> default.
+        // Agy: specific policy/no-access diagnostic -> generic eligibility error -> JSON error -> stderr -> default.
         let agy = AgyTranslation()
         #expect(agy.failureDetail(record(stdout: #"{"status":"FAILED","error":"auth expired"}"#)) == "auth expired")
         #expect(agy.failureDetail(record(
@@ -666,6 +666,29 @@ struct ProbeTests {
             stdout: #"{"status":"ERROR","error":"authentication failed or timed out"}"#,
             stderr: "Error: Personal plans are not allowed for this Google Account.\nerror: authentication failed or timed out\n"))
             == "Error: Personal plans are not allowed for this Google Account.")
+        #expect(agy.failureDetail(record(
+            stdout: #"{"status":"ERROR","error":"Eligibility check failed"}"#,
+            stderr: "Error: Personal plans are not allowed for this Google Account.\nerror: authentication failed or timed out\n"))
+            == "Error: Personal plans are not allowed for this Google Account.")
+        for policyMessage in [
+            "Personal plans are disabled by administrator policy.",
+            "Consumer account sign-in is disabled by administrator policy.",
+            "Personal plans are not available for enterprise SSO sign-in.",
+            "An enterprise license is required by administrator policy.",
+            "Stored plan is not permitted by administrator policy.",
+        ] {
+            #expect(agy.failureDetail(record(
+                stdout: #"{"status":"ERROR","error":"\#(policyMessage)"}"#))
+                == policyMessage)
+            #expect(agy.failureDetail(record(
+                stdout: #"{"status":"ERROR","error":"Eligibility check failed"}"#,
+                stderr: "Error: \(policyMessage)\nerror: authentication failed or timed out\n"))
+                == "Error: \(policyMessage)")
+        }
+        #expect(agy.failureDetail(record(
+            stdout: #"{"status":"ERROR","error":"Eligibility check failed"}"#,
+            stderr: "debug detail"))
+            == "Eligibility check failed")
         #expect(agy.failureDetail(record(
             stdout: #"{"status":"ERROR","error":"This Google Account doesn't have access to Antigravity"}"#))
             == "This Google Account doesn't have access to Antigravity")

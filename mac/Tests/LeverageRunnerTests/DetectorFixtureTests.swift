@@ -312,6 +312,11 @@ struct DetectorFixtureTests {
         let detector = try Self.translation(for: .gemini)
         for message in [
             "Personal plans are not allowed for this Google Account.",
+            "Personal plans are disabled by administrator policy.",
+            "Consumer account sign-in is disabled by administrator policy.",
+            "Personal plans are not available for enterprise SSO sign-in.",
+            "An enterprise license is required by administrator policy.",
+            "Stored plan is not permitted by administrator policy.",
             "This Google Account doesn't have access to Antigravity",
         ] {
             let stdout = #"{"conversation_id":"","status":"ERROR","response":"","error":"\#(message)","num_turns":0}"#

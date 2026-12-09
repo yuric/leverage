@@ -204,22 +204,33 @@ struct StandInPrompt: TestPrompting {
         let stderrLines = stderr.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        if let diagnostic = stderrLines.last(where: {
-            let lower = $0.lowercased()
-            return lower.contains("personal plans are not allowed")
-                || lower.contains("doesn't have access to antigravity")
-                || lower.contains("eligibility check failed")
-        }) {
-            return Redaction.sanitizeErrorDetail(diagnostic, removing: [])
-        }
         let stdout = String(decoding: result.standardOutput, as: UTF8.self)
-        for line in stdout.split(whereSeparator: \.isNewline).reversed() {
+        let jsonError: String? = stdout.split(whereSeparator: \.isNewline).reversed().compactMap { line -> String? in
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             guard trimmed.hasPrefix("{"),
                   let decoded = try? JSONDecoder().decode(ErrorLine.self, from: Data(trimmed.utf8)),
                   let error = decoded.error, !error.isEmpty
-            else { continue }
-            return Redaction.sanitizeErrorDetail(error, removing: [])
+            else { return nil }
+            return error
+        }.first
+        let isSpecificDiagnostic: (String) -> Bool = { line in
+            SignInProbeResult.personalPlansDisallowed(in: line)
+                || line.localizedCaseInsensitiveContains("doesn't have access to antigravity")
+        }
+        if let jsonError, isSpecificDiagnostic(jsonError) {
+            return Redaction.sanitizeErrorDetail(jsonError, removing: [])
+        }
+        if let diagnostic = stderrLines.last(where: isSpecificDiagnostic) {
+            return Redaction.sanitizeErrorDetail(diagnostic, removing: [])
+        }
+        if let jsonError, jsonError.localizedCaseInsensitiveContains("eligibility check failed") {
+            return Redaction.sanitizeErrorDetail(jsonError, removing: [])
+        }
+        if let diagnostic = stderrLines.last(where: { $0.localizedCaseInsensitiveContains("eligibility check failed") }) {
+            return Redaction.sanitizeErrorDetail(diagnostic, removing: [])
+        }
+        if let jsonError {
+            return Redaction.sanitizeErrorDetail(jsonError, removing: [])
         }
         return stderrLines.last.flatMap { Redaction.sanitizeErrorDetail($0, removing: []) }
     }

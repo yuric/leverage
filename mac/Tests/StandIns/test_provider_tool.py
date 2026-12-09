@@ -301,6 +301,20 @@ class VersionsAndStatus(StandInTestCase):
         self.assertEqual(recovered.returncode, 0)
         self.assertEqual(json.loads(recovered.stdout)["status"], "SUCCESS")
 
+        # Stderr policy diagnostic alongside generic JSON error + custom EOF exit code.
+        self.write_scenario({"agy_acp": {
+            "personal_ineligible_on_prompt": True,
+            "ineligible_on_stderr": True,
+            "ineligible_message": "Consumer account sign-in is disabled by administrator policy.",
+            "ineligible_json_error": "Eligibility check failed",
+            "eof_exit_code": 2,
+        }})
+        self.assertEqual(self.run_tool("agy", "acp", input_text=ssh_session).returncode, 2)
+        stderr_ineligible = self.run_tool("agy", *prompt)
+        self.assertEqual(stderr_ineligible.returncode, 1)
+        self.assertEqual(json.loads(stderr_ineligible.stdout)["error"], "Eligibility check failed")
+        self.assertIn("Consumer account sign-in is disabled by administrator policy.", stderr_ineligible.stderr)
+
 
 class Prompts(StandInTestCase):
     def sign_in_claude(self):

@@ -134,7 +134,7 @@ struct SignInWindow: Sendable {
                 executable: tool.path,
                 arguments: arguments,
                 environment: locator.signInEnvironment(entry, toolPath: tool.path, accountFolder: accountFolder),
-                timeLimit: min(remaining, .seconds(300)),
+                timeLimit: remaining,
                 gracePeriod: .seconds(2),
                 maximumOutputBytes: 64 << 10)
             guard let child = try? Subprocess.startSession(request) else { return false }
@@ -233,8 +233,8 @@ struct SignInWindow: Sendable {
                 return .failed
             }
 
-            let exitResult = await shutdownAndWait(forceStop: false)
-            guard !Task.isCancelled, exitResult.succeeded else {
+            _ = await shutdownAndWait(forceStop: false)
+            guard !Task.isCancelled else {
                 return .failed
             }
             return .authenticated
@@ -278,7 +278,7 @@ struct SignInWindow: Sendable {
               !message.contains("no license") else {
             return false
         }
-        return message.contains("personal plans are not allowed")
+        return SignInProbeResult.personalPlansDisallowed(in: rawMessage)
             || message.contains("oauth-business")
             || message.contains("enterprise")
             || message.contains("use business")
@@ -452,7 +452,7 @@ struct SignInWindow: Sendable {
 
     private func shouldOpenExtractedURL(for entry: ProviderEntry) -> Bool {
         if hasCustomOpenURL { return true }
-        if locator.settings.toolDir == nil, entry.signIn.value.opensBrowserItself == .yes {
+        if (locator.settings.toolDir ?? "").isEmpty, entry.signIn.value.opensBrowserItself == .yes {
             return false
         }
         return true
