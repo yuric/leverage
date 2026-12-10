@@ -148,6 +148,28 @@ struct UsageReadTests {
         #expect(!started.value)
     }
 
+    @Test("usage read accepts a newer same-major tool version and rejects major bumps or older versions",
+          arguments: [("1.5.29", true), ("1.5.26", false), ("2.0.0", false)])
+    func versionGateSemverRange(installedVersion: String, shouldRunReader: Bool) async throws {
+        let rig = try HelperRig()
+        let readings = Self.recordReadings(rig)
+        try rig.tools.signIn("agy")
+        try rig.tools.write(scenario: .init(usage: [
+            .init(tool: "agy", version: installedVersion),
+        ]))
+        let started = Locked(false)
+        var timings = fastTimings
+        timings.readLimit = Patience.scaled(.seconds(30))
+        let read = UsageRead(
+            api: rig.api, settings: rig.settings, timings: timings, http: ProviderHTTP(), vault: MemoryTokenVault(),
+            log: quietLog, readers: { _ in ProbeReader(started: started) }, testedVersions: { _ in ["1.5.27"] })
+
+        _ = await read.run(loginRequest(UUID(), provider: .gemini))
+        #expect(started.value == shouldRunReader)
+        #expect(readings.value.first?.state == (shouldRunReader ? .ok : .unavailable))
+        #expect(readings.value.first?.toolVersion == installedVersion)
+    }
+
     @Test("login read timeout reports unavailable and ends the child")
     func loginTimeout() async throws {
         let rig = try HelperRig()

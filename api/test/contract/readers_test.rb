@@ -55,6 +55,17 @@ class ReadersTest < Minitest::Test
     end
   end
 
+  def test_login_tested_tool_versions_record_gemini_1_5_28_and_ordered_semver
+    assert_includes by_provider.fetch("gemini").fetch("tested_tool_versions"), "1.5.28"
+    %w[claude codex gemini grok].each do |provider|
+      versions = by_provider.fetch(provider).fetch("tested_tool_versions")
+      parsed = versions.map { |v| v.split(".").map(&:to_i) }
+      assert parsed.all? { |parts| parts.length == 3 }, provider
+      assert_equal versions.uniq, versions, provider
+      assert_equal parsed.sort, parsed, provider
+    end
+  end
+
   # PRD L624: each capture records its tool version, and each reader names
   # the versions it was tested against. A reader that claims a recorded
   # capture names at least one.

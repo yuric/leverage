@@ -124,6 +124,28 @@ struct AccountFactsTests {
         }
     }
 
+    @Test("Verify reads Grok facts for newer same-major versions and skips older or next-major versions",
+          arguments: [("grok 1.0.107", true), ("grok 1.0.105", false), ("grok 2.0.0", false)])
+    func grokFactsSemverGate(version: String, shouldRead: Bool) async throws {
+        let rig = try HelperRig()
+        let credential = UUID()
+        try rig.tools.signIn("grok")
+        let reply = try Self.grokFactsReply(rig.tools)
+        try rig.tools.write(scenario: .init(usage: [
+            .init(tool: "grok", version: version),
+            .init(tool: "grok", reply: reply),
+        ]))
+        let log = CapturedLog()
+
+        let result = await verify(.grok, credential: credential, rig: rig, log: log.log)
+
+        #expect(result.outcome == .finished)
+        let stdioCalls = try rig.tools.calls().filter { $0.argv == ["agent", "stdio"] }
+        #expect(stdioCalls.count == (shouldRead ? 1 : 0))
+        #expect(result.plan == (shouldRead ? "standin-grok-plan" : nil))
+        #expect(result.accountEmail == (shouldRead ? StandIns.statusEmail : nil))
+    }
+
     @Test("Grok facts drop oversized or empty fields independently")
     func grokFactBounds() {
         let longPlan = String(repeating: "p", count: 41)

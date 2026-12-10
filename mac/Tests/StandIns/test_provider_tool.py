@@ -1890,6 +1890,25 @@ class UsageDirectives(StandInTestCase):
         self.assertEqual(responses[3]["error"]["code"], -32601)
         self.assertEqual(self.records("grok-agent-stdio.jsonl"), requests)
 
+    def test_grok_agent_stdio_default_signed_in_uses_meta_auth_method_id(self):
+        self.run_tool("grok", "login", "--oauth")
+        self.write_scenario({})
+        requests = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}},
+            {"jsonrpc": "2.0", "id": 2, "method": "_x.ai/billing", "params": {}},
+        ]
+        proc = subprocess.run(
+            [os.path.join(self.root, "bin", "grok"), "agent", "stdio"],
+            input="".join(json.dumps(item) + "\n" for item in requests),
+            text=True, capture_output=True, timeout=30, cwd=self.work, env=self.env(),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        responses = [json.loads(line) for line in proc.stdout.splitlines()]
+        self.assertEqual([r["id"] for r in responses], [1, 2])
+        self.assertIn("defaultAuthMethodId", responses[0]["result"]["_meta"])
+        self.assertNotIn("defaultAuthMethodId", responses[0]["result"])
+        self.assertIn("config", responses[1]["result"])
+
     def test_new_limit_replies_name_five_hours_without_a_reset(self):
         for provider in ("claude", "codex"):
             with self.subTest(provider=provider):

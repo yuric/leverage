@@ -144,9 +144,10 @@ enum GrokAgentStdio {
     }
 
     private static func isAuthenticated(_ result: [String: JSONValue]) -> Bool {
-        if let methodID = result["defaultAuthMethodId"]?.stringValue,
-           !methodID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return true
+        for candidate in [result["_meta"]?["defaultAuthMethodId"]?.stringValue, result["defaultAuthMethodId"]?.stringValue] {
+            if let methodID = candidate, !methodID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return true
+            }
         }
         if let methods = result["authMethods"]?.arrayValue {
             for entry in methods {

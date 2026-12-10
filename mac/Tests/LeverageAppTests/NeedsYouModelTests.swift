@@ -242,6 +242,21 @@ struct NeedsYouModelTests {
         #expect(row.buttons.isEmpty)
     }
 
+    @Test("the limit item uses same-major semver comparison for automatic recovery",
+          arguments: [("codex-cli 0.999.0", true), ("codex-cli 0.168.0", false), ("codex-cli 1.0.0", false), ("unknown", false)])
+    func limitWithCodexSemverReader(toolVersion: String, expectsAutomatic: Bool) async throws {
+        let credential = Credential(id: Fixtures.credentialID, provider: .codex, name: "Personal",
+                                    state: .active, position: 1)
+        let reading = CredentialReading(credentialID: credential.id, observedAt: Date(), state: .unavailable,
+                                        toolVersion: toolVersion, figures: [], resets: nil)
+        let credentials = CredentialsList(
+            credentials: [CredentialWithReading(credential: credential, reading: reading)], asOfSeq: 31)
+        let model = makeModel(Fixtures.owner(open: Locked([Fixtures.limit(seq: 6)]), credentials: credentials))
+        await model.load()
+        let row = try #require(model.rows.first)
+        #expect(row.body.contains("looks every 10 minutes") == expectsAutomatic)
+    }
+
     @Test("Past the round limit: how many times it was sent back, and three buttons")
     func pastRoundLimit() async {
         let model = makeModel(owner([Fixtures.pastRound(seq: 7)]))

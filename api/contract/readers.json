@@ -263,7 +263,8 @@
       "provisional": true,
       "verified": false,
       "tested_tool_versions": [
-        "1.5.27"
+        "1.5.27",
+        "1.5.28"
       ],
       "prd_source": "PRD, What each account shows",
       "example_reading": {

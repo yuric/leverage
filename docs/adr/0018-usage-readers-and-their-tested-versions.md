@@ -14,10 +14,15 @@ CR-12, CR-37, RD-1 to RD-3, RD-7, RD-8).
 - Keep the bounded tool or HTTP call and the parser in the helper.
   A typed reading leaves the helper. Raw provider replies stay in
   memory on the product path.
-- Gate a login reader on the exact normalized tool version in
-  `api/contract/readers.json`. The Swift catalog is generated from it.
-  The server queues the first read at Add, queues Refresh on request
-  and schedules due reads in the sweep.
+- Gate a login reader (and login account facts) via shared `ToolVersionGate`
+  in `LeverageKit` (used across `LeverageHelper` and `LeverageApp`) against the
+  dotted numeric versions in `api/contract/readers.json`, generated into the
+  Swift catalog. A tool version is accepted when it has the same component
+  count and major version and compares `>=` a tested version (`v[0] == t[0]`
+  and `v >= t` lexicographically by integer component), while failing closed on
+  major version bumps, older versions, or non-numeric versions. The server
+  queues the first read at Add, queues Refresh on request and schedules due
+  reads in the sweep.
 - Use the existing subprocess mechanism with open standard input for
   version-gated JSON line sessions (`codex app-server`, `claude`
   `stream-json` control requests, and `grok agent stdio`) and bounded
@@ -32,8 +37,13 @@ CR-12, CR-37, RD-1 to RD-3, RD-7, RD-8).
 
 ## Alternatives considered
 
-- Accept later tool versions if the JSON still decodes. Decoding
-  cannot show that the numbers still mean the same thing.
+- Pin only exact tool-version strings, or accept any version unconditionally if
+  the JSON still decodes. Exact pinning broke live readers within minutes when
+  provider CLIs (`agy`, `claude`, `codex`, `grok`) auto-updated patch versions
+  (`1.5.27` to `1.5.28`), while unconstrained decoding across major versions
+  risks semantic drift. Gating on same-major `>=` tested versions is safe
+  because every parser strictly validates JSON structure and field ranges and
+  fails closed to `.unavailable`.
 - Drive a usage screen through a pseudo-terminal. Each login tool now
   exposes a narrower structured command or stdio protocol (`claude`
   stream-json `get_usage`, `codex app-server`, `agy usage --json`,
@@ -50,7 +60,10 @@ CR-12, CR-37, RD-1 to RD-3, RD-7, RD-8).
 Each login harness whose live reply has been captured registers a
 version-gated usage reader (`ClaudeUsageReader`, `CodexUsageReader`,
 `GeminiUsageReader`, `GrokUsageReader`), while `Readers` entries
-remain provisional (`verified: false` for Gemini). A later tool
-version needs a recording and a contract/build update. The five token
-readers remain provisional and use documentation-based fixtures. See the
+remain provisional (`verified: false` for Gemini). Patch and minor
+updates within the same major version run automatically through
+`ToolVersionGate` against the strict parsers; a major version bump (or
+a version below the recorded minimum) still needs a new recording and
+a contract/build update. The five token readers remain provisional and
+use documentation-based fixtures. See the
 [provider evidence table](../ARCHITECTURE.md#usage-readers).

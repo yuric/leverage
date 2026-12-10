@@ -64,7 +64,13 @@ struct CredentialRowTests {
                 "Unavailable. Leverage does not read usage for Gemini yet.")
         #expect(row(reading: .unavailable, version: "codex 9.8.7 (built)", testedVersions: ["v0.1.2"]).readingLine ==
                 "Unavailable. Leverage has not been checked with Codex 9.8.7 yet.")
+        #expect(row(reading: .unavailable, version: "codex 1.0.0 (built)", testedVersions: ["v0.1.2"]).readingLine ==
+                "Unavailable. Leverage has not been checked with Codex 1.0.0 yet.")
+        #expect(row(reading: .unavailable, version: "codex 0.1.1 (built)", testedVersions: ["v0.1.2"]).readingLine ==
+                "Unavailable. Leverage has not been checked with Codex 0.1.1 yet.")
         #expect(row(reading: .unavailable, version: "codex 0.1.2 (built)", testedVersions: ["v0.1.2"]).readingLine ==
+                "Unavailable right now.")
+        #expect(row(reading: .unavailable, version: "codex 0.1.3 (built)", testedVersions: ["v0.1.2"]).readingLine ==
                 "Unavailable right now.")
         #expect(row(reading: .unavailable, testedVersions: ["v0.1.2"]).readingLine == "Unavailable right now.")
         #expect(row(reading: .unavailable, version: "unknown", testedVersions: ["v0.1.2"]).readingLine ==
