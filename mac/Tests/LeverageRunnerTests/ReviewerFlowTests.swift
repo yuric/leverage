@@ -369,4 +369,32 @@ extension ReviewerFlowTests {
         #expect(harness.calls(.giveVerdict).isEmpty)
         #expect(harness.calls(.releaseReview).count == 1)
     }
+
+    @Test("whole-task reviewer notes strip NUL bytes, redact secrets, and cap at 2000 Unicode scalars")
+    func wholeTaskNotesSanitizedAndBounded() async throws {
+        let harness = try Harness()
+        let reviewCriterionID = UUID()
+        let promptOnly = [Fixture.criterion(taskID, 1, "An independent reviewer agrees.", kind: .review, id: reviewCriterionID)]
+        let fakeKey = "sk-reviewer1234567890abcdef123456"
+        let combiningTail = String(repeating: "e\u{0301}", count: 1200)
+        let driver = ScriptedDriver { _, _ in
+            .answer(
+                "LEVERAGE-VERDICT: PASS\nLEVERAGE-NOTES: Checked\0 /Users/example/site with \(fakeKey) and dev@example.com \(combiningTail)",
+                tokens: 8)
+        }
+        let loop = reviewer(harness, driver: driver)
+        let claim = Fixture.reviewClaim(reviewID, taskID: taskID, criteria: promptOnly, workReference: harness.existingWork.path)
+        harness.api.script { $0.claimNextReview = { _ in .completed(claim, key: "k", command: .claimReview) } }
+        harness.next([NextItem(kind: .review)], then: loop)
+
+        #expect(await runToEnd(loop) == 0)
+        let verdict = try #require(harness.calls(.giveVerdict).first?.body)
+        let notes = try #require(verdict["notes"]?.stringValue)
+        #expect(!notes.contains("\0"))
+        #expect(!notes.contains(fakeKey))
+        #expect(!notes.contains("dev@example.com"))
+        #expect(!notes.contains("/Users/example/"))
+        #expect(notes.unicodeScalars.count <= AnswerParser.maximumLength)
+        #expect(notes.hasPrefix("Checked /Users/[removed]/site"))
+    }
 }

@@ -43,6 +43,18 @@ struct TranscriptRedaction: Sendable, HidesToken {
         Redaction.redactingTokens(in: removingValues(text), with: Self.mark)
     }
 
+    /// Strips NUL bytes and control characters, redacts seat/provider secrets
+    /// plus tokens, emails, headers, and home paths, and caps cleanly at
+    /// `maxScalars` Unicode scalars on `Character` boundaries.
+    func redactOutbound(_ text: String, maxScalars: Int) -> String {
+        let withoutKnown = removingValues(text)
+        let boundedInput = TaskPromptText.boundedPrefix(withoutKnown, maxScalars: 24_000)
+        let redacted = Redaction.redactSensitiveText(
+            boundedInput, includeEmails: true, strippingControls: true, preservingNewlines: true)
+        let cleaned = removingValues(redacted).trimmingCharacters(in: .whitespacesAndNewlines)
+        return TaskPromptText.boundedPrefix(cleaned, maxScalars: maxScalars)
+    }
+
     /// `text` without the seat's token and the provider token.
     private func removingValues(_ text: String) -> String {
         var text = text

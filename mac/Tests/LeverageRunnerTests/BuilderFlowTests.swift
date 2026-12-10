@@ -859,4 +859,39 @@ extension BuilderFlowTests {
         #expect(driver.runs.last?.prompt.contains(answer) == true)
         #expect(harness.calls(.releaseTask).isEmpty)
     }
+
+    @Test("whole-task and rework handoff notes strip NUL bytes, redact secrets, and stay within 20000 Unicode scalars")
+    func handoffNoteSanitizationAndBounds() async throws {
+        let harness = try Harness()
+        let seatSecret = "lvs_owner_secret_token_9999999999"
+        let fakeKey = "sk-testkey1234567890abcdef12345678"
+        let dirtyProof = "pricing\0.html token=\(seatSecret) api=\(fakeKey) user=dev@example.com /Users/someone-made-up/work"
+        let driver = ScriptedDriver { _, _ in .answer("LEVERAGE-EVIDENCE: \(dirtyProof)", tokens: 4) }
+        let loop = harness.loop(.builder, driver: driver)
+        let promptOnlyCriteria = [Fixture.criterion(taskID, 1, "An independent reviewer agrees.", kind: .review, id: reviewCriterionID)]
+        let claim = Fixture.claim(taskID, criteria: promptOnlyCriteria, workReference: harness.existingWork.path)
+        scriptCommands(harness)
+        harness.api.script { $0.claimNextTask = { _ in .completed(claim, key: "k", command: .claim) } }
+        nextTaskThenNone(harness, loop: loop) { !harness.calls(.submitTask).isEmpty }
+
+        #expect(await runToEnd(loop) == 0)
+        let note = try #require(harness.calls(.submitTask).first?.body?["handoff_note"]?.stringValue)
+        #expect(note.hasPrefix("Done. Proof: pricing.html"))
+        #expect(!note.contains("\0"))
+        #expect(!note.contains(seatSecret))
+        #expect(!note.contains(fakeKey))
+        #expect(!note.contains("dev@example.com"))
+        #expect(!note.contains("/Users/someone-made-up/"))
+        #expect(note.unicodeScalars.count <= BuilderFlow.maximumHandoffNoteLength)
+
+        let redaction = TranscriptRedaction(seatToken: seatSecret)
+        let hugeBase = String(repeating: "👨‍👩‍👧‍👦 ", count: 2500) + seatSecret
+        let reworked = BuilderFlow.reworkHandoffNote(
+            base: hugeBase, attempt: 2, evidence: "proof\0 \(fakeKey) " + String(repeating: "e\u{0301}", count: 1500),
+            redaction: redaction)
+        #expect(!reworked.contains("\0"))
+        #expect(!reworked.contains(seatSecret))
+        #expect(!reworked.contains(fakeKey))
+        #expect(reworked.unicodeScalars.count <= BuilderFlow.maximumHandoffNoteLength)
+    }
 }

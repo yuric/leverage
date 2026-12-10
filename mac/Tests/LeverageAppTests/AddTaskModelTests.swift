@@ -992,4 +992,38 @@ struct AddTaskRenderTests {
         let enabledButton = try #require(AXProbe.control(AddTaskCopy.startTask.text, in: host))
         #expect(AXProbe.isEnabled(enabledButton))
     }
+
+    @Test("Option B disables project and priority menus once Add task saved without a contract")
+    func optionBDisablesProjectAndPriorityAfterSavedWithoutContract() async throws {
+        let owner = FakeOwnerAPI()
+        let createdID = UUID()
+        owner.script {
+            $0.addTask = { _, key in .completed(TaskCreatedResult(taskID: createdID), key: key.value, command: .addTask) }
+            $0.completeContract = { _, _, _ in throw URLError(.networkConnectionLost) }
+        }
+        let model = AddTaskModel(api: owner, onSaved: {})
+        model.prompt = "Fix priority lock state"
+        let (window, host) = ProbeWindow.host(AddTaskForm(model: model, cancel: {}), width: 560, height: 520)
+        defer { window.close() }
+
+        let menuButtons: (String) -> [NSObject] = { label in
+            AXProbe.all(in: host).filter {
+                AXProbe.role($0) == NSAccessibility.Role.menuButton.rawValue && AXProbe.label($0) == label
+            }
+        }
+        let beforeProject = menuButtons(AddTaskCopy.projectLabel.text)
+        let beforePriority = menuButtons(AddTaskCopy.priorityLabel.text)
+        #expect(!beforeProject.isEmpty && !beforePriority.isEmpty)
+        #expect((beforeProject + beforePriority).allSatisfy { AXProbe.isEnabled($0) })
+
+        await model.save()
+        #expect(model.savedWithoutContract)
+        #expect(!model.canChooseProject)
+        host.layoutSubtreeIfNeeded()
+
+        let afterProject = menuButtons(AddTaskCopy.projectLabel.text)
+        let afterPriority = menuButtons(AddTaskCopy.priorityLabel.text)
+        #expect(!afterProject.isEmpty && !afterPriority.isEmpty)
+        #expect((afterProject + afterPriority).allSatisfy { !AXProbe.isEnabled($0) })
+    }
 }

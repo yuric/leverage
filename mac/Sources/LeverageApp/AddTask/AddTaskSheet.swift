@@ -310,6 +310,7 @@ struct AddTaskFields: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
+        .disabled(!model.canChooseProject)
         .accessibilityLabel(AddTaskCopy.priorityLabel.text)
         .accessibilityValue(current)
     }

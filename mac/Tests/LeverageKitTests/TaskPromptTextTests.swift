@@ -72,4 +72,30 @@ struct TaskPromptTextTests {
         #expect(!capped.title.hasSuffix(" "))
         #expect(capped.details == "Details")
     }
+
+    @Test("strips NUL bytes, caps details at 24002 Unicode scalars, and slices on Character boundaries without splitting grapheme clusters")
+    func stripsNulCapsDetailsAndRespectsGraphemeBoundaries() {
+        let withNul = TaskPromptText.resolve(
+            prompt: "Update\0 pricing\0 page\nKeep\0 20% off", customTitle: "Custom\0 Title")
+        #expect(withNul.title == "Custom Title")
+        #expect(withNul.details == "Update pricing page\nKeep 20% off")
+        #expect(!withNul.title.contains("\0") && !withNul.details.contains("\0"))
+
+        let family = "👨‍👩‍👧‍👦"
+        #expect(family.unicodeScalars.count == 7)
+        let prefix = String(repeating: "a", count: 95)
+        let emojiPrompt = prefix + family + "\nSecond line"
+        let resolvedEmoji = TaskPromptText.resolve(prompt: emojiPrompt)
+        #expect(resolvedEmoji.title.unicodeScalars.count <= TaskPromptText.autoTitleLimit)
+        #expect(resolvedEmoji.title.hasSuffix("…"))
+        #expect(resolvedEmoji.title == prefix + "…")
+
+        let hugePrompt = String(repeating: family + " ", count: 4000)
+        let hugeResolved = TaskPromptText.resolve(prompt: hugePrompt)
+        #expect(hugeResolved.details.unicodeScalars.count <= TaskPromptText.detailsLimit)
+        #expect(hugeResolved.details.hasSuffix("…"))
+        for ch in hugeResolved.details where ch != " " && ch != "…" {
+            #expect(String(ch) == family)
+        }
+    }
 }

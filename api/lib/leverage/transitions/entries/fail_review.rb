@@ -35,7 +35,8 @@ module Leverage
       # fresh lease. A work call, blocked by a hold.
       #
       # 422 invalid when no criterion is named, or one that is not a builder
-      # criterion of this task.
+      # criterion of this task (or a review criterion when the task has no
+      # builder criteria).
       #
       # Params: id (the review), verdict "failed", failed_criteria, notes,
       # tokens, spend.
@@ -51,13 +52,16 @@ module Leverage
           @task = Task.find_by!(id: @review.task_id, workspace_id: ctx.workspace.id)
           named = Array(@params["failed_criteria"]).uniq
           live = Criterion.where(workspace_id: ctx.workspace.id, task_id: @task.id, removed_at: nil)
-          if live.exists?(kind: "build")
-            @failed = live.where(kind: "build", id: named).order(:position).to_a
-            invalid_build = named.empty? || @failed.size != named.size
-            raise Invalid, "A failed review names the builder criteria that failed." if invalid_build
-          else
-            @failed = named.empty? ? [] : live.where(kind: "review", id: named).order(:position).to_a
-            raise Invalid, "A failed review names criteria of this task." if @failed.size != named.size
+          required_kind = live.exists?(kind: "build") ? "build" : "review"
+          @failed = live.where(kind: required_kind, id: named).order(:position).to_a
+          if named.empty? || @failed.size != named.size
+            message =
+              if required_kind == "build"
+                "A failed review names the builder criteria that failed."
+              else
+                "A failed review names the review criteria that failed."
+              end
+            raise Invalid, message
           end
 
           load_builder(ctx)

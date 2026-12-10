@@ -54,6 +54,25 @@ struct BuilderFlow: Sendable {
     static let maximumRestarts = 3
 
     static let handoffNote = "Done; the evidence attached to each criterion shows where its proof is."
+    static let maximumHandoffNoteLength = 20_000
+
+    static func wholeTaskHandoffNote(_ evidence: String, redaction: TranscriptRedaction) -> String {
+        let proof = redaction.redactOutbound(evidence, maxScalars: AnswerParser.maximumLength)
+        guard !proof.isEmpty else { return handoffNote }
+        return redaction.redactOutbound("Done. Proof: \(proof)", maxScalars: maximumHandoffNoteLength)
+    }
+
+    static func reworkHandoffNote(
+        base: String, attempt: Int, evidence: String, redaction: TranscriptRedaction
+    ) -> String {
+        let sanitizedBase = redaction.redactOutbound(base, maxScalars: maximumHandoffNoteLength)
+        let cleanBase = sanitizedBase.isEmpty ? handoffNote : sanitizedBase
+        let sanitizedEvidence = redaction.redactOutbound(evidence, maxScalars: AnswerParser.maximumLength)
+        let suffix = sanitizedEvidence.isEmpty ? "Done." : sanitizedEvidence
+        return redaction.redactOutbound(
+            "\(cleanBase) Reworked for a rule's check (try \(attempt)): \(suffix)",
+            maxScalars: maximumHandoffNoteLength)
+    }
 
     /// How many times a submit a rule refused is reworked by the tool before
     /// the task is given back: the server's re-run limit (RD-45, RD-59)
@@ -206,7 +225,7 @@ struct BuilderFlow: Sendable {
                 }) {
             case .step(let step): return step
             case .evidence(let value):
-                handoffNote = "Done. Proof: \(value)"
+                handoffNote = Self.wholeTaskHandoffNote(value, redaction: context.redaction)
             }
         } else {
             for item in numbered where item.criterion.state != .passed {
@@ -280,7 +299,8 @@ struct BuilderFlow: Sendable {
             case .step(let step): return step
             case .evidence(let value):
                 submission = SubmitTaskRequest(
-                    handoffNote: "\(initialHandoffNote) Reworked for a rule's check (try \(refusals + 1)): \(value)",
+                    handoffNote: Self.reworkHandoffNote(
+                        base: initialHandoffNote, attempt: refusals + 1, evidence: value, redaction: context.redaction),
                     workReference: reference)
             }
         }

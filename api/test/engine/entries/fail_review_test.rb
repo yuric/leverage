@@ -149,7 +149,7 @@ class FailReviewTest < ActiveSupport::TestCase
     assert_equal "in_review", @task.reload.state
   end
 
-  test "for a task with no build criteria: failing with the review criterion or an empty list reworks cleanly, while foreign criteria remain 422 invalid" do
+  test "for a task with no build criteria: failing with the review criterion reworks cleanly, while empty lists and foreign criteria remain 422 invalid" do
     prompt_only = @scenario.task(state: "in_review", builder: @builder, criteria: %w[review])
     review_criterion = Criterion.find_by!(task_id: prompt_only.id, kind: "review")
     first_review = @scenario.review(prompt_only, reviewer: @reviewer)
@@ -157,7 +157,7 @@ class FailReviewTest < ActiveSupport::TestCase
       "briefing_hash" => B.hash_for(prompt_only, seat: @reviewer, review: first_review)).completed?
 
     other = Criterion.where(task_id: @task.id).first
-    [ [ other.id ], [ SecureRandom.uuid ] ].each do |invalid|
+    [ [], [ other.id ], [ SecureRandom.uuid ] ].each do |invalid|
       assert_raises(T::Invalid, invalid.inspect) { fail_with(invalid, review: first_review) }
     end
 
@@ -168,7 +168,7 @@ class FailReviewTest < ActiveSupport::TestCase
     assert_equal %w[review.failed criterion.reopened cost.reported], written.map(&:type)
     assert_equal "open", review_criterion.reload.state
 
-    # Builder submits again and a second review fails with an empty failed_criteria array.
+    # Builder submits again and a second review fails with the review criterion cleanly.
     assert apply("acknowledge_briefing", { "id" => prompt_only.id,
       "briefing_hash" => B.hash_for(prompt_only, seat: @builder) }, @builder).completed?
     assert apply("submit", { "id" => prompt_only.id, "handoff_note" => "Reworked whole task.",
@@ -176,10 +176,10 @@ class FailReviewTest < ActiveSupport::TestCase
     second_review = @scenario.review(prompt_only.reload, reviewer: @reviewer)
     assert apply("acknowledge_review_briefing", "id" => second_review.id,
       "briefing_hash" => B.hash_for(prompt_only, seat: @reviewer, review: second_review)).completed?
-    assert fail_with([], review: second_review).completed?
+    assert fail_with([ review_criterion.id ], review: second_review).completed?
     assert_equal [ "working", 2 ], prompt_only.reload.attributes.values_at("state", "round")
-    assert_equal [], second_review.reload.failed_criteria
-    assert_equal %w[review.failed cost.reported], written.map(&:type)
+    assert_equal [ review_criterion.id ], second_review.reload.failed_criteria
+    assert_equal %w[review.failed criterion.reopened cost.reported], written.map(&:type)
     assert_empty Leverage::Replay.diff(@scenario.workspace_id)
     assert_empty Leverage::LogAudit.call(@scenario.workspace_id)
   end

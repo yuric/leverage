@@ -94,6 +94,35 @@ module Leverage
         assert_equal [ "rule_check" ], rechecked.jobs.map(&:kind)
       end
 
+      test "checker_decides not_applicable only caches when the latest attempt ran a job" do
+        task = scenario.task(state: "backlog", criteria: [])
+        planner = scenario.seat(role: "planner")
+        rule = model_gate("task.before_ready", scope_kind: "checker_decides", route: "owner")
+        request = ready_request(task, %w[review], requester: planner)
+        hash = Gating.input_hash(hook: request.hook, inputs: request.inputs)
+        check = scenario.rule_check(task, rule: rule, result: "not_applicable", input_hash: hash)
+
+        # Attempt 1 had a real job; cached not_applicable holds while it is latest.
+        job = Job.create!(workspace_id: scenario.workspace_id, kind: "rule_check", task_id: task.id,
+          project_id: task.project_id, target_kind: "rule_check", target_id: check.id,
+          seat_role: "orchestrator", state: "finished", queued_at: scenario.database_now, input: {}, attempt_number: 1)
+        RuleCheckAttempt.create!(workspace_id: scenario.workspace_id, rule_check_id: check.id, attempt_number: 1,
+          job_id: job.id, queued_at: scenario.database_now, finished_at: scenario.database_now)
+        cached = evaluate(request)
+        assert_equal :completed, cached.outcome
+        assert_empty cached.checks
+        assert_empty cached.jobs
+
+        # Attempt 2 (later owner prompt-only exemption) recorded nil job_id: stale for seat check.
+        RuleCheckAttempt.create!(workspace_id: scenario.workspace_id, rule_check_id: check.id, attempt_number: 2,
+          job_id: nil, queued_at: scenario.database_now, started_at: scenario.database_now,
+          finished_at: scenario.database_now)
+        rerun = evaluate(request)
+        assert_equal :pending, rerun.outcome
+        assert_equal [ "rule_check" ], rerun.jobs.map(&:kind)
+        assert_equal [ hash ], rerun.checks.map(&:input_hash)
+      end
+
       test "a warn gate's failure is a warning, and a warn model gate queues its job and lets the command through (RC-16)" do
         app_gate("task.before_ready", "minimum_criteria_count", on_fail: "warn")
         model_gate("task.before_ready", on_fail: "warn", route: "owner")

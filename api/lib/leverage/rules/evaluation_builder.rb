@@ -152,7 +152,7 @@ module Leverage
       def not_applicable_stale?(version, row)
         return true unless version.scope_kind == "checker_decides"
 
-        !RuleCheckAttempt.where(rule_check_id: row.id).where.not(job_id: nil).exists?
+        RuleCheckAttempt.where(rule_check_id: row.id).order(attempt_number: :desc).pick(:job_id).nil?
       end
 
       def covered?(version)

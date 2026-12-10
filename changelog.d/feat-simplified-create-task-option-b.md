@@ -14,6 +14,5 @@
   acceptance-criteria and specific-details ready gates as not applicable so
   human tasks start immediately, while explicit build contracts, seat-created
   tasks (`POST /v1/tasks`), and planner drafts remain strictly gated.
-- Review failures on tasks without explicit build criteria accept failing the
-  whole review or naming live review criteria rather than requiring build
-  criteria.
+- Review failures on tasks without explicit build criteria accept naming live
+  review criteria rather than requiring build criteria.

@@ -163,7 +163,7 @@ struct ReviewerFlow: Sendable {
             context.state.toolAnswered()
             let reviewCriteria = response.briefing.contract.criteria.filter { $0.kind == .review }.map(\.id)
             let passed = whole.verdict == .pass
-            let notes = whole.notes ?? (passed ? "The task holds." : "The task does not hold.")
+            let notes = sanitizedNotes(whole.notes, fallback: passed ? "The task holds." : "The task does not hold.")
             verdict = GiveVerdictRequest(
                 verdict: passed ? .passed : .failed, failedCriteria: passed ? [] : reviewCriteria, notes: notes,
                 tokens: answer.usage.tokens, spend: answer.spend)
@@ -176,9 +176,10 @@ struct ReviewerFlow: Sendable {
             context.state.toolAnswered()
 
             let failed = numbered.filter { review.failed.contains($0.number) }
-            let notes = review.notes ?? (failed.isEmpty
+            let fallback = failed.isEmpty
                 ? "Every criterion holds."
-                : "Criterion \(failed.map { String($0.number) }.joined(separator: ", ")) does not hold.")
+                : "Criterion \(failed.map { String($0.number) }.joined(separator: ", ")) does not hold."
+            let notes = sanitizedNotes(review.notes, fallback: fallback)
             verdict = GiveVerdictRequest(
                 verdict: failed.isEmpty ? .passed : .failed, failedCriteria: failed.map(\.criterion.id), notes: notes,
                 tokens: answer.usage.tokens, spend: answer.spend)
@@ -187,6 +188,12 @@ struct ReviewerFlow: Sendable {
             try await api.giveVerdict(reviewID: reviewID, verdict, key: $0)
         }), reviewID) { return step }
         return .end(.finished)
+    }
+
+    private func sanitizedNotes(_ raw: String?, fallback: String) -> String {
+        guard let raw else { return fallback }
+        let cleaned = context.redaction.redactOutbound(raw, maxScalars: AnswerParser.maximumLength)
+        return cleaned.isEmpty ? fallback : cleaned
     }
 
     private func releaseUnparseable(
