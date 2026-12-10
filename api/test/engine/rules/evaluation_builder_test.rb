@@ -102,12 +102,8 @@ module Leverage
         hash = Gating.input_hash(hook: request.hook, inputs: request.inputs)
         check = scenario.rule_check(task, rule: rule, result: "not_applicable", input_hash: hash)
 
-        # Attempt 1 had a real job; cached not_applicable holds while it is latest.
-        job = Job.create!(workspace_id: scenario.workspace_id, kind: "rule_check", task_id: task.id,
-          project_id: task.project_id, target_kind: "rule_check", target_id: check.id,
-          seat_role: "orchestrator", state: "finished", queued_at: scenario.database_now, input: {}, attempt_number: 1)
-        RuleCheckAttempt.create!(workspace_id: scenario.workspace_id, rule_check_id: check.id, attempt_number: 1,
-          job_id: job.id, queued_at: scenario.database_now, finished_at: scenario.database_now)
+        # Attempt 1 from scenario.rule_check has a real job; cached not_applicable holds while it is latest.
+        assert_not_nil RuleCheckAttempt.find_by!(rule_check_id: check.id, attempt_number: 1).job_id
         cached = evaluate(request)
         assert_equal :completed, cached.outcome
         assert_empty cached.checks

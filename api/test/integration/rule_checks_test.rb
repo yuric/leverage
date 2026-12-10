@@ -86,6 +86,7 @@ class RuleChecksHttpTest < ActionDispatch::IntegrationTest
   test "L907: an owner's prompt-only contract enters Ready with not_applicable checks; explicit build contracts and seat-created tasks stay gated" do
     @scenario = Scenario.new
     @scenario.with_shipped_rules
+    creator = @scenario.seat(role: "planner")
     setup = @scenario.workspace.reload.last_seq
 
     owner_task_id = owner_post("add_task", body: { "title" => "Owner prompt-only task" }).fetch("result").fetch("task_id")
@@ -106,7 +107,6 @@ class RuleChecksHttpTest < ActionDispatch::IntegrationTest
     assert_equal 1, Job.where(workspace_id: @scenario.workspace_id, task_id: with_build.id, kind: "rule_check").count
 
     turn_off("specific_details")
-    creator = @scenario.seat(role: "planner")
     call("create_task", token: token(creator), key: new_key("create-task"),
       body: NO_BUILD.slice("title", "details", "criteria"))
     assert_response :ok
