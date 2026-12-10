@@ -19,6 +19,10 @@ final class AgentFloorModel {
         self.calendar = calendar
     }
 
+    private static let workingStates: Set<FloorState> = [
+        .working, .startingATask, .reviewing, .doingAJob, .replyingInChat,
+    ]
+
     var summary: String? {
         guard let floor else { return nil }
         let counts = floor.counts.filter { $0.count > 0 }.map {
@@ -29,6 +33,17 @@ final class AgentFloorModel {
         let spend = AgentsCopy.reportedSpendToday.filled(["amount": AgentsCopy.dollars(floor.reportedSpend)])
         let done = AgentsCopy.doneToday.filled(["count": String(floor.done)])
         return (counts + [spend, done]).joined(separator: " · ")
+    }
+
+    /// Option A concise header summary: "{n} agent(s)" + "{n} working" + "{n} needs you".
+    var teamSummary: String? {
+        guard let floor else { return nil }
+        var parts = [AgentsCopy.summaryAgentCount(floor.cards.count)]
+        let working = floor.cards.filter { Self.workingStates.contains($0.state) }.count
+        if working > 0 { parts.append(AgentsCopy.summaryWorkingCount(working)) }
+        let waiting = floor.cards.filter { $0.state == .waitingOnYou }.count
+        if waiting > 0 { parts.append(AgentsCopy.summaryNeedsYouCount(waiting)) }
+        return parts.joined(separator: " · ")
     }
 
     /// One read covers both committed changes and time boundaries (FR-124).
@@ -66,6 +81,31 @@ struct AgentFloorCardPresentation {
 
     var rosterRow: RosterRow {
         RosterRow(seat: card.seat, loginName: nil, doing: nil, now: asOf)
+    }
+
+    var providerGroup: ProviderGroup { card.seat.provider.group }
+
+    var isCalmIdle: Bool { card.state == .idle || card.state == .paused }
+
+    var isExternalPrompt: Bool { card.seat.credentialID == nil }
+
+    var hasDetails: Bool { true }
+
+    var statusLabel: String {
+        switch card.state {
+        case .waitingOnYou: AgentsCopy.floorNeedsYou.text
+        case .waitingForAnAccount: AgentsCopy.floorAccountWait.text
+        default: AgentsCopy.state(card.state).text
+        }
+    }
+
+    var statusTone: Tokens.Tone? {
+        switch card.state {
+        case .waitingOnYou, .waitingForAnAccount: .wait
+        case .stopped, .notConnected: .stop
+        case .working, .startingATask, .reviewing, .doingAJob, .replyingInChat: .info
+        case .paused, .notConnectedYet, .idle: nil
+        }
     }
 
     var workTask: FloorTask? {

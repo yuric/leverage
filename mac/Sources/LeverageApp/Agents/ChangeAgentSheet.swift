@@ -10,9 +10,12 @@ struct ChangeAgentForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: model.title)
-                .font(.system(size: 20, weight: .semibold))
-                .padding(.bottom, 14)
+            HStack(spacing: 10) {
+                ProviderMarkView(group: model.providerGroup, size: .compact)
+                Text(verbatim: model.title)
+                    .font(.system(size: 20, weight: .semibold))
+            }
+            .padding(.bottom, 14)
             ScrollView {
                 fields.padding(.trailing, 6)
             }

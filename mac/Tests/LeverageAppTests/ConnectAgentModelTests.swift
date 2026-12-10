@@ -43,27 +43,30 @@ struct ConnectAgentModelTests {
 
     // MARK: the form
 
-    @Test("a new form runs the agent on a login, as General, with nothing filled in")
+    @Test("a new form runs the agent on a login, as General, auto-named with no custom settings")
     func startsEmpty() async {
         let model = makeModel(owner())
         await model.load()
         #expect(model.mode == .runOnLogin)
         #expect(model.role == .general)
-        #expect(model.name.isEmpty && model.modelName.isEmpty && model.effort.isEmpty)
+        #expect(model.customName.isEmpty && model.modelName.isEmpty && model.effort.isEmpty)
+        #expect(model.name == "Claude General")
         #expect(model.phase == .editing)
-        #expect(!model.canConnect)
+        #expect(model.canConnect)
     }
 
-    @Test("the logins on offer are the added ones, the first is picked, and the name is required")
+    @Test("the logins on offer are the added ones, the first is picked, and auto-name works immediately or with a custom name")
     func logins() async {
         let model = makeModel(owner())
         await model.load()
         #expect(model.credentials.map(\.label) == ["Claude, Personal", "Codex, Team"])
         #expect(model.credentialID == Fixtures.loginID)
-        #expect(!model.canConnect)
+        #expect(model.canConnect)
         model.name = "  "
-        #expect(!model.canConnect)
+        #expect(model.name == "Claude General")
+        #expect(model.canConnect)
         model.name = "Builder one"
+        #expect(model.name == "Builder one")
         #expect(model.canConnect)
     }
 
@@ -710,13 +713,31 @@ struct ConnectAgentModelTests {
         #expect(model.failure == ShellCopy.refusalForbidden.text)
     }
 
-    @Test("a form with no name sends nothing, and a second press while one is in flight sends nothing")
-    func guards() async {
+    @Test("a form still loading logins sends nothing, and a second press while one is in flight sends nothing")
+    func guards() async throws {
         let owner = owner()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        let started = Locked(false)
+        owner.script {
+            $0.connectSeat = { _, key in
+                started.value = true
+                for await _ in gate {}
+                return .completed(SeatConnected(seatID: UUID()), key: key.value, command: .connectSeat)
+            }
+        }
         let model = makeModel(owner)
-        await model.load()
         await model.connect()
         #expect(Fixtures.calls(owner, .connectSeat).isEmpty)
+
+        await model.load()
+        let first = Task { await model.connect() }
+        try #require(await ShellFixtures.eventually { started.value })
+        #expect(!model.canConnect)
+        await model.connect()
+        release.finish()
+        await first.value
+        #expect(Fixtures.calls(owner, .connectSeat).count == 1)
     }
 
     @Test("a 401 leaves the form with the signed-out sentence")
@@ -814,16 +835,16 @@ struct ConnectAgentModelTests {
         let model = ConnectAgentModel(api: owner(), copy: { _ in }, onConnected: {}, preferredLoginID: UUID())
         await model.load()
         #expect(model.credentialID == Fixtures.loginID)
-        #expect(model.name.isEmpty)
+        #expect(model.name == "Claude General")
     }
 
-    @Test("without a preferred login the form opens as it always has")
+    @Test("without a preferred login the form opens on the first login with its auto-name")
     func noPreferredLogin() async {
         let model = ConnectAgentModel(api: owner(), copy: { _ in }, onConnected: {}, preferredLoginID: nil)
         await model.load()
         #expect(model.credentialID == Fixtures.loginID)
-        #expect(model.name.isEmpty)
-        #expect(!model.canConnect)
+        #expect(model.name == "Claude General")
+        #expect(model.canConnect)
     }
 
     // MARK: the screen

@@ -157,7 +157,9 @@ private struct NeedsYouSolutionPresentation: ViewModifier {
         if let editor = model.contractEditor {
             EditContractSheet(model: editor, cancel: model.dismissSolution)
         } else if pick.solution.choice == .connectSeat, let context {
-            ConnectAgentSheet(binding: pick.binding, connected: { Task { await model.load() } },
+            ConnectAgentSheet(binding: pick.binding,
+                              existingAgentNames: context.setup.facts.agents.map(\.name),
+                              connected: { Task { await model.load() } },
                               finish: model.dismissSolution, addLogin: {
                                   model.dismissSolution()
                                   context.navigator.presentAddCredential()

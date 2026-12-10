@@ -30,9 +30,18 @@ enum AgentsCopy: OwnerFacingCopy {
     case workElapsed, reviewElapsed, waitElapsed, criteriaPassed
     case nextBuildTask, noNextBuildTask, reportedSpend, reportedSpendToday, doneToday, stateCount
     case waitNeedsYou, moreItem, moreItems, openTask, openItem
+    // Option A Agents floor.
+    case addAgent, summaryOneAgent, summaryManyAgents, summaryWorking, summaryNeedsYou
+    case floorNeedsYou, floorAccountWait, readyForNextTask, upNext, pausedShort, waitingToJoin
+    case detailsToggle, externalPromptTag, openItemShort
 
     // The Connect sheet.
     case connectTitle, modeRunOnLogin, modeOwn, roleLabel, nameLabel, namePlaceholder, nameRequired
+    // Option A 2-step Connect sheet.
+    case addAgentTitle, startsAutomatically, externalPromptSub, stepPickAccount, stepPickTool, stepPickRole
+    case defaultModelShort, roleGeneralDesc, roleBuilderDesc, roleReviewerDesc
+    case advancedTitle, advancedDefaultSummary, advancedCustomSummary, autoNameHint, agentNameLabel, customRoleNote
+    case useExternalPrompt, useLoginInstead, addAgentButton
     case loginLabel, noLogins, geminiHidden, providerLabel
     // A token that carries out work, offered with its model (ADR 0024 item 7).
     case loginOrTokenLabel, tokenChoice
@@ -96,6 +105,20 @@ enum AgentsCopy: OwnerFacingCopy {
         case .moreItems: "{count} more items need you"
         case .openTask: "Open task"
         case .openItem: "Open in Needs you"
+        case .addAgent: "Add agent"
+        case .summaryOneAgent: "1 agent"
+        case .summaryManyAgents: "{count} agents"
+        case .summaryWorking: "{count} working"
+        case .summaryNeedsYou: "{count} needs you"
+        case .floorNeedsYou: "Needs you"
+        case .floorAccountWait: "Account wait"
+        case .readyForNextTask: "Ready for the next task"
+        case .upNext: "Up next: {task}"
+        case .pausedShort: "Paused — takes no new tasks"
+        case .waitingToJoin: "Waiting to join"
+        case .detailsToggle: "Details"
+        case .externalPromptTag: "External prompt"
+        case .openItemShort: "Open item"
         case .loading: "Loading the agents…"
         case .empty: "No agents yet. Connect one to give it work."
         case .emptyNeedsLogin: "No login has been added yet, so an agent has nothing to run on."
@@ -161,6 +184,25 @@ enum AgentsCopy: OwnerFacingCopy {
         case .cancel: "Cancel"
 
         case .connectTitle: "Connect agent"
+        case .addAgentTitle: "Add an agent"
+        case .startsAutomatically: "Starts automatically"
+        case .externalPromptSub: "External prompt · MCP or HTTP"
+        case .stepPickAccount: "1. Which account should it run on?"
+        case .stepPickTool: "1. Which tool and connection?"
+        case .stepPickRole: "2. What should it do?"
+        case .defaultModelShort: "Default model"
+        case .roleGeneralDesc: "Builds, reviews & plans"
+        case .roleBuilderDesc: "Focuses on building tasks"
+        case .roleReviewerDesc: "Checks finished work"
+        case .advancedTitle: "Advanced"
+        case .advancedDefaultSummary: "Default model · Auto permissions"
+        case .advancedCustomSummary: "Custom settings active"
+        case .autoNameHint: "Auto"
+        case .agentNameLabel: "Agent name"
+        case .customRoleNote: "Using {role} (in Advanced)"
+        case .useExternalPrompt: "Use an external prompt instead"
+        case .useLoginInstead: "Run on a login instead"
+        case .addAgentButton: "Add agent"
         case .modeRunOnLogin: "Native: run on my login"
         case .modeOwn: "Prompt: paste into any agent"
         case .roleLabel: "What it does"
@@ -247,6 +289,35 @@ enum AgentsCopy: OwnerFacingCopy {
         case .planner: .rolePlanner
         case .orchestrator: .roleOrchestrator
         }
+    }
+
+    static func roleDescription(_ role: SeatRole) -> Self? {
+        switch role {
+        case .general: .roleGeneralDesc
+        case .builder: .roleBuilderDesc
+        case .reviewer: .roleReviewerDesc
+        case .planner, .orchestrator: nil
+        }
+    }
+
+    static func summaryAgentCount(_ count: Int) -> String {
+        count == 1 ? summaryOneAgent.text : summaryManyAgents.filled(["count": String(count)])
+    }
+
+    static func summaryWorkingCount(_ count: Int) -> String {
+        summaryWorking.filled(["count": String(count)])
+    }
+
+    static func summaryNeedsYouCount(_ count: Int) -> String {
+        summaryNeedsYou.filled(["count": String(count)])
+    }
+
+    static func upNext(_ task: String) -> String {
+        upNext.filled(["task": task])
+    }
+
+    static func customRoleNote(_ role: SeatRole) -> String {
+        customRoleNote.filled(["role": Self.role(role).text])
     }
 
     static func state(_ state: FloorState) -> Self {

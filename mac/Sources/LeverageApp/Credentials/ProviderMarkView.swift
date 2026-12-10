@@ -1,21 +1,28 @@
 import LeverageKit
 import SwiftUI
 
-/// Official provider icon inside a 26×26pt rounded-7pt tinted badge.
+/// Official provider icon inside a tinted rounded badge (26×26 regular, 22×22 compact).
 struct ProviderMarkView: View {
-    let group: ProviderGroup
+    enum Size: Sendable {
+        case regular
+        case compact
 
-    private let badgeSize: CGFloat = 26
-    private let badgeRadius: CGFloat = 7
-    private let iconSize: CGFloat = 15
+        var badgeSize: CGFloat { self == .regular ? 26 : 22 }
+        var badgeRadius: CGFloat { self == .regular ? 7 : 6 }
+        var iconSize: CGFloat { self == .regular ? 15 : 12 }
+        var fallbackIconSize: CGFloat { self == .regular ? 12 : 10 }
+    }
+
+    let group: ProviderGroup
+    var size: Size = .regular
 
     var body: some View {
         let tint = Tokens.ProviderMark.tint(for: group)
-        let layers = ProviderMarkVector.paths(for: group, size: iconSize)
+        let layers = ProviderMarkVector.paths(for: group, size: size.iconSize)
         ZStack {
             if layers.isEmpty {
                 Image(systemName: "arrow.triangle.branch")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: size.fallbackIconSize, weight: .semibold))
                     .foregroundStyle(tint.foreground)
             } else {
                 Canvas { context, _ in
@@ -32,13 +39,13 @@ struct ProviderMarkView: View {
                         }
                     }
                 }
-                .frame(width: iconSize, height: iconSize)
+                .frame(width: size.iconSize, height: size.iconSize)
             }
         }
-        .frame(width: badgeSize, height: badgeSize)
-        .background(tint.background, in: RoundedRectangle(cornerRadius: badgeRadius, style: .continuous))
+        .frame(width: size.badgeSize, height: size.badgeSize)
+        .background(tint.background, in: RoundedRectangle(cornerRadius: size.badgeRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: badgeRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: size.badgeRadius, style: .continuous)
                 .strokeBorder(Tokens.Palette.lineSoft, lineWidth: 1))
         .accessibilityHidden(true)
     }

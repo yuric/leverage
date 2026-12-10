@@ -125,6 +125,8 @@ final class ChangeAgentModel {
 
     var title: String { AgentsCopy.changeTitle.filled(["name": seat.name]) }
 
+    var providerGroup: ProviderGroup { chosenProvider.group }
+
     // MARK: what the form offers
 
     /// Only an agent the app runs has a login to change.

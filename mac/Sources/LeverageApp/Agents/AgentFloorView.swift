@@ -18,16 +18,18 @@ struct AgentFloorContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .center, spacing: 10) {
                 notice
                 if let overPlanCount {
                     OverPlanCountNote(feature: .agents, over: overPlanCount)
                 }
                 Spacer(minLength: 0)
-                Button(AgentsCopy.connect.text, action: connect)
-                    .buttonStyle(PrimaryButtonStyle())
-                    .accessibilityLabel(AgentsCopy.connect.text)
-                    .spotlightAnchor(.connectAgent)
+                Button(action: connect) {
+                    Label(AgentsCopy.addAgent.text, systemImage: "plus")
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .accessibilityLabel(AgentsCopy.addAgent.text)
+                .spotlightAnchor(.connectAgent)
             }
             if let snapshot = floor.floor {
                 cards(snapshot)
@@ -60,15 +62,18 @@ struct AgentFloorContent: View {
         switch floor.state {
         case .loading:
             Text(AgentsCopy.loading.text)
+                .font(.system(size: Tokens.FontSize.small, weight: .medium))
                 .foregroundStyle(Tokens.Palette.text2)
         case .signedOut:
             Text(ShellCopy.transportUnauthenticated.text)
+                .font(.system(size: Tokens.FontSize.small, weight: .medium))
                 .foregroundStyle(Tokens.Tone.stop.foreground)
         case .failed(let copy):
             Text(copy.text)
+                .font(.system(size: Tokens.FontSize.small, weight: .medium))
                 .foregroundStyle(Tokens.Tone.stop.foreground)
         case .loaded:
-            if let summary = floor.summary {
+            if let summary = floor.teamSummary {
                 Text(verbatim: summary)
                     .font(.system(size: Tokens.FontSize.small, weight: .medium))
                     .foregroundStyle(Tokens.Palette.text2)
@@ -86,22 +91,25 @@ struct AgentFloorContent: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if snapshot.cards.isEmpty {
                         if snapshot.disabledSeats.isEmpty {
-                            Text(AgentsCopy.empty.text).foregroundStyle(Tokens.Palette.text2)
-                            Button(AgentsCopy.addLogin.text, action: openCredentials)
-                                .accessibilityLabel(AgentsCopy.addLogin.text)
+                            emptyState
                         } else {
-                            Text(AgentsCopy.noEnabledAgents.text).foregroundStyle(Tokens.Palette.text2)
+                            Text(AgentsCopy.noEnabledAgents.text)
+                                .font(.system(size: Tokens.FontSize.small))
+                                .foregroundStyle(Tokens.Palette.text2)
                         }
                     }
-                    LazyVGrid(
-                        columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 2),
-                        alignment: .leading, spacing: 12
-                    ) {
-                        ForEach(snapshot.cards) { card in
-                            AgentFloorCardView(
-                                view: AgentFloorCardPresentation(card: card, asOf: snapshot.asOf), roster: roster, needsYou: needsYou,
-                                connect: connect, openTask: openTask, openItem: openItem)
-                                .id(card.id)
+                    if !snapshot.cards.isEmpty {
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 290), spacing: 12, alignment: .top)],
+                            alignment: .leading, spacing: 12
+                        ) {
+                            ForEach(snapshot.cards) { card in
+                                AgentFloorCardView(
+                                    view: AgentFloorCardPresentation(card: card, asOf: snapshot.asOf),
+                                    roster: roster, needsYou: needsYou,
+                                    connect: connect, openTask: openTask, openItem: openItem)
+                                    .id(card.id)
+                            }
                         }
                     }
                     if !snapshot.disabledSeats.isEmpty {
@@ -120,6 +128,30 @@ struct AgentFloorContent: View {
                 }
             }
         }
+    }
+
+    private var emptyState: some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(AgentsCopy.empty.text)
+                .font(.system(size: Tokens.FontSize.body))
+                .foregroundStyle(Tokens.Palette.text2)
+            HStack(spacing: 10) {
+                Button(action: connect) {
+                    Label(AgentsCopy.addAgent.text, systemImage: "plus")
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .accessibilityLabel(AgentsCopy.addAgent.text)
+
+                Button(AgentsCopy.addLogin.text, action: openCredentials)
+                    .buttonStyle(CompactCardButtonStyle())
+                    .accessibilityLabel(AgentsCopy.addLogin.text)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Tokens.Palette.surface, in: shape)
+        .overlay(shape.strokeBorder(Tokens.Palette.line, lineWidth: 1))
     }
 
     private func disabled(_ seats: [NamedSeat]) -> some View {
@@ -157,117 +189,295 @@ private struct AgentFloorCardView: View {
     let openTask: (UUID) -> Void
     let openItem: (UUID) -> Void
 
+    @State private var showsDetails = false
+
     private var card: FloorCard { view.card }
 
     var body: some View {
         let row = view.rosterRow
-        let state = AgentsCopy.state(card.state).text
         let shape = RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous)
+        let borderColor = card.state == .waitingOnYou ? Tokens.Tone.wait.foreground : Tokens.Palette.line
+        let borderWidth: CGFloat = card.state == .waitingOnYou ? 1.5 : 1
+
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(verbatim: row.name)
-                    .font(.system(size: Tokens.FontSize.body, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                AgentActionsMenu(
-                    agentID: row.id, name: row.name, roster: roster,
-                    items: AgentActionsMenu.menuItems(for: row) + [.connect]
-                ) { perform($0, row: row) }
+            header(row: row)
+            middleBody(row: row)
+            if let failure = roster.failure(for: row.id) {
+                Text(verbatim: failure)
+                    .font(.system(size: Tokens.FontSize.small, weight: .medium))
+                    .foregroundStyle(Tokens.Tone.stop.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            secondary(AgentsCopy.role(card.seat.role).text)
-            secondary(row.providerLine)
-            Chip(text: state, tone: tone)
-            if card.state != .notConnected && card.state != .notConnectedYet {
-                secondary(row.connectionLine)
+            if view.hasDetails {
+                detailsToggle
+                if showsDetails {
+                    detailsBox(row: row)
+                }
             }
-            secondary(row.lastPolledLine)
-            secondary(row.permissionsLine)
-            if let line = row.addedByLine { secondary(line) }
-            if let note = row.notTestedNote {
-                Text(verbatim: note).foregroundStyle(Tokens.Tone.wait.foreground)
-            }
-            if let note = row.pausedNote { secondary(note) }
-            work
-            if let line = view.replyLine { secondary(line) }
-            if let line = view.accountLine { secondary(line) }
-            if card.state == .waitingOnYou { waiting }
         }
         .font(.system(size: Tokens.FontSize.small))
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(card.state == .idle ? Tokens.Palette.line.opacity(0.4) : Tokens.Palette.surface, in: shape)
-        .overlay(shape.strokeBorder(card.state == .waitingOnYou ? Tokens.Tone.wait.foreground : Tokens.Palette.line))
+        .background(
+            view.isCalmIdle ? Tokens.Palette.surface.opacity(0.75) : Tokens.Palette.surface,
+            in: shape
+        )
+        .overlay(shape.strokeBorder(borderColor, lineWidth: borderWidth))
+        .opacity(view.isCalmIdle && !showsDetails ? 0.88 : 1)
         .accessibilityElement(children: .contain)
     }
 
-    private var tone: Tokens.Tone {
-        switch card.state {
-        case .waitingOnYou, .waitingForAnAccount: .wait
-        case .working, .startingATask, .reviewing, .doingAJob, .replyingInChat: .info
-        case .stopped, .notConnected: .stop
-        case .paused, .notConnectedYet, .idle: .plain
+    private func header(row: RosterRow) -> some View {
+        let urgentTone: Tokens.Tone? = (view.statusTone == .wait || view.statusTone == .stop) ? view.statusTone : nil
+        return HStack(alignment: .center, spacing: 8) {
+            ProviderMarkView(group: view.providerGroup, size: .compact)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: row.name)
+                    .font(.system(size: Tokens.FontSize.body, weight: .semibold))
+                    .foregroundStyle(Tokens.Palette.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityAddTraits(.isHeader)
+                HStack(spacing: 4) {
+                    Text(AgentsCopy.role(card.seat.role).text)
+                        .foregroundStyle(Tokens.Palette.muted)
+                    Text(verbatim: "·")
+                        .foregroundStyle(Tokens.Palette.muted)
+                    Text(verbatim: view.statusLabel)
+                        .foregroundStyle(urgentTone?.foreground ?? Tokens.Palette.muted)
+                }
+                .font(.system(size: Tokens.FontSize.badge))
+                .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if view.isExternalPrompt {
+                Text(AgentsCopy.externalPromptTag.text)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Tokens.Palette.muted)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Tokens.Palette.inset, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Tokens.Palette.lineSoft, lineWidth: 1))
+                    .layoutPriority(1)
+            }
+            AgentActionsMenu(
+                agentID: row.id, name: row.name, roster: roster,
+                items: AgentActionsMenu.menuItems(for: row) + [.connect],
+                showsFailureInline: false
+            ) { perform($0, row: row) }
         }
     }
 
     @ViewBuilder
-    private var work: some View {
+    private func middleBody(row: RosterRow) -> some View {
+        if card.state == .waitingOnYou {
+            waitingBody
+        } else {
+            if card.work != nil {
+                activeWorkBody
+            } else {
+                calmOrNonWorkBody(row: row)
+            }
+            if card.state == .waitingForAnAccount, let account = view.accountLine {
+                Text(verbatim: account)
+                    .font(.system(size: Tokens.FontSize.small))
+                    .foregroundStyle(Tokens.Tone.wait.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if card.state == .stopped || card.state == .notConnected {
+                Text(verbatim: row.connectionLine)
+                    .font(.system(size: Tokens.FontSize.small))
+                    .foregroundStyle(Tokens.Tone.stop.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if card.work != nil, let reply = view.replyLine {
+                secondary(reply)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var activeWorkBody: some View {
         if let task = view.workTask {
             Text(verbatim: task.title)
-                .font(.system(size: Tokens.FontSize.body, weight: .semibold))
+                .font(.system(size: Tokens.FontSize.small, weight: .medium))
+                .foregroundStyle(Tokens.Palette.text2)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if let workLine = view.workLine {
+            Text(verbatim: workLine)
+                .font(.system(size: Tokens.FontSize.small, weight: .medium))
+                .foregroundStyle(Tokens.Palette.text2)
         }
-        if let project = view.projectLine { secondary(project) }
-        if let line = view.workLine { secondary(line) }
-        if let criterion = view.criterion { Text(verbatim: criterion) }
-        if let line = view.progressLine {
-            if let progress = view.progress {
-                ProgressView(value: progress) { Text(verbatim: line) }
+        if let progress = view.progress {
+            let clamped = min(1, max(0, progress))
+            let bar = GeometryReader { proxy in
+                Capsule()
+                    .fill(Tokens.Palette.track)
+                    .overlay(alignment: .leading) {
+                        Capsule()
+                            .fill(Tokens.Palette.primary)
+                            .frame(width: proxy.size.width * clamped)
+                    }
+            }
+            .frame(height: 3)
+            if let line = view.progressLine {
+                bar
+                    .help(line)
+                    .accessibilityLabel(line)
             } else {
-                secondary(line)
+                bar
             }
         }
-        if let line = view.spendLine { secondary(line) }
-        if view.showsNextTask {
-            if let next = card.nextBuildTask {
-                secondary(AgentsCopy.nextBuildTask.text)
-                Text(verbatim: next.title)
-                    .font(.system(size: Tokens.FontSize.body, weight: .semibold))
-            } else {
-                secondary(AgentsCopy.noNextBuildTask.text)
-            }
+        if case .provisional = card.work {
+            Text(AgentsCopy.checksRunning.text)
+                .font(.system(size: Tokens.FontSize.badge))
+                .foregroundStyle(Tokens.Palette.muted)
+        }
+        if card.state == .paused {
+            mutedLine(AgentsCopy.pausedShort.text)
         }
     }
 
     @ViewBuilder
-    private var waiting: some View {
-        if let line = view.waitLine { secondary(line) }
+    private func calmOrNonWorkBody(row: RosterRow) -> some View {
+        switch card.state {
+        case .notConnectedYet:
+            mutedLine(AgentsCopy.waitingToJoin.text)
+        case .paused:
+            mutedLine(AgentsCopy.pausedShort.text)
+        case .replyingInChat:
+            if let reply = view.replyLine { secondary(reply) }
+        case .idle:
+            if view.showsNextTask, let next = card.nextBuildTask {
+                mutedLine(AgentsCopy.upNext(next.title))
+            } else {
+                mutedLine(AgentsCopy.readyForNextTask.text)
+            }
+        case .waitingForAnAccount, .stopped, .notConnected, .waitingOnYou:
+            EmptyView()
+        case .working, .startingATask, .reviewing, .doingAJob:
+            if let line = view.replyLine { secondary(line) }
+        }
+    }
+
+    @ViewBuilder
+    private var waitingBody: some View {
         if let item = card.oldestItem, let title = view.oldestItemHeading {
-            Text(verbatim: title).fontWeight(.medium)
-            if let options = view.inlineOptions(model: needsYou) {
-                if let needed = NeedsYouCopy.needed(for: item.kind) { secondary(needed) }
-                if let tried = item.tried { Text(verbatim: tried) }
-                if let agent = item.agentName, agent != card.seat.name { secondary(agent) }
-                if let task = options.row.taskID {
-                    Button(AgentsCopy.openTask.text) { openTask(task) }
-                        .accessibilityLabel(view.actionLabel(.openTask))
-                }
+            Text(verbatim: title)
+                .font(.system(size: Tokens.FontSize.small, weight: .medium))
+                .foregroundStyle(Tokens.Palette.text2)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            let options = view.inlineOptions(model: needsYou)
+            if let options {
                 options
             } else if let detail = item.detail, !detail.isEmpty {
                 Text(verbatim: detail)
+                    .font(.system(size: Tokens.FontSize.badge))
+                    .foregroundStyle(Tokens.Palette.text2)
+                    .lineLimit(2)
             }
-            Button(AgentsCopy.openItem.text) { openItem(item.id) }
+            HStack(spacing: 8) {
+                Button {
+                    openItem(item.id)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(AgentsCopy.openItemShort.text)
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 9.5, weight: .semibold))
+                    }
+                }
+                .buttonStyle(CompactCardButtonStyle())
                 .accessibilityLabel(view.actionLabel(.openItem))
-            if let more = view.moreItemsLine { secondary(more) }
+
+                if let taskID = options?.row.taskID ?? view.workTask?.id {
+                    Button(AgentsCopy.openTask.text) { openTask(taskID) }
+                        .buttonStyle(CompactCardButtonStyle())
+                        .accessibilityLabel(view.actionLabel(.openTask))
+                }
+            }
+            if let more = view.moreItemsLine {
+                mutedLine(more)
+            }
         } else {
-            secondary(view.waitReasonLine)
+            Text(verbatim: view.waitReasonLine)
+                .font(.system(size: Tokens.FontSize.small, weight: .medium))
+                .foregroundStyle(Tokens.Palette.text2)
+                .fixedSize(horizontal: false, vertical: true)
             if let task = view.workTask {
                 Button(AgentsCopy.openTask.text) { openTask(task.id) }
+                    .buttonStyle(CompactCardButtonStyle())
                     .accessibilityLabel(view.actionLabel(.openTask))
             }
         }
     }
 
+    private var detailsToggle: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.15)) { showsDetails.toggle() }
+        } label: {
+            HStack(spacing: 4) {
+                Text(AgentsCopy.detailsToggle.text)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .rotationEffect(.degrees(showsDetails ? 90 : 0))
+            }
+            .font(.system(size: Tokens.FontSize.badge, weight: .medium))
+            .foregroundStyle(Tokens.Palette.muted)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(AgentsCopy.detailsToggle.text)
+    }
+
+    private func detailsBox(row: RosterRow) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
+        let lines: [String] = [
+            row.providerLine,
+            row.loginLine ?? (view.isExternalPrompt ? AgentsCopy.stateConnectsOnItsOwn.text : nil),
+            card.state != .notConnected && card.state != .notConnectedYet ? row.connectionLine : nil,
+            row.lastPolledLine,
+            row.permissionsLine,
+            row.addedByLine,
+            view.projectLine,
+            view.workLine,
+            view.criterion,
+            view.progressLine,
+            view.spendLine,
+            view.waitLine,
+            row.pausedNote,
+        ].compactMap { $0 }
+
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                Text(verbatim: line)
+                    .font(.system(size: Tokens.FontSize.badge))
+                    .foregroundStyle(Tokens.Palette.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let note = row.notTestedNote {
+                Text(verbatim: note)
+                    .font(.system(size: Tokens.FontSize.badge, weight: .medium))
+                    .foregroundStyle(Tokens.Tone.wait.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Tokens.Palette.inset, in: shape)
+        .overlay(shape.strokeBorder(Tokens.Palette.lineSoft, lineWidth: 1))
+    }
+
     private func secondary(_ line: String) -> some View {
         Text(verbatim: line).foregroundStyle(Tokens.Palette.text2)
+    }
+
+    private func mutedLine(_ line: String) -> some View {
+        Text(verbatim: line)
+            .font(.system(size: Tokens.FontSize.badge))
+            .foregroundStyle(Tokens.Palette.muted)
+            .lineLimit(1)
+            .truncationMode(.tail)
     }
 
     private func perform(_ item: AgentsCopy, row: RosterRow) {
@@ -281,6 +491,25 @@ private struct AgentFloorCardView: View {
         case .connect: connect()
         default: break
         }
+    }
+}
+
+private struct CompactCardButtonStyle: ButtonStyle {
+    func makeBody(configuration: ButtonStyleConfiguration) -> some View {
+        configuration.label
+            .font(.system(size: Tokens.FontSize.badge, weight: .medium))
+            .foregroundStyle(Tokens.Palette.text2)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                Tokens.Palette.inset.opacity(configuration.isPressed ? 0.7 : 1),
+                in: RoundedRectangle(cornerRadius: Tokens.Radius.chip + 1, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Tokens.Radius.chip + 1, style: .continuous)
+                    .strokeBorder(Tokens.Palette.line, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
     }
 }
 
@@ -298,6 +527,7 @@ struct AgentActionsMenu: View {
     let name: String
     let roster: RosterModel
     let items: [AgentsCopy]
+    var showsFailureInline = true
     let perform: (AgentsCopy) -> Void
 
     var body: some View {
@@ -312,13 +542,17 @@ struct AgentActionsMenu: View {
                         .accessibilityLabel(AgentsCopy.agentAction.filled(["action": item.text, "agent": name]))
                 }
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "ellipsis")
+                    .foregroundStyle(Tokens.Palette.muted)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
             }
             .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
             .fixedSize()
             .disabled(roster.isBusy(agentID))
             .accessibilityLabel(AgentsCopy.agentActions.filled(["agent": name]))
-            if let failure = roster.failure(for: agentID) {
+            if showsFailureInline, let failure = roster.failure(for: agentID) {
                 Text(verbatim: failure)
                     .font(.system(size: Tokens.FontSize.small, weight: .medium))
                     .foregroundStyle(Tokens.Tone.stop.foreground)

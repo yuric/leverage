@@ -33,14 +33,27 @@ final class ConnectAgentModel {
         let provider: Provider
         /// "Claude, Personal", or "Claude API, Work · claude-sonnet-5-5" for a token.
         let label: String
+        /// Account name alone, e.g. "Main", "Personal", "Work".
+        let name: String
+        /// Account plan when known, e.g. "Max", "Pro".
+        let plan: String?
+        let providerGroup: ProviderGroup
         let toolVersion: String?
         /// A token's model: its seat runs that model and no other (ADR 0024 item 7).
         let tokenModel: String?
 
-        init(id: UUID, provider: Provider, label: String, toolVersion: String? = nil, tokenModel: String? = nil) {
+        init(
+            id: UUID, provider: Provider, label: String, name: String? = nil, plan: String? = nil,
+            toolVersion: String? = nil, tokenModel: String? = nil
+        ) {
             self.id = id
             self.provider = provider
             self.label = label
+            let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            self.name = trimmedName.isEmpty ? label : trimmedName
+            let trimmedPlan = plan?.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.plan = trimmedPlan?.isEmpty == true ? nil : trimmedPlan
+            self.providerGroup = provider.group
             self.toolVersion = toolVersion
             self.tokenModel = tokenModel
         }
@@ -54,7 +67,15 @@ final class ConnectAgentModel {
             self.init(
                 id: credential.id, provider: credential.provider,
                 label: model.map { AgentsCopy.tokenChoice.filled(["account": account, "model": $0]) } ?? account,
+                name: credential.name, plan: credential.plan,
                 toolVersion: entry.reading?.toolVersion, tokenModel: model)
+        }
+
+        /// Concise subtitle for Step 1 account tiles; never includes `accountEmail`.
+        var tileSubtitle: String {
+            [ProviderNames.name(provider), plan, tokenModel ?? AgentsCopy.defaultModelShort.text]
+                .compactMap { $0 }
+                .joined(separator: " · ")
         }
 
         /// The model choices for an agent on it, or nil for a login's.
@@ -81,6 +102,7 @@ final class ConnectAgentModel {
     }
     var credentialID: UUID? {
         didSet {
+            if credentialID != oldValue { clearFormLines() }
             if credentialProvider(for: oldValue) != credentialProvider(for: credentialID) || !isModelAvailable {
                 modelName = ""
                 effort = ""
@@ -88,10 +110,19 @@ final class ConnectAgentModel {
             fixTokenModel()
         }
     }
-    var name = "" {
-        didSet { if name != oldValue { nameLine = nil } }
+    /// Optional custom name typed by the owner inside Advanced; empty uses `autoName`.
+    var customName = "" {
+        didSet { if customName != oldValue { nameLine = nil } }
     }
-    var provider: Provider
+    var name: String {
+        get {
+            customName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? autoName : customName
+        }
+        set { customName = newValue }
+    }
+    var provider: Provider {
+        didSet { if provider != oldValue { clearFormLines() } }
+    }
     var strengthRank = AgentStrength.standard.rawValue
     var connection: LandingPromptConnection = .http
     var modelName = "" {
@@ -152,13 +183,16 @@ final class ConnectAgentModel {
     /// The name to fill in with the preferred login; its label when nil.
     private let binding: SolutionBinding?
     @ObservationIgnored private let preferredName: String?
+    @ObservationIgnored private let existingAgentNames: [String]
     @ObservationIgnored private var preferenceApplied = false
 
     init(
         api: any OwnerAPI, copy: @escaping @MainActor (String) -> Void, onConnected: @escaping @MainActor () -> Void,
         testedProviders: [Provider] = ContractLists.orchestratorTestedProviders,
         generalTestedProviders: [Provider] = ContractLists.generalTestedProviders,
-        preferredLoginID: UUID? = nil, preferredName: String? = nil, tables: ProviderTables = .generated,
+        preferredLoginID: UUID? = nil, preferredName: String? = nil,
+        existingAgentNames: [String] = [],
+        tables: ProviderTables = .generated,
         binding: SolutionBinding? = nil,
         planCheck: @escaping @MainActor () async -> PlanEntitlements? = { .unlimited },
         sessionIsCurrent: @escaping @MainActor () -> Bool = { true },
@@ -177,12 +211,13 @@ final class ConnectAgentModel {
         let agent = binding?.shownValues["agent"]
         self.preferredLoginID = agent?["credential_id"]?.stringValue.flatMap(UUID.init(uuidString:)) ?? preferredLoginID
         self.preferredName = preferredName
+        self.existingAgentNames = existingAgentNames
         self.copy = copy
         self.onConnected = onConnected
         self.testedProviders = testedProviders
         self.generalTestedProviders = generalTestedProviders
         if let agent {
-            name = agent["name"]?.stringValue ?? ""
+            customName = agent["name"]?.stringValue ?? ""
             role = agent["role"]?.stringValue.flatMap(SeatRole.init(rawValue:)) ?? .reviewer
             mode = self.preferredLoginID == nil ? .connectsOnItsOwn : .runOnLogin
             provider = agent["provider"]?.stringValue.flatMap(Provider.init(rawValue:)) ?? tables.defaultProvider
@@ -267,7 +302,60 @@ final class ConnectAgentModel {
         return connectFailure
     }
 
+    private var trimmedCustomName: String { customName.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Auto-generated name based on provider & role (or OB-41 preferred login name).
+    var autoName: String {
+        if mode == .runOnLogin, let preferredLoginID, preferredLoginID == credentialID,
+           let preferred = preferredName ?? selectedCredential?.label {
+            return preferred
+        }
+        let base = "\(ProviderNames.name(chosenProvider ?? provider)) \(AgentsCopy.role(role).text)"
+        let taken = Set(existingAgentNames.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        if !taken.contains(base.lowercased()) { return base }
+        var suffix = 2
+        while taken.contains("\(base) \(suffix)".lowercased()) { suffix += 1 }
+        return "\(base) \(suffix)"
+    }
+
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var hasAdvancedCustomizations: Bool {
+        let hasCustomRole = role == .planner || role == .orchestrator
+        let hasCustomName = !trimmedCustomName.isEmpty
+        let hasExplicitModel = mode == .runOnLogin && selectedCredential?.tokenModel == nil
+            && !modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasEffort = mode == .runOnLogin && !effort.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasStrength = strengthRank != AgentStrength.standard.rawValue
+        let hasCustomPermissions = permissions != SeatPermissions() || (offersAddActions && mayAddActions)
+        let hasBoardRead = boardReadOffered && boardRead.on
+        let hasCustomManage = offersManageAgents && (!manage.isOn || !manage.usesDefaults)
+        return hasCustomRole || hasCustomName || hasExplicitModel || hasEffort
+            || hasStrength || hasCustomPermissions || hasBoardRead || hasCustomManage
+    }
+
+    var advancedSummary: String {
+        guard hasAdvancedCustomizations else { return AgentsCopy.advancedDefaultSummary.text }
+        var parts: [String] = []
+        if role == .planner || role == .orchestrator { parts.append(AgentsCopy.role(role).text) }
+        if !trimmedCustomName.isEmpty { parts.append(trimmedCustomName) }
+        if mode == .runOnLogin, selectedCredential?.tokenModel == nil,
+           !modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append(modelName)
+        }
+        if mode == .runOnLogin, !effort.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append(AgentsCopy.effortNamed.filled(["effort": effort]))
+        }
+        if strengthRank != AgentStrength.standard.rawValue, let strength = AgentStrength(rawValue: strengthRank) {
+            parts.append(strength.copy.text)
+        }
+        let extraFlags = permissions != SeatPermissions() || (offersAddActions && mayAddActions)
+            || (boardReadOffered && boardRead.on) || (offersManageAgents && (!manage.isOn || !manage.usesDefaults))
+        if extraFlags || parts.isEmpty || parts.count > 2 {
+            return AgentsCopy.advancedCustomSummary.text
+        }
+        return parts.joined(separator: " · ")
+    }
 
     var isBusy: Bool { phase == .connecting }
 
@@ -281,6 +369,7 @@ final class ConnectAgentModel {
     private func clearFormLines() {
         connectFailure = nil
         planRefusal = nil
+        nameLine = nil
     }
 
     private func keepACredentialPicked() {
@@ -288,8 +377,8 @@ final class ConnectAgentModel {
         credentialID = credentials.first?.id
     }
 
-    /// The first read picks the preferred login, and names the agent after
-    /// it when no name was typed. Later reads leave the owner's choice alone.
+    /// The first read picks the preferred login; `autoName` handles its label
+    /// without marking Advanced as customized. Later reads leave the owner's choice alone.
     private func applyPreferredLogin() {
         guard !preferenceApplied else { return }
         preferenceApplied = true
@@ -299,7 +388,6 @@ final class ConnectAgentModel {
             modelName = suggested["model"]?.stringValue ?? ""
             effort = suggested["effort"]?.stringValue ?? ""
         }
-        if trimmedName.isEmpty { name = preferredName ?? login.label }
     }
 
     /// Reads the credentials that can be picked: those that run work.

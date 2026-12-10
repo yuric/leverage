@@ -31,17 +31,20 @@ struct SetupConnectAgentNameTests {
         return (context, window, host)
     }
 
-    /// The login picker's selected login, read from the picker itself (a pop-up button labelled
-    /// Login), apart from the name field.
+    /// The Step 1 selected account tile, read from the tile button inside Step 1's account group.
     private func pickedLogin(in host: NSView) -> String? {
-        AXProbe.all(in: host).first {
-            AXProbe.role($0) == NSAccessibility.Role.popUpButton.rawValue
-                && (AXProbe.label($0) == AgentsCopy.loginLabel.text || AXProbe.title($0) == AgentsCopy.loginLabel.text)
-        }.flatMap(AXProbe.stringValue)
+        let accountGroup = AXProbe.all(in: host).first {
+            AXProbe.label($0) == AgentsCopy.stepPickAccount.text
+        } ?? host
+        return AXProbe.all(in: accountGroup).first { element in
+            AXProbe.role(element) == NSAccessibility.Role.button.rawValue
+                && element.responds(to: NSSelectorFromString("isAccessibilitySelected"))
+                && (element.value(forKey: "isAccessibilitySelected") as? Bool) == true
+        }.flatMap(AXProbe.label)
     }
 
     private func popUps(in host: NSView) -> [String] {
-        AXProbe.all(in: host).filter { AXProbe.role($0) == NSAccessibility.Role.popUpButton.rawValue }.map(AXProbe.text(of:))
+        AXProbe.all(in: host).filter { AXProbe.role($0) == NSAccessibility.Role.button.rawValue }.map(AXProbe.text(of:))
     }
 
     private func close(_ window: NSWindow, _ context: ScreenContext) {
@@ -51,11 +54,24 @@ struct SetupConnectAgentNameTests {
     }
 
     private func nameField(in host: NSView) -> String? {
-        AXProbe.all(in: host).first { AXProbe.role($0) == NSAccessibility.Role.textField.rawValue }.flatMap(AXProbe.stringValue)
+        guard let field = AXProbe.all(in: host).first(where: { AXProbe.role($0) == NSAccessibility.Role.textField.rawValue }) else {
+            return nil
+        }
+        if let typed = AXProbe.stringValue(field), !typed.isEmpty { return typed }
+        guard field.responds(to: NSSelectorFromString("accessibilityPlaceholderValue")) else { return nil }
+        return field.value(forKey: "accessibilityPlaceholderValue") as? String
     }
 
     private func settled(_ host: NSView, _ wanted: String) async -> Bool {
-        await ShellFixtures.eventually(timeout: .seconds(3)) {
+        let loginReady = await ShellFixtures.eventually(timeout: .seconds(3)) {
+            host.layoutSubtreeIfNeeded()
+            return AXProbe.control(AgentsCopy.advancedTitle.text, in: host) != nil && pickedLogin(in: host) != nil
+        }
+        guard loginReady else { return false }
+        if nameField(in: host) == nil, let advanced = AXProbe.control(AgentsCopy.advancedTitle.text, in: host) {
+            AXProbe.press(advanced)
+        }
+        return await ShellFixtures.eventually(timeout: .seconds(3)) {
             host.layoutSubtreeIfNeeded()
             return nameField(in: host) == wanted
         }
