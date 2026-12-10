@@ -107,7 +107,7 @@ def wait_for_checks(commit):
     raise TimeoutError("Checks on the selected main revision did not finish.")
 
 
-def choose_tag(version, commit, refs):
+def choose_tag(version, commit, refs, revision=None):
     prefix = f"v{version}-beta."
     tags = {}
     for line in refs.splitlines():
@@ -121,7 +121,11 @@ def choose_tag(version, commit, refs):
     current = [tag for tag, oid in tags.items() if oid == commit]
     if current:
         return max(current, key=lambda tag: int(tag[len(prefix):])), False
-    number = max((int(tag[len(prefix):]) for tag in tags), default=0) + 1
+    max_existing = max((int(tag[len(prefix):]) for tag in tags), default=0)
+    if isinstance(revision, int) and not isinstance(revision, bool) and revision > 0:
+        number = max(revision, max_existing + 1)
+    else:
+        number = max_existing + 1
     return f"{prefix}{number}", True
 
 
@@ -489,7 +493,14 @@ def deploy(commit):
     # Before the first checkpoint, as the migration history: a commit whose SBOM cannot
     # be made never pins the next run, so a fix merged after it is what that run selects.
     preflight_sbom(commit, version)
-    tag, create = choose_tag(version, commit, output("git", "ls-remote", "--tags", REMOTE, f"v{version}-beta.*"))
+    try:
+        commit_revision = int(output(sys.executable, "-I", "scripts/source_revision.py", str(ROOT), commit))
+    except subprocess.CalledProcessError:
+        # start() fetches only `commit` without updating `origin/main`; refresh it if stale.
+        run("git", "fetch", "--no-tags", REMOTE, "refs/heads/main:refs/remotes/origin/main")
+        commit_revision = int(output(sys.executable, "-I", "scripts/source_revision.py", str(ROOT), commit))
+    tag, create = choose_tag(version, commit, output("git", "ls-remote", "--tags", REMOTE, f"v{version}-beta.*"),
+                             revision=commit_revision)
     checkpoint(commit=commit, tag=tag)
     if create:
         github("git/refs", "-f", f"ref=refs/tags/{tag}", "-f", f"sha={commit}")

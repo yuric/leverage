@@ -51,6 +51,27 @@ class MacBetaReleaseTest(unittest.TestCase):
         self.assertEqual((TAG, False), release["choose_tag"]("0.1.0", SHA, refs))
         self.assertEqual(("v0.1.0-beta.3", True), release["choose_tag"]("0.1.0", "c"*40, refs))
 
+    def test_tag_selection_uses_revision_when_above_existing_tags(self):
+        refs = f"{'b'*40}\trefs/tags/v0.1.0-beta.16\n"
+        self.assertEqual(("v0.1.0-beta.481", True), release["choose_tag"]("0.1.0", SHA, refs, revision=481))
+        self.assertEqual(("v0.1.0-beta.481", True), release["choose_tag"]("0.1.0", SHA, "", revision=481))
+
+    def test_tag_selection_reuses_existing_tag_even_when_revision_is_passed(self):
+        lightweight = f"{SHA}\trefs/tags/v0.1.0-beta.16\n"
+        self.assertEqual(("v0.1.0-beta.16", False), release["choose_tag"]("0.1.0", SHA, lightweight, revision=481))
+        annotated = f"{'b'*40}\trefs/tags/{TAG}\n{SHA}\trefs/tags/{TAG}^{{}}\n"
+        self.assertEqual((TAG, False), release["choose_tag"]("0.1.0", SHA, annotated, revision=481))
+
+    def test_tag_selection_does_not_regress_or_collide_when_existing_tags_reach_revision(self):
+        refs_equal = f"{'b'*40}\trefs/tags/v0.1.0-beta.16\n"
+        self.assertEqual(("v0.1.0-beta.17", True), release["choose_tag"]("0.1.0", SHA, refs_equal, revision=16))
+        refs_higher = f"{'b'*40}\trefs/tags/v0.1.0-beta.500\n"
+        self.assertEqual(("v0.1.0-beta.501", True), release["choose_tag"]("0.1.0", SHA, refs_higher, revision=481))
+        for ignored in (None, 0, -5, False, True):
+            with self.subTest(revision=ignored):
+                self.assertEqual(("v0.1.0-beta.17", True),
+                                 release["choose_tag"]("0.1.0", SHA, refs_equal, revision=ignored))
+
     def exercise(self, stop=None, wrong_bytes=False, unfinished_cleanup=False, *,
                  stamped=False, existing_feed=False, published=False, empty=False, starter=False,
                  anonymous=FEED, invalid_revision=False, changed_asset=False, bad_starter=False,
@@ -865,6 +886,137 @@ class MacBetaReleaseTest(unittest.TestCase):
                         step(TAG, commit, info, lambda: channel, tmp)
                 else:
                     self.assertEqual(expected, step(TAG, commit, info, lambda: channel, tmp))
+
+    def test_deploy_allocates_beta_tag_matching_source_revision(self):
+        old_cwd = os.getcwd()
+        os.chdir(release["ROOT"])
+        self.addCleanup(os.chdir, old_cwd)
+        expected_tag = "v0.1.0-beta.481"
+        receipt_bytes = json.dumps(dict(id=BUILD, tag=expected_tag, version="0.1.0", source_commit=SHA,
+                                        sha256=DIGEST, notarization_id=BUILD)).encode()
+        base_files = {DMG: BODY, "build.json": receipt_bytes, "SHA256SUMS": f"{DIGEST}  {DMG}\n".encode()}
+        for stale_main_ref in (False, True):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(stale_main_ref=stale_main_ref):
+                assets = []
+                api_release = dict(id=13, tag_name=expected_tag, draft=True, prerelease=True, assets=assets)
+                channel = dict(active=None, pending=None, builds={}, tags={})
+                created_refs = []
+                fetches = []
+                fetched_main = False
+
+                def view():
+                    return dict(databaseId=13, tagName=expected_tag, isDraft=api_release["draft"],
+                                isPrerelease=True, assets=[dict(item, id=f"RA_{item['id']}") for item in assets])
+
+                def check_output(args, **kwargs):
+                    if args[0] == "curl":
+                        self.assertEqual(
+                            f"https://github.com/yuric/leverage/releases/download/{expected_tag}/{APPCAST}",
+                            args[-1],
+                        )
+                        return FEED
+                    if args[:2] == ["gh", "api"] and args[2].endswith("/assets/99"):
+                        return FEED
+                    self.fail(args)
+
+                def output(*args):
+                    nonlocal fetched_main
+                    if args[:2] == ("git", "rev-parse"):
+                        return SHA
+                    if args[:2] == ("git", "status"):
+                        return ""
+                    if args[:2] == ("git", "ls-remote"):
+                        return f"{'b' * 40}\trefs/tags/v0.1.0-beta.16"
+                    if args[:3] == ("gh", "api", "repos/yuric/leverage/git/refs"):
+                        created_refs.append(args)
+                        return "{}"
+                    if args[:3] == ("gh", "release", "view"):
+                        return json.dumps(view())
+                    if args[:2] == ("gh", "api") and args[2].endswith("/releases/13"):
+                        return json.dumps(api_release)
+                    if "--probe-only" in args:
+                        return json.dumps(dict(source_commit=SHA, source_revision=481))
+                    if "scripts/mac_release_channel.py" in args and args[-1] == "status":
+                        return json.dumps(channel)
+                    if any(str(a).endswith("source_revision.py") for a in args):
+                        if stale_main_ref and not fetched_main:
+                            raise subprocess.CalledProcessError(1, args)
+                        return "481"
+                    if "scripts/sparkle_appcast.py" in args:
+                        self.assertEqual(expected_tag, args[args.index("--tag") + 1])
+                        self.assertEqual("481", args[args.index("--source-revision") + 1])
+                        feed = Path(args[args.index("--feed") + 1])
+                        if "--verify-existing" in args:
+                            self.assertEqual(FEED, feed.read_bytes())
+                        else:
+                            feed.write_bytes(FEED)
+                        return json.dumps(dict(sha256=FEED_SHA))
+                    if args[:2] == ("scripts/verify_mac_rehearsal.sh", "stage"):
+                        return json.dumps(dict(host="Caio", stage="hosted-sign-in", gatekeeper="accepted",
+                                               notarization="stapled", build_id=BUILD, source_commit=SHA,
+                                               sha256=DIGEST, macos="26", chip="Apple M4",
+                                               verified_at="2026-11-30T12:00:00Z",
+                                               docker="absent", docker_checked=["/Applications/Docker.app"]))
+                    if args[:2] == ("scripts/verify_mac_rehearsal.sh", "public"):
+                        self.assertEqual(expected_tag, args[2])
+                        urls = ["https://ageoflever.com/download/mac", "https://www.ageoflever.com/download/mac",
+                                f"https://github.com/yuric/leverage/releases/download/{expected_tag}/{DMG}"]
+                        return json.dumps(dict(host="Caio", stage="public-downloads", tag=expected_tag,
+                                               sha256=DIGEST, urls=urls, verified_at="2026-11-30T12:05:00Z"))
+                    self.fail(args)
+
+                def run(*args):
+                    nonlocal fetched_main
+                    if args[:3] == ("git", "fetch", "--no-tags"):
+                        self.assertEqual((release["REMOTE"], "refs/heads/main:refs/remotes/origin/main"), args[3:])
+                        fetches.append(args)
+                        fetched_main = True
+                    elif args[0] == "scripts/stage_mac_installer.sh":
+                        self.assertEqual(expected_tag, args[1])
+                        assets.extend(asset(name, data, index + 20)
+                                      for index, (name, data) in enumerate(base_files.items()))
+                    elif args[:3] == ("gh", "release", "download"):
+                        self.assertEqual(expected_tag, args[3])
+                        folder = Path(args[args.index("--dir") + 1])
+                        (folder / DMG).write_bytes(BODY)
+                        (folder / "build.json").write_bytes(receipt_bytes)
+                    elif args[:2] == ("gh", "api") and "POST" in args:
+                        name = args[2].rsplit("?name=", 1)[1]
+                        file = Path(args[args.index("--input") + 1])
+                        assets.append(asset(name, file.read_bytes(), 78 if name == SBOM else 99))
+                    elif "scripts/make_sbom.py" in args:
+                        if "--distribution" in args and "--check" not in args:
+                            Path(args[-1]).write_bytes(fake_sbom(Path(args[args.index("--distribution") + 1]).read_bytes()))
+                    elif "scripts/mac_release_channel.py" in args:
+                        action = args[args.index("scripts/mac_release_channel.py") + 1]
+                        if action in ("candidate", "promote"):
+                            self.assertEqual(expected_tag, args[args.index("--tag") + 1])
+                        if action == "candidate":
+                            self.assertEqual("481", args[args.index("--source-revision") + 1])
+                        elif action == "promote":
+                            channel.update(active=dict(id=BUILD, tag=expected_tag, sha256=DIGEST), pending=None,
+                                           builds={BUILD: "approved"}, tags={BUILD: expected_tag})
+                    elif args[:3] == ("gh", "release", "edit"):
+                        self.assertEqual(expected_tag, args[3])
+                        api_release["draft"] = False
+                    elif args[0] == "scripts/verify_public_mac_download.sh":
+                        self.assertEqual(expected_tag, args[1])
+                    elif not ("scripts/check_migration_versions.py" in args or "scripts/require_main_ci.py" in args):
+                        self.fail(args)
+
+                with contextlib.redirect_stdout(io.StringIO()), patch.dict(deploy.__globals__, dict(
+                    run=run, output=output, require_main=Mock(), verify_entry_points=Mock(), STATE=Path(tmp),
+                    subprocess=Mock(check_output=check_output, CalledProcessError=subprocess.CalledProcessError,
+                                    run=Mock(return_value=subprocess.CompletedProcess([], 1, "", "release not found"))))):
+                    deploy(SHA)
+
+                self.assertEqual([("gh", "api", "repos/yuric/leverage/git/refs", "-f",
+                                   f"ref=refs/tags/{expected_tag}", "-f", f"sha={SHA}")], created_refs)
+                self.assertEqual(1 if stale_main_ref else 0, len(fetches))
+                self.assertEqual(expected_tag, json.loads((Path(tmp) / "in-flight.json").read_text())["tag"])
+                complete = json.loads((Path(tmp) / f"{BUILD}-complete.json").read_text())
+                self.assertEqual(expected_tag, complete["tag"])
+                self.assertEqual(481, complete["source_revision"])
 
 
 class WorkflowRunLookupTest(unittest.TestCase):
