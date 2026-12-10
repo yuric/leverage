@@ -1095,14 +1095,15 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     owner_call(ids: { "id" => check.id })
   end
 
-  # The acceptance-criteria rule fails a contract with no build criterion:
-  # the contract is kept under contract_incomplete (RD-10), and the failed
-  # check is what the owner lets through.
+  # The acceptance-criteria rule fails a seat's contract with no build
+  # criterion: the contract is kept under contract_incomplete (RD-10), and the
+  # failed check is what the owner lets through.
   def override_check
     @scenario.with_shipped_rules(off: %w[specific_details])
+    planner = @scenario.seat(role: "planner")
     task = @scenario.task(state: "backlog")
     body = contract_body.merge("criteria" => [ { "text" => "An independent reviewer agrees.", "kind" => "review" } ])
-    engine("complete_contract", @scenario.owner, body.merge("id" => task.id), caller_kind: "owner")
+    engine("complete_contract", planner, body.merge("id" => task.id), caller_kind: "seat")
     check = RuleCheck.find_by!(task_id: task.id, result: "failed")
     owner_call(ids: { "id" => check.id }, body: { "reason" => "Made-up reason to let it through." })
   end

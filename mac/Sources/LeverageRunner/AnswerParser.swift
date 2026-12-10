@@ -18,6 +18,18 @@ struct ReviewAnswer: Equatable, Sendable {
     let notes: String?
 }
 
+/// What a reviewer's tool run answered for a whole task with no builder
+/// criteria.
+struct ReviewWholeTaskAnswer: Equatable, Sendable {
+    enum Verdict: Equatable, Sendable {
+        case pass
+        case fail
+    }
+
+    let verdict: Verdict
+    let notes: String?
+}
+
 /// Marker lines out of a tool's answer. Only lines are read, never the
 /// tool's structured output, and a line counts only when it starts with
 /// the marker (after spaces and the `*` or `` ` `` a model may wrap it in).
@@ -87,6 +99,30 @@ enum AnswerParser {
         }
         guard numbers.allSatisfy({ verdicts[$0] != nil }) else { return nil }
         return ReviewAnswer(failed: numbers.filter { verdicts[$0] == false }, notes: notes)
+    }
+
+    /// A whole-task verdict (`LEVERAGE-VERDICT: PASS` or `FAIL`) for tasks
+    /// with no builder criteria; returns nil when missing, malformed, or
+    /// contradictory.
+    static func reviewerWholeTask(_ text: String) -> ReviewWholeTaskAnswer? {
+        var verdict: ReviewWholeTaskAnswer.Verdict?
+        var notes: String?
+        for line in lines(text) {
+            if let value = value(of: line, after: Prompts.notesMarker) {
+                if !value.isEmpty { notes = value }
+                continue
+            }
+            guard let rest = value(of: line, after: Prompts.verdictMarker) else { continue }
+            if rest.wholeMatch(of: /(?i:(?:PASS|FAIL))\s*(?:or|\/|\|)\s*(?i:(?:PASS|FAIL))(?:\s*$|[.,;!\s\-—:(\[].*)/) != nil {
+                return nil
+            }
+            guard let match = rest.wholeMatch(of: /(?i:(PASS|FAIL))(?:\s*$|[.,;!\s\-—:(\[].*)/) else { continue }
+            let parsed: ReviewWholeTaskAnswer.Verdict = match.output.1.uppercased() == "PASS" ? .pass : .fail
+            if let earlier = verdict, earlier != parsed { return nil }
+            verdict = parsed
+        }
+        guard let verdict else { return nil }
+        return ReviewWholeTaskAnswer(verdict: verdict, notes: notes)
     }
 
     /// The probe's check: the answer is the one word "ready".

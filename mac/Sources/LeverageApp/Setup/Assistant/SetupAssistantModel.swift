@@ -430,12 +430,12 @@ final class SetupAssistantModel {
         taskForm = form
         if let starter {
             let task = StarterTask.task(starter)
-            form.title = task.title.text
-            form.details = task.prompt
+            form.customTitle = task.title.text
+            form.prompt = task.prompt
             form.criteriaText = task.criteriaText
         } else {
-            form.title = ownTitle
-            form.details = ""
+            form.customTitle = ownTitle
+            form.prompt = ""
             form.criteriaText = ownCriteria
         }
         isSending = true

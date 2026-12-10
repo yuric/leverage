@@ -789,4 +789,74 @@ extension BuilderFlowTests {
         #expect(harness.operations == [.declareCapabilities, .getNext, .claimNextTask, .getCommand, .claimNextTask, .getNext])
         #expect(driver.runs.isEmpty)
     }
+
+    @Test("a prompt-only task with no build criteria runs whole-task build, includes proof in handoff, and reworks with review notes")
+    func wholeTaskBuildAndRework() async throws {
+        let harness = try Harness()
+        let attempts = Counter()
+        let driver = ScriptedDriver { _, _ in
+            attempts.increment() == 1
+                ? .answer("LEVERAGE-EVIDENCE: pricing.html", tokens: 8)
+                : .answer("LEVERAGE-EVIDENCE: pricing.html and discount_test.js", tokens: 9)
+        }
+        let loop = harness.loop(.builder, driver: driver)
+        let reference = harness.existingWork.path
+        let promptOnlyCriteria = [Fixture.criterion(taskID, 1, "An independent reviewer agrees.", kind: .review, id: reviewCriterionID)]
+        let claim = Fixture.claim(taskID, criteria: promptOnlyCriteria, workReference: reference, hash: "whole-round-0")
+        let reworkBriefing = BriefingResponse(
+            briefing: Fixture.briefing(hash: "whole-round-1", criteria: promptOnlyCriteria),
+            workReference: reference,
+            reviewNotes: [ReviewNote(reviewID: UUID(), round: 0, notes: "Annual discount calculation is 10% instead of 20%.")])
+        scriptCommands(harness)
+        harness.api.script {
+            $0.claimNextTask = { _ in .completed(claim, key: "k", command: .claim) }
+            $0.taskBriefing = { _ in reworkBriefing }
+        }
+        harness.next([NextItem(kind: .task), NextItem(kind: .rework, id: taskID.contractString)], then: loop)
+
+        #expect(await runToEnd(loop) == 0)
+        #expect(harness.calls(.startCriterion).isEmpty)
+        #expect(harness.calls(.passCriterion).isEmpty)
+        let submits = harness.calls(.submitTask)
+        #expect(submits.count == 2)
+        #expect(submits[0].body?["handoff_note"]?.stringValue == "Done. Proof: pricing.html")
+        #expect(submits[1].body?["handoff_note"]?.stringValue == "Done. Proof: pricing.html and discount_test.js")
+        #expect(driver.runs.count == 2)
+        #expect(driver.runs[0].prompt.contains("You are doing a task for Leverage."))
+        #expect(driver.runs[1].prompt.contains("Annual discount calculation is 10% instead of 20%."))
+        #expect(harness.calls(.releaseTask).isEmpty)
+    }
+
+    @Test("a prompt-only task can ask a question about the whole task and resume once answered")
+    func wholeTaskQuestionAskedAndResumed() async throws {
+        let harness = try Harness()
+        let questionID = UUID()
+        let reason = "Should Pro be $29 or $39?"
+        let answer = "$29/month billed annually at 20% off."
+        let attempts = Counter()
+        let driver = ScriptedDriver { _, _ in
+            attempts.increment() == 1
+                ? .answer("LEVERAGE-SOLUTION: Use $29/mo\nLEVERAGE-SOLUTION: Use $39/mo\nLEVERAGE-CANNOT: \(reason)", tokens: 5)
+                : .answer("LEVERAGE-EVIDENCE: pricing.html", tokens: 6)
+        }
+        let loop = harness.loop(.builder, driver: driver)
+        let promptOnlyCriteria = [Fixture.criterion(taskID, 1, "An independent reviewer agrees.", kind: .review, id: reviewCriterionID)]
+        let claim = Fixture.claim(taskID, criteria: promptOnlyCriteria, workReference: harness.existingWork.path)
+        scriptCommands(harness)
+        scriptQuestion(harness, questionID: questionID, text: reason, answer: answer)
+        harness.api.script {
+            $0.claimNextTask = { _ in .completed(claim, key: "k", command: .claim) }
+            $0.taskBriefing = { _ in Self.briefingWithAnswer(claim, text: reason, answer: answer) }
+        }
+        nextTaskThenNone(harness, loop: loop) {
+            !harness.calls(.submitTask).isEmpty || !harness.calls(.releaseTask).isEmpty
+        }
+
+        #expect(await runToEnd(loop) == 0)
+        let asked = try #require(harness.calls(.askQuestion).first)
+        #expect(asked.key?.value.hasPrefix("runner-question-task-") == true)
+        #expect(harness.calls(.submitTask).first?.body?["handoff_note"]?.stringValue == "Done. Proof: pricing.html")
+        #expect(driver.runs.last?.prompt.contains(answer) == true)
+        #expect(harness.calls(.releaseTask).isEmpty)
+    }
 }

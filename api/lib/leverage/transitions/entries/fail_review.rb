@@ -50,8 +50,15 @@ module Leverage
           @review = Review.find_by(id: @params["id"], workspace_id: ctx.workspace.id) || raise(NotFound, "No such review")
           @task = Task.find_by!(id: @review.task_id, workspace_id: ctx.workspace.id)
           named = Array(@params["failed_criteria"]).uniq
-          @failed = Criterion.where(task_id: @task.id, kind: "build", removed_at: nil, id: named).order(:position).to_a
-          raise Invalid, "A failed review names the builder criteria that failed." if named.empty? || @failed.size != named.size
+          live = Criterion.where(workspace_id: ctx.workspace.id, task_id: @task.id, removed_at: nil)
+          if live.exists?(kind: "build")
+            @failed = live.where(kind: "build", id: named).order(:position).to_a
+            invalid_build = named.empty? || @failed.size != named.size
+            raise Invalid, "A failed review names the builder criteria that failed." if invalid_build
+          else
+            @failed = named.empty? ? [] : live.where(kind: "review", id: named).order(:position).to_a
+            raise Invalid, "A failed review names criteria of this task." if @failed.size != named.size
+          end
 
           load_builder(ctx)
         end

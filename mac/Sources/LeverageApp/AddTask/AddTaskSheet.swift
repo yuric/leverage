@@ -74,7 +74,7 @@ struct FormField<Content: View>: View {
     }
 }
 
-/// The form itself, drawn from its model.
+/// Option B Prompt-First Create Task sheet drawn from its model.
 struct AddTaskForm: View {
     @Bindable var model: AddTaskModel
     var projects: [Project] = []
@@ -82,37 +82,44 @@ struct AddTaskForm: View {
     let cancel: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(AddTaskCopy.sheetTitle.text)
-                .font(.system(size: 20, weight: .semibold))
-                .padding(.bottom, 14)
-            ScrollView {
-                AddTaskFields(model: model, projects: projects, labels: labels)
-                    .disabled(model.isBusy)
-                    .padding(.trailing, 6)
-            }
-            Text(model.footnote.text)
-                .font(.system(size: Tokens.FontSize.small))
-                .foregroundStyle(Tokens.Palette.text2)
-                .padding(.top, 12)
+        VStack(alignment: .leading, spacing: 13) {
+            Text(AddTaskCopy.promptSheetTitle.text)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Tokens.Palette.text)
+            AddTaskFields(model: model, projects: projects, labels: labels)
+                .disabled(model.isBusy)
             if model.ideaDropsCriteria {
                 Text(AddTaskCopy.ideaKeepsNoCriteria.text)
                     .font(.system(size: Tokens.FontSize.small))
                     .foregroundStyle(Tokens.Palette.text2)
-                    .padding(.top, 4)
             }
             if let failure = model.failure {
                 VStack(alignment: .leading, spacing: 4) {
                     if model.savedWithoutContract {
-                        Text(AddTaskCopy.savedNotSent.text)
+                        Text(AddTaskCopy.promptSavedNotSent.text)
                     }
                     Text(failure.text)
                 }
                 .font(.system(size: Tokens.FontSize.body, weight: .medium))
                 .foregroundStyle(Tokens.Tone.stop.foreground)
-                .padding(.top, 8)
             }
-            HStack(spacing: 10) {
+            Rectangle()
+                .fill(Tokens.Palette.lineSoft)
+                .frame(height: 1)
+            HStack(spacing: 8) {
+                Button {
+                    Task { await model.saveAsIdea() }
+                } label: {
+                    Text(AddTaskCopy.saveAsIdea.text)
+                        .font(.system(size: Tokens.FontSize.body, weight: .medium))
+                        .foregroundStyle(Tokens.Palette.muted)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .opacity(model.canSaveAsIdea ? 1 : 0.45)
+                .disabled(!model.canSaveAsIdea)
                 Spacer(minLength: 0)
                 if model.isBusy {
                     ProgressView().controlSize(.small)
@@ -122,76 +129,343 @@ struct AddTaskForm: View {
                 }
                 Button(AddTaskCopy.cancel.text, action: cancel)
                     .keyboardShortcut(.cancelAction)
-                Button(AddTaskCopy.saveAsIdea.text) {
-                    Task { await model.saveAsIdea() }
-                }
-                .disabled(!model.canSaveAsIdea)
-                Button(AddTaskCopy.save.text) {
+                Button(AddTaskCopy.startTask.text) {
                     Task { await model.save() }
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .keyboardShortcut(.defaultAction)
                 .disabled(!model.canSave)
             }
-            .padding(.top, 14)
         }
         .padding(Tokens.Spacing.sheet)
-        .frame(width: 480, height: 640)
+        .frame(width: 520)
         .background(Tokens.Palette.sheet)
     }
 }
 
-/// The fields of the form, one under another.
+/// Option B Prompt Box Card, Ready banner, and collapsible Advanced drawer.
 struct AddTaskFields: View {
     @Bindable var model: AddTaskModel
     var projects: [Project] = []
     var labels: WorkspaceLabelsModel? = nil
-    @FocusState private var titleFocused: Bool
+    @FocusState private var promptFocused: Bool
+    @State private var showsAdvanced: Bool
+    @State private var showingWorkPopover = false
+
+    init(model: AddTaskModel, projects: [Project] = [], labels: WorkspaceLabelsModel? = nil) {
+        self.model = model
+        self.projects = projects
+        self.labels = labels
+        _showsAdvanced = State(initialValue: model.hasAdvancedCustomizations)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-                FormField(label: AddTaskCopy.titleLabel.text) {
-                    TextField(AddTaskCopy.titlePlaceholder.text, text: $model.title)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($titleFocused)
-                }
-                FormField(label: AddTaskCopy.criteriaLabel.text, hint: model.criteriaHint.text) {
-                    PlaceholderEditor(text: $model.criteriaText, placeholder: AddTaskCopy.criteriaPlaceholder.text)
-                }
-                FormField(label: AddTaskCopy.detailsLabel.text) {
-                    PlaceholderEditor(
-                        text: $model.details, placeholder: AddTaskCopy.detailsPlaceholder.text, minHeight: 48)
-                }
-                FormField(label: AddTaskCopy.projectLabel.text) {
-                    Picker(AddTaskCopy.projectLabel.text, selection: $model.projectID) {
-                        ForEach(model.projectChoices(projects)) { choice in
-                            Text(verbatim: choice.name).tag(choice.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .disabled(!model.canChooseProject)
-                }
-                ContractActionFields(actions: $model.actions, editsConditions: model.agentActionsEnabled)
-                FormField(label: AddTaskCopy.priorityLabel.text) {
-                    Picker(AddTaskCopy.priorityLabel.text, selection: $model.priority) {
-                        Text(AddTaskCopy.priorityLow.text).tag(Priority.low)
-                        Text(AddTaskCopy.priorityNormal.text).tag(Priority.normal)
-                        Text(AddTaskCopy.priorityHigh.text).tag(Priority.high)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                }
-                if let labels {
-                    FormField(label: BoardListCopy.labels.text) {
-                        AddTaskLabels(labels: labels, selection: $model.selectedLabelIDs)
-                            .disabled(!model.canChooseLabels)
-                    }
-                }
-                ContractTagFields(tags: $model.tags, api: model.api, allowsWait: model.waitTagsOffered)
-                WorkReferenceField(reference: $model.workReference, projectID: model.projectID)
+        VStack(alignment: .leading, spacing: 12) {
+            promptBox
+            readyBanner
+            advancedSection
         }
         .onChange(of: projects, initial: true) { _, projects in model.updateProjects(projects) }
-        .onAppear { titleFocused = true }
+        .onAppear { promptFocused = true }
+    }
+
+    private var promptBox: some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous)
+        return VStack(alignment: .leading, spacing: 0) {
+            TextEditor(text: $model.prompt)
+                .font(.system(size: 13.5))
+                .scrollContentBackground(.hidden)
+                .focused($promptFocused)
+                .accessibilityLabel(AddTaskCopy.promptPlaceholder.text)
+                .padding(.horizontal, 9)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+                .frame(minHeight: 112, maxHeight: 170)
+                .overlay(alignment: .topLeading) {
+                    if model.prompt.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(AddTaskCopy.promptPlaceholder.text)
+                            Text(AddTaskCopy.promptExample.text)
+                        }
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(Tokens.Palette.placeholder)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
+            Rectangle()
+                .fill(Tokens.Palette.lineSoft)
+                .frame(height: 1)
+            promptBar
+        }
+        .background(Tokens.Palette.control, in: shape)
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(promptFocused ? Tokens.Palette.focus : Tokens.Palette.line, lineWidth: promptFocused ? 1.5 : 1)
+        )
+    }
+
+    private var promptBar: some View {
+        HStack(spacing: 7) {
+            projectMenu
+            workAttachmentButton
+            Spacer(minLength: 4)
+            priorityMenu
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Tokens.Palette.inset)
+    }
+
+    private var projectMenu: some View {
+        let projectName = model.selectedProjectName(in: projects)
+        return Menu {
+            ForEach(model.projectChoices(projects)) { choice in
+                Button {
+                    model.projectID = choice.id
+                } label: {
+                    if choice.id == model.projectID {
+                        Label(choice.name, systemImage: "checkmark")
+                    } else {
+                        Text(verbatim: choice.name)
+                    }
+                }
+            }
+        } label: {
+            PromptBarPill(
+                systemImage: "folder",
+                title: projectName,
+                isActive: model.projectID != nil,
+                showsChevron: true,
+                maxLabelWidth: 165
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(!model.canChooseProject)
+        .accessibilityLabel(AddTaskCopy.projectLabel.text)
+        .accessibilityValue(projectName)
+    }
+
+    private var workAttachmentButton: some View {
+        let trimmed = model.workReference.trimmingCharacters(in: .whitespacesAndNewlines)
+        let badge = model.workReferenceBadge
+        return Button {
+            showingWorkPopover = true
+        } label: {
+            PromptBarPill(
+                systemImage: "paperclip",
+                title: badge ?? AddTaskCopy.workAttachment.text,
+                isActive: badge != nil,
+                showsChevron: false
+            )
+        }
+        .buttonStyle(.plain)
+        .help(trimmed.isEmpty ? AddTaskCopy.workAttachment.text : trimmed)
+        .accessibilityLabel(AddTaskCopy.workLabel.text)
+        .accessibilityValue(trimmed.isEmpty ? AddTaskCopy.workAttachment.text : trimmed)
+        .spotlightPopover(isPresented: $showingWorkPopover) {
+            VStack(alignment: .leading, spacing: 10) {
+                WorkReferenceField(reference: $model.workReference, projectID: model.projectID)
+                if !trimmed.isEmpty {
+                    HStack {
+                        Spacer(minLength: 0)
+                        Button(AddTaskCopy.clearWorkReference.text) {
+                            model.workReference = ""
+                        }
+                        .buttonStyle(.link)
+                    }
+                }
+            }
+            .padding(14)
+            .frame(width: 400)
+        }
+    }
+
+    private var priorityMenu: some View {
+        let current = model.priorityCopy.text
+        return Menu {
+            ForEach(Priority.allCases, id: \.self) { level in
+                Button {
+                    model.priority = level
+                } label: {
+                    if level == model.priority {
+                        Label(AddTaskModel.priorityCopy(for: level).text, systemImage: "checkmark")
+                    } else {
+                        Text(AddTaskModel.priorityCopy(for: level).text)
+                    }
+                }
+            }
+        } label: {
+            PromptBarPill(
+                dotColor: priorityColor(model.priority),
+                title: current,
+                isActive: model.priority != .normal,
+                showsChevron: true
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(AddTaskCopy.priorityLabel.text)
+        .accessibilityValue(current)
+    }
+
+    private func priorityColor(_ priority: Priority) -> Color {
+        switch priority {
+        case .low: Tokens.Palette.muted
+        case .normal: Tokens.Palette.primary
+        case .high: Tokens.Palette.stopBar
+        }
+    }
+
+    private var readyBanner: some View {
+        let bannerCopy = model.hasTypedCriteria ? model.footnote : model.readyBannerCopy
+        return HStack(alignment: .center, spacing: 7) {
+            Circle()
+                .fill(Tokens.Palette.ok)
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+            Text(bannerCopy.text)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Tokens.Palette.text2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Tokens.Palette.inset, in: RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
+                .strokeBorder(Tokens.Palette.lineSoft, lineWidth: 1)
+        )
+    }
+
+    private var advancedSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Rectangle()
+                .fill(Tokens.Palette.lineSoft)
+                .frame(height: 1)
+                .padding(.bottom, 8)
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) { showsAdvanced.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(showsAdvanced ? 90 : 0))
+                    Text(AddTaskCopy.advancedTitle.text)
+                        .font(.system(size: Tokens.FontSize.small, weight: .medium))
+                    Spacer(minLength: 8)
+                    Text(AddTaskCopy.advancedSummary.text)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Tokens.Palette.placeholder)
+                }
+                .foregroundStyle(Tokens.Palette.muted)
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(AddTaskCopy.advancedTitle.text)
+
+            if showsAdvanced {
+                ScrollView {
+                    advancedBody
+                        .padding(12)
+                }
+                .frame(minHeight: 160, maxHeight: 280)
+                .background(
+                    Tokens.Palette.surface,
+                    in: RoundedRectangle(cornerRadius: Tokens.Radius.tab, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: Tokens.Radius.tab, style: .continuous)
+                        .strokeBorder(Tokens.Palette.lineSoft, lineWidth: 1)
+                )
+                .padding(.top, 8)
+            }
+        }
+    }
+
+    private var advancedBody: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(AddTaskCopy.customTitleLabel.text)
+                        .font(.system(size: Tokens.FontSize.small, weight: .semibold))
+                        .foregroundStyle(Tokens.Palette.text2)
+                    Spacer(minLength: 4)
+                    Text(AddTaskCopy.customTitleHint.text)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Tokens.Palette.muted)
+                }
+                TextField(AddTaskCopy.customTitlePlaceholder.text, text: $model.customTitle)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel(AddTaskCopy.customTitleLabel.text)
+            }
+            FormField(label: AddTaskCopy.advancedChecksLabel.text) {
+                PlaceholderEditor(
+                    text: $model.criteriaText,
+                    placeholder: AddTaskCopy.advancedChecksPlaceholder.text,
+                    minHeight: 54
+                )
+            }
+            ContractActionFields(actions: $model.actions, editsConditions: model.agentActionsEnabled)
+            if let labels {
+                FormField(label: BoardListCopy.labels.text) {
+                    AddTaskLabels(labels: labels, selection: $model.selectedLabelIDs)
+                        .disabled(!model.canChooseLabels)
+                }
+            }
+            ContractTagFields(tags: $model.tags, api: model.api, allowsWait: model.waitTagsOffered)
+        }
+    }
+}
+
+private struct PromptBarPill: View {
+    var systemImage: String?
+    var dotColor: Color?
+    let title: String
+    let isActive: Bool
+    let showsChevron: Bool
+    var maxLabelWidth: CGFloat? = nil
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
+        HStack(spacing: 5) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: 11, weight: .medium))
+            }
+            if let dotColor {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
+            }
+            Text(verbatim: title)
+                .font(.system(size: 11.5, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: maxLabelWidth)
+            if showsChevron {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .opacity(0.75)
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .foregroundStyle(isActive ? Tokens.Tone.info.foreground : Tokens.Palette.text2)
+        .background(isActive ? Tokens.Tone.info.background : Tokens.Palette.sheet, in: shape)
+        .overlay(
+            shape.strokeBorder(
+                isActive ? Tokens.Palette.primary.opacity(0.35) : Tokens.Palette.line,
+                lineWidth: 1
+            )
+        )
     }
 }
 

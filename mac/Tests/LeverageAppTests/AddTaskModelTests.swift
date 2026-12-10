@@ -769,6 +769,137 @@ struct AddTaskModelTests {
         await model.loadRules()
         #expect(owner.calls.filter { $0.operation == .listRules }.count == 1)
     }
+
+    // MARK: Option B prompt-first helpers and contract shaping
+
+    @Test("Option B prompt derives the board title and keeps multi-line context, while customTitle overrides cleanly")
+    func optionBPromptResolution() async {
+        let owner = scripted()
+        let model = AddTaskModel(api: owner, onSaved: {})
+        #expect(!model.canSave)
+        #expect(!model.canSaveAsIdea)
+
+        model.prompt = "Update our pricing page with a Pro tier"
+        #expect(model.canSave)
+        #expect(model.canSaveAsIdea)
+        #expect(model.draft.title == "Update our pricing page with a Pro tier")
+        #expect(model.draft.details.isEmpty)
+        #expect(!model.hasAdvancedCustomizations)
+
+        model.prompt = "Update our pricing page\nEnsure annual toggle calculates 20% off"
+        #expect(model.draft.title == "Update our pricing page")
+        #expect(model.draft.details == "Update our pricing page\nEnsure annual toggle calculates 20% off")
+        #expect(!model.hasAdvancedCustomizations)
+
+        model.customTitle = "Pro tier pricing update"
+        #expect(model.hasAdvancedCustomizations)
+        #expect(model.draft.title == "Pro tier pricing update")
+        #expect(model.draft.details == "Update our pricing page\nEnsure annual toggle calculates 20% off")
+
+        model.customTitle = "   "
+        #expect(!model.hasAdvancedCustomizations)
+        #expect(model.draft.title == "Update our pricing page")
+        #expect(model.draft.details == "Update our pricing page\nEnsure annual toggle calculates 20% off")
+
+        await model.save()
+        #expect(owner.calls.map(\.operation) == [.addTask, .completeContract])
+        #expect(owner.calls[0].body?["title"] == .string("Update our pricing page"))
+        #expect(owner.calls[0].body?["details"] == .string("Update our pricing page\nEnsure annual toggle calculates 20% off"))
+        let criteria = owner.calls[1].body?["criteria"]?.arrayValue ?? []
+        #expect(criteria.count == 1)
+        #expect(criteria.first?["kind"] == .string("review"))
+    }
+
+    @Test("editing prompt or customTitle after a failure sends the next request with a fresh idempotency key")
+    func promptAndCustomTitleInvalidateKeys() async throws {
+        let attempts = Locked(0)
+        let owner = scripted(add: { _, key in
+            if attempts.update({ $0 += 1; return $0 }) == 1 { throw URLError(.timedOut) }
+            return .completed(TaskCreatedResult(taskID: UUID()), key: key.value, command: .addTask)
+        })
+        let model = AddTaskModel(api: owner, onSaved: {})
+        model.prompt = "Refresh the dashboard layout"
+        await model.save()
+        #expect(model.state == .failed(.cannotReach))
+
+        model.prompt = "Refresh the dashboard layout and dark palette"
+        await model.save()
+        let adds = owner.calls.filter { $0.operation == .addTask }
+        try #require(adds.count == 2)
+        #expect(adds[0].key != adds[1].key)
+
+        let completeAttempts = Locked(0)
+        let retryOwner = scripted(complete: { _, _, key in
+            if completeAttempts.update({ $0 += 1; return $0 }) == 1 { throw URLError(.networkConnectionLost) }
+            return Fixtures.plain(.completeContract, key: key)
+        })
+        let retryModel = AddTaskModel(api: retryOwner, onSaved: {})
+        retryModel.prompt = "Tighten the spacing on the board header"
+        await retryModel.save()
+        #expect(retryModel.savedWithoutContract)
+        retryModel.customTitle = "Board header spacing"
+        await retryModel.save()
+        let completes = retryOwner.calls.filter { $0.operation == .completeContract }
+        try #require(completes.count == 2)
+        #expect(completes[0].key != completes[1].key)
+        #expect(completes[1].body?["title"] == .string("Board header spacing"))
+    }
+
+    @Test("Option B bar helpers reflect project, priority, work attachment badge, ready banner and Advanced flags")
+    func optionBHelpersAndBanner() async {
+        let owner = scripted()
+        owner.script { $0.listRules = { Self.rules(acceptance: true, provider: true) } }
+        let alpha = Project(id: UUID(), name: "Website Redesign", goal: "", briefVersion: 0)
+        let navigator = Navigator()
+        navigator.selectProject(alpha.id)
+
+        let model = AddTaskModel(api: owner, boardFilter: navigator.boardFilter, onSaved: {})
+        #expect(model.selectedProjectName(in: [alpha]) == "Website Redesign")
+        #expect(model.selectedProjectName(in: []) == BoardCopy.selectedProject.text)
+        model.projectID = nil
+        #expect(model.selectedProjectName(in: [alpha]) == "No project")
+
+        #expect(model.priorityCopy == .priorityNormal)
+        model.priority = .high
+        #expect(model.priorityCopy == .priorityHigh)
+        model.priority = .low
+        #expect(model.priorityCopy == .priorityLow)
+
+        #expect(model.readyBannerCopy == .readyBanner)
+        await model.loadRules()
+        #expect(model.readyBannerCopy == .readyBannerProviderRule)
+
+        #expect(model.workReferenceBadge == nil)
+        model.workReference = "~/Projects/Leverage/pricing-page"
+        #expect(model.workReferenceBadge == "pricing-page")
+        model.workReference = "https://example.invalid/spec/pricing"
+        #expect(model.workReferenceBadge == "example.invalid/pricing")
+        model.workReference = "https://very-long-subdomain.example.invalid/a/very-long-path-name-exceeding-limit"
+        #expect(model.workReferenceBadge?.hasSuffix("…") == true)
+        #expect((model.workReferenceBadge?.count ?? 99) <= 28)
+
+        #expect(!model.hasTypedCriteria)
+        #expect(!model.hasAdvancedCustomizations)
+        model.criteriaText = "Pricing reflects 20% annual discount"
+        #expect(model.hasTypedCriteria)
+        #expect(model.hasAdvancedCustomizations)
+        model.criteriaText = ""
+        model.tags = [TagDraft(kind: .wait, statement: "Check price tiers")]
+        #expect(model.hasAdvancedCustomizations)
+    }
+
+    @Test("Option B owner-facing strings contain none of the banned terms")
+    func optionBCopyHasNoBannedTerms() {
+        let copies: [AddTaskCopy] = [
+            .promptSheetTitle, .promptPlaceholder, .promptExample, .workAttachment, .clearWorkReference,
+            .readyBanner, .readyBannerProviderRule, .advancedTitle, .advancedSummary,
+            .customTitleLabel, .customTitleHint, .customTitlePlaceholder,
+            .advancedChecksLabel, .advancedChecksPlaceholder, .startTask, .promptSavedNotSent,
+        ]
+        for copy in copies {
+            #expect(BannedTerms.found(in: copy.text).isEmpty, "\(copy): \(copy.text)")
+        }
+    }
 }
 
 
@@ -809,5 +940,56 @@ struct AddTaskRenderTests {
         #expect(idea.ideaDropsCriteria)
         #expect(draws(AddTaskForm(model: idea, cancel: {})))
         #expect(draws(AddTaskForm(model: idea, cancel: {}).environment(\.colorScheme, .dark)))
+    }
+
+    @Test("Option B starts with Advanced collapsed, expands it on click, and hosts cleanly in AppKit")
+    func optionBCollapsedAndExpandedHostsCleanly() throws {
+        let model = AddTaskModel(api: FakeOwnerAPI(), onSaved: {})
+        let project = Project(id: UUID(), name: "Website Redesign", goal: "", briefVersion: 0)
+        let probe = HostedViewProbe(
+            AddTaskForm(model: model, projects: [project], cancel: {}),
+            width: 560, height: 720
+        )
+
+        let collapsedText = try probe.text()
+        #expect(collapsedText.contains("ask your team to do something"))
+        #expect(collapsedText.contains("describe what you need done in plain english"))
+        #expect(collapsedText.contains("ready to start right away"))
+        #expect(collapsedText.contains("advanced"))
+        #expect(collapsedText.contains("save as an idea"))
+        #expect(collapsedText.contains("start task"))
+        #expect(!collapsedText.contains("specific checks to pass"))
+        #expect(!collapsedText.contains("optional short title for the board"))
+        #expect(!collapsedText.contains("what goes out at the end"))
+
+        try probe.click(containing: "Advanced")
+        let expandedText = try probe.text()
+        #expect(expandedText.contains("optional short title for the board"))
+        #expect(expandedText.contains("specific checks to pass"))
+        #expect(expandedText.contains("what goes out at the end"))
+
+        let customized = AddTaskModel(api: FakeOwnerAPI(), onSaved: {})
+        customized.criteriaText = "Annual 20% discount applied"
+        let preExpanded = HostedViewProbe(
+            AddTaskForm(model: customized, projects: [project], cancel: {}),
+            width: 560, height: 720
+        )
+        let preExpandedText = try preExpanded.text()
+        #expect(preExpandedText.contains("specific checks to pass"))
+    }
+
+    @Test("Option B accessibility state enables Start task only once prompt or custom title is entered")
+    func optionBAccessibilityStartTaskEnablement() throws {
+        let model = AddTaskModel(api: FakeOwnerAPI(), onSaved: {})
+        let (window, host) = ProbeWindow.host(AddTaskForm(model: model, cancel: {}), width: 560, height: 520)
+        defer { window.close() }
+
+        let initialButton = try #require(AXProbe.control(AddTaskCopy.startTask.text, in: host))
+        #expect(!AXProbe.isEnabled(initialButton))
+
+        model.prompt = "Update our pricing page with a Pro tier"
+        host.layoutSubtreeIfNeeded()
+        let enabledButton = try #require(AXProbe.control(AddTaskCopy.startTask.text, in: host))
+        #expect(AXProbe.isEnabled(enabledButton))
     }
 }

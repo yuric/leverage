@@ -84,6 +84,9 @@ class BriefingTest < ActiveSupport::TestCase
     rework = seat_command(seat, "ask_question", params.merge("blocking" => false),
       key: "runner-question-rework-#{SecureRandom.uuid}")
     assert_completed rework
+    whole_task = seat_command(seat, "ask_question", params.merge("blocking" => false),
+      key: "runner-question-task-#{SecureRandom.uuid}")
+    assert_completed whole_task
     scope = "tag-#{tag.id}-#{tag.revision}"
     tag_question = seat_command(seat, "ask_question", params.merge("blocking" => false),
       key: "runner-question-#{scope}-#{SecureRandom.uuid}")
@@ -94,7 +97,11 @@ class BriefingTest < ActiveSupport::TestCase
     ordinary = seat_command(seat, "ask_question", params.merge("blocking" => false),
       key: "ordinary-#{SecureRandom.uuid}")
     assert_completed ordinary
-    expected = { criterion_id => question_id, "rework" => rework.result.fetch("question_id") }
+    expected = {
+      criterion_id => question_id,
+      "rework" => rework.result.fetch("question_id"),
+      "task" => whole_task.result.fetch("question_id")
+    }
     expected[scope] = tag_question.result.fetch("question_id")
     held = B.response(task.reload, seat: seat).fetch("briefing")
     assert_equal [ access_scope ], held["builder_tag_access"]

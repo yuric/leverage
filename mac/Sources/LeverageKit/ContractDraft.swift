@@ -328,3 +328,99 @@ public struct AddTaskSave: Equatable, Sendable {
         return created.taskID
     }
 }
+
+/// Derives a concise task title and full prompt details from a plain-English
+/// prompt and an optional custom title.
+public enum TaskPromptText {
+    public static let titleLimit = 300
+    public static let autoTitleLimit = 100
+
+    public static func resolve(prompt: String, customTitle: String = "") -> (title: String, details: String) {
+        let trimmedPrompt = normalize(prompt)
+        let trimmedCustom = normalize(customTitle)
+        if !trimmedCustom.isEmpty {
+            let title = cap(collapseWhitespace(trimmedCustom), maxScalars: titleLimit)
+            return (title: title, details: trimmedPrompt)
+        }
+        guard !trimmedPrompt.isEmpty else {
+            return (title: "", details: "")
+        }
+        let firstLine = trimmedPrompt
+            .split(omittingEmptySubsequences: true, whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? ""
+        let stripped = stripLeadingMarkdownPrefix(firstLine)
+        let collapsed = collapseWhitespace(stripped)
+        let title = cap(autoTitle(collapsed), maxScalars: titleLimit)
+        let details = trimmedPrompt == title ? "" : trimmedPrompt
+        return (title: title, details: details)
+    }
+
+    private static func normalize(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func collapseWhitespace(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).map(String.init).joined(separator: " ")
+    }
+
+    private static func stripLeadingMarkdownPrefix(_ line: String) -> String {
+        let patterns = [
+            #"^#{1,6}\s+"#,
+            #"^>\s*"#,
+            #"^[-*+]\s+"#,
+            #"^\d{1,4}[.)]\s+"#,
+        ]
+        for pattern in patterns {
+            if let range = line.range(of: pattern, options: .regularExpression) {
+                let remainder = String(line[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                return remainder.isEmpty ? line : remainder
+            }
+        }
+        return line
+    }
+
+    private static func autoTitle(_ collapsed: String) -> String {
+        guard collapsed.unicodeScalars.count > autoTitleLimit else { return collapsed }
+        if let sentence = sentencePrefix(in: collapsed, maxScalars: autoTitleLimit) {
+            return sentence
+        }
+        return cap(collapsed, maxScalars: autoTitleLimit, suffix: "…")
+    }
+
+    private static func sentencePrefix(in text: String, maxScalars: Int) -> String? {
+        let scalars = Array(text.unicodeScalars)
+        let limit = min(maxScalars, scalars.count)
+        var bestEnd: Int?
+        for i in 0..<limit {
+            let scalar = scalars[i]
+            if (scalar == "." || scalar == "!" || scalar == "?"),
+               i + 1 < scalars.count,
+               CharacterSet.whitespacesAndNewlines.contains(scalars[i + 1]),
+               i + 1 >= 12 {
+                bestEnd = i + 1
+            }
+        }
+        guard let bestEnd else { return nil }
+        return String(String.UnicodeScalarView(scalars.prefix(bestEnd))).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func cap(_ text: String, maxScalars: Int, suffix: String = "") -> String {
+        let scalars = Array(text.unicodeScalars)
+        guard scalars.count > maxScalars else { return text }
+        let suffixScalars = Array(suffix.unicodeScalars)
+        let budget = max(0, maxScalars - suffixScalars.count)
+        guard budget > 0 else { return String(String.UnicodeScalarView(suffixScalars.prefix(maxScalars))) }
+        var cut = String(String.UnicodeScalarView(scalars.prefix(budget)))
+        let nextIsBoundary = budget >= scalars.count || CharacterSet.whitespacesAndNewlines.contains(scalars[budget])
+        if !nextIsBoundary, let lastSpace = cut.lastIndex(where: \.isWhitespace) {
+            let trimmed = String(cut[..<lastSpace]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { cut = trimmed }
+        } else {
+            cut = cut.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return cut + suffix
+    }
+}

@@ -48,7 +48,8 @@ module Leverage
 
       test "a failed app gate at ready to start is a failure routed to the owner, with its reason on the row" do
         rules = scenario.with_shipped_rules(off: [ "specific_details" ])
-        evaluation = evaluate(ready_request(scenario.task, %w[review]))
+        planner = scenario.seat(role: "planner")
+        evaluation = evaluate(ready_request(scenario.task, %w[review], requester: planner))
 
         assert_equal :completed, evaluation.outcome
         assert_equal [ "failed" ], evaluation.checks.map(&:result)
@@ -56,6 +57,41 @@ module Leverage
         assert_equal [ rules.first.id, 0, "owner" ], [ failure.rule_id, failure.rule_check_ref, failure.route ]
         assert_equal "The contract has 0 acceptance criteria besides the review; this rule needs at least 1.", failure.reason
         assert_equal failure.reason, evaluation.checks.first.reason
+      end
+
+      test "owner prompt-only ready request marks shipped acceptance_criteria and specific_details not_applicable while keeping seat and build requests strict" do
+        rules = scenario.with_shipped_rules
+        criteria_rule, details_rule = rules.first(2).map { |rule| scenario.current_version(rule) }
+        owner_task = scenario.task(state: "backlog", criteria: [])
+
+        owner_prompt_only = evaluate(ready_request(owner_task, %w[review]))
+        assert_equal :completed, owner_prompt_only.outcome
+        assert_equal [ [ criteria_rule.id, "not_applicable" ], [ details_rule.id, "not_applicable" ] ],
+          owner_prompt_only.checks.map { |check| [ check.rule_version_id, check.result ] }
+        assert_empty owner_prompt_only.jobs
+        assert_empty owner_prompt_only.failures
+
+        owner_with_build = evaluate(ready_request(owner_task, %w[build review]))
+        assert_equal :pending, owner_with_build.outcome
+        assert_equal [ "passed", nil ], owner_with_build.checks.map(&:result)
+        assert_equal [ "rule_check" ], owner_with_build.jobs.map(&:kind)
+
+        planner = scenario.seat(role: "planner")
+        seat_prompt_only = evaluate(ready_request(owner_task, %w[review], requester: planner))
+        assert_equal :pending, seat_prompt_only.outcome
+        assert_equal [ "failed", nil ], seat_prompt_only.checks.map(&:result)
+        assert_equal [ rules.first.id ], seat_prompt_only.failures.map(&:rule_id)
+        assert_equal [ "rule_check" ], seat_prompt_only.jobs.map(&:kind)
+
+        # Stored not_applicable rows from an earlier owner prompt-only check do not
+        # bypass a later planner draft with the identical input_hash.
+        request = ready_request(owner_task, %w[review], requester: planner)
+        hash = Gating.input_hash(hook: request.hook, inputs: request.inputs)
+        [ rules.first, rules[1] ].each { |rule| scenario.rule_check(owner_task, rule: rule, result: "not_applicable", input_hash: hash) }
+        rechecked = evaluate(request)
+        assert_equal :pending, rechecked.outcome
+        assert_equal [ "failed", nil ], rechecked.checks.map(&:result)
+        assert_equal [ "rule_check" ], rechecked.jobs.map(&:kind)
       end
 
       test "a warn gate's failure is a warning, and a warn model gate queues its job and lets the command through (RC-16)" do

@@ -7,9 +7,11 @@ require_relative "../support/integration_helpers"
 # 11), through the three interfaces with the real entries and the real
 # rules engine behind them:
 #
-# - L907: with the acceptance-criteria rule on, no call moves a task
-#   without a build criterion into Ready, the owner's Complete contract
-#   or a planner's draft (RE-6); with it off, the same call does.
+# - L907: with the acceptance-criteria rule on, an owner's prompt-only
+#   contract (no build criteria) enters Ready with not_applicable checks,
+#   while a seat's Add task (`POST /v1/tasks`), a planner's draft (RE-6),
+#   and an owner task initially created by a seat stay in Backlog until
+#   build criteria are added or the rule is off / overridden.
 # - RD-37: a planner's draft cannot change where the work is, its minimum
 #   strength rank or its budget cap.
 # - A rule change answers briefing_changed to the builder's next work call
@@ -78,31 +80,57 @@ class RuleChecksHttpTest < ActionDispatch::IntegrationTest
 
   # --- L907 --------------------------------------------------------------------
 
-  # "Every task needs specific details" is a model rule at the same moment:
-  # it is turned off first, so that what the owner sees is the acceptance
-  # rule's alone.
-  test "L907: with the acceptance-criteria rule on the owner's contract with no build criterion stays in Backlog; off, it is Ready" do
+  # An owner's prompt-only contract skips shipped acceptance_criteria and
+  # specific_details so human tasks start immediately, while explicit build
+  # contracts and seat-created tasks remain strictly gated.
+  test "L907: an owner's prompt-only contract enters Ready with not_applicable checks; explicit build contracts and seat-created tasks stay gated" do
     @scenario = Scenario.new
     @scenario.with_shipped_rules
-    task = @scenario.task(state: "backlog")
     setup = @scenario.workspace.reload.last_seq
-    turn_off("specific_details")
 
-    answer = owner_post("complete_contract", ids: { "id" => task.id }, body: NO_BUILD)
-    assert_equal "completed", answer.fetch("outcome"), "the contract change is kept (RD-10)"
-    assert_equal "backlog", task.reload.state
-    assert contract_incomplete?(task)
-    page = get_task(task)
+    owner_task_id = owner_post("add_task", body: { "title" => "Owner prompt-only task" }).fetch("result").fetch("task_id")
+    owner_task = Task.find(owner_task_id)
+    answer = owner_post("complete_contract", ids: { "id" => owner_task.id }, body: NO_BUILD)
+    assert_equal "completed", answer.fetch("outcome")
+    assert_equal "ready", owner_task.reload.state
+    refute contract_incomplete?(owner_task)
+    assert_empty Job.where(workspace_id: @scenario.workspace_id, kind: "rule_check")
+    owner_checks = get_task(owner_task).fetch("rule_checks")
+    assert_equal [ [ rule("acceptance_criteria").id, "not_applicable" ], [ rule("specific_details").id, "not_applicable" ] ],
+      owner_checks.map { |row| row.values_at("rule_id", "result") }
+
+    with_build = Task.find(owner_post("add_task", body: { "title" => "Owner build task" }).fetch("result").fetch("task_id"))
+    pending_answer = owner_post("complete_contract", ids: { "id" => with_build.id }, body: CONTRACT, status: :accepted)
+    assert_equal "pending", pending_answer.fetch("outcome")
+    assert_equal "backlog", with_build.reload.state
+    assert_equal 1, Job.where(workspace_id: @scenario.workspace_id, task_id: with_build.id, kind: "rule_check").count
+
+    turn_off("specific_details")
+    creator = @scenario.seat(role: "planner")
+    call("create_task", token: token(creator), key: new_key("create-task"),
+      body: NO_BUILD.slice("title", "details", "criteria"))
+    assert_response :ok
+    assert_response_matches_contract
+    assert_equal "completed", response.parsed_body.fetch("outcome")
+    seat_task = Task.find(response.parsed_body.dig("result", "task_id"))
+    assert_equal "backlog", seat_task.state
+    assert contract_incomplete?(seat_task)
+    page = get_task(seat_task)
     check = page.fetch("rule_checks").sole
     assert_equal [ rule("acceptance_criteria").id, "failed", "task.before_ready" ], check.values_at("rule_id", "result", "hook")
     assert_match(/criteri/, check.fetch("reason"))
     assert_equal [ "contract_incomplete" ], page.fetch("holds").select { |hold| hold.fetch("closed_at").nil? }.map { |hold| hold.fetch("reason") }
 
+    # Even when the owner later submits NO_BUILD on the seat-created task, it stays blocked.
+    owner_retry = owner_post("complete_contract", ids: { "id" => seat_task.id }, body: NO_BUILD)
+    assert_equal "completed", owner_retry.fetch("outcome")
+    assert_equal "backlog", seat_task.reload.state
+    assert contract_incomplete?(seat_task)
+
     turn_off("acceptance_criteria")
-    answer = owner_post("complete_contract", ids: { "id" => task.id }, body: NO_BUILD)
-    assert_equal "completed", answer.fetch("outcome")
-    assert_equal "ready", task.reload.state
-    refute contract_incomplete?(task)
+    assert_equal "completed", owner_post("complete_contract", ids: { "id" => seat_task.id }, body: NO_BUILD).fetch("outcome")
+    assert_equal "ready", seat_task.reload.state
+    refute contract_incomplete?(seat_task)
     assert_empty Leverage::Replay.diff(@scenario.workspace_id)
     assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup)
   end
@@ -130,19 +158,23 @@ class RuleChecksHttpTest < ActionDispatch::IntegrationTest
     assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup)
   end
 
-  # L910 for a refused move to Ready: the override records who, when and
-  # why, and the owner's next Complete contract on the same contract moves
-  # the task to Ready with the rule still on.
+  # L910 for a refused move to Ready on a seat-created task: the override
+  # records who, when and why, and the next Complete contract on the same
+  # contract moves the task to Ready with the rule still on.
   test "L910: an override of a failed acceptance-criteria check lets the next Complete contract move the task to Ready" do
     @scenario = Scenario.new
     @scenario.with_shipped_rules
-    task = @scenario.task(state: "backlog")
+    creator = @scenario.seat(role: "planner")
     setup = @scenario.workspace.reload.last_seq
     turn_off("specific_details")
 
-    first = owner_post("complete_contract", ids: { "id" => task.id }, body: NO_BUILD)
-    assert_equal "completed", first.fetch("outcome"), "the failed gate saves the contract and holds the task"
-    assert_equal "backlog", task.reload.state
+    call("create_task", token: token(creator), key: new_key("create-task"),
+      body: NO_BUILD.slice("title", "details", "criteria"))
+    assert_response :ok
+    assert_response_matches_contract
+    assert_equal "completed", response.parsed_body.fetch("outcome")
+    task = Task.find(response.parsed_body.dig("result", "task_id"))
+    assert_equal "backlog", task.state
     check = RuleCheck.find_by!(task_id: task.id, rule_id: rule("acceptance_criteria").id)
     assert_equal "failed", check.result
     open_holds = -> { Hold.where(workspace_id: @scenario.workspace_id, task_id: task.id, closed_at: nil).pluck(:reason) }
