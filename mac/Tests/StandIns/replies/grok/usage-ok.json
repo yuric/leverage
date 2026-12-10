@@ -35,13 +35,22 @@
           "name": "grok-build",
           "version": "1.0.106 LVRG-REPLY-604000000001"
         },
-        "defaultAuthMethodId": "<scrubbed>",
         "authMethods": [
           {
             "id": "<scrubbed>",
-            "name": "<scrubbed>"
+            "name": "<scrubbed>",
+            "description": "<scrubbed>"
+          },
+          {
+            "id": "<scrubbed>",
+            "name": "<scrubbed>",
+            "description": "<scrubbed>"
           }
-        ]
+        ],
+        "_meta": {
+          "defaultAuthMethodId": "<scrubbed>",
+          "grokShell": true
+        }
       }
     },
     "_x.ai/auth/info": {

@@ -848,7 +848,7 @@ Each account is one row: a provider mark, a status dot (active or signed out), t
 | Gemini | Antigravity's usage screen, captured from the terminal | What that screen shows | None found | Not yet captured. Every Gemini fact in this PRD is unverified: Google's subscriber tool changed on 2026-06-18 from the Gemini command-line tool to the Antigravity command-line tool. Track G records a reply before writing the reader. |
 | Grok | `grok usage --json`, which the tool's own help lists | What that command shows | None found | Not yet captured, and never run: the tool is not signed in. Track G records a reply before writing the reader. |
 
-A reader's output shape is provisional in the contract until a real capture of that provider's limit output and sign-out output exists. Each capture records the version of the tool it was taken from, and each reader names the versions it was tested against. A reader runs only for a tool version on that list. For any other version it runs nothing and the row shows "unavailable".
+A reader's output shape is provisional in the contract until a real capture of that provider's limit output and sign-out output exists. Each capture records the version of the tool it was taken from, and each reader names the versions it was tested against. A reader runs only for a tool version of the same major version at or above a version on that list. For any other version it runs nothing and the row shows "unavailable".
 
 | API token | Validity check | What it reports |
 | --- | --- | --- |

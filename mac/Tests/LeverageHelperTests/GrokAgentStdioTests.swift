@@ -39,6 +39,111 @@ struct GrokAgentStdioTests {
         #expect(try messages(rig).compactMap { $0["method"]?.stringValue } == ["initialize"])
     }
 
+    @Test("usage accepts nested _meta.defaultAuthMethodId from grok 1.0.106")
+    func usageAcceptsMetaDefaultAuthMethodId() async throws {
+        let rig = try HelperRig()
+        let account = try makeAccount(rig, reply: "grok/usage-ok.json")
+        let reading = try await GrokUsageReader().read(account)
+
+        #expect(reading.state == .ok)
+        #expect(reading.figures.map(\.label) == ["Weekly limit"])
+        #expect(try messages(rig).compactMap { $0["method"]?.stringValue } == ["initialize", "_x.ai/billing"])
+    }
+
+    @Test("signed-out _meta.defaultAuthMethodId null, blank, or sentinel stops before _x.ai/billing and overrides top-level fallback",
+          arguments: [
+              (nil, false),
+              ("   ", false),
+              ("none", false),
+              ("null", false),
+              ("NONE", false),
+              ("Null", false),
+              (nil, true),
+              ("none", true),
+              ("null", true),
+          ] as [(String?, Bool)])
+    func signedOutMetaNullStopsAtInitialize(methodID: String?, includeTopLevelFallback: Bool) async throws {
+        let rig = try HelperRig()
+        let account = try makeAccount(rig, reply: "grok/usage-signed-out.json")
+        let fixture = rig.tools.replies.appendingPathComponent("grok/usage-signed-out.json")
+        var reply = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: fixture))
+        guard case .object(var session) = reply["session"] else {
+            Issue.record("missing session")
+            return
+        }
+        let metaMethod: JSONValue = methodID.map { .string($0) } ?? .null
+        var result: [String: JSONValue] = [
+            "protocolVersion": .number(1),
+            "authMethods": .array([
+                .object(["id": .string("cached_token"), "name": .string("cached_token")]),
+            ]),
+            "_meta": .object(["defaultAuthMethodId": metaMethod, "grokShell": .bool(true)]),
+        ]
+        if includeTopLevelFallback {
+            result["defaultAuthMethodId"] = .string("cached_token")
+        }
+        session["initialize"] = .object(["result": .object(result)])
+        reply["session"] = .object(session)
+        try JSONEncoder().encode(reply).write(to: fixture, options: .atomic)
+
+        let reading = try await GrokUsageReader().read(account)
+
+        #expect(reading == UsageReading(state: .signedOut))
+        #expect(try messages(rig).compactMap { $0["method"]?.stringValue } == ["initialize"])
+    }
+
+    @Test("signed-out top-level sentinel defaultAuthMethodId stops before _x.ai/billing",
+          arguments: ["none", "null", "NONE", " null "])
+    func signedOutTopLevelSentinelStopsAtInitialize(methodID: String) async throws {
+        let rig = try HelperRig()
+        let account = try makeAccount(rig, reply: "grok/usage-signed-out.json")
+        let fixture = rig.tools.replies.appendingPathComponent("grok/usage-signed-out.json")
+        var reply = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: fixture))
+        guard case .object(var session) = reply["session"] else {
+            Issue.record("missing session")
+            return
+        }
+        session["initialize"] = .object([
+            "result": .object([
+                "protocolVersion": .number(1),
+                "defaultAuthMethodId": .string(methodID),
+                "authMethods": .array([]),
+            ]),
+        ])
+        reply["session"] = .object(session)
+        try JSONEncoder().encode(reply).write(to: fixture, options: .atomic)
+
+        let reading = try await GrokUsageReader().read(account)
+
+        #expect(reading == UsageReading(state: .signedOut))
+        #expect(try messages(rig).compactMap { $0["method"]?.stringValue } == ["initialize"])
+    }
+
+    @Test("accountFacts accepts nested _meta.defaultAuthMethodId and queries auth info and billing")
+    func accountFactsAcceptsMetaDefaultAuthMethodId() async throws {
+        let rig = try HelperRig()
+        let account = try makeAccount(rig, reply: "grok/usage-ok.json")
+        let fixture = rig.tools.replies.appendingPathComponent("grok/usage-ok.json")
+        var reply = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: fixture))
+        guard case .object(var session) = reply["session"],
+              case .object(var billing) = session["_x.ai/billing"]?["result"] else {
+            Issue.record("missing grok session")
+            return
+        }
+        session["_x.ai/auth/info"] = .object(["result": .object(["email": .string(StandIns.statusEmail)])])
+        billing["subscription_tier"] = .string("standin-grok-plan")
+        session["_x.ai/billing"] = .object(["result": .object(billing)])
+        reply["session"] = .object(session)
+        try JSONEncoder().encode(reply).write(to: fixture, options: .atomic)
+
+        let result = try #require(await GrokAgentStdio.accountFacts(account))
+        let facts = AccountFacts.grokFacts(authInfo: result.authInfo, billing: result.billing)
+        #expect(facts.plan == "standin-grok-plan")
+        #expect(facts.email == StandIns.statusEmail)
+        #expect(try messages(rig).compactMap { $0["method"]?.stringValue }
+            == ["initialize", "_x.ai/auth/info", "_x.ai/billing"])
+    }
+
     @Test("completed replies survive EOF, shutdown error, or lingering process, and cancel reaps descendants",
           arguments: ["clean", "error", "wait", "truncated", "cancel"])
     func closesAndReaps(afterEOF: String) async throws {

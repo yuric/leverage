@@ -565,7 +565,9 @@ units that do not run on the owner's Mac.
   `Providers/TokenValidity` gives a token's verdict from its validity
   reply;
   `SignInStatus` asks a tool's status command whether an account is
-  signed in and keeps nothing of its output; `RunEndReport` is the one line
+  signed in and keeps nothing of its output; `ToolVersionGate` gates
+  login usage readers, account facts, and UI status on same-major `>=`
+  tested versions ([ADR 0018](adr/0018-usage-readers-and-their-tested-versions.md)); `RunEndReport` is the one line
   a runner prints when its account stops, naming the task, the review or
   the job it was on. The models of the rules, the rule checks, the jobs and
   a task's timing are in `Models/`. The registry's list of providers that
@@ -1533,7 +1535,7 @@ All nine contract entries remain provisional.
 | --- | --- | --- |
 | Claude login | `claude -p --verbose --input-format stream-json --output-format stream-json` (`control_request` `get_usage`) recorded against CLI 2.1.325 and 2.1.340, plus `.claude.json` fallback. | `2.1.325`, `2.1.340`. Session, weekly, per-model limits, extra usage when enabled, and reset credits (`cedar_ember` or cache). |
 | Codex login | `codex app-server` over JSON lines. Generated protocol schema and recorded sessions for CLI 0.169.0 and 0.174.0. | `0.169.0`, `0.174.0`. Five-hour, weekly, and per-model limits, optional usage summary, and eligible reset credits. |
-| Gemini login | `agy usage --json` recorded against Antigravity CLI 1.5.27 (`verified: false` in the contract pending full UI reconciliation). | `1.5.27`. Weekly, 5-hour, and third-party model group limits. |
+| Gemini login | `agy usage --json` recorded against Antigravity CLI 1.5.27 (`verified: false` in the contract pending full UI reconciliation). | `1.5.27`, `1.5.28`. Weekly, 5-hour, and third-party model group limits. |
 | Grok login | `grok agent stdio` JSON-RPC 2.0 (`initialize`, `_x.ai/billing`, and `_x.ai/auth/info` for facts) recorded against CLI 1.0.106. | `1.0.106`. Billing period window and reset, credit usage percent when reported, on-demand spend, and prepaid balance. |
 | OpenRouter token | Catalog GET, documentation and made replies. | Spending-use percentage, amount left and period usage when supplied. |
 | Claude API token | Catalog GET, documentation and made replies. | Requests remaining when the named header is present. |
@@ -1550,7 +1552,11 @@ abandoned pickups after 90 seconds, so a lost pickup can be retried.
 The helper budgets 15 seconds for a read. Each login usage session or
 command runs in an empty temporary working directory and stops and reaps
 the child after collecting the required replies. Existing version and
-sign-in preflights keep their usual working directory.
+sign-in preflights keep their usual working directory. `ToolVersionGate`
+in LeverageKit accepts installed tool versions of the same component count
+and major version at or above a recorded version (`v[0] == t[0]` and
+`v >= t`), while rejecting major bumps, older versions, and non-numeric
+strings.
 [ADR 0018](adr/0018-usage-readers-and-their-tested-versions.md)
 
 ## Trust boundaries
@@ -1812,7 +1818,7 @@ Each choice is recorded in the ADR named beside it.
 | Eval suites | A folder per suite. CI scores the committed runs without using a provider | [ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md) |
 | MCP server | Swift executable over standard input and output, using the shared HTTP transport and generated agent tool schemas | [ADR 0014](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-and-output.md) |
 | Provider API tokens | The platform's Security framework and the helper's local channel. The five provider services are catalog endpoints. | [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md) |
-| Usage readers | Bounded parsers in the helper. Login usage requires a recorded, exact tool version. | [ADR 0018](adr/0018-usage-readers-and-their-tested-versions.md) |
+| Usage readers | Bounded parsers in the helper. Login usage requires a same-major tool version at or above a recorded version (`ToolVersionGate`). | [ADR 0018](adr/0018-usage-readers-and-their-tested-versions.md) |
 | Finishing | A shared settlement path for action decisions and one scan for delayed leases | [ADR 0015](adr/0015-one-method-decides-what-a-finishing-task-does-next.md) |
 | Hosted accounts | A Rails service of its own, with its own PostgreSQL database, for web and Mac sign-in; the Mac keeps a native bearer in the Keychain and the API redeems a single-use workspace grant | [ADR 0020](adr/0020-hosted-leverage-accounts.md) |
 | Account service hosting | ECS Fargate in us-east-1, RDS PostgreSQL, SES for mail, a web task role for the profile-image bucket, both task roles allowed the hosting admin API's function URL, from CloudFormation templates in `infra/accounts/` | [ADR 0028](adr/0028-host-the-account-service-with-a-web-task-role.md), superseding [ADR 0021](adr/0021-host-the-account-service-on-aws.md), with its role scopes amended by [ADR 0031](adr/0031-the-account-service-roles-call-the-hosting-admin-api.md) |

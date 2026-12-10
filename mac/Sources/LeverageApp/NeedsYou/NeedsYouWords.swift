@@ -36,7 +36,7 @@ struct NeedsYouNames: Sendable {
 
     func canReadUsage(for id: UUID?) -> Bool {
         guard let entry = id.flatMap({ credentials[$0] }), let version = entry.reading?.toolVersion else { return false }
-        return entry.credential.provider.testedToolVersions.contains(version)
+        return ToolVersionGate.accepts(version, testedVersions: entry.credential.provider.testedToolVersions)
     }
 
     /// The sentence that names the account the Orchestrator offline item

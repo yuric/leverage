@@ -192,19 +192,15 @@ struct CredentialRow: Identifiable, Equatable, Sendable {
             guard !testedVersions.isEmpty else {
                 return CredentialsCopy.noReader.filled(["provider": ProviderNames.name(credential.provider)])
             }
-            if let version = reading.toolVersion.flatMap(versionNumber),
-               !testedVersions.contains(where: { versionNumber($0) == version }) {
+            if let rawVersion = reading.toolVersion,
+               let version = ToolVersionGate.versionNumber(in: rawVersion),
+               !ToolVersionGate.accepts(rawVersion, testedVersions: testedVersions) {
                 return CredentialsCopy.untestedVersion.filled([
                     "tool": ProviderNames.tool(credential.provider), "version": version,
                 ])
             }
             return CredentialsCopy.unavailable.text
         }
-    }
-
-    /// Match the helper's version gate (CR-37). The catalog holds the tested versions.
-    private static func versionNumber(_ version: String) -> String? {
-        version.range(of: #"[0-9][0-9.]*"#, options: .regularExpression).map { String(version[$0]) }
     }
 
     private static func ageLine(observedAt: Date, now: Date, locale: Locale) -> String? {
