@@ -29,17 +29,20 @@ public enum ToolVersionGate {
 
     private static func parse(_ text: String) -> ParsedVersion? {
         let bytes = Array(text.utf8)
+        guard !bytes.contains(0) else { return nil }
         guard let start = bytes.firstIndex(where: isDigit) else { return nil }
         if start > 0 {
             let prev = bytes[start - 1]
-            if prev == UInt8(ascii: ".") { return nil }
-            if prev == UInt8(ascii: "-"), start == 1 || isWhitespace(bytes[start - 2]) {
+            if prev == UInt8(ascii: ".") || prev == UInt8(ascii: "-") {
                 return nil
             }
         }
         var end = start
         while end < bytes.count, isDigit(bytes[end]) || bytes[end] == UInt8(ascii: ".") {
             end += 1
+        }
+        if end < bytes.count, bytes[end] == UInt8(ascii: "-") {
+            return nil
         }
         let slice = String(decoding: bytes[start..<end], as: UTF8.self)
         let parts = slice.split(separator: ".", omittingEmptySubsequences: false)
@@ -55,9 +58,5 @@ public enum ToolVersionGate {
 
     private static func isDigit(_ byte: UInt8) -> Bool {
         (48...57).contains(byte)
-    }
-
-    private static func isWhitespace(_ byte: UInt8) -> Bool {
-        byte == 32 || byte == 9 || byte == 10 || byte == 13
     }
 }

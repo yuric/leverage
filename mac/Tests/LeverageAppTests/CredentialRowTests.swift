@@ -75,6 +75,8 @@ struct CredentialRowTests {
         #expect(row(reading: .unavailable, testedVersions: ["v0.1.2"]).readingLine == "Unavailable right now.")
         #expect(row(reading: .unavailable, version: "unknown", testedVersions: ["v0.1.2"]).readingLine ==
                 "Unavailable right now.")
+        #expect(row(reading: .unavailable, version: "codex 0.1.2-alpha", testedVersions: ["v0.1.2"]).readingLine ==
+                "Unavailable right now.")
         #expect(row(kind: .apiToken, provider: .openrouter, reading: .unavailable).readingLine == "Unavailable right now.")
     }
 

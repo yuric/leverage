@@ -39,6 +39,13 @@ struct ToolVersionGateTests {
         #expect(!ToolVersionGate.accepts("1..5.28", testedVersions: ["1.5.27"]))
         #expect(!ToolVersionGate.accepts("-1.5.28", testedVersions: ["1.5.27"]))
         #expect(!ToolVersionGate.accepts("agy -1.5.28", testedVersions: ["1.5.27"]))
+        #expect(!ToolVersionGate.accepts("(-1.5.28)", testedVersions: ["1.5.27"]))
+        #expect(!ToolVersionGate.accepts("--1.5.28", testedVersions: ["1.5.27"]))
+        #expect(!ToolVersionGate.accepts("1.5.28-alpha", testedVersions: ["1.5.28"]))
+        #expect(!ToolVersionGate.accepts("0.169.0-rc1", testedVersions: ["0.169.0"]))
+        #expect(!ToolVersionGate.accepts("0.169.0-untested", testedVersions: ["0.169.0"]))
+        #expect(!ToolVersionGate.accepts("1.5.28-alpha", testedVersions: ["1.5.27"]))
+        #expect(!ToolVersionGate.accepts("1.5.28\u{0000}0.0.1", testedVersions: ["1.5.27"]))
         #expect(!ToolVersionGate.accepts("1.99999999999999999999999999.0", testedVersions: ["1.5.27"]))
     }
 
@@ -52,6 +59,10 @@ struct ToolVersionGateTests {
         #expect(ToolVersionGate.versionNumber(in: "1.2.3.") == nil)
         #expect(ToolVersionGate.versionNumber(in: "1..2.3") == nil)
         #expect(ToolVersionGate.versionNumber(in: "-1.2.3") == nil)
+        #expect(ToolVersionGate.versionNumber(in: "(-1.2.3)") == nil)
+        #expect(ToolVersionGate.versionNumber(in: "--1.2.3") == nil)
+        #expect(ToolVersionGate.versionNumber(in: "1.5.28-alpha") == nil)
+        #expect(ToolVersionGate.versionNumber(in: "1.5.28\u{0000}0.0.1") == nil)
         #expect(ToolVersionGate.versionNumber(in: "42") == nil)
     }
 }
