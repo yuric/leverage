@@ -18,6 +18,18 @@ struct ReviewAnswer: Equatable, Sendable {
     let notes: String?
 }
 
+/// What a reviewer's tool run answered for a whole task with no builder
+/// criteria.
+struct ReviewWholeTaskAnswer: Equatable, Sendable {
+    enum Verdict: Equatable, Sendable {
+        case pass
+        case fail
+    }
+
+    let verdict: Verdict
+    let notes: String?
+}
+
 /// Marker lines out of a tool's answer. Only lines are read, never the
 /// tool's structured output, and a line counts only when it starts with
 /// the marker (after spaces and the `*` or `` ` `` a model may wrap it in).
@@ -89,10 +101,37 @@ enum AnswerParser {
         return ReviewAnswer(failed: numbers.filter { verdicts[$0] == false }, notes: notes)
     }
 
+    /// A whole-task verdict (`LEVERAGE-VERDICT: PASS` or `FAIL`) for tasks
+    /// with no builder criteria; returns nil when missing, malformed, hedged,
+    /// or contradictory. Lines inside Markdown fenced code blocks or
+    /// blockquotes are ignored.
+    static func reviewerWholeTask(_ text: String) -> ReviewWholeTaskAnswer? {
+        var verdict: ReviewWholeTaskAnswer.Verdict?
+        var notes: String?
+        for line in unquotedLines(text) {
+            if let value = value(of: line, after: Prompts.notesMarker) {
+                if !value.isEmpty { notes = value }
+                continue
+            }
+            guard let rest = value(of: line, after: Prompts.verdictMarker) else { continue }
+            if rest.firstRange(of: /\b(?i:PASS)\b/) != nil && rest.firstRange(of: /\b(?i:FAIL)\b/) != nil {
+                return nil
+            }
+            guard let match = rest.wholeMatch(of: /(?i:(PASS|FAIL))(?:\s*$|[.,;!\s\-—:(\[].*)/) else { continue }
+            let parsed: ReviewWholeTaskAnswer.Verdict = match.output.1.uppercased() == "PASS" ? .pass : .fail
+            if let earlier = verdict, earlier != parsed { return nil }
+            verdict = parsed
+        }
+        guard let verdict else { return nil }
+        return ReviewWholeTaskAnswer(verdict: verdict, notes: notes)
+    }
+
     /// The probe's check: the answer is the one word "ready".
     static func isReady(_ text: String) -> Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).lowercased() == "ready"
     }
+
+    private static let wrappingChars = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "*`"))
 
     private static func lines(_ text: String) -> [String] {
         text.split(whereSeparator: \.isNewline).map { line in
@@ -100,13 +139,41 @@ enum AnswerParser {
         }
     }
 
+    private static func unquotedLines(_ text: String) -> [String] {
+        var kept: [String] = []
+        var activeFence: (char: Character, count: Int)?
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        for raw in normalized.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            let trimmedLeading = raw.drop(while: \.isWhitespace)
+            if let fence = activeFence {
+                let runCount = trimmedLeading.prefix(while: { $0 == fence.char }).count
+                if runCount >= fence.count,
+                   trimmedLeading.dropFirst(runCount).allSatisfy(\.isWhitespace) {
+                    activeFence = nil
+                }
+                continue
+            }
+            if let first = trimmedLeading.first, first == "`" || first == "~" {
+                let runCount = trimmedLeading.prefix(while: { $0 == first }).count
+                let rest = trimmedLeading.dropFirst(runCount)
+                if runCount >= 3, !(first == "`" && rest.contains("`")) {
+                    activeFence = (first, runCount)
+                    continue
+                }
+            }
+            if trimmedLeading.first == ">" { continue }
+            kept.append(String(raw).trimmingCharacters(in: wrappingChars))
+        }
+        return kept
+    }
+
     /// What follows `marker` at the start of `line`, trimmed of spaces and
-    /// wrapping, cut to the longest kept; nil when the line does not start
-    /// with it.
+    /// wrapping, cut to the longest kept (in Unicode scalars on Character
+    /// boundaries); nil when the line does not start with it.
     private static func value(of line: String, after marker: String, limit: Int? = maximumLength) -> String? {
         guard line.hasPrefix(marker) else { return nil }
         let value = line.dropFirst(marker.count)
-            .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "*`")))
-        return limit.map { String(value.prefix($0)) } ?? value
+            .trimmingCharacters(in: wrappingChars)
+        return limit.map { TaskPromptText.boundedPrefix(value, maxScalars: $0) } ?? value
     }
 }

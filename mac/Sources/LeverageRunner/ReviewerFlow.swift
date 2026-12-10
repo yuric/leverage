@@ -153,27 +153,58 @@ struct ReviewerFlow: Sendable {
             try await reportUnsent(paid.total, ceilingReached: false, taskID: taskID, review: reviewID)
             return .end(.accountStopped(report))
         }
-        guard let review = AnswerParser.reviewer(answer.text, expecting: numbered.map(\.number)) else {
-            context.state.toolFailed()
-            context.log.warning("review \(reviewID.contractString): no verdict for every criterion")
-            try await reportUnsent(
-                paid.total.adding(RunSpent(tokens: answer.usage.tokens, spend: answer.spend)),
-                ceilingReached: false, taskID: taskID, review: reviewID)
-            return .end(try await release(reviewID))
-        }
-        context.state.toolAnswered()
+        let verdict: GiveVerdictRequest
+        if numbered.isEmpty {
+            guard let whole = AnswerParser.reviewerWholeTask(answer.text) else {
+                return .end(try await releaseUnparseable(
+                    reviewID: reviewID, taskID: taskID, paid: paid.total, answer: answer,
+                    message: "no whole-task verdict"))
+            }
+            context.state.toolAnswered()
+            let reviewCriteria = response.briefing.contract.criteria.filter { $0.kind == .review }.map(\.id)
+            let passed = whole.verdict == .pass
+            let notes = sanitizedNotes(whole.notes, fallback: passed ? "The task holds." : "The task does not hold.")
+            verdict = GiveVerdictRequest(
+                verdict: passed ? .passed : .failed, failedCriteria: passed ? [] : reviewCriteria, notes: notes,
+                tokens: answer.usage.tokens, spend: answer.spend)
+        } else {
+            guard let review = AnswerParser.reviewer(answer.text, expecting: numbered.map(\.number)) else {
+                return .end(try await releaseUnparseable(
+                    reviewID: reviewID, taskID: taskID, paid: paid.total, answer: answer,
+                    message: "no verdict for every criterion"))
+            }
+            context.state.toolAnswered()
 
-        let failed = numbered.filter { review.failed.contains($0.number) }
-        let notes = review.notes ?? (failed.isEmpty
-            ? "Every criterion holds."
-            : "Criterion \(failed.map { String($0.number) }.joined(separator: ", ")) does not hold.")
-        let verdict = GiveVerdictRequest(
-            verdict: failed.isEmpty ? .passed : .failed, failedCriteria: failed.map(\.criterion.id), notes: notes,
-            tokens: answer.usage.tokens, spend: answer.spend)
+            let failed = numbered.filter { review.failed.contains($0.number) }
+            let fallback = failed.isEmpty
+                ? "Every criterion holds."
+                : "Criterion \(failed.map { String($0.number) }.joined(separator: ", ")) does not hold."
+            let notes = sanitizedNotes(review.notes, fallback: fallback)
+            verdict = GiveVerdictRequest(
+                verdict: failed.isEmpty ? .passed : .failed, failedCriteria: failed.map(\.criterion.id), notes: notes,
+                tokens: answer.usage.tokens, spend: answer.spend)
+        }
         if let step = try await check(context.command("give_verdict", {
             try await api.giveVerdict(reviewID: reviewID, verdict, key: $0)
         }), reviewID) { return step }
         return .end(.finished)
+    }
+
+    private func sanitizedNotes(_ raw: String?, fallback: String) -> String {
+        guard let raw else { return fallback }
+        let cleaned = context.redaction.redactOutbound(raw, maxScalars: AnswerParser.maximumLength)
+        return cleaned.isEmpty ? fallback : cleaned
+    }
+
+    private func releaseUnparseable(
+        reviewID: UUID, taskID: UUID?, paid: RunSpent, answer: ToolAnswer, message: String
+    ) async throws -> FlowEnd {
+        context.state.toolFailed()
+        context.log.warning("review \(reviewID.contractString): \(message)")
+        try await reportUnsent(
+            paid.adding(RunSpent(tokens: answer.usage.tokens, spend: answer.spend)),
+            ceilingReached: false, taskID: taskID, review: reviewID)
+        return try await release(reviewID)
     }
 
     /// Reports, with `report_cost` on the reviewed task, what a review paid

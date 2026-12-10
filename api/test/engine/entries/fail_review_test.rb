@@ -34,9 +34,9 @@ class FailReviewTest < ActiveSupport::TestCase
       "briefing_hash" => B.hash_for(@task, seat: @reviewer, review: review))
   end
 
-  def fail_with(failed, review: @review)
-    apply("fail_review", "id" => review.id, "verdict" => "failed", "failed_criteria" => failed,
-      "notes" => "The second criterion does not hold yet.", "tokens" => 1200, "spend" => 0.42)
+  def fail_with(failed, review: @review, seat: @reviewer)
+    apply("fail_review", { "id" => review.id, "verdict" => "failed", "failed_criteria" => failed,
+      "notes" => "The second criterion does not hold yet.", "tokens" => 1200, "spend" => 0.42 }, seat)
   end
 
   test "with the builder free: Working, round 1, a fresh lease, the named criterion reopened" do
@@ -147,6 +147,41 @@ class FailReviewTest < ActiveSupport::TestCase
       assert_raises(T::Invalid, failed.inspect) { fail_with(failed) }
     end
     assert_equal "in_review", @task.reload.state
+  end
+
+  test "for a task with no build criteria: failing with the review criterion reworks cleanly, while empty lists and foreign criteria remain 422 invalid" do
+    prompt_only = @scenario.task(state: "in_review", builder: @builder, criteria: %w[review])
+    review_criterion = Criterion.find_by!(task_id: prompt_only.id, kind: "review")
+    prompt_reviewer = @scenario.seat(role: "reviewer")
+    first_review = @scenario.review(prompt_only, reviewer: prompt_reviewer)
+    assert apply("acknowledge_review_briefing", { "id" => first_review.id,
+      "briefing_hash" => B.hash_for(prompt_only, seat: prompt_reviewer, review: first_review) }, prompt_reviewer).completed?
+
+    other = Criterion.where(task_id: @task.id).first
+    [ [], [ other.id ], [ SecureRandom.uuid ] ].each do |invalid|
+      assert_raises(T::Invalid, invalid.inspect) { fail_with(invalid, review: first_review, seat: prompt_reviewer) }
+    end
+
+    assert fail_with([ review_criterion.id ], review: first_review, seat: prompt_reviewer).completed?
+    assert_equal [ "working", 1, @builder.id ],
+      prompt_only.reload.attributes.values_at("state", "round", "holder_seat_id")
+    assert_equal [ review_criterion.id ], first_review.reload.failed_criteria
+    assert_equal %w[review.failed criterion.reopened cost.reported], written.map(&:type)
+    assert_equal "open", review_criterion.reload.state
+
+    # Builder submits again and a second review fails with the review criterion cleanly.
+    assert apply("acknowledge_briefing", { "id" => prompt_only.id,
+      "briefing_hash" => B.hash_for(prompt_only, seat: @builder) }, @builder).completed?
+    assert apply("submit", { "id" => prompt_only.id, "handoff_note" => "Reworked whole task.",
+      "work_reference" => nil }, @builder).completed?
+    second_review = @scenario.review(prompt_only.reload, reviewer: prompt_reviewer)
+    assert apply("acknowledge_review_briefing", { "id" => second_review.id,
+      "briefing_hash" => B.hash_for(prompt_only, seat: prompt_reviewer, review: second_review) }, prompt_reviewer).completed?
+    assert fail_with([ review_criterion.id ], review: second_review, seat: prompt_reviewer).completed?
+    assert_equal [ "working", 2 ], prompt_only.reload.attributes.values_at("state", "round")
+    assert_equal [ review_criterion.id ], second_review.reload.failed_criteria
+    assert_equal %w[review.failed criterion.reopened cost.reported], written.map(&:type)
+    assert_empty Leverage::Replay.diff(@scenario.workspace_id)
   end
 
   test "before the reviewer's briefing is acknowledged it is briefing_not_acknowledged" do

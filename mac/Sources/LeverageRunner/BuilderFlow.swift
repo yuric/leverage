@@ -54,6 +54,25 @@ struct BuilderFlow: Sendable {
     static let maximumRestarts = 3
 
     static let handoffNote = "Done; the evidence attached to each criterion shows where its proof is."
+    static let maximumHandoffNoteLength = 20_000
+
+    static func wholeTaskHandoffNote(_ evidence: String, redaction: TranscriptRedaction) -> String {
+        let proof = redaction.redactOutbound(evidence, maxScalars: AnswerParser.maximumLength)
+        guard !proof.isEmpty else { return handoffNote }
+        return redaction.redactOutbound("Done. Proof: \(proof)", maxScalars: maximumHandoffNoteLength)
+    }
+
+    static func reworkHandoffNote(
+        base: String, attempt: Int, evidence: String, redaction: TranscriptRedaction
+    ) -> String {
+        let sanitizedBase = redaction.redactOutbound(base, maxScalars: maximumHandoffNoteLength)
+        let cleanBase = sanitizedBase.isEmpty ? handoffNote : sanitizedBase
+        let sanitizedEvidence = redaction.redactOutbound(evidence, maxScalars: AnswerParser.maximumLength)
+        let suffix = sanitizedEvidence.isEmpty ? "Done." : sanitizedEvidence
+        return redaction.redactOutbound(
+            "\(cleanBase) Reworked for a rule's check (try \(attempt)): \(suffix)",
+            maxScalars: maximumHandoffNoteLength)
+    }
 
     /// How many times a submit a rule refused is reworked by the tool before
     /// the task is given back: the server's re-run limit (RD-45, RD-59)
@@ -195,27 +214,41 @@ struct BuilderFlow: Sendable {
             return try await unblock(tag, taskID: taskID, response: response, folder: folder)
         }
 
-        for item in Prompts.builderCriteria(of: response.briefing.contract.criteria)
-        where item.criterion.state != .passed {
-            let criterionID = item.criterion.id
-            var questionID = briefing.briefing.builderQuestions[criterionID.contractString]
+        let numbered = Prompts.builderCriteria(of: response.briefing.contract.criteria)
+        var handoffNote = Self.handoffNote
+        if numbered.isEmpty {
+            var questionID = briefing.briefing.builderQuestions["task"]
             switch try await build(
-                taskID, &briefing, folder: folder, criterion: item, questionID: &questionID,
+                taskID, &briefing, folder: folder, questionTarget: "task", questionID: &questionID,
                 prompt: { current in
-                    Prompts.builder(
-                        number: item.number, criterion: item.criterion, briefing: current.briefing,
-                        reviewNotes: current.reviewNotes)
+                    Prompts.builderTask(briefing: current.briefing, reviewNotes: current.reviewNotes)
                 }) {
             case .step(let step): return step
             case .evidence(let value):
-                let evidence = AnswerParser.evidence(value)
-                if let step = try await context.builderStep(context.command("pass_criterion", {
-                    try await api.passCriterion(taskID: taskID, criterionID: criterionID, evidence: evidence, key: $0)
-                }), taskID: taskID) { return step }
+                handoffNote = Self.wholeTaskHandoffNote(value, redaction: context.redaction)
+            }
+        } else {
+            for item in numbered where item.criterion.state != .passed {
+                let criterionID = item.criterion.id
+                var questionID = briefing.briefing.builderQuestions[criterionID.contractString]
+                switch try await build(
+                    taskID, &briefing, folder: folder, criterion: item, questionID: &questionID,
+                    prompt: { current in
+                        Prompts.builder(
+                            number: item.number, criterion: item.criterion, briefing: current.briefing,
+                            reviewNotes: current.reviewNotes)
+                    }) {
+                case .step(let step): return step
+                case .evidence(let value):
+                    let evidence = AnswerParser.evidence(value)
+                    if let step = try await context.builderStep(context.command("pass_criterion", {
+                        try await api.passCriterion(taskID: taskID, criterionID: criterionID, evidence: evidence, key: $0)
+                    }), taskID: taskID) { return step }
+                }
             }
         }
 
-        return try await submit(taskID, briefing, folder: folder, reference: reference)
+        return try await submit(taskID, briefing, folder: folder, reference: reference, initialHandoffNote: handoffNote)
     }
 
     /// Submits, and answers a rule that sends the work back (RD-39). A submit
@@ -228,10 +261,12 @@ struct BuilderFlow: Sendable {
     /// handoff note, which is another input. The server's re-run limit holds
     /// the fourth distinct try for the owner; a refusal after
     /// `maximumRuleReworks` reworks gives the task back.
-    private func submit(_ taskID: UUID, _ response: BriefingResponse, folder: URL, reference: String) async throws
-        -> Step {
+    private func submit(
+        _ taskID: UUID, _ response: BriefingResponse, folder: URL, reference: String,
+        initialHandoffNote: String = Self.handoffNote
+    ) async throws -> Step {
         let api = context.api
-        var submission = SubmitTaskRequest(handoffNote: Self.handoffNote, workReference: reference)
+        var submission = SubmitTaskRequest(handoffNote: initialHandoffNote, workReference: reference)
         var refusals = 0
         var briefing = response
         var questionID = response.briefing.builderQuestions["rework"]
@@ -264,7 +299,8 @@ struct BuilderFlow: Sendable {
             case .step(let step): return step
             case .evidence(let value):
                 submission = SubmitTaskRequest(
-                    handoffNote: "\(Self.handoffNote) Reworked for a rule's check (try \(refusals + 1)): \(value)",
+                    handoffNote: Self.reworkHandoffNote(
+                        base: initialHandoffNote, attempt: refusals + 1, evidence: value, redaction: context.redaction),
                     workReference: reference)
             }
         }
@@ -279,12 +315,12 @@ struct BuilderFlow: Sendable {
     /// any existing question before it runs the tool on the new credential.
     private func build(
         _ taskID: UUID, _ response: inout BriefingResponse, folder: URL, criterion: Prompts.Numbered? = nil,
-        questionID: inout UUID?, prompt: (BriefingResponse) -> String
+        questionTarget: String? = nil, questionID: inout UUID?, prompt: (BriefingResponse) -> String
     ) async throws -> BuildResult {
         let questions = BuilderQuestions(context: context, taskID: taskID)
         let api = context.api
-        let target = criterion?.criterion.id.contractString ?? "rework"
-        let label = criterion.map { "criterion \($0.number)" } ?? "rework for a rule"
+        let target = criterion?.criterion.id.contractString ?? questionTarget ?? "rework"
+        let label = criterion.map { "criterion \($0.number)" } ?? (questionTarget == "task" ? "task" : "rework for a rule")
         var announce = criterion != nil
         while true {
             if let questionID {

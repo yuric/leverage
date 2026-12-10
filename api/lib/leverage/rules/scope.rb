@@ -17,6 +17,9 @@ module Leverage
     module Scope
       # The shipped rule "Every task needs specific details".
       SPECIFIC_DETAILS = "specific_details".freeze
+      # The shipped task.before_ready gates exempted for an owner's prompt-only
+      # contract (no build criteria) when the task was not created by a seat.
+      PROMPT_ONLY_EXEMPT_KEYS = %w[acceptance_criteria specific_details].freeze
       # The action states in which a task no longer ends in that action.
       GONE = %w[waived revoked].freeze
 
@@ -25,8 +28,11 @@ module Leverage
       # inputs - the request's hashed inputs, or nil for a briefing.
       #
       # Returns :covers, :checker_decides or :not_covered.
-      def coverage(version, task, inputs = nil, project_id: task&.project_id, contract_actions: nil)
-        return :not_covered if deploy_approval?(version, inputs) || unedited_gallery_prompt?(version, task, inputs)
+      def coverage(version, task, inputs = nil, project_id: task&.project_id, contract_actions: nil,
+        requester_kind: nil)
+        return :not_covered if deploy_approval?(version, inputs) ||
+          unedited_gallery_prompt?(version, task, inputs) ||
+          owner_prompt_only_ready?(version, task, inputs, requester_kind)
 
         values = Array(version.scope_values)
         case version.scope_kind
@@ -76,7 +82,21 @@ module Leverage
             title: inputs["title"], details: inputs["details"], criteria: inputs["criteria"])
       end
 
-      private_class_method :action_kinds, :deploy_approval?, :unedited_gallery_prompt?
+      # Option B: an owner's prompt-only contract (no build criteria) is
+      # exempt from the shipped acceptance-criteria and specific-details gates
+      # unless the task itself was created by a seat.
+      def owner_prompt_only_ready?(version, task, inputs, requester_kind)
+        return false unless version.hook == "task.before_ready" && version.origin == "shipped" &&
+          PROMPT_ONLY_EXEMPT_KEYS.include?(version.key)
+        return false unless requester_kind == "owner" && inputs.is_a?(Hash)
+        no_build = Array(inputs["criteria"]).none? { |criterion| criterion.is_a?(Hash) && criterion["kind"] == "build" }
+        return false unless no_build
+
+        !!(task && !Event.exists?(workspace_id: task.workspace_id, task_id: task.id, type: "task.created",
+          actor_kind: "seat"))
+      end
+
+      private_class_method :action_kinds, :deploy_approval?, :owner_prompt_only_ready?, :unedited_gallery_prompt?
     end
   end
 end

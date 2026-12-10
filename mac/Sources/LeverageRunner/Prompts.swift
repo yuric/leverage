@@ -27,6 +27,7 @@ enum Prompts {
         """
     static let downgradeMarker = "LEVERAGE-DOWNGRADE:"
     static let criterionMarker = "LEVERAGE-CRITERION"
+    static let verdictMarker = "LEVERAGE-VERDICT:"
     static let notesMarker = "LEVERAGE-NOTES:"
 
     static let actionProofPlaceholder = "<where the proof is>"
@@ -81,11 +82,7 @@ enum Prompts {
     }
 
     static func builder(number: Int, criterion: Criterion, briefing: Briefing, reviewNotes: [ReviewNote]) -> String {
-        var notes = ""
-        let written = reviewNotes.compactMap { note in note.notes.map { "Round \(note.round): \($0)" } }
-        if !written.isEmpty {
-            notes = "\n\nWhat earlier reviews said:\n" + quoted(written.joined(separator: "\n"))
-        }
+        let notes = formattedReviewNotes(reviewNotes)
         return """
             You are doing criterion \(number) of a task for Leverage. Work only inside the folder you are run in.
 
@@ -104,8 +101,48 @@ enum Prompts {
             """ + tags(briefing) + comments(briefing.comments)
     }
 
+    static func builderTask(briefing: Briefing, reviewNotes: [ReviewNote]) -> String {
+        let notes = formattedReviewNotes(reviewNotes)
+        return """
+            You are doing a task for Leverage. Work only inside the folder you are run in.
+
+            Do what the task below asks. If you cannot continue, say what you need to proceed. \
+            When you are done, end your answer with exactly one final outcome line:
+            \(evidenceMarker) <where the proof is: an https link, or the file or place inside that folder>
+            \(cannotMarker) <why you cannot do it>
+            \(blockerInstructions)\(workRules(briefing))
+
+            \(quotedPreamble)\(roleAndRules(briefing))
+
+            \(contract(briefing.contract))\(notes)\(answers(briefing))
+            """ + tags(briefing) + comments(briefing.comments)
+    }
+
+    private static func formattedReviewNotes(_ reviewNotes: [ReviewNote]) -> String {
+        let written = reviewNotes.compactMap { note in note.notes.map { "Round \(note.round): \($0)" } }
+        guard !written.isEmpty else { return "" }
+        return "\n\nWhat earlier reviews said:\n" + quoted(written.joined(separator: "\n"))
+    }
+
     static func reviewer(briefing: Briefing) -> String {
         let numbered = builderCriteria(of: briefing.contract.criteria)
+        let own = briefing.contract.criteria.filter { $0.kind == .review }.map { "- \($0.text)" }
+        let ownText = own.isEmpty ? "" : "\n\nWhat you judge yourself:\n" + quoted(own.joined(separator: "\n"))
+        if numbered.isEmpty {
+            return """
+                You are reviewing a task's work for Leverage. The work is in the folder you are run in. Do not \
+                change anything: only read and check.\(workRules(briefing))
+
+                Check the work against the task below. Answer with one verdict line and then one last line with \
+                your notes, in this exact form:
+                \(verdictMarker) <PASS or FAIL>
+                \(notesMarker) <one or two sentences: what holds, and what does not and why>\(ownText)
+
+                \(quotedPreamble)\(roleAndRules(briefing))
+
+                \(taskText(briefing.contract))
+                """ + tags(briefing) + comments(briefing.comments)
+        }
         // The form is "<PASS or FAIL>", so that a tool which echoes the
         // instruction never gives a verdict by it.
         let answers = numbered.map { "\(criterionMarker) \($0.number): <PASS or FAIL>" }.joined(separator: "\n")
@@ -118,15 +155,13 @@ enum Prompts {
             text += "\nIts evidence:\n" + quoted(evidence.isEmpty ? "(none given)" : evidence.joined(separator: "\n"))
             return text
         }.joined(separator: "\n\n")
-        let own = briefing.contract.criteria.filter { $0.kind == .review }.map { "- \($0.text)" }
-        let ownText = own.isEmpty ? "" : "\n\nWhat you judge yourself:\n" + quoted(own.joined(separator: "\n"))
         return """
             You are reviewing a task's work for Leverage. The work is in the folder you are run in. Do not \
             change anything: only read and check.\(workRules(briefing))
 
-            Check each criterion below against the work and its evidence. Answer for \(named.isEmpty ? "the task" : named), \
+            Check each criterion below against the work and its evidence. Answer for \(named), \
             one line each, exactly in this form, and then one last line with your notes:
-            \(answers.isEmpty ? "(there are no criteria to answer)" : answers)
+            \(answers)
             \(notesMarker) <one or two sentences: what holds, and what does not and why>
 
             \(checks)\(ownText)

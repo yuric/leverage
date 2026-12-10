@@ -34,7 +34,7 @@ module Leverage
   module Briefing
     UUID_PATTERN = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/
     TAG_SCOPE = /tag-#{UUID_PATTERN}-[1-9][0-9]*/
-    BUILDER_QUESTION_KEY = /\Arunner-question-(rework|#{UUID_PATTERN}|#{TAG_SCOPE})-#{UUID_PATTERN}\z/
+    BUILDER_QUESTION_KEY = /\Arunner-question-(rework|task|#{UUID_PATTERN}|#{TAG_SCOPE})-#{UUID_PATTERN}\z/
     BUILDER_ACCESS_KEY = /\Arunner-access-(#{TAG_SCOPE})-#{UUID_PATTERN}\z/
 
     module_function

@@ -119,11 +119,13 @@ module Leverage
 
         row = StoredResults.find(**identity(version))
         unless covered?(version)
-          plan(entry, result: "not_applicable") unless row || quiet_policy?(version)
+          plan(entry, result: "not_applicable") unless row&.result == "not_applicable" || quiet_policy?(version)
           return
         end
-        # Fixed scopes can change independently of the hashed inputs.
-        return fresh(entry) if row&.result == "not_applicable" && %w[named_projects action_kinds].include?(version.scope_kind)
+        # Fixed scopes and owner prompt-only exemptions can change independently
+        # of the hashed inputs. Only a model checker's own not_applicable
+        # verdict (backed by a job attempt) stays cached across scope changes.
+        return fresh(entry) if row&.result == "not_applicable" && not_applicable_stale?(version, row)
         # A final approval timeout has already passed the decision to the owner (AE-15).
         return if approval_policy?(version) && row&.result == "error"
 
@@ -147,10 +149,17 @@ module Leverage
         end
       end
 
+      def not_applicable_stale?(version, row)
+        return true unless version.scope_kind == "checker_decides"
+
+        RuleCheckAttempt.where(rule_check_id: row.id).order(attempt_number: :desc).pick(:job_id).nil?
+      end
+
       def covered?(version)
         return false if approval_policy?(version) && agent_added_action?
 
-        Scope.covers?(version, @task, @request.inputs, project_id: @request.project_id)
+        Scope.covers?(version, @task, @request.inputs, project_id: @request.project_id,
+          requester_kind: @request.requester_kind)
       end
 
       # FR-212: the approval policy never runs for an action an agent added,

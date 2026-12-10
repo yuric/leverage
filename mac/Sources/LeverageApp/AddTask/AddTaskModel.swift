@@ -58,13 +58,26 @@ final class AddTaskModel {
         }
     }
 
+    var prompt = "" {
+        didSet {
+            guard prompt != oldValue else { return }
+            syncDraftText()
+        }
+    }
+    var customTitle = "" {
+        didSet {
+            guard customTitle != oldValue else { return }
+            syncDraftText()
+        }
+    }
+
     var title: String {
         get { draft.title }
-        set { draft.title = newValue }
+        set { customTitle = newValue }
     }
     var details: String {
         get { draft.details }
-        set { draft.details = newValue }
+        set { prompt = newValue }
     }
     var criteriaText: String {
         get { draft.criteriaText }
@@ -158,6 +171,52 @@ final class AddTaskModel {
             choices.append(AddTaskProjectChoice(id: projectID, name: BoardCopy.selectedProject.text))
         }
         return choices
+    }
+
+    func selectedProjectName(in projects: [Project]) -> String {
+        projectChoices(projects).first { $0.id == selectedProjectID }?.name ?? AddTaskCopy.noProject.text
+    }
+
+    static func priorityCopy(for priority: Priority) -> AddTaskCopy {
+        switch priority {
+        case .low: .priorityLow
+        case .normal: .priorityNormal
+        case .high: .priorityHigh
+        }
+    }
+
+    var priorityCopy: AddTaskCopy { Self.priorityCopy(for: priority) }
+
+    var readyBannerCopy: AddTaskCopy { providerRuleOn ? .readyBannerProviderRule : .readyBanner }
+
+    var hasTypedCriteria: Bool { draft.hasTypedCriteria }
+
+    var hasAdvancedCustomizations: Bool {
+        !customTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || draft.hasTypedCriteria
+            || !draft.actions.isEmpty
+            || !draft.labelIDs.isEmpty
+            || !draft.tags.isEmpty
+    }
+
+    var workReferenceBadge: String? {
+        let trimmed = workReference.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let display: String
+        if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https", let host = url.host, !host.isEmpty {
+            let last = url.lastPathComponent
+            if !last.isEmpty, last != "/", "\(host)/\(last)".count <= 28 {
+                display = "\(host)/\(last)"
+            } else {
+                display = host
+            }
+        } else {
+            let name = URL(fileURLWithPath: trimmed).lastPathComponent
+            display = (!name.isEmpty && name != "/" && name != "~") ? name : trimmed
+        }
+        guard display.count > 28 else { return display }
+        return String(display.prefix(27)) + "…"
     }
 
     func addAction() {
@@ -259,5 +318,15 @@ final class AddTaskModel {
         var kept = progress
         if draft != draftSent { kept.forgetKeys() }
         sending = kept
+    }
+
+    private func syncDraftText() {
+        let resolved = TaskPromptText.resolve(prompt: prompt, customTitle: customTitle)
+        var updated = draft
+        updated.title = resolved.title
+        updated.details = resolved.details
+        if updated != draft {
+            draft = updated
+        }
     }
 }

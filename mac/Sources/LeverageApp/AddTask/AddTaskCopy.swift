@@ -4,7 +4,7 @@ import LeverageKit
 /// and of the same form on a task's page, where it changes the contract
 /// (HM-49). The words come from the mockup.
 enum AddTaskCopy: OwnerFacingCopy {
-    case sheetTitle
+    case sheetTitle, promptSheetTitle, promptPlaceholder, promptExample
     case titleLabel, titlePlaceholder
     case criteriaLabel, criteriaPlaceholder, criteriaHint, criteriaHintRuleOn
     case detailsLabel, detailsPlaceholder
@@ -14,12 +14,14 @@ enum AddTaskCopy: OwnerFacingCopy {
     case actionAddedByAgent, actionBecomesOwners
     case actionPublish, actionPay, actionSend, actionDelete, actionDeploy
     case priorityLabel, priorityLow, priorityNormal, priorityHigh
-    case workLabel, workPlaceholder, workHint
+    case workLabel, workPlaceholder, workHint, workAttachment, clearWorkReference
     case pasteWorkLink, chooseWorkFolder, chooseFolderPrompt, noClipboardReference, workLinkSignInDetails
-    case footnote, footnoteProviderRule
-    case cancel, save, saving, saveAsIdea, ideaKeepsNoCriteria
+    case footnote, footnoteProviderRule, readyBanner, readyBannerProviderRule
+    case advancedTitle, advancedSummary, customTitleLabel, customTitleHint, customTitlePlaceholder
+    case advancedChecksLabel, advancedChecksPlaceholder
+    case cancel, save, startTask, saving, saveAsIdea, ideaKeepsNoCriteria
     case changeTaskTitle, saveChanges, saveAndSend, editWarning, editWarningNoAgent
-    case savedNotSent
+    case savedNotSent, promptSavedNotSent
 
     /// The last criterion of every task: the independent review (PRD Terms).
     case addCriterion, removeCriterion
@@ -38,6 +40,10 @@ enum AddTaskCopy: OwnerFacingCopy {
     var text: String {
         switch self {
         case .sheetTitle: "Add task"
+        case .promptSheetTitle: "Ask your team to do something"
+        case .promptPlaceholder: "Describe what you need done in plain English…"
+        case .promptExample:
+            "Example: Update our pricing page with the new Pro tier and double-check that the annual toggle calculates 20% off."
         case .titleLabel: "What should get done?"
         case .titlePlaceholder: "Fix the totals on the invoice page"
         case .criteriaLabel: "How will you know it is done?"
@@ -73,6 +79,8 @@ enum AddTaskCopy: OwnerFacingCopy {
         case .workLabel: "Where the work is"
         case .workPlaceholder: "A folder on this Mac, or a link"
         case .workHint: "Optional. Leverage does not open it. Don't put sign-in details here."
+        case .workAttachment: "Folder or link"
+        case .clearWorkReference: "Clear"
         case .pasteWorkLink: "Paste link"
         case .chooseWorkFolder: "Choose folder on this Mac"
         case .chooseFolderPrompt: "Choose"
@@ -80,8 +88,19 @@ enum AddTaskCopy: OwnerFacingCopy {
         case .workLinkSignInDetails: "That link carries sign-in details. Paste one without them."
         case .footnote: "An agent that did not build it reviews the work before it counts as done."
         case .footnoteProviderRule: "An agent from another provider reviews the work before it counts as done."
+        case .readyBanner: "Ready to start right away — an independent reviewer checks the work before it's marked done."
+        case .readyBannerProviderRule:
+            "Ready to start right away — an independent reviewer from another provider checks the work before it's marked done."
+        case .advancedTitle: "Advanced"
+        case .advancedSummary: "Custom title, checks, outward actions, tags"
+        case .customTitleLabel: "Custom title"
+        case .customTitleHint: "Auto-generated from the first line if left blank."
+        case .customTitlePlaceholder: "Optional short title for the board"
+        case .advancedChecksLabel: "Specific checks to pass"
+        case .advancedChecksPlaceholder: "One check per line…"
         case .cancel: "Cancel"
         case .save: "Save task"
+        case .startTask: "Start task"
         case .saving: "Saving…"
         case .saveAsIdea: "Save as an idea"
         case .ideaKeepsNoCriteria:
@@ -95,6 +114,8 @@ enum AddTaskCopy: OwnerFacingCopy {
             "The task goes back to Backlog. What has passed stays passed if you leave it as it is."
         case .savedNotSent:
             "The task is saved in Backlog but was not sent to agents yet. Press Save task to send it again."
+        case .promptSavedNotSent:
+            "The task is saved in Backlog, not started yet. Press Start task to retry."
         case .addCriterion: "Add criterion"
         case .removeCriterion: "Remove criterion"
         case .reviewCriterion: ContractDraft.reviewCriterion

@@ -328,3 +328,131 @@ public struct AddTaskSave: Equatable, Sendable {
         return created.taskID
     }
 }
+
+/// Derives a concise task title and full prompt details from a plain-English
+/// prompt and an optional custom title.
+public enum TaskPromptText {
+    public static let titleLimit = 300
+    public static let autoTitleLimit = 100
+    public static let detailsLimit = 24_002
+
+    public static func resolve(prompt: String, customTitle: String = "") -> (title: String, details: String) {
+        let trimmedPrompt = normalize(prompt)
+        let trimmedCustom = normalize(customTitle)
+        if !trimmedCustom.isEmpty {
+            let title = cap(collapseWhitespace(trimmedCustom), maxScalars: titleLimit)
+            return (title: title, details: capDetails(trimmedPrompt))
+        }
+        guard !trimmedPrompt.isEmpty else {
+            return (title: "", details: "")
+        }
+        let firstLine = trimmedPrompt
+            .split(omittingEmptySubsequences: true, whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? ""
+        let stripped = stripLeadingMarkdownPrefix(firstLine)
+        let collapsed = collapseWhitespace(stripped)
+        let title = cap(autoTitle(collapsed), maxScalars: titleLimit)
+        let boundedDetails = capDetails(trimmedPrompt)
+        let details = boundedDetails == title ? "" : boundedDetails
+        return (title: title, details: details)
+    }
+
+    /// Slices `text` on `Character` boundaries so its Unicode scalar count is
+    /// at most `maxScalars`, without splitting a multi-scalar grapheme cluster.
+    public static func boundedPrefix(_ text: String, maxScalars: Int) -> String {
+        guard text.unicodeScalars.count > maxScalars else { return text }
+        return String(text[..<cutEndIndex(in: text, maxScalars: maxScalars)])
+    }
+
+    private static func normalize(_ text: String) -> String {
+        text.replacingOccurrences(of: "\0", with: "")
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func capDetails(_ text: String) -> String {
+        text.unicodeScalars.count > detailsLimit ? cap(text, maxScalars: detailsLimit, suffix: "…") : text
+    }
+
+    private static func collapseWhitespace(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).map(String.init).joined(separator: " ")
+    }
+
+    private static func stripLeadingMarkdownPrefix(_ line: String) -> String {
+        let patterns = [
+            #"^#{1,6}\s+"#,
+            #"^>\s*"#,
+            #"^[-*+]\s+"#,
+            #"^\d{1,4}[.)]\s+"#,
+        ]
+        for pattern in patterns {
+            if let range = line.range(of: pattern, options: .regularExpression) {
+                let remainder = String(line[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                return remainder.isEmpty ? line : remainder
+            }
+        }
+        return line
+    }
+
+    private static func autoTitle(_ collapsed: String) -> String {
+        guard collapsed.unicodeScalars.count > autoTitleLimit else { return collapsed }
+        if let sentence = sentencePrefix(in: collapsed, maxScalars: autoTitleLimit) {
+            return sentence
+        }
+        return cap(collapsed, maxScalars: autoTitleLimit, suffix: "…")
+    }
+
+    private static func sentencePrefix(in text: String, maxScalars: Int) -> String? {
+        let limit = cutEndIndex(in: text, maxScalars: maxScalars)
+        var bestEnd: String.Index?
+        var scalarsSoFar = 0
+        var index = text.startIndex
+        while index < limit {
+            let next = text.index(after: index)
+            scalarsSoFar += text[index..<next].unicodeScalars.count
+            let ch = text[index]
+            if (ch == "." || ch == "!" || ch == "?"),
+               next < text.endIndex,
+               text[next].isWhitespace,
+               scalarsSoFar >= 12 {
+                bestEnd = next
+            }
+            index = next
+        }
+        guard let bestEnd else { return nil }
+        return String(text[..<bestEnd]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func cap(_ text: String, maxScalars: Int, suffix: String = "") -> String {
+        guard text.unicodeScalars.count > maxScalars else { return text }
+        let suffixScalars = suffix.unicodeScalars.count
+        let budget = max(0, maxScalars - suffixScalars)
+        guard budget > 0 else { return boundedPrefix(suffix, maxScalars: maxScalars) }
+        let end = cutEndIndex(in: text, maxScalars: budget)
+        var cut = String(text[..<end])
+        let nextIsBoundary = end >= text.endIndex || text[end].isWhitespace
+        if !nextIsBoundary, let lastSpace = cut.lastIndex(where: \.isWhitespace) {
+            let trimmed = String(cut[..<lastSpace]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { cut = trimmed }
+        } else {
+            cut = cut.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return cut + suffix
+    }
+
+    private static func cutEndIndex(in text: String, maxScalars: Int) -> String.Index {
+        guard maxScalars > 0 else { return text.startIndex }
+        var count = 0
+        var index = text.startIndex
+        while index < text.endIndex {
+            let next = text.index(after: index)
+            let charScalars = text[index..<next].unicodeScalars.count
+            if count + charScalars > maxScalars { break }
+            count += charScalars
+            index = next
+        }
+        return index
+    }
+}

@@ -90,6 +90,39 @@ module Leverage
         assert Scope.covers?(version(scope_kind: "all_tasks"), task)
         refute Scope.covers?(version(scope_kind: "named_projects", scope_values: []), task)
       end
+
+      test "owner prompt-only ready contracts skip shipped acceptance_criteria and specific_details, while seat tasks and explicit build contracts stay covered" do
+        rules = scenario.with_shipped_rules.index_by(&:key)
+        acceptance = scenario.current_version(rules.fetch("acceptance_criteria"))
+        details = scenario.current_version(rules.fetch("specific_details"))
+        custom = version(hook: "task.before_ready", scope_kind: "all_tasks")
+
+        owner_task = scenario.task(state: "backlog", criteria: [])
+        prompt_only_inputs = request_for(owner_task, "task.before_ready", params: contract_params(%w[review])).inputs
+        build_inputs = request_for(owner_task, "task.before_ready", params: contract_params(%w[build review])).inputs
+
+        assert_equal :not_covered, Scope.coverage(acceptance, owner_task, prompt_only_inputs, requester_kind: "owner")
+        assert_equal :not_covered, Scope.coverage(details, owner_task, prompt_only_inputs, requester_kind: "owner")
+        assert_equal :covers, Scope.coverage(custom, owner_task, prompt_only_inputs, requester_kind: "owner")
+
+        # Owner with explicit build criteria stays covered.
+        assert_equal :covers, Scope.coverage(acceptance, owner_task, build_inputs, requester_kind: "owner")
+        assert_equal :covers, Scope.coverage(details, owner_task, build_inputs, requester_kind: "owner")
+
+        # Seat / planner requests and briefing reads (requester_kind nil) stay covered.
+        assert_equal :covers, Scope.coverage(acceptance, owner_task, prompt_only_inputs, requester_kind: "seat")
+        assert_equal :covers, Scope.coverage(details, owner_task, prompt_only_inputs, requester_kind: "seat")
+        assert_equal :covers, Scope.coverage(acceptance, owner_task)
+        assert_equal :covers, Scope.coverage(details, owner_task)
+
+        # Agent-created tasks are never exempted, even when an owner later completes them.
+        seat = scenario.seat(role: "planner")
+        seat_task = scenario.task(state: "backlog", criteria: [])
+        scenario.append("task.created", task: seat_task, actor_kind: "seat", actor_id: seat.id,
+          payload: { state: "backlog", added_action_ids: [], imaginarium_entry: nil, added_criterion_ids: [], mention_id: nil })
+        assert_equal :covers, Scope.coverage(acceptance, seat_task, prompt_only_inputs, requester_kind: "owner")
+        assert_equal :covers, Scope.coverage(details, seat_task, prompt_only_inputs, requester_kind: "owner")
+      end
     end
   end
 end

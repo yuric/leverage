@@ -305,4 +305,96 @@ extension ReviewerFlowTests {
         #expect(driver.runs.count == 1)
         #expect(harness.operations.last == .getNext)
     }
+
+    @Test("a whole-task review passes with empty failed_criteria when no build criteria exist")
+    func wholeTaskPasses() async throws {
+        let harness = try Harness()
+        let reviewCriterionID = UUID()
+        let promptOnly = [Fixture.criterion(taskID, 1, "An independent reviewer agrees.", kind: .review, id: reviewCriterionID)]
+        let driver = ScriptedDriver { _, _ in
+            .answer("LEVERAGE-VERDICT: PASS\nLEVERAGE-NOTES: Annual pricing math verified.", tokens: 12)
+        }
+        let loop = reviewer(harness, driver: driver)
+        let claim = Fixture.reviewClaim(reviewID, taskID: taskID, criteria: promptOnly, workReference: harness.existingWork.path)
+        harness.api.script { $0.claimNextReview = { _ in .completed(claim, key: "k", command: .claimReview) } }
+        harness.next([NextItem(kind: .review)], then: loop)
+
+        #expect(await runToEnd(loop) == 0)
+        let verdict = try #require(harness.calls(.giveVerdict).first?.body)
+        #expect(verdict["verdict"]?.stringValue == "passed")
+        #expect(verdict["failed_criteria"] == .array([]))
+        #expect(verdict["notes"]?.stringValue == "Annual pricing math verified.")
+        #expect(harness.calls(.releaseReview).isEmpty)
+        let prompt = try #require(driver.runs.first?.prompt)
+        #expect(prompt.contains("LEVERAGE-VERDICT: <PASS or FAIL>"))
+    }
+
+    @Test("a whole-task review fails naming the review criterion so rework runs when no build criteria exist")
+    func wholeTaskFails() async throws {
+        let harness = try Harness()
+        let reviewCriterionID = UUID()
+        let promptOnly = [Fixture.criterion(taskID, 1, "An independent reviewer agrees.", kind: .review, id: reviewCriterionID)]
+        let driver = ScriptedDriver { _, _ in
+            .answer("LEVERAGE-VERDICT: FAIL\nLEVERAGE-NOTES: Annual discount uses 10% instead of 20%.", tokens: 15)
+        }
+        let loop = reviewer(harness, driver: driver)
+        let claim = Fixture.reviewClaim(reviewID, taskID: taskID, criteria: promptOnly, workReference: harness.existingWork.path)
+        harness.api.script { $0.claimNextReview = { _ in .completed(claim, key: "k", command: .claimReview) } }
+        harness.next([NextItem(kind: .review)], then: loop)
+
+        #expect(await runToEnd(loop) == 0)
+        let verdict = try #require(harness.calls(.giveVerdict).first?.body)
+        #expect(verdict["verdict"]?.stringValue == "failed")
+        #expect(verdict["failed_criteria"] == .array([.string(reviewCriterionID.contractString)]))
+        #expect(verdict["notes"]?.stringValue == "Annual discount uses 10% instead of 20%.")
+        #expect(harness.calls(.releaseReview).isEmpty)
+    }
+
+    @Test("a whole-task review with a missing or ambiguous verdict releases the review", arguments: [
+        "LEVERAGE-NOTES: Missing verdict.",
+        "LEVERAGE-VERDICT: PASS or FAIL\nLEVERAGE-NOTES: Unsure.",
+        "LEVERAGE-VERDICT: PASS\nLEVERAGE-VERDICT: FAIL",
+    ])
+    func wholeTaskAmbiguousReleases(reply: String) async throws {
+        let harness = try Harness()
+        let reviewCriterionID = UUID()
+        let promptOnly = [Fixture.criterion(taskID, 1, "An independent reviewer agrees.", kind: .review, id: reviewCriterionID)]
+        let driver = ScriptedDriver { _, _ in .answer(reply, tokens: 4) }
+        let loop = reviewer(harness, driver: driver)
+        let claim = Fixture.reviewClaim(reviewID, taskID: taskID, criteria: promptOnly, workReference: harness.existingWork.path)
+        harness.api.script { $0.claimNextReview = { _ in .completed(claim, key: "k", command: .claimReview) } }
+        harness.next([NextItem(kind: .review)], then: loop)
+
+        #expect(await runToEnd(loop) == 0)
+        #expect(harness.calls(.giveVerdict).isEmpty)
+        #expect(harness.calls(.releaseReview).count == 1)
+    }
+
+    @Test("whole-task reviewer notes strip NUL bytes, redact secrets, and cap at 2000 Unicode scalars")
+    func wholeTaskNotesSanitizedAndBounded() async throws {
+        let harness = try Harness()
+        let reviewCriterionID = UUID()
+        let promptOnly = [Fixture.criterion(taskID, 1, "An independent reviewer agrees.", kind: .review, id: reviewCriterionID)]
+        let fakeKey = "sk-reviewer1234567890abcdef123456"
+        let combiningTail = String(repeating: "e\u{0301}", count: 1200)
+        let driver = ScriptedDriver { _, _ in
+            .answer(
+                "LEVERAGE-VERDICT: PASS\nLEVERAGE-NOTES: Checked\0 /Users/example/site with \(fakeKey) and dev@example.com \(combiningTail)",
+                tokens: 8)
+        }
+        let loop = reviewer(harness, driver: driver)
+        let claim = Fixture.reviewClaim(reviewID, taskID: taskID, criteria: promptOnly, workReference: harness.existingWork.path)
+        harness.api.script { $0.claimNextReview = { _ in .completed(claim, key: "k", command: .claimReview) } }
+        harness.next([NextItem(kind: .review)], then: loop)
+
+        #expect(await runToEnd(loop) == 0)
+        let verdict = try #require(harness.calls(.giveVerdict).first?.body)
+        let notes = try #require(verdict["notes"]?.stringValue)
+        #expect(!notes.contains("\0"))
+        #expect(!notes.contains(fakeKey))
+        #expect(!notes.contains("dev@example.com"))
+        #expect(!notes.contains("/Users/example/"))
+        #expect(notes.unicodeScalars.count <= AnswerParser.maximumLength)
+        #expect(notes.hasPrefix("Checked /Users/[removed]/site"))
+    }
 }
