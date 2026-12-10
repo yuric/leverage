@@ -319,7 +319,9 @@ scripts/deploy_mac_beta.py
 ```
 
 The command selects checked `main`, allocates the next
-`v<version>-beta.<number>` tag, and stages a single immutable release.
+`v<version>-beta.<number>` tag (new beta tags use the build's source revision
+number to match the version shown in Settings, or the next number above any
+higher tag), and stages a single immutable release.
 The operator stores the in-flight source, tag, build UUID and checksum in
 its private release directory. A retry resumes that release even if
 another change has merged. The source must still belong to checked main. Run from a checkout
