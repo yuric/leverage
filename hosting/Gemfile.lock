@@ -2,17 +2,17 @@ GEM
   remote: https://rubygems.org/
   specs:
     aws-eventstream (1.4.1)
-    aws-partitions (1.1315.0)
-    aws-sdk-cloudfrontkeyvaluestore (1.54.0)
-      aws-sdk-core (~> 3, >= 3.270.0)
+    aws-partitions (1.1320.0)
+    aws-sdk-cloudfrontkeyvaluestore (1.55.0)
+      aws-sdk-core (~> 3, >= 3.274.0)
       aws-sigv4 (~> 1.5)
-    aws-sdk-cloudwatch (1.163.0)
-      aws-sdk-core (~> 3, >= 3.270.0)
+    aws-sdk-cloudwatch (1.164.0)
+      aws-sdk-core (~> 3, >= 3.274.0)
       aws-sigv4 (~> 1.5)
-    aws-sdk-cloudwatchlogs (1.179.0)
-      aws-sdk-core (~> 3, >= 3.270.0)
+    aws-sdk-cloudwatchlogs (1.180.0)
+      aws-sdk-core (~> 3, >= 3.274.0)
       aws-sigv4 (~> 1.5)
-    aws-sdk-core (3.273.0)
+    aws-sdk-core (3.275.0)
       aws-eventstream (~> 1, >= 1.4.1)
       aws-partitions (~> 1, >= 1.992.0)
       aws-sigv4 (~> 1.9)
@@ -21,27 +21,27 @@ GEM
       jmespath (~> 1, >= 1.6.1)
       logger
       rexml (~> 3.4, >= 3.4.2)
-    aws-sdk-dynamodb (1.187.0)
-      aws-sdk-core (~> 3, >= 3.270.0)
+    aws-sdk-dynamodb (1.188.0)
+      aws-sdk-core (~> 3, >= 3.274.0)
       aws-sigv4 (~> 1.5)
-    aws-sdk-ecr (1.149.0)
-      aws-sdk-core (~> 3, >= 3.270.0)
+    aws-sdk-ecr (1.150.0)
+      aws-sdk-core (~> 3, >= 3.274.0)
       aws-sigv4 (~> 1.5)
-    aws-sdk-kms (1.145.0)
-      aws-sdk-core (~> 3, >= 3.270.0)
+    aws-sdk-kms (1.146.0)
+      aws-sdk-core (~> 3, >= 3.274.0)
       aws-sigv4 (~> 1.5)
-    aws-sdk-lambda (1.216.0)
-      aws-sdk-core (~> 3, >= 3.270.0)
+    aws-sdk-lambda (1.217.0)
+      aws-sdk-core (~> 3, >= 3.274.0)
       aws-sigv4 (~> 1.5)
-    aws-sdk-rdsdataservice (1.104.0)
-      aws-sdk-core (~> 3, >= 3.270.0)
+    aws-sdk-rdsdataservice (1.105.0)
+      aws-sdk-core (~> 3, >= 3.274.0)
       aws-sigv4 (~> 1.5)
-    aws-sdk-s3 (1.246.0)
-      aws-sdk-core (~> 3, >= 3.269.0)
+    aws-sdk-s3 (1.247.0)
+      aws-sdk-core (~> 3, >= 3.274.0)
       aws-sdk-kms (~> 1)
       aws-sigv4 (~> 1.5)
-    aws-sdk-secretsmanager (1.149.0)
-      aws-sdk-core (~> 3, >= 3.270.0)
+    aws-sdk-secretsmanager (1.150.0)
+      aws-sdk-core (~> 3, >= 3.274.0)
       aws-sigv4 (~> 1.5)
     aws-sdk-sts (1.12.0)
       aws-sdk-core (~> 3, >= 3.110.0)
@@ -51,7 +51,7 @@ GEM
     base64 (0.3.0)
     bigdecimal (4.1.3)
     drb (2.2.3)
-    jmespath (1.6.2)
+    jmespath (1.7.0)
     logger (1.7.0)
     minitest (6.1.0)
       drb (~> 2.0)
@@ -66,7 +66,7 @@ GEM
     prism (2.1.0-x86_64-linux-gnu)
     prism (2.1.0-x86_64-linux-musl)
     rake (13.4.2)
-    rexml (3.4.4)
+    rexml (3.4.7)
 
 PLATFORMS
   aarch64-linux-gnu
@@ -81,41 +81,41 @@ PLATFORMS
   x86_64-linux-musl
 
 DEPENDENCIES
-  aws-sdk-cloudfrontkeyvaluestore (= 1.54.0)
-  aws-sdk-cloudwatch (= 1.163.0)
-  aws-sdk-cloudwatchlogs (= 1.179.0)
-  aws-sdk-dynamodb (= 1.187.0)
-  aws-sdk-ecr (= 1.149.0)
-  aws-sdk-kms (= 1.145.0)
-  aws-sdk-lambda (= 1.216.0)
-  aws-sdk-rdsdataservice (= 1.104.0)
-  aws-sdk-s3 (= 1.246.0)
-  aws-sdk-secretsmanager (= 1.149.0)
+  aws-sdk-cloudfrontkeyvaluestore (= 1.55.0)
+  aws-sdk-cloudwatch (= 1.164.0)
+  aws-sdk-cloudwatchlogs (= 1.180.0)
+  aws-sdk-dynamodb (= 1.188.0)
+  aws-sdk-ecr (= 1.150.0)
+  aws-sdk-kms (= 1.146.0)
+  aws-sdk-lambda (= 1.217.0)
+  aws-sdk-rdsdataservice (= 1.105.0)
+  aws-sdk-s3 (= 1.247.0)
+  aws-sdk-secretsmanager (= 1.150.0)
   aws-sdk-sts (= 1.12.0)
   minitest (= 6.1.0)
   rake (= 13.4.2)
 
 CHECKSUMS
   aws-eventstream (1.4.1) sha256=ceb6a99c61df4bb00344e54aed0351574beca24f87a0d1487d1d2ed80929ce96
-  aws-partitions (1.1315.0) sha256=8565ba6585aba982b1a81ff3903fa104fddb1da333cf7616be705bd221d021c7
-  aws-sdk-cloudfrontkeyvaluestore (1.54.0) sha256=ca2f2792fcbe32bf86ec50cdfa2b1c683c56ea5aa860660b2464dd9d78c340e1
-  aws-sdk-cloudwatch (1.163.0) sha256=3f4ed08bc955f0a4b722d1bd7d0d458b74e74d4bc3e4035d7217f63b6b73fcf3
-  aws-sdk-cloudwatchlogs (1.179.0) sha256=0f7298fbd87407ffc4a36782057b5b9c79017911ccc947904f819b6c152497a9
-  aws-sdk-core (3.273.0) sha256=4b67314b0769612d551141c606e34a5b27e994a213f69e8c69b9e683f65f7558
-  aws-sdk-dynamodb (1.187.0) sha256=92f927363d955b08c2940c26b41836ba707e0a0ad797bd5db6a0c38e5e88671c
-  aws-sdk-ecr (1.149.0) sha256=0b53e146c55fe61cd9a6405d9e6e380428ee48db33865e0039e03cc6edbfc887
-  aws-sdk-kms (1.145.0) sha256=ddbe86fca434f9a28bd0480b68fc0ce8bae555b6fd41b370bb00caa2dcf58853
-  aws-sdk-lambda (1.216.0) sha256=0289f94345a4b57a9b44efb7f84d840facc5ab8203169866c8dea189793ca9bc
-  aws-sdk-rdsdataservice (1.104.0) sha256=6a1faf7569cb5edc8d2a3cf942cce121b73e57e3dd386d95705a919155f92716
-  aws-sdk-s3 (1.246.0) sha256=60c6675237578ce31a2570103e3281c5a431d0b6f4c82a54a0ac9d09b16d28a2
-  aws-sdk-secretsmanager (1.149.0) sha256=42179a05cb3080a9ce4baedbe6a01980529b6c7a8c6170614ce083bbc104bb1d
+  aws-partitions (1.1320.0) sha256=dcb9ab51367b2a6147d0389f591bd274843a355264666c27328b62a1f2eaf0a5
+  aws-sdk-cloudfrontkeyvaluestore (1.55.0) sha256=fab37fbb6a33ab12ab4b6c098ddaadd601633d7309e928da6b9acd06e4764a74
+  aws-sdk-cloudwatch (1.164.0) sha256=d130c188424c92c39581366b6b474ff6cc2c9e19fc957b0d780ca41f271c2d56
+  aws-sdk-cloudwatchlogs (1.180.0) sha256=ebc677b178bad6384256b87927f8c63ceb0c9a4d484b8c256bf85325f82a4117
+  aws-sdk-core (3.275.0) sha256=bed4b48407a74887253b860d4878e6e51b3af577d4d57152b19a9115c8991314
+  aws-sdk-dynamodb (1.188.0) sha256=eceedb9fb22cd6f14ffdb008486d2bdbfe17a454420e0637482c5450802e99a3
+  aws-sdk-ecr (1.150.0) sha256=a70a5e87ce04f76c5240198dc9de6c5e47bbec2d1fdd8acf10c51958142cb579
+  aws-sdk-kms (1.146.0) sha256=3c99d0fc02244c4d5ca5c916b322f0ee1faa3f1bd52de4324b9431d87c68665e
+  aws-sdk-lambda (1.217.0) sha256=e07f0d9a89800565df23bfc784fa85fb9f5586ac1cce51852455882c77e01b3b
+  aws-sdk-rdsdataservice (1.105.0) sha256=70943ce64fd1a0c12d02b9005803ce887e2c733dfaa72d2243a61eade93431a1
+  aws-sdk-s3 (1.247.0) sha256=51c9b7825e81304ebdd2eb0f451fec9e86d368893126884e5f847e216fb0e3c4
+  aws-sdk-secretsmanager (1.150.0) sha256=8f5fadd05f40822acac9adc6ed2b7554a38c71497ca3f8ae57da0829ac811333
   aws-sdk-sts (1.12.0) sha256=9bbd64223dd2423540291d9faaac4a169ace8cfe123b1075c9a127fcd65e061f
   aws-sigv4 (1.12.1) sha256=6973ff95cb0fd0dc58ba26e90e9510a2219525d07620c8babeb70ef831826c00
   base64 (0.3.0) sha256=27337aeabad6ffae05c265c450490628ef3ebd4b67be58257393227588f5a97b
   bigdecimal (4.1.3) sha256=61ebe1e5e559bdc3cc6f2c0ee7f427321fc838f59611c294356eb04d6e21cf66
   bundler (4.0.20) sha256=7978a8ac648767f5e635bc522445b79e80a52b907a39a36c2d8085ed6bc762ae
   drb (2.2.3) sha256=0b00d6fdb50995fe4a45dea13663493c841112e4068656854646f418fda13373
-  jmespath (1.6.2) sha256=238d774a58723d6c090494c8879b5e9918c19485f7e840f2c1c7532cf84ebcb1
+  jmespath (1.7.0) sha256=bc157b11bf3fd676b1156d64370f62c65d9d5a9b5dd827360957f42321d76ca7
   logger (1.7.0) sha256=196edec7cc44b66cfb40f9755ce11b392f21f7967696af15d274dde7edff0203
   minitest (6.1.0) sha256=ff373595aa8888631e8a5463986a76b3845346ae6d7fa46e139c1633d418076e
   prism (2.1.0) sha256=1c0a7c6dea0e93183390fb123f007564dbe663198e2f86ad87204151147601f3
@@ -128,7 +128,7 @@ CHECKSUMS
   prism (2.1.0-x86_64-linux-gnu) sha256=b2b647afce09551e650b8bb3e2fc91d7d73d392a09534ca307ec0d619c33bfd4
   prism (2.1.0-x86_64-linux-musl) sha256=249f45981726923e259b927902246219fa25ad10a76f43849c9aee1a3d3ec5b8
   rake (13.4.2) sha256=cb825b2bd5f1f8e91ca37bddb4b9aaf345551b4731da62949be002fa89283701
-  rexml (3.4.4) sha256=19e0a2c3425dfbf2d4fc1189747bdb2f849b6c5e74180401b15734bc97b5d142
+  rexml (3.4.7) sha256=b54f660eccf6bde386725e01292b2e9552d522a14750021034656444b8f31618
 
 BUNDLED WITH
   4.0.20
