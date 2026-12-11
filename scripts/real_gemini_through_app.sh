@@ -11,14 +11,16 @@
 # The path is the end-to-end run's (scripts/e2e_core_loop.sh): the real API,
 # its sweep and PostgreSQL in containers of a project of their own, the real
 # helper and the real runner, with the real `agy` found where the helper
-# looks for it instead of the stand-ins. Antigravity keeps one sign-in for
-# the whole Mac, and it must already be signed in: nobody signs in here. The
-# test RealGeminiThroughAppTests adds one Gemini login through Add credential,
-# connects a builder on it, adds one small task with one criterion in a new
-# empty folder and waits for Done, at most 15 minutes. The reviewer is the
-# real runner with the stand-in Codex, because the runner offers no Gemini
-# reviewer (CL-8); the test file says why. Then leverage:verify_log and the
-# secret scan run, and the project and its volume are removed.
+# looks for it instead of the stand-ins. Antigravity isolates each Gemini
+# login in its own settings folder (`HOME` + `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`),
+# so adding the login opens the browser OAuth flow and waits up to 10 minutes
+# for the maintainer to complete sign-in. The test RealGeminiThroughAppTests
+# adds one Gemini login through Add credential, connects a builder on it, adds
+# one small task with one criterion in a new empty folder and waits for Done,
+# at most 15 minutes. The reviewer is the real runner with the stand-in Codex,
+# because the runner offers no Gemini reviewer (CL-8); the test file says why.
+# Then leverage:verify_log and the secret scan run, and the project and its
+# volume are removed.
 #
 # It spends a little of the Mac's Antigravity quota: the add's test prompt
 # and one build. A failure does not block the merge; it is recorded for the

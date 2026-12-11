@@ -147,6 +147,10 @@ struct HelperTimings: Sendable {
     var logCheckEvery: Duration = .seconds(60)
 
     var readLimit: Duration = .seconds(15)
+    /// Longest time a queued usage read may wait for a concurrency slot before
+    /// being dropped so it never spawns a wasted provider CLI after the server's
+    /// 90-second `PICKUP_TIMEOUT` has nearly elapsed.
+    var readQueueLimit: Duration = .seconds(75)
 
     static let standard = HelperTimings()
 }

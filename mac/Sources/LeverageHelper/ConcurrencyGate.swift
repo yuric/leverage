@@ -1,12 +1,12 @@
 import Foundation
 import LeverageKit
 
-/// Async FIFO permit gate with immediate cancellation wakeup.
+/// Async FIFO permit gate with immediate cancellation and deadline wakeup.
 ///
-/// Used with `limit > 1` to cap concurrent usage reads across large team
-/// credential lists, and with `limit == 1` per provider to serialize
-/// interactive OAuth sign-ins that bind local callback ports or open browser
-/// tabs.
+/// Used with `limit > 1` (and optional adaptive scaling) to cap concurrent
+/// usage reads and verify checks across large team credential lists, and with
+/// `limit == 1` per provider to serialize interactive OAuth sign-ins that bind
+/// local callback ports or open browser tabs.
 final class ConcurrencyGate: @unchecked Sendable {
     private final class Waiter: @unchecked Sendable {
         var cancelled = false
@@ -16,76 +16,123 @@ final class ConcurrencyGate: @unchecked Sendable {
 
     private let lock = NSLock()
     private let limit: Int
+    private let adaptiveLimit: (@Sendable (Int) -> Int)?
     private var active = 0
     private var waiters: [Waiter] = []
 
-    init(limit: Int) {
+    init(limit: Int, adaptiveLimit: (@Sendable (Int) -> Int)? = nil) {
         precondition(limit >= 1, "ConcurrencyGate limit must be at least 1")
         self.limit = limit
+        self.adaptiveLimit = adaptiveLimit
+    }
+
+    /// Number of callers currently queued behind this gate (used by tests to
+    /// observe queueing without timing sleeps).
+    var waitingCount: Int {
+        lock.withLock { waiters.count }
+    }
+
+    private func effectiveLimit(inFlight: Int) -> Int {
+        guard let adaptiveLimit else { return limit }
+        return max(1, adaptiveLimit(inFlight))
     }
 
     /// Runs `body` while holding one permit, returning `nil` without running
-    /// `body` when the task is cancelled before acquiring a permit.
+    /// `body` when the task is cancelled or `deadline` passes before acquiring
+    /// a permit.
     func withPermit<T: Sendable>(
+        until deadline: ContinuousClock.Instant? = nil,
         _ body: @Sendable () async throws -> T
     ) async rethrows -> T? {
-        guard await acquire() else { return nil }
+        guard await acquire(until: deadline) else { return nil }
         defer { release() }
         return try await body()
     }
 
     /// Acquires one permit, suspending until one is free. Returns `false` if
-    /// cancelled before acquiring.
-    func acquire() async -> Bool {
+    /// cancelled or if `deadline` passes before acquiring.
+    func acquire(until deadline: ContinuousClock.Instant? = nil) async -> Bool {
         if Task.isCancelled { return false }
+        if let deadline, ContinuousClock.now >= deadline { return false }
         let waiter = Waiter()
+        let timer: Task<Void, Never>? = deadline.map { cutoff in
+            Task { [weak self] in
+                try? await ContinuousClock().sleep(until: cutoff)
+                self?.cancelWaiter(waiter)
+            }
+        }
+        defer { timer?.cancel() }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                let immediate: Bool? = lock.withLock {
+                let result: (immediate: Bool?, extraWoken: [CheckedContinuation<Bool, Never>]) = lock.withLock {
                     if waiter.cancelled || Task.isCancelled {
                         waiter.settled = true
-                        return false
+                        return (false, [])
                     }
-                    if active < limit {
+                    let target = effectiveLimit(inFlight: active + waiters.count + 1)
+                    if active < target, waiters.isEmpty {
                         active += 1
                         waiter.settled = true
-                        return true
+                        return (true, [])
                     }
                     waiter.continuation = continuation
                     waiters.append(waiter)
-                    return nil
+                    // If adaptive scaling increased the limit because of the new
+                    // queue depth, wake oldest waiters up to the new cap.
+                    var woken: [CheckedContinuation<Bool, Never>] = []
+                    while active < target, !waiters.isEmpty {
+                        let candidate = waiters.removeFirst()
+                        if !candidate.settled, let next = candidate.continuation {
+                            candidate.settled = true
+                            candidate.continuation = nil
+                            active += 1
+                            woken.append(next)
+                        }
+                    }
+                    return (nil, woken)
                 }
-                if let acquired = immediate {
+                if let acquired = result.immediate {
                     continuation.resume(returning: acquired)
+                }
+                for woken in result.extraWoken {
+                    woken.resume(returning: true)
                 }
             }
         } onCancel: {
-            let cancelled: CheckedContinuation<Bool, Never>? = lock.withLock {
-                waiter.cancelled = true
-                guard !waiter.settled,
-                      let index = waiters.firstIndex(where: { $0 === waiter }) else {
-                    return nil
-                }
-                waiters.remove(at: index)
-                waiter.settled = true
-                let continuation = waiter.continuation
-                waiter.continuation = nil
-                return continuation
-            }
-            cancelled?.resume(returning: false)
+            self.cancelWaiter(waiter)
         }
     }
 
+    private func cancelWaiter(_ waiter: Waiter) {
+        let cancelled: CheckedContinuation<Bool, Never>? = lock.withLock {
+            waiter.cancelled = true
+            guard !waiter.settled,
+                  let index = waiters.firstIndex(where: { $0 === waiter }) else {
+                return nil
+            }
+            waiters.remove(at: index)
+            waiter.settled = true
+            let continuation = waiter.continuation
+            waiter.continuation = nil
+            return continuation
+        }
+        cancelled?.resume(returning: false)
+    }
+
     /// Releases one held permit, handing it directly to the oldest waiting
-    /// task if any.
+    /// task if any and within the current effective concurrency limit.
     func release() {
         let next: CheckedContinuation<Bool, Never>? = lock.withLock {
-            while !waiters.isEmpty {
-                let candidate = waiters.removeFirst()
-                if !candidate.settled, let continuation = candidate.continuation {
-                    candidate.settled = true
-                    candidate.continuation = nil
-                    return continuation
+            assert(active > 0, "ConcurrencyGate.release() called with no active permit")
+            let target = effectiveLimit(inFlight: max(0, active - 1) + waiters.count)
+            if active <= target {
+                while !waiters.isEmpty {
+                    let candidate = waiters.removeFirst()
+                    if !candidate.settled, let continuation = candidate.continuation {
+                        candidate.settled = true
+                        candidate.continuation = nil
+                        return continuation
+                    }
                 }
             }
             active = max(0, active - 1)
@@ -103,14 +150,25 @@ final class ProviderSignInGate: @unchecked Sendable {
     private var gates: [Provider: ConcurrencyGate] = [:]
 
     func withLock<T: Sendable>(
-        for provider: Provider, _ body: @Sendable () async throws -> T
+        for provider: Provider,
+        until deadline: ContinuousClock.Instant? = nil,
+        _ body: @Sendable () async throws -> T
     ) async rethrows -> T? {
-        let gate = lock.withLock {
+        let gate = gate(for: provider)
+        return try await gate.withPermit(until: deadline, body)
+    }
+
+    /// Number of callers waiting for `provider`'s sign-in gate (used in tests).
+    func waitingCount(for provider: Provider) -> Int {
+        lock.withLock { gates[provider]?.waitingCount ?? 0 }
+    }
+
+    private func gate(for provider: Provider) -> ConcurrencyGate {
+        lock.withLock {
             if let existing = gates[provider] { return existing }
             let created = ConcurrencyGate(limit: 1)
             gates[provider] = created
             return created
         }
-        return try await gate.withPermit(body)
     }
 }

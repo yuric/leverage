@@ -318,11 +318,7 @@ for provider in "${provider_list[@]}"; do
   if [ "$path_kind" = "stand-ins" ]; then
     folder="$work/accounts/$provider"
     mkdir -p "$folder"
-    case "$provider" in
-      claude | codex) : >"$folder/.standin-signed-in" ;;
-      gemini) mkdir -p "$tool_dir/../state" && : >"$tool_dir/../state/signed-in-agy" ;;
-      grok) mkdir -p "$tool_dir/../state" && : >"$tool_dir/../state/signed-in-grok" ;;
-    esac
+    : >"$folder/.standin-signed-in"
     account=(--account-folder "$folder")
   elif [ "$provider" = "codex" ] && [ -n "${LEVERAGE_EVAL_CODEX_HOME:-}" ]; then
     account=(--account-folder "$LEVERAGE_EVAL_CODEX_HOME")

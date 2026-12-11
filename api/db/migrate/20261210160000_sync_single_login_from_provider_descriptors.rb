@@ -1,7 +1,10 @@
 # FR-064: sync credentials.single_login from the current provider descriptors.
-# Gemini and Grok now isolate each account in its own settings folder, so
-# existing rows that recorded single_login = true must be updated to match
-# their descriptors and allow adding additional logins in the same workspace.
+# Gemini and Grok now isolate each account in its own settings folder
+# (`single_login: false`). Because the partial unique index covers only rows
+# where `single_login AND kind = 'login'`, newly inserted rows already follow
+# the descriptor; this migration brings existing rows into step with their
+# descriptors for data hygiene (and refuses duplicates if a descriptor sets
+# `single_login: true`).
 #
 # If any provider descriptor sets single_login: true and a workspace already
 # holds two logins of that provider, stop with a list of them; nothing is
@@ -21,8 +24,8 @@ class SyncSingleLoginFromProviderDescriptors < ActiveRecord::Migration[8.1]
   end
 
   def down
-    # A descriptor-driven sync cannot know which providers an earlier release
-    # marked single_login without that release's descriptors.
+    raise ActiveRecord::IrreversibleMigration,
+      "Cannot restore prior credentials.single_login flags without the previous release's provider descriptors."
   end
 
   private

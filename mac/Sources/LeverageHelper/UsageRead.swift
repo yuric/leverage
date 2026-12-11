@@ -5,6 +5,29 @@ import LeverageKit
 /// request result. The clock starts before the first provider call.
 struct UsageRead: Sendable {
     static let defaultMaxConcurrentReads = 4
+    static let maxAdaptiveConcurrentReads = 20
+
+    /// Baseline cap of 4 concurrent reads for small workspaces; scales up
+    /// smoothly under large team Refresh bursts (e.g. 40-50+ credentials) so
+    /// all queued reads drain within ~60s, leaving ample margin inside the
+    /// server's 90-second `PICKUP_TIMEOUT` and the app's `quickGiveUpAfter`.
+    static func adaptiveConcurrencyLimit(
+        base: Int = defaultMaxConcurrentReads,
+        readLimit: Duration = HelperTimings.standard.readLimit,
+        targetDrainWindow: Duration = .seconds(60),
+        maxCap: Int = maxAdaptiveConcurrentReads
+    ) -> @Sendable (Int) -> Int {
+        let readSeconds = max(0.05, seconds(of: readLimit))
+        let targetSeconds = max(readSeconds, seconds(of: targetDrainWindow))
+        return { inFlight in
+            let needed = Int(ceil(Double(max(1, inFlight)) * readSeconds / targetSeconds))
+            return min(maxCap, max(base, needed))
+        }
+    }
+
+    private static func seconds(of duration: Duration) -> Double {
+        Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+    }
 
     let api: any HelperAPI
     let settings: HelperSettings
@@ -15,7 +38,9 @@ struct UsageRead: Sendable {
     var readers: UsageReaders.Lookup = UsageReaders.reader(for:)
     var testedVersions: @Sendable (Provider) -> [String] = { $0.testedToolVersions }
     var now: @Sendable () -> Date = { Date() }
-    var readGate = ConcurrencyGate(limit: UsageRead.defaultMaxConcurrentReads)
+    var readGate = ConcurrencyGate(
+        limit: UsageRead.defaultMaxConcurrentReads,
+        adaptiveLimit: UsageRead.adaptiveConcurrencyLimit())
 
     private struct Observation: Sendable {
         var reading = UsageReading(state: .unavailable)
@@ -31,8 +56,11 @@ struct UsageRead: Sendable {
               let kind = request.params.credentialKind else {
             return await check.fail(.readingTaken, .noAnswer)
         }
-        await check.report(HelperCheckProgress(check: .readingTaken, state: .running))
-        let outcome: (observedAt: Date, observation: Observation)? = await readGate.withPermit {
+        let queueDeadline = ContinuousClock.now + timings.readQueueLimit
+        let reporter = check
+        let outcome: (observedAt: Date, observation: Observation)? = await readGate.withPermit(until: queueDeadline) {
+            guard !Task.isCancelled else { return nil }
+            await reporter.report(HelperCheckProgress(check: .readingTaken, state: .running))
             let observedAt = now()
             let observation: Observation
             do {
@@ -45,9 +73,10 @@ struct UsageRead: Sendable {
                 observation = Observation(failure: .noAnswer)
             }
             return (observedAt, observation)
-        }
+        } ?? nil
         guard let (observedAt, observation) = outcome else {
-            return check.result(.failed)
+            if Task.isCancelled { return check.result(.failed) }
+            return await check.fail(.readingTaken, .timedOut)
         }
 
         check.toolVersion = observation.version

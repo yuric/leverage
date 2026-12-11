@@ -53,16 +53,41 @@ struct MultiAccountGuardTests {
                 return true
             }
         }
-        try? await Task.sleep(for: .milliseconds(30))
+        // Deterministically wait until the waiter is actually enqueued.
+        #expect(await eventually { gate.waitingCount == 1 })
         queued.cancel()
         let result = await queued.value
         #expect(result == nil)
         #expect(!bodyRan.value)
+        #expect(gate.waitingCount == 0)
 
         gate.release()
         // Permit is free and uncorrupted for the next caller.
         let next = await gate.withPermit { 42 }
         #expect(next == 42)
+    }
+
+    @Test("ConcurrencyGate drops a waiter when its deadline expires without leaking permits")
+    func gateExpiresQueuedWaiterAtDeadline() async {
+        let gate = ConcurrencyGate(limit: 1)
+        #expect(await gate.acquire())
+
+        let bodyRan = Locked(false)
+        let deadline = ContinuousClock.now + Patience.scaled(.milliseconds(80))
+        let queued = Task {
+            await gate.withPermit(until: deadline) {
+                bodyRan.update { $0 = true }
+                return true
+            }
+        }
+        let result = await queued.value
+        #expect(result == nil)
+        #expect(!bodyRan.value)
+        #expect(gate.waitingCount == 0)
+
+        gate.release()
+        let next = await gate.withPermit { 99 }
+        #expect(next == 99)
     }
 
     @Test("ProviderSignInGate serializes the same provider while allowing different providers concurrently")
@@ -71,6 +96,7 @@ struct MultiAccountGuardTests {
         let activeCodex = Locked(0)
         let peakCodex = Locked(0)
         let claudeEnteredWhileCodexHeld = Locked(false)
+        let releaseFirstCodex = AsyncStream<Void>.makeStream()
 
         let firstCodexEntered = Locked(false)
         let firstCodex = Task {
@@ -78,7 +104,7 @@ struct MultiAccountGuardTests {
                 activeCodex.update { $0 += 1 }
                 peakCodex.update { $0 = max($0, activeCodex.value) }
                 firstCodexEntered.update { $0 = true }
-                try? await Task.sleep(for: .milliseconds(120))
+                for await _ in releaseFirstCodex.stream { break }
                 activeCodex.update { $0 -= 1 }
                 return true
             }
@@ -90,11 +116,13 @@ struct MultiAccountGuardTests {
             await gate.withLock(for: .codex) {
                 activeCodex.update { $0 += 1 }
                 peakCodex.update { $0 = max($0, activeCodex.value) }
-                try? await Task.sleep(for: .milliseconds(20))
                 activeCodex.update { $0 -= 1 }
                 return true
             }
         }
+        // Deterministically confirm secondCodex is queued before Claude enters.
+        #expect(await eventually { gate.waitingCount(for: .codex) == 1 })
+
         let claude = Task {
             await gate.withLock(for: .claude) {
                 if activeCodex.value > 0 {
@@ -105,19 +133,23 @@ struct MultiAccountGuardTests {
         }
 
         #expect(await claude.value == true)
+        #expect(claudeEnteredWhileCodexHeld.value)
+        releaseFirstCodex.continuation.yield()
+        releaseFirstCodex.continuation.finish()
         #expect(await firstCodex.value == true)
         #expect(await secondCodex.value == true)
         #expect(peakCodex.value == 1)
-        #expect(claudeEnteredWhileCodexHeld.value)
     }
 
-    // MARK: Safeguard (a): AddChecks per-provider sign-in serialization
+    // MARK: Safeguard (a): AddChecks per-provider sign-in serialization & M1 shared deadline
 
-    @Test("two concurrent Add requests for the same provider never overlap interactive sign-in subprocesses")
+    @Test("two concurrent Add requests for the same provider serialize sign-in and keep queued check out of waitingForSignIn")
     func addChecksSerializesSameProviderSignIn() async throws {
         let rig = try HelperRig()
         let activeSignIns = rig.folder.path("active-signins")
         let overlapFlag = rig.folder.path("overlap-detected")
+        let firstStarted = rig.folder.path("first-started")
+        let releaseGate = rig.folder.path("release-first")
         let tool = rig.tools.tool("grok")
         let original = rig.tools.tool("grok-original")
         try FileManager.default.moveItem(at: tool, to: original)
@@ -127,7 +159,10 @@ struct MultiAccountGuardTests {
           if ! mkdir "\(activeSignIns.path)" 2>/dev/null; then
             printf 'overlap\n' > "\(overlapFlag.path)"
           fi
-          sleep 0.25
+          if [ ! -f "\(firstStarted.path)" ]; then
+            printf 'started\n' > "\(firstStarted.path)"
+            while [ ! -f "\(releaseGate.path)" ]; do sleep 0.02; done
+          fi
           rmdir "\(activeSignIns.path)" 2>/dev/null || true
           exec "\(original.path)" "$@"
         else
@@ -140,18 +175,27 @@ struct MultiAccountGuardTests {
         let checks = rig.checks()
         let firstID = UUID()
         let secondID = UUID()
-        let first = Task {
-            await checks.add(helperRequest(
-                .runAddChecks, credential: firstID, params: .init(provider: .grok, credentialKind: .login)))
-        }
-        let second = Task {
-            await checks.add(helperRequest(
-                .runAddChecks, credential: secondID, params: .init(provider: .grok, credentialKind: .login)))
-        }
+        let firstRequest = helperRequest(
+            .runAddChecks, credential: firstID, params: .init(provider: .grok, credentialKind: .login))
+        let secondRequest = helperRequest(
+            .runAddChecks, credential: secondID, params: .init(provider: .grok, credentialKind: .login))
+
+        let first = Task { await checks.add(firstRequest) }
+        #expect(await eventually { FileManager.default.fileExists(atPath: firstStarted.path) })
+
+        let second = Task { await checks.add(secondRequest) }
+        // Second request deterministically queues behind first and must NOT report
+        // waitingForSignIn before its own window opens (M1).
+        #expect(await eventually { checks.signInGate.waitingCount(for: .grok) == 1 })
+        #expect(rig.progress(of: firstRequest.id).contains { $0.state == .waitingForSignIn })
+        #expect(!rig.progress(of: secondRequest.id).contains { $0.state == .waitingForSignIn })
+
+        try Data("go\n".utf8).write(to: releaseGate)
 
         let (firstResult, secondResult) = await (first.value, second.value)
         #expect(firstResult.outcome == .finished)
         #expect(secondResult.outcome == .finished)
+        #expect(rig.progress(of: secondRequest.id).contains { $0.state == .waitingForSignIn })
         #expect(!FileManager.default.fileExists(atPath: overlapFlag.path),
                 "concurrent Grok sign-in windows must not overlap")
         let folder1 = try #require(rig.folders.existing(for: firstID))
@@ -161,9 +205,40 @@ struct MultiAccountGuardTests {
         #expect(rig.tools.isSignedIn("grok", accountFolder: folder2))
     }
 
-    // MARK: Safeguard (c): UsageRead concurrency cap
+    @Test("a queued same-provider sign-in times out under a single shared waitAtMost deadline")
+    func queuedSignInRespectsSingleWaitDeadline() async throws {
+        let rig = try HelperRig()
+        let releaseGate = AsyncStream<Void>.makeStream()
+        let holderEntered = Locked(false)
+        var timings = fastTimings
+        timings.waitAtMost = Patience.scaled(.milliseconds(150))
+        let checks = AddChecks(
+            api: rig.api, settings: rig.settings, timings: timings, prober: StandInPrompt(), log: quietLog)
 
-    @Test("UsageRead caps concurrent reads and starts each read's timeout only after acquiring a slot")
+        let holder = Task {
+            await checks.signInGate.withLock(for: .grok) {
+                holderEntered.update { $0 = true }
+                for await _ in releaseGate.stream { break }
+                return true
+            }
+        }
+        #expect(await eventually { holderEntered.value })
+
+        let queuedRequest = helperRequest(
+            .runAddChecks, credential: UUID(), params: .init(provider: .grok, credentialKind: .login))
+        let result = await checks.add(queuedRequest)
+
+        #expect(result.outcome == .failed)
+        #expect(result.checks.last == HelperCheckResult(check: .signedIn, passed: false, failure: .timedOut))
+        #expect(!rig.progress(of: queuedRequest.id).contains { $0.state == .waitingForSignIn })
+        releaseGate.continuation.yield()
+        releaseGate.continuation.finish()
+        _ = await holder.value
+    }
+
+    // MARK: Safeguard (c): UsageRead concurrency cap, adaptive N=40 scaling & queue expiry (H4)
+
+    @Test("UsageRead reports .running only after acquiring a slot and starts each read's timeout inside the slot")
     func usageReadCapsConcurrencyWithoutTimingOutQueuedReads() async throws {
         let rig = try HelperRig()
         let readings = UsageReadTests.recordReadings(rig)
@@ -177,12 +252,13 @@ struct MultiAccountGuardTests {
         let entry = try #require(ProviderCatalog.entry(for: "claude"))
         let version = try #require(await ToolLocator(settings: rig.settings, timings: fastTimings).locate(entry)).version
 
-        // 8 reads with limit 2 -> 4 waves of 800ms = ~3.2s+ wall time.
-        // readLimit is 2.5s (< 3.2s): wave 4 only succeeds because each read's
+        // 8 reads with fixed limit 2 -> 4 waves of 300ms = ~1.2s wall time.
+        // readLimit is 900ms (< 1.2s): wave 4 only succeeds because each read's
         // timeout clock starts AFTER acquiring a concurrency permit, not while queued.
         var timings = fastTimings
-        timings.readLimit = Patience.scaled(.milliseconds(2500))
-        let sleepDuration = Patience.scaled(.milliseconds(800))
+        timings.readLimit = Patience.scaled(.milliseconds(900))
+        timings.readQueueLimit = Patience.scaled(.seconds(10))
+        let sleepDuration = Patience.scaled(.milliseconds(300))
         let read = UsageRead(
             api: rig.api, settings: rig.settings, timings: timings, http: ProviderHTTP(), vault: MemoryTokenVault(),
             log: quietLog,
@@ -206,6 +282,131 @@ struct MultiAccountGuardTests {
         #expect(results.allSatisfy { $0.outcome == .finished })
         #expect(readings.value.count == 8)
         #expect(readings.value.allSatisfy { $0.state == .ok })
+        #expect(peak.value == 2)
+    }
+
+    @Test("UsageRead adaptive scaling drains 40 concurrent credentials well within the 90-second ratio without timing out")
+    func usageReadScalesForFortyCredentialsWithinBudget() async throws {
+        // Verify the production formula directly for 1..50 credentials against 15s readLimit / 60s target.
+        let prodFormula = UsageRead.adaptiveConcurrencyLimit(
+            base: 4, readLimit: .seconds(15), targetDrainWindow: .seconds(60), maxCap: 20)
+        #expect(prodFormula(1) == 4)
+        #expect(prodFormula(16) == 4)
+        #expect(prodFormula(40) == 10)
+        #expect(prodFormula(50) == 13)
+
+        let rig = try HelperRig()
+        let readings = UsageReadTests.recordReadings(rig)
+        let active = Locked(0)
+        let peak = Locked(0)
+        let credentials = (0..<40).map { _ in UUID() }
+        for id in credentials {
+            let folder = try rig.folders.createFresh(for: id)
+            try rig.tools.signIn("claude", accountFolder: folder)
+        }
+        let entry = try #require(ProviderCatalog.entry(for: "claude"))
+        let version = try #require(await ToolLocator(settings: rig.settings, timings: fastTimings).locate(entry)).version
+
+        // 1:100 time scale of production (15s read -> 150ms, 60s drain target -> 600ms, 90s pickup -> 900ms).
+        let scaledRead = Patience.scaled(.milliseconds(150))
+        let scaledTarget = Patience.scaled(.milliseconds(600))
+        let scaledPickup = Patience.scaled(.milliseconds(2500))
+        var timings = fastTimings
+        timings.readLimit = Patience.scaled(.seconds(2))
+        timings.readQueueLimit = scaledPickup
+        let gate = ConcurrencyGate(
+            limit: 4,
+            adaptiveLimit: UsageRead.adaptiveConcurrencyLimit(
+                base: 4, readLimit: scaledRead, targetDrainWindow: scaledTarget, maxCap: 20))
+        let read = UsageRead(
+            api: rig.api, settings: rig.settings, timings: timings, http: ProviderHTTP(), vault: MemoryTokenVault(),
+            log: quietLog,
+            readers: { _ in SlowCountingReader(active: active, peak: peak, duration: scaledRead) },
+            testedVersions: { _ in [version] },
+            readGate: gate)
+
+        let results = await withTaskGroup(of: HelperRequestResult.self) { group in
+            for id in credentials {
+                group.addTask {
+                    await read.run(helperRequest(
+                        .readUsage, credential: id, params: .init(provider: .claude, credentialKind: .login)))
+                }
+            }
+            var collected: [HelperRequestResult] = []
+            for await item in group { collected.append(item) }
+            return collected
+        }
+
+        #expect(results.count == 40)
+        #expect(results.allSatisfy { $0.outcome == .finished })
+        #expect(readings.value.count == 40)
+        #expect(peak.value > 4, "adaptive gate must scale above base 4 for 40 concurrent reads")
+        #expect(peak.value <= 20)
+    }
+
+    @Test("UsageRead drops an expired queued read without sending .running or invoking the provider reader")
+    func usageReadDropsExpiredQueuedReadWithoutRunning() async throws {
+        let rig = try HelperRig()
+        let gate = ConcurrencyGate(limit: 1)
+        #expect(await gate.acquire())
+        let readerCalled = Locked(false)
+        let id = UUID()
+        let folder = try rig.folders.createFresh(for: id)
+        try rig.tools.signIn("claude", accountFolder: folder)
+
+        var timings = fastTimings
+        timings.readQueueLimit = Patience.scaled(.milliseconds(60))
+        let read = UsageRead(
+            api: rig.api, settings: rig.settings, timings: timings, http: ProviderHTTP(), vault: MemoryTokenVault(),
+            log: quietLog,
+            readers: { _ in
+                FlaggingReader { readerCalled.update { $0 = true } }
+            },
+            testedVersions: { _ in ["0.0.1"] },
+            readGate: gate)
+        let request = helperRequest(.readUsage, credential: id, params: .init(provider: .claude, credentialKind: .login))
+
+        let result = await read.run(request)
+        gate.release()
+
+        #expect(result.outcome == .failed)
+        #expect(result.checks.last == HelperCheckResult(check: .readingTaken, passed: false, failure: .timedOut))
+        #expect(!readerCalled.value)
+        #expect(!rig.progress(of: request.id).contains { $0.state == .running })
+    }
+
+    // MARK: Verify All concurrency cap (M8)
+
+    @Test("AddChecks.verify caps concurrent verification runs")
+    func verifyAllRespectsConcurrencyGate() async throws {
+        let rig = try HelperRig()
+        let active = Locked(0)
+        let peak = Locked(0)
+        let prober = CountingProber(active: active, peak: peak, duration: Patience.scaled(.milliseconds(80)))
+        var checks = AddChecks(api: rig.api, settings: rig.settings, timings: fastTimings, prober: prober, log: quietLog)
+        checks.verifyGate = ConcurrencyGate(limit: 2)
+
+        let credentials = (0..<6).map { _ in UUID() }
+        for id in credentials {
+            let folder = try rig.folders.createFresh(for: id)
+            try rig.tools.signIn("claude", accountFolder: folder)
+        }
+
+        let capturedChecks = checks
+        let results = await withTaskGroup(of: HelperRequestResult.self) { group in
+            for id in credentials {
+                group.addTask {
+                    await capturedChecks.verify(helperRequest(
+                        .verify, credential: id, params: .init(provider: .claude, credentialKind: .login)))
+                }
+            }
+            var collected: [HelperRequestResult] = []
+            for await item in group { collected.append(item) }
+            return collected
+        }
+
+        #expect(results.count == 6)
+        #expect(results.allSatisfy { $0.outcome == .finished })
         #expect(peak.value == 2)
     }
 
@@ -294,6 +495,34 @@ struct MultiAccountGuardTests {
             defer { active.update { $0 -= 1 } }
             try await Task.sleep(for: duration)
             return UsageReading(state: .ok)
+        }
+    }
+
+    private struct FlaggingReader: UsageReader {
+        let onRead: @Sendable () -> Void
+
+        func read(_ account: ReaderAccount) async throws -> UsageReading {
+            onRead()
+            return UsageReading(state: .ok)
+        }
+    }
+
+    private struct CountingProber: TestPrompting {
+        let active: Locked<Int>
+        let peak: Locked<Int>
+        let duration: Duration
+
+        func answers(
+            _ entry: ProviderEntry, tool: LocatedTool, accountFolder: URL?, settings: HelperSettings
+        ) async -> Bool {
+            let current = active.update { value -> Int in
+                value += 1
+                return value
+            }
+            peak.update { $0 = max($0, current) }
+            defer { active.update { $0 -= 1 } }
+            try? await Task.sleep(for: duration)
+            return true
         }
     }
 }

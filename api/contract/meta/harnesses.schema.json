@@ -65,6 +65,9 @@
         "account_folder_variable": {"description": "The variable that selects an account's settings folder; null for a tool with one sign-in for the Mac.", "oneOf": [{"$ref": "#/$defs/variable"}, {"type": "null"}]},
         "key_variable": {"description": "The variable that carries a provider token in the tool's own environment, and nowhere else (FR-069, ADR 0024 item 8). Present exactly when the harness accepts a token wire family.", "$ref": "#/$defs/variable"},
         "set_environment": {"$ref": "#/$defs/safe_environment"},
+        "account_set_environment": {"description": "Fixed non-secret environment variables applied only when an isolated account folder is set (omitted on --version and dev-login runs).", "$ref": "#/$defs/safe_environment"},
+        "account_socket_variable": {"description": "Variable that relocates a per-account Unix domain socket into a short path under TMPDIR when an isolated account folder is set, keeping the path within macOS's 104-byte sun_path limit.", "$ref": "#/$defs/safe_variable"},
+        "account_home_passthrough": {"description": "Host-HOME-relative config paths passed through to child processes when account_folder_variable overrides HOME (never applied when no account folder is set).", "$ref": "#/$defs/home_passthrough"},
         "status": {
           "description": "How the helper tells whether an account is signed in.",
           "oneOf": [
@@ -117,18 +120,27 @@
     }
   },
   "$defs": {
+    "safe_variable": {
+      "description": "An environment variable name that never replaces PATH, HOME, TMPDIR, LANG, USER, or LEVERAGE_/DYLD_/LD_ variables.",
+      "allOf": [
+        {"$ref": "#/$defs/variable"},
+        {"not": {"enum": ["PATH", "HOME", "TMPDIR", "LANG", "USER"]}},
+        {"not": {"pattern": "^(LEVERAGE_|DYLD_|LD_)"}}
+      ]
+    },
     "safe_environment": {
       "description": "Fixed non-secret environment variables for a tool or its sign-in command; never replaces PATH, HOME, TMPDIR, LANG, USER, or LEVERAGE_/DYLD_/LD_ variables.",
       "type": "object",
       "minProperties": 1,
-      "propertyNames": {
-        "allOf": [
-          {"$ref": "#/$defs/variable"},
-          {"not": {"enum": ["PATH", "HOME", "TMPDIR", "LANG", "USER"]}},
-          {"not": {"pattern": "^(LEVERAGE_|DYLD_|LD_)"}}
-        ]
-      },
+      "propertyNames": {"$ref": "#/$defs/safe_variable"},
       "additionalProperties": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$"}
+    },
+    "home_passthrough": {
+      "description": "Environment variables mapped to host-HOME-relative paths when an isolated account folder overrides HOME.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"$ref": "#/$defs/safe_variable"},
+      "additionalProperties": {"$ref": "#/$defs/home_folder"}
     },
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"},
     "arguments": {"type": "array", "items": {"type": "string", "minLength": 1}},

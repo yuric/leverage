@@ -52,7 +52,10 @@ final class HelperRuntime: Sendable {
         usageRead = UsageRead(
             api: api, settings: settings, timings: timings, http: http, vault: vault, log: log,
             readers: usageReaders, testedVersions: testedVersions,
-            readGate: ConcurrencyGate(limit: maxConcurrentUsageReads))
+            readGate: ConcurrencyGate(
+                limit: maxConcurrentUsageReads,
+                adaptiveLimit: UsageRead.adaptiveConcurrencyLimit(
+                    base: maxConcurrentUsageReads, readLimit: timings.readLimit)))
         installer = ToolInstaller(settings: settings, timings: timings, fetch: fetch)
         let session = PipedHostedSession()
         hostedSession = session

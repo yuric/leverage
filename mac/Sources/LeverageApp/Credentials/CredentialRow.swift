@@ -370,6 +370,9 @@ struct CredentialRowView: View {
                         ProgressView().controlSize(.small)
                         detail(line)
                     }
+                    if let hint = model.signInAccountSwitchHint(for: row.id) {
+                        detail(hint)
+                    }
                 }
             }
         }
@@ -406,6 +409,9 @@ struct CredentialRowView: View {
         }
         if let line = row.tokenLine {
             result.append((line, Tokens.FontSize.small, Tokens.Palette.text2))
+        }
+        if let warning = model.duplicateEmailWarning(for: row.id) {
+            result.append((warning, Tokens.FontSize.small, Tokens.Tone.wait.foreground))
         }
         return result
     }

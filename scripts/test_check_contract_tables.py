@@ -81,12 +81,6 @@ def drop_row(text, start):
     return replace_once(text, row(text, start) + "\n", "")
 
 
-def agreeing_prd(text):
-    """Correct the Grok account-folder discrepancy in the temporary fixture."""
-    return text.replace("except for Gemini, whose tool has one sign-in for the whole Mac.",
-                        "except for Gemini and Grok, which use no account settings folder.")
-
-
 def credentials_prd_cases(prd):
     """(name, doctored PRD text, strings the Credentials failure must name)."""
     return [
@@ -630,7 +624,7 @@ def parser_cases(module, prd):
 
 
 def main():
-    prd = agreeing_prd(PRD.read_text(encoding="utf-8"))
+    prd = PRD.read_text(encoding="utf-8")
     contract = load_contract()
 
     code, output = run(prd, contract)

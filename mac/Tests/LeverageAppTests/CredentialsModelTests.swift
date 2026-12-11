@@ -848,6 +848,58 @@ struct CredentialsModelTests {
         #expect(seen.value[0].1 == false)
     }
 
+    @Test("Sign in again shows browser account-switch reminder when multiple logins exist for the provider, and duplicate emails are warned (M2)")
+    func signInAgainSwitchReminderAndDuplicateEmailWarning() async throws {
+        let request = requestID
+        let id1 = UUID()
+        let id2 = UUID()
+        let otherProviderID = UUID()
+        let creds = [
+            CredentialWithReading(credential: Credential(
+                id: id1, provider: .claude, name: "Claude 1", accountEmail: "Team@Example.Invalid",
+                state: .active, position: 1)),
+            CredentialWithReading(credential: Credential(
+                id: id2, provider: .claude, name: "Claude 2", accountEmail: "team@example.invalid",
+                state: .signedOut, position: 2)),
+            CredentialWithReading(credential: Credential(
+                id: otherProviderID, provider: .codex, name: "Codex 1", accountEmail: "team@example.invalid",
+                state: .active, position: 3)),
+        ]
+        let api = owner(creds)
+        let polls = Locked(0)
+        let seenHint = Locked<String?>(nil)
+        let box = Locked<CredentialsModel?>(nil)
+        api.script {
+            $0.signInAgain = { _, key in Fixtures.plain(.signInAgain, key: key, helperRequest: request) }
+            $0.helperRequest = { _, _, _ in
+                if polls.update({ $0 += 1; return $0 }) == 1 {
+                    if let model = box.value {
+                        await MainActor.run {
+                            seenHint.update { $0 = model.signInAccountSwitchHint(for: id2) }
+                        }
+                    }
+                    return Fixtures.request(
+                        request, kind: .openSignIn, state: .pickedUp,
+                        progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1)
+                }
+                return Fixtures.request(request, kind: .openSignIn, state: .finished, result: Fixtures.finished(), updated: 2)
+            }
+        }
+        let model = makeModel(api)
+        box.update { $0 = model }
+        await model.load()
+
+        // Same provider + same case-insensitive email -> warned on both; different provider -> no warning.
+        #expect(model.duplicateEmailWarning(for: id1) == "Another Claude login uses this email and shares its usage limit.")
+        #expect(model.duplicateEmailWarning(for: id2) == "Another Claude login uses this email and shares its usage limit.")
+        #expect(model.duplicateEmailWarning(for: otherProviderID) == nil)
+        #expect(model.signInAccountSwitchHint(for: id2) == nil)
+
+        await model.signInAgain(id2)
+        #expect(seenHint.value == "You have multiple Claude logins. Make sure your browser is signed in to the account for Claude 2.")
+        #expect(model.signInAccountSwitchHint(for: id2) == nil)
+    }
+
     @Test("Sign in again on a readsFromTerminal tool prompts to paste the authorization code, sends it locally, and clears the input")
     func signInAgainWaitsTerminalCode() async throws {
         let request = requestID

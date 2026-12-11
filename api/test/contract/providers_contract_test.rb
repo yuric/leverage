@@ -463,11 +463,36 @@ class ProvidersContractTest < Minitest::Test
   def test_set_environment_never_names_the_key_or_account_folder_variable
     harnesses.each do |name, descriptor|
       tool = descriptor["tool"] || {}
-      named = tool.fetch("set_environment", {}).keys + tool.dig("sign_in", "set_environment")&.keys.to_a
+      named = tool.fetch("set_environment", {}).keys +
+        tool.fetch("account_set_environment", {}).keys +
+        tool.fetch("account_home_passthrough", {}).keys +
+        [ tool["account_socket_variable"] ].compact +
+        tool.dig("sign_in", "set_environment")&.keys.to_a
       [ tool["key_variable"], tool["account_folder_variable"] ].compact.each do |variable|
         refute_includes named, variable, name
       end
     end
+  end
+
+  def test_account_scoped_environment_fields_follow_safe_variable_rules
+    agy = harnesses.fetch("agy")
+    assert_nil agy.dig("tool", "set_environment"), "agy file-token flag must be account-scoped so dev login keeps Keychain"
+    assert_equal({ "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" => "1" }, agy.dig("tool", "account_set_environment"))
+    assert_equal ".gitconfig", agy.dig("tool", "account_home_passthrough", "GIT_CONFIG_GLOBAL")
+
+    grok = harnesses.fetch("grok")
+    assert_equal "GROK_LEADER_SOCKET", grok.dig("tool", "account_socket_variable")
+
+    %w[PATH HOME TMPDIR LANG USER LEVERAGE_HELPER_TOKEN DYLD_INSERT_LIBRARIES LD_PRELOAD].each do |name|
+      bad_account_env = agy.merge("tool" => agy["tool"].merge("account_set_environment" => { name => "1" }))
+      refute_empty meta_errors("harnesses", bad_account_env), "account_set_environment #{name}"
+      bad_socket = grok.merge("tool" => grok["tool"].merge("account_socket_variable" => name))
+      refute_empty meta_errors("harnesses", bad_socket), "account_socket_variable #{name}"
+      bad_passthrough = agy.merge("tool" => agy["tool"].merge("account_home_passthrough" => { name => ".gitconfig" }))
+      refute_empty meta_errors("harnesses", bad_passthrough), "account_home_passthrough #{name}"
+    end
+    bad_traversal = agy.merge("tool" => agy["tool"].merge("account_home_passthrough" => { "GIT_CONFIG_GLOBAL" => "../escape" }))
+    refute_empty meta_errors("harnesses", bad_traversal)
   end
 
   def test_sign_in_acp_and_schema_guards

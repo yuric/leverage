@@ -29,7 +29,7 @@ enum CredentialsCopy: OwnerFacingCopy {
     // The pop-up's two steps.
     case sheetTitle, stepPick, stepName
     case nameLabel, namePlaceholder, nameHint, nameRequired
-    case added, addedOnePerMac, switchBrowserAccount, back, cancel, signIn, retry
+    case added, addedOnePerMac, switchBrowserAccount, switchBrowserAccountReauth, duplicateAccountEmail, back, cancel, signIn, retry
 
     // The check list and what it waits for.
     case checkInstalled, checkSignedIn, checkAnswers
@@ -132,6 +132,8 @@ enum CredentialsCopy: OwnerFacingCopy {
         case .added: "Added"
         case .addedOnePerMac: "{provider} takes one login per Mac, and this Mac has it."
         case .switchBrowserAccount: "You already have a {provider} login. Make sure your browser is signed in to the account you want to add."
+        case .switchBrowserAccountReauth: "You have multiple {provider} logins. Make sure your browser is signed in to the account for {name}."
+        case .duplicateAccountEmail: "Another {provider} login uses this email and shares its usage limit."
         case .back: "Back"
         case .cancel: "Cancel"
         case .signIn: "Sign in"

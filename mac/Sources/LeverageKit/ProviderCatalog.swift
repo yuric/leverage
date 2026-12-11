@@ -169,7 +169,7 @@ public struct ProviderEntry: Equatable, Sendable {
     /// The tool's program.
     public let toolName: String
     /// The variable that selects an account's settings folder; nil for a
-    /// provider with one sign-in for the Mac.
+    /// provider whose descriptor declares one sign-in per Mac.
     public let accountFolderVariable: Evidenced<String?>
     /// The arguments that print the version.
     public let version: Evidenced<[String]>
@@ -183,6 +183,17 @@ public struct ProviderEntry: Equatable, Sendable {
     /// Variables every run of the tool is given with these values, such as
     /// Grok's `GROK_DISABLE_AUTOUPDATER=1` (CL-10).
     public let setEnvironment: [String: String]
+    /// Variables applied only when an isolated account folder is set (omitted
+    /// on `--version` and dev-login runs), such as Gemini's
+    /// `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`.
+    public let accountSetEnvironment: [String: String]
+    /// Variable that relocates a per-account Unix domain socket under `TMPDIR`
+    /// when an isolated account folder is set (keeping paths within macOS's
+    /// 104-byte `sun_path` limit).
+    public let accountSocketVariable: String?
+    /// Host-HOME-relative config/cache paths passed through when an isolated
+    /// account folder overrides `HOME`.
+    public let accountHomePassthrough: [String: String]
     /// The login tool's model settings from the shared catalog.
     private var modelSettings: ProviderModels? {
         Provider(rawValue: id).flatMap(ModelCatalog.entry(for:))
@@ -200,7 +211,9 @@ public struct ProviderEntry: Equatable, Sendable {
         id: String, displayName: String, toolDisplayName: String, toolName: String,
         accountFolderVariable: Evidenced<String?>, version: Evidenced<[String]>,
         status: Evidenced<StatusCheck>, signIn: Evidenced<SignIn>, installer: Evidenced<Installer?>,
-        environment: Evidenced<[String]>, setEnvironment: [String: String] = [:]
+        environment: Evidenced<[String]>, setEnvironment: [String: String] = [:],
+        accountSetEnvironment: [String: String] = [:], accountSocketVariable: String? = nil,
+        accountHomePassthrough: [String: String] = [:]
     ) {
         self.id = id
         self.displayName = displayName
@@ -213,6 +226,9 @@ public struct ProviderEntry: Equatable, Sendable {
         self.installer = installer
         self.environment = environment
         self.setEnvironment = setEnvironment
+        self.accountSetEnvironment = accountSetEnvironment
+        self.accountSocketVariable = accountSocketVariable
+        self.accountHomePassthrough = accountHomePassthrough
     }
 }
 
@@ -329,7 +345,10 @@ public enum ProviderCatalog {
             toolDisplayName: harness.displayName, toolName: tool.name,
             accountFolderVariable: tool.accountFolderVariable, version: tool.version, status: tool.status,
             signIn: tool.signIn, installer: tool.installer, environment: tool.environment,
-            setEnvironment: tool.setEnvironment?.value ?? [:])
+            setEnvironment: tool.setEnvironment?.value ?? [:],
+            accountSetEnvironment: tool.accountSetEnvironment?.value ?? [:],
+            accountSocketVariable: tool.accountSocketVariable?.value,
+            accountHomePassthrough: tool.accountHomePassthrough?.value ?? [:])
     }
 
     /// Where a provider's tool is looked for, in order (PV-3): only
@@ -422,13 +441,54 @@ public enum ProviderCatalog {
         var setting = [EnvironmentKeys.path: folders.joined(separator: ":")]
         if let variable = entry.accountFolderVariable.value, let accountFolder {
             setting[variable] = accountFolder
+            if let socketVariable = entry.accountSocketVariable {
+                setting[socketVariable] = accountSocketPath(
+                    for: accountFolder, tmpDir: parent[EnvironmentKeys.tmpdir])
+            }
+            if !home.isEmpty, !entry.accountHomePassthrough.isEmpty {
+                let hostHome = home.hasSuffix("/") ? String(home.dropLast()) : home
+                for (key, relativePath) in entry.accountHomePassthrough where setting[key] == nil {
+                    setting[key] = "\(hostHome)/\(relativePath)"
+                }
+            }
+            setting.merge(entry.accountSetEnvironment) { kept, _ in kept }
         }
-        // Never in place of PATH or the account folder variable.
+        // Never in place of PATH, the account folder variable, or account-scoped settings.
         setting.merge(entry.setEnvironment) { kept, _ in kept }
         setting.merge(extraSettings) { kept, _ in kept }
         return Subprocess.environment(
             allowing: baseEnvironment.filter { $0 != EnvironmentKeys.path } + entry.environment.value,
             from: parent,
             setting: setting)
+    }
+
+    /// A deterministic, short per-account Unix domain socket path that always
+    /// fits within macOS's 104-byte `sockaddr_un.sun_path` limit (103 bytes +
+    /// NUL), preferring the user's private `TMPDIR` when it leaves room.
+    public static func accountSocketPath(for accountFolder: String, tmpDir: String?) -> String {
+        let hash = fnv1a64Hex(accountFolder)
+        let filename = "lvg-\(hash).sock" // 25 bytes
+        // macOS sun_path max is 103 UTF-8 bytes excluding NUL.
+        let maxSunPath = 103
+        if let raw = tmpDir?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let trimmed = raw.count > 1 ? raw.replacingOccurrences(of: "/+$", with: "", options: .regularExpression) : raw
+            let candidate = trimmed == "/" ? "/\(filename)" : "\(trimmed)/\(filename)"
+            if candidate.utf8.count <= maxSunPath {
+                return candidate
+            }
+        }
+        return "/tmp/\(filename)"
+    }
+
+    /// Deterministic 64-bit FNV-1a digest as 16 lowercase hex characters
+    /// (pure Swift, identical across macOS and Linux with no extra imports).
+    private static func fnv1a64Hex(_ text: String) -> String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in text.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 0x0000_0100_0000_01b3
+        }
+        let hex = String(hash, radix: 16, uppercase: false)
+        return String(repeating: "0", count: max(0, 16 - hex.count)) + hex
     }
 }

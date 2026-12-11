@@ -164,15 +164,11 @@ def stand_in(run_dir, role, tool_name, source):
     copied = run_dir / f"{role}-tools"
     shutil.copytree(source, copied, ignore=shutil.ignore_patterns("state", "__pycache__"))
     (copied / "state").mkdir()
-    # These sign-in fixtures belong to the copied tools. No provider signs in.
-    # Antigravity and Grok Build keep one sign-in for the Mac.
-    if tool_name in ("agy", "grok"):
-        (copied / f"state/signed-in-{tool_name}").touch()
-        settings = None
-    else:
-        settings = run_dir / f"{role}-fixture"
-        settings.mkdir()
-        (settings / ".standin-signed-in").touch()
+    # These sign-in fixtures belong to the copied tools. Every login provider
+    # now isolates each account in its own settings folder.
+    settings = run_dir / f"{role}-fixture"
+    settings.mkdir()
+    (settings / ".standin-signed-in").touch()
     return copied / "bin" / tool_name, settings
 
 

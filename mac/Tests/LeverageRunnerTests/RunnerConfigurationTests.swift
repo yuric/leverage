@@ -212,10 +212,26 @@ struct RunnerConfigurationTests {
         if provider == "gemini" {
             #expect(tool.toolEnvironment["HOME"] == account.path)
             #expect(tool.toolEnvironment["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1")
+            #expect(tool.toolEnvironment["GIT_CONFIG_GLOBAL"] == "\(folder.url.path)/.gitconfig")
         } else {
             #expect(tool.toolEnvironment["GROK_HOME"] == account.path)
             #expect(tool.toolEnvironment["GROK_DISABLE_AUTOUPDATER"] == "1")
+            let socket = try #require(tool.toolEnvironment["GROK_LEADER_SOCKET"])
+            #expect(socket.utf8.count <= 103)
         }
+    }
+
+    @Test("LEVERAGE_DEV_TOOL_LOGIN=1 on Gemini keeps host HOME and omits account-scoped file-token storage")
+    func geminiDevLoginKeepsHostKeychain() throws {
+        var values = environment("gemini")
+        values["LEVERAGE_SETTINGS_DIR"] = nil
+        values["LEVERAGE_DEV_TOOL_LOGIN"] = "1"
+        let configuration = try RunnerConfiguration(environment: values, readSeatToken: { fakeToken })
+        let tool = try #require(configuration.run.tool)
+        #expect(tool.accountFolder == nil)
+        #expect(tool.toolEnvironment["HOME"] == values["HOME"])
+        #expect(tool.toolEnvironment["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == nil)
+        #expect(tool.toolEnvironment["GIT_CONFIG_GLOBAL"] == nil)
     }
 
     @Test("a Gemini reviewer is refused: agy's plan mode did not answer a plain prompt (step 0, CL-8)")

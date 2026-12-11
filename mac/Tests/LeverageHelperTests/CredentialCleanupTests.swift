@@ -208,13 +208,15 @@ struct CredentialCleanupTests {
             #expect(await eventually { windowPID(replacement) != nil })
         } else {
             // Same-provider sign-ins serialize so two interactive OAuth flows
-            // never collide on a localhost callback port: `fresh` waits for
-            // `old` until `forget(retired)` cancels `old`.
+            // never collide on a localhost callback port: `fresh` queues behind
+            // `old` (staying in `.running` without claiming a window opened)
+            // until `forget(retired)` cancels `old`.
             #expect(await eventually {
                 windowPID(retired) != nil
-                    && rig.progress(of: fresh.id).contains { $0.state == .waitingForSignIn }
+                    && runtime.checks.signInGate.waitingCount(for: .claude) == 1
             })
             #expect(windowPID(replacement) == nil)
+            #expect(!rig.progress(of: fresh.id).contains { $0.state == .waitingForSignIn })
         }
         let oldPID = windowPID(retired)
         let freshFolder = try #require(rig.folders.existing(for: replacement))

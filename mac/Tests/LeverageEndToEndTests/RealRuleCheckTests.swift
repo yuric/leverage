@@ -151,7 +151,7 @@ struct RealRuleCheckTests {
     @Test("an orchestrator the helper starts on a Gemini login checks a specific and a vague contract")
     func testThroughTheApp() async throws {
         let provider = try #require(RealRuleCheck.provider)
-        try #require(provider == .gemini, "only a Gemini login is added with no sign-in")
+        try #require(provider == .gemini, "--through-app is configured for Gemini only")
         let folder = try TestFolder("real-rule-check-app")
         let owner = try await EndToEnd.owner()
         try folder.record(secrets: [EndToEnd.ownerPassword, owner.transport.token ?? ""].filter { !$0.isEmpty })

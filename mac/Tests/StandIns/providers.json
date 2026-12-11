@@ -64,7 +64,10 @@
     "agy": {
       "harness": "agy",
       "provider": "gemini",
-      "account_variable": "HOME"
+      "account_variable": "HOME",
+      "account_set_environment": {
+        "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"
+      }
     },
     "claude": {
       "harness": "claude_code",

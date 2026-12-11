@@ -858,12 +858,24 @@ public struct HarnessTool: Equatable, Sendable {
     /// Variables every run of the tool is given with these values, such as
     /// one that turns the tool's own updater off; nil for none.
     public let setEnvironment: Evidenced<[String: String]>?
+    /// Variables added only when an isolated account folder is set (omitted on
+    /// `--version` and dev-login runs); nil for none.
+    public let accountSetEnvironment: Evidenced<[String: String]>?
+    /// Variable that relocates a per-account Unix domain socket under `TMPDIR`
+    /// when an isolated account folder is set; nil for none.
+    public let accountSocketVariable: Evidenced<String>?
+    /// Host-HOME-relative config/cache paths passed through when the account
+    /// folder overrides `HOME`; nil for none.
+    public let accountHomePassthrough: Evidenced<[String: String]>?
 
     public init(
         name: String, accountFolderVariable: Evidenced<String?>, version: Evidenced<[String]>,
         status: Evidenced<StatusCheck>, signIn: Evidenced<SignIn>, installer: Evidenced<Installer?>,
         environment: Evidenced<[String]>, extraSearchFolders: Evidenced<[String]>, keyVariable: Evidenced<String>? = nil,
-        setEnvironment: Evidenced<[String: String]>? = nil
+        setEnvironment: Evidenced<[String: String]>? = nil,
+        accountSetEnvironment: Evidenced<[String: String]>? = nil,
+        accountSocketVariable: Evidenced<String>? = nil,
+        accountHomePassthrough: Evidenced<[String: String]>? = nil
     ) {
         self.name = name
         self.accountFolderVariable = accountFolderVariable
@@ -875,6 +887,9 @@ public struct HarnessTool: Equatable, Sendable {
         self.extraSearchFolders = extraSearchFolders
         self.keyVariable = keyVariable
         self.setEnvironment = setEnvironment
+        self.accountSetEnvironment = accountSetEnvironment
+        self.accountSocketVariable = accountSocketVariable
+        self.accountHomePassthrough = accountHomePassthrough
     }
 }
 
@@ -1152,6 +1167,17 @@ def harness_swift(descriptor):
          else swift_evidenced("[" + ", ".join(f"{swift_string(name)}: {swift_string(value)}"
                                               for name, value in sorted(tool["set_environment"].items())) + "]",
                               descriptor, "tool.set_environment")),
+        ("accountSetEnvironment", "nil" if "account_set_environment" not in tool
+         else swift_evidenced("[" + ", ".join(f"{swift_string(name)}: {swift_string(value)}"
+                                              for name, value in sorted(tool["account_set_environment"].items())) + "]",
+                              descriptor, "tool.account_set_environment")),
+        ("accountSocketVariable", "nil" if "account_socket_variable" not in tool
+         else swift_evidenced(swift_string(tool["account_socket_variable"]), descriptor,
+                              "tool.account_socket_variable")),
+        ("accountHomePassthrough", "nil" if "account_home_passthrough" not in tool
+         else swift_evidenced("[" + ", ".join(f"{swift_string(name)}: {swift_string(value)}"
+                                              for name, value in sorted(tool["account_home_passthrough"].items())) + "]",
+                              descriptor, "tool.account_home_passthrough")),
     ]
     tool_text = "HarnessTool(" + ", ".join(f"{label}: {value}" for label, value in tool_fields) + ")"
     return swift_call("HarnessDescriptor", fields + [("tool", tool_text), key_hidden_swift(descriptor),
@@ -1234,8 +1260,11 @@ def stand_in_providers(descriptors):
         if tool is None:
             continue
         for login in harness["accepts"]["logins"]:
-            tools[tool["name"]] = {"harness": name, "provider": login,
-                                   "account_variable": tool["account_folder_variable"]}
+            entry = {"harness": name, "provider": login,
+                     "account_variable": tool["account_folder_variable"]}
+            if tool.get("account_set_environment"):
+                entry["account_set_environment"] = dict(sorted(tool["account_set_environment"].items()))
+            tools[tool["name"]] = entry
         # A harness that runs tokens has no login provider; its stand-in
         # checks the key variable the runner sets (FR-069).
         if tool.get("key_variable") and not harness["accepts"]["logins"]:

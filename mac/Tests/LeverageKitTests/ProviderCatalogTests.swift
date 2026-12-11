@@ -167,7 +167,9 @@ struct ProviderCatalogTests {
     func gemini() throws {
         let gemini = try entry("gemini")
         #expect(gemini.accountFolderVariable == Evidenced("HOME", .probe))
-        #expect(gemini.setEnvironment == ["AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"])
+        #expect(gemini.setEnvironment == [:])
+        #expect(gemini.accountSetEnvironment == ["AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"])
+        #expect(gemini.accountHomePassthrough["GIT_CONFIG_GLOBAL"] == ".gitconfig")
         #expect(gemini.environment == Evidenced([], .probe))
         #expect(gemini.status == Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help))
         #expect(gemini.signIn == Evidenced(
@@ -197,7 +199,8 @@ struct ProviderCatalogTests {
     @Test("Grok: isolated GROK_HOME folder, status from its text, signed binary installer")
     func grok() throws {
         let grok = try entry("grok")
-        #expect(grok.accountFolderVariable == Evidenced("GROK_HOME", .probe))
+        #expect(grok.accountFolderVariable == Evidenced("GROK_HOME", .documented))
+        #expect(grok.accountSocketVariable == "GROK_LEADER_SOCKET")
         #expect(grok.environment == Evidenced([], .unverified))
         #expect(grok.status == Evidenced(
             StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")),
@@ -251,30 +254,71 @@ struct ProviderCatalogTests {
             "CLAUDE_CONFIG_DIR": "/support/accounts/abc",
         ])
 
+        // Without an account folder (--version or dev-login), Gemini keeps the host
+        // HOME and omits the account-scoped file-token flag and config passthrough.
         let gemini = ProviderCatalog.toolEnvironment(
             for: try entry("gemini"), from: parent, toolFolder: "/Users/someone/.local/bin",
             accountFolder: nil, supportFolder: "/support")
-        #expect(Set(gemini.keys) == ["PATH", "HOME", "TMPDIR", "LANG", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"])
+        #expect(Set(gemini.keys) == ["PATH", "HOME", "TMPDIR", "LANG"])
         #expect(gemini["HOME"] == "/Users/someone")
-        #expect(gemini["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1")
+        #expect(gemini["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == nil)
+        #expect(gemini["GIT_CONFIG_GLOBAL"] == nil)
         #expect(gemini["PATH"] == "/Users/someone/.local/bin:/support/tools/gemini:/opt/homebrew/bin"
             + ":/usr/local/bin:/usr/bin:/bin")
 
-        // When Gemini runs for an account, HOME switches to the account folder
-        // while PATH still keeps the host HOME's tool search folders.
+        // When Gemini runs for an account, HOME switches to the account folder,
+        // file token storage is enabled, PATH keeps host HOME search folders, and
+        // host build-tool config/cache locations are passed through.
         let geminiAccount = ProviderCatalog.toolEnvironment(
             for: try entry("gemini"), from: parent, toolFolder: "/Users/someone/.local/bin",
             accountFolder: "/support/accounts/gem-1", supportFolder: "/support")
         #expect(geminiAccount["HOME"] == "/support/accounts/gem-1")
         #expect(geminiAccount["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1")
+        #expect(geminiAccount["GIT_CONFIG_GLOBAL"] == "/Users/someone/.gitconfig")
+        #expect(geminiAccount["DOCKER_CONFIG"] == "/Users/someone/.docker")
+        #expect(geminiAccount["GH_CONFIG_DIR"] == "/Users/someone/.config/gh")
+        #expect(geminiAccount["NPM_CONFIG_USERCONFIG"] == "/Users/someone/.npmrc")
+        #expect(geminiAccount["CARGO_HOME"] == "/Users/someone/.cargo")
+        #expect(geminiAccount["RUSTUP_HOME"] == "/Users/someone/.rustup")
+        #expect(geminiAccount["GOPATH"] == "/Users/someone/go")
+        #expect(geminiAccount["XDG_CACHE_HOME"] == "/Users/someone/.cache")
         #expect(geminiAccount["PATH"] == gemini["PATH"])
 
-        let grokAccount = ProviderCatalog.toolEnvironment(
+        // Without an account folder, Grok keeps updater suppression but sets no leader socket.
+        let grokNoAccount = ProviderCatalog.toolEnvironment(
             for: try entry("grok"), from: parent, toolFolder: "/Users/someone/.grok/bin",
-            accountFolder: "/support/accounts/grok-1", supportFolder: "/support")
-        #expect(grokAccount["GROK_HOME"] == "/support/accounts/grok-1")
-        #expect(grokAccount["HOME"] == "/Users/someone")
-        #expect(grokAccount["GROK_DISABLE_AUTOUPDATER"] == "1")
+            accountFolder: nil, supportFolder: "/support")
+        #expect(grokNoAccount["GROK_DISABLE_AUTOUPDATER"] == "1")
+        #expect(grokNoAccount["GROK_HOME"] == nil)
+        #expect(grokNoAccount["GROK_LEADER_SOCKET"] == nil)
+
+        // With an account folder, Grok isolates GROK_HOME and relocates leader.sock
+        // to a short per-account path under TMPDIR within macOS's 103-byte sun_path limit.
+        let longGrok1 = "/Users/someone-made-up/Library/Application Support/Leverage Managed Candidate/accounts/11111111-2222-4333-8444-555555555555"
+        let longGrok2 = "/Users/someone-made-up/Library/Application Support/Leverage Managed Candidate/accounts/66666666-7777-4888-8999-aaaaaaaaaaaa"
+        let macParent = parent.merging(["TMPDIR": "/var/folders/dc/_fls_b7j0_x38l_wqgpmg2gh0000gn/T/"], uniquingKeysWith: { _, new in new })
+        let grokAccount1 = ProviderCatalog.toolEnvironment(
+            for: try entry("grok"), from: macParent, toolFolder: "/Users/someone/.grok/bin",
+            accountFolder: longGrok1, supportFolder: "/support")
+        let grokAccount2 = ProviderCatalog.toolEnvironment(
+            for: try entry("grok"), from: macParent, toolFolder: "/Users/someone/.grok/bin",
+            accountFolder: longGrok2, supportFolder: "/support")
+        #expect(grokAccount1["GROK_HOME"] == longGrok1)
+        #expect(grokAccount1["HOME"] == "/Users/someone")
+        #expect(grokAccount1["GROK_DISABLE_AUTOUPDATER"] == "1")
+        let sock1 = try #require(grokAccount1["GROK_LEADER_SOCKET"])
+        let sock2 = try #require(grokAccount2["GROK_LEADER_SOCKET"])
+        #expect(sock1.hasPrefix("/var/folders/dc/_fls_b7j0_x38l_wqgpmg2gh0000gn/T/lvg-"))
+        #expect(sock1.hasSuffix(".sock"))
+        #expect(sock1.utf8.count <= 103)
+        #expect(sock2.utf8.count <= 103)
+        #expect(sock1 != sock2)
+
+        // Overlong TMPDIR falls back to /tmp so sun_path never overflows.
+        let overlongTmp = "/" + String(repeating: "x", count: 95)
+        let fallbackSock = ProviderCatalog.accountSocketPath(for: longGrok1, tmpDir: overlongTmp)
+        #expect(fallbackSock.hasPrefix("/tmp/lvg-"))
+        #expect(fallbackSock.utf8.count <= 103)
 
         let sshParent = parent.merging(
             ["SSH_CONNECTION": "1 2 3 4", "SSH_CLIENT": "1 2 3", "SSH_TTY": "/dev/ttys001"],

@@ -147,6 +147,20 @@ struct AddCredentialModelTests {
         #expect(model.additionalLoginHint == nil)
     }
 
+    @Test("Step 2 browser-switch reminder also shows when a provider has an unfinished pending login (L5)")
+    func additionalLoginHintIncludesPendingLogins() async {
+        let pending = PendingLogin(
+            id: UUID(), provider: .codex, name: "Pending Codex", helperRequestID: nil, state: .waitingForSignIn)
+        let api = owner(existing: [], answers: [passing()])
+        api.script { $0.credentials = { CredentialsList(credentials: [], pendingLogins: [pending], asOfSeq: 1) } }
+        let model = makeModel(api)
+        await model.load()
+
+        model.pick(.codex)
+        #expect(model.additionalLoginHint
+            == "You already have a Codex login. Make sure your browser is signed in to the account you want to add.")
+    }
+
     @Test("a Claude, Codex, Gemini, or Grok login can be added again")
     func manyLoginsOfAnyProvider() async {
         let model = makeModel(owner(existing: Fixtures.credentials().credentials, answers: [passing()]))

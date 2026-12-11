@@ -365,6 +365,11 @@ enum EvalRun {
         /// The stand-ins' `bin/`; nil on the real path.
         let toolDir: String?
 
+        init(suite: Suite, toolDir: String?) {
+            self.suite = suite
+            self.toolDir = toolDir
+        }
+
         init(environment: [String: String]) throws {
             func value(_ name: String) -> String? {
                 environment[name].flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }

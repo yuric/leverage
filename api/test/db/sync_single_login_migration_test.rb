@@ -6,8 +6,8 @@ require_relative "../../db/migrate/20261210160000_sync_single_login_from_provide
 
 # FR-064: when existing providers switch single_login from true to false (as
 # Gemini and Grok did once each gained an isolated settings folder), this
-# migration syncs existing credential rows from the descriptors so workspaces
-# can add additional logins, while refusing duplicates if any descriptor sets
+# migration syncs existing credential rows to match the current descriptors for
+# data hygiene, while refusing duplicates if any descriptor sets
 # single_login: true.
 class SyncSingleLoginMigrationTest < ActiveSupport::TestCase
   include DbRows
@@ -17,7 +17,7 @@ class SyncSingleLoginMigrationTest < ActiveSupport::TestCase
     FileUtils.remove_entry(@contract) if @contract
   end
 
-  test "it clears stale single_login flags on existing Gemini and Grok rows so more logins can be added" do
+  test "it clears stale single_login flags on existing Gemini and Grok rows to match current descriptors" do
     grok = credential(provider: "grok", single_login: true)
     gemini = credential(provider: "gemini", single_login: true)
     codex = credential(provider: "codex", single_login: false)
@@ -30,9 +30,12 @@ class SyncSingleLoginMigrationTest < ActiveSupport::TestCase
     assert_equal false, flags.fetch(gemini)
     assert_equal false, flags.fetch(codex)
     assert_equal false, flags.fetch(token)
+  end
 
-    assert_accepted { credential(provider: "grok") }
-    assert_accepted { credential(provider: "gemini") }
+  test "down raises IrreversibleMigration because prior descriptor flags are not stored" do
+    assert_raises(ActiveRecord::IrreversibleMigration) do
+      ActiveRecord::Migration.suppress_messages { SyncSingleLoginFromProviderDescriptors.new.migrate(:down) }
+    end
   end
 
   test "it sets single_login true when a descriptor enables it and refuses duplicates without changing rows" do

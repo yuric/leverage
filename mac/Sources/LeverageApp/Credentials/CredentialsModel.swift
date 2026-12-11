@@ -151,6 +151,42 @@ final class CredentialsModel {
         return CredentialsCopy.waitingSignIn.text
     }
 
+    /// Reminder shown during Sign in again when the provider has more than one
+    /// login in the workspace so the owner switches browser accounts first.
+    func signInAccountSwitchHint(for id: UUID) -> String? {
+        guard signingIn.contains(id), let row = rows.first(where: { $0.id == id }), row.kind == .login else {
+            return nil
+        }
+        let loginCount = rows.filter { $0.kind == .login && $0.provider == row.provider }.count
+            + pendingLogins.filter { $0.provider == row.provider }.count
+        guard loginCount > 1 else { return nil }
+        return CredentialsCopy.switchBrowserAccountReauth.filled(["provider": row.providerName, "name": row.name])
+    }
+
+    /// Calm warning when two logins of the same provider report the same
+    /// account email (meaning they share one upstream account and limit).
+    func duplicateEmailWarning(for id: UUID) -> String? {
+        guard let row = rows.first(where: { $0.id == id }),
+              row.kind == .login,
+              let email = normalizedEmail(row.accountEmail) else {
+            return nil
+        }
+        let hasDuplicate = rows.contains { other in
+            other.id != row.id
+                && other.kind == .login
+                && other.provider == row.provider
+                && normalizedEmail(other.accountEmail) == email
+        }
+        guard hasDuplicate else { return nil }
+        return CredentialsCopy.duplicateAccountEmail.filled(["provider": row.providerName])
+    }
+
+    private func normalizedEmail(_ email: String?) -> String? {
+        guard let trimmed = email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
     func failure(for id: UUID) -> String? { failures[id] ?? refreshFailures[id]?.line }
 
     func failureDetail(for id: UUID) -> String? { failureDetails[id] }

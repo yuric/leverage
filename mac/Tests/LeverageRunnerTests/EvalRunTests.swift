@@ -413,6 +413,23 @@ struct EvalRunTests {
         #expect(try setup.results().map { Self.string($0["verdict"]) } == ["passed"])
     }
 
+    @Test("Gemini dev-login eval without --account-folder keeps host HOME and omits file-token flag")
+    func geminiDevLoginOmitsAccountScopedEnv() throws {
+        let setup = try Setup(cases: 1, signIn: [])
+        let evalEnv = EvalRun.toolEnvironment(
+            setup.environment(["LEVERAGE_DEV_TOOL_LOGIN": "1"]),
+            provider: .gemini,
+            tool: setup.tools.tool("agy").path,
+            source: .init(suite: .specificDetails, toolDir: nil),
+            accountFolder: nil)
+        let config = try RunConfiguration(environment: evalEnv, defaultTimeout: EvalRun.toolRunSeconds)
+        let tool = try #require(config.tool)
+        #expect(tool.accountFolder == nil)
+        #expect(tool.toolEnvironment["HOME"] == setup.folder.url.path)
+        #expect(tool.toolEnvironment["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == nil)
+        #expect(tool.toolEnvironment["GIT_CONFIG_GLOBAL"] == nil)
+    }
+
     @Test("--account-folder reaches the tool as its account-folder variable, and nothing else of the parent's does",
           arguments: ["claude", "codex", "gemini", "grok"])
     func accountFolder(provider: String) async throws {

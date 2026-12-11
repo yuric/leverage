@@ -196,48 +196,52 @@ struct AddCredentialForm: View {
     // MARK: the checks
 
     private var checkStep: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(model.checks) { line in
-                HStack(spacing: 8) {
-                    CheckMark(state: line.state)
-                    Text(verbatim: line.text)
-                        .font(.system(size: Tokens.FontSize.body))
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityValue(Text(verbatim: stateWord(line.state)))
-            }
-            if let note = model.signInNote {
-                aside(note)
-                if let hint = model.additionalLoginHint {
-                    aside(hint)
-                }
-            }
-            if model.showsSignInCodeInput {
-                SignInCodeEntryView(
-                    code: $model.signInCodeInput,
-                    canSubmit: model.canSubmitSignInCode,
-                    error: model.signInCodeFailure,
-                    onSubmit: { Task { await model.submitSignInCode() } },
-                    onDisappearDiscard: { model.discardSignInCodeInput() }
-                )
-            }
-            if let ask = model.installAsk {
-                VStack(alignment: .leading, spacing: 8) {
-                    aside(ask.text)
-                    CredentialInstallActions(model: model, ask: ask, pasteboard: pasteboard) {
-                        Task { await model.install() }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(model.checks) { line in
+                    HStack(spacing: 8) {
+                        CheckMark(state: line.state)
+                        Text(verbatim: line.text)
+                            .font(.system(size: Tokens.FontSize.body))
                     }
-                    if let line = model.installFailure {
-                        problem(line)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue(Text(verbatim: stateWord(line.state)))
+                }
+                if let note = model.signInNote {
+                    aside(note)
+                    if let hint = model.additionalLoginHint {
+                        aside(hint)
                     }
                 }
-            }
-            if let line = model.failure {
-                problem(line)
-                if let detail = model.failureDetail {
-                    FailureDetailsDisclosure(detail: detail)
+                if model.showsSignInCodeInput {
+                    SignInCodeEntryView(
+                        code: $model.signInCodeInput,
+                        canSubmit: model.canSubmitSignInCode,
+                        error: model.signInCodeFailure,
+                        onSubmit: { Task { await model.submitSignInCode() } },
+                        onDisappearDiscard: { model.discardSignInCodeInput() }
+                    )
+                }
+                if let ask = model.installAsk {
+                    VStack(alignment: .leading, spacing: 8) {
+                        aside(ask.text)
+                        CredentialInstallActions(model: model, ask: ask, pasteboard: pasteboard) {
+                            Task { await model.install() }
+                        }
+                        if let line = model.installFailure {
+                            problem(line)
+                        }
+                    }
+                }
+                if let line = model.failure {
+                    problem(line)
+                    if let detail = model.failureDetail {
+                        FailureDetailsDisclosure(detail: detail)
+                    }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 2)
         }
     }
 

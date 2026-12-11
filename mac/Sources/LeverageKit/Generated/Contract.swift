@@ -1761,7 +1761,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canDisableFileAndShellTools: false,
                 allowsBestEffortIsolation: true,
                 hasImageTool: true,
-                tool: HarnessTool(name: "agy", accountFolderVariable: Evidenced("HOME", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help), signIn: Evidenced(SignIn(arguments: ["acp"], opensBrowserItself: .yes, readsFromTerminal: .no, acpAuthMethods: ["oauth-personal", "oauth-business"]), .probe), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://antigravity.google/cli/install.sh")!, allowedHosts: ["antigravity.google"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil, setEnvironment: Evidenced(["AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"], .probe)),
+                tool: HarnessTool(name: "agy", accountFolderVariable: Evidenced("HOME", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help), signIn: Evidenced(SignIn(arguments: ["acp"], opensBrowserItself: .yes, readsFromTerminal: .no, acpAuthMethods: ["oauth-personal", "oauth-business"]), .probe), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://antigravity.google/cli/install.sh")!, allowedHosts: ["antigravity.google"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil, setEnvironment: nil, accountSetEnvironment: Evidenced(["AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"], .probe), accountSocketVariable: nil, accountHomePassthrough: Evidenced(["CARGO_HOME": ".cargo", "DOCKER_CONFIG": ".docker", "GH_CONFIG_DIR": ".config/gh", "GIT_CONFIG_GLOBAL": ".gitconfig", "GOPATH": "go", "NPM_CONFIG_USERCONFIG": ".npmrc", "RUSTUP_HOME": ".rustup", "XDG_CACHE_HOME": ".cache"], .prd)),
                 keyHiddenFromCommands: nil,
                 subagents: SubagentFacts(usageRead: Evidenced(.unknown, .unverified), usageReadVersion: nil, off: Evidenced(.noneKnown, .unverified), offVersion: nil))
         case .claudeCode: return HarnessDescriptor(
@@ -1776,7 +1776,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canDisableFileAndShellTools: false,
                 allowsBestEffortIsolation: true,
                 hasImageTool: false,
-                tool: HarnessTool(name: "claude", accountFolderVariable: Evidenced("CLAUDE_CONFIG_DIR", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["auth", "status"], reading: .jsonField("loggedIn")), .probe), signIn: Evidenced(SignIn(arguments: ["auth", "login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://claude.ai/install.sh")!, allowedHosts: ["claude.ai", "downloads.claude.ai"]), .documented), environment: Evidenced(["USER"], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil, setEnvironment: nil),
+                tool: HarnessTool(name: "claude", accountFolderVariable: Evidenced("CLAUDE_CONFIG_DIR", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["auth", "status"], reading: .jsonField("loggedIn")), .probe), signIn: Evidenced(SignIn(arguments: ["auth", "login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://claude.ai/install.sh")!, allowedHosts: ["claude.ai", "downloads.claude.ai"]), .documented), environment: Evidenced(["USER"], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil, setEnvironment: nil, accountSetEnvironment: nil, accountSocketVariable: nil, accountHomePassthrough: nil),
                 keyHiddenFromCommands: nil,
                 subagents: SubagentFacts(usageRead: Evidenced(.unknown, .unverified), usageReadVersion: nil, off: Evidenced(.noneKnown, .unverified), offVersion: nil))
         case .codex: return HarnessDescriptor(
@@ -1791,7 +1791,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canDisableFileAndShellTools: false,
                 allowsBestEffortIsolation: true,
                 hasImageTool: true,
-                tool: HarnessTool(name: "codex", accountFolderVariable: Evidenced("CODEX_HOME", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["login", "status"], reading: .signedOutText("Not logged in")), .probe), signIn: Evidenced(SignIn(arguments: ["login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/sh"), url: URL(string: "https://chatgpt.com/codex/install.sh")!, allowedHosts: ["chatgpt.com", "releases.openai.com"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil, setEnvironment: nil),
+                tool: HarnessTool(name: "codex", accountFolderVariable: Evidenced("CODEX_HOME", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["login", "status"], reading: .signedOutText("Not logged in")), .probe), signIn: Evidenced(SignIn(arguments: ["login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/sh"), url: URL(string: "https://chatgpt.com/codex/install.sh")!, allowedHosts: ["chatgpt.com", "releases.openai.com"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil, setEnvironment: nil, accountSetEnvironment: nil, accountSocketVariable: nil, accountHomePassthrough: nil),
                 keyHiddenFromCommands: nil,
                 subagents: SubagentFacts(usageRead: Evidenced(.unknown, .unverified), usageReadVersion: nil, off: Evidenced(.noneKnown, .unverified), offVersion: nil))
         case .grok: return HarnessDescriptor(
@@ -1806,7 +1806,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canDisableFileAndShellTools: false,
                 allowsBestEffortIsolation: true,
                 hasImageTool: false,
-                tool: HarnessTool(name: "grok", accountFolderVariable: Evidenced("GROK_HOME", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")), .probe), signIn: Evidenced(SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .binary(binaryURL: "https://x.ai/cli/grok-{version}-macos-aarch64", installFolder: ".grok/bin", signingTeam: "5Y6N3AJ54S", manualScript: URL(string: "https://x.ai/cli/install.sh")!), url: URL(string: "https://x.ai/cli/stable")!, allowedHosts: ["x.ai"]), .documented), environment: Evidenced([], .unverified), extraSearchFolders: Evidenced([".grok/bin"], .documented), keyVariable: nil, setEnvironment: Evidenced(["GROK_DISABLE_AUTOUPDATER": "1"], .documented)),
+                tool: HarnessTool(name: "grok", accountFolderVariable: Evidenced("GROK_HOME", .documented), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")), .probe), signIn: Evidenced(SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .binary(binaryURL: "https://x.ai/cli/grok-{version}-macos-aarch64", installFolder: ".grok/bin", signingTeam: "5Y6N3AJ54S", manualScript: URL(string: "https://x.ai/cli/install.sh")!), url: URL(string: "https://x.ai/cli/stable")!, allowedHosts: ["x.ai"]), .documented), environment: Evidenced([], .unverified), extraSearchFolders: Evidenced([".grok/bin"], .documented), keyVariable: nil, setEnvironment: Evidenced(["GROK_DISABLE_AUTOUPDATER": "1"], .documented), accountSetEnvironment: nil, accountSocketVariable: Evidenced("GROK_LEADER_SOCKET", .probe), accountHomePassthrough: nil),
                 keyHiddenFromCommands: nil,
                 subagents: SubagentFacts(usageRead: Evidenced(.no, .documented), usageReadVersion: nil, off: Evidenced(.noneKnown, .unverified), offVersion: nil))
         case .opencode: return HarnessDescriptor(
@@ -1821,7 +1821,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canDisableFileAndShellTools: false,
                 allowsBestEffortIsolation: true,
                 hasImageTool: false,
-                tool: HarnessTool(name: "opencode", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .unverified), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .unverified), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .no, readsFromTerminal: .no), .documented), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://opencode.ai/v2/install")!, allowedHosts: ["opencode.ai", "registry.npmjs.org"]), .documented), environment: Evidenced(["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_CONTENT", "OPENCODE_DB", "OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_AUTOUPDATE"], .unverified), extraSearchFolders: Evidenced([".opencode/bin"], .unverified), keyVariable: Evidenced("LEVERAGE_OPENCODE_API_KEY", .unverified), setEnvironment: nil),
+                tool: HarnessTool(name: "opencode", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .unverified), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .unverified), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .no, readsFromTerminal: .no), .documented), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://opencode.ai/v2/install")!, allowedHosts: ["opencode.ai", "registry.npmjs.org"]), .documented), environment: Evidenced(["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_CONTENT", "OPENCODE_DB", "OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_AUTOUPDATE"], .unverified), extraSearchFolders: Evidenced([".opencode/bin"], .unverified), keyVariable: Evidenced("LEVERAGE_OPENCODE_API_KEY", .unverified), setEnvironment: nil, accountSetEnvironment: nil, accountSocketVariable: nil, accountHomePassthrough: nil),
                 keyHiddenFromCommands: Evidenced(false, .unverified),
                 subagents: SubagentFacts(usageRead: Evidenced(.unknown, .unverified), usageReadVersion: nil, off: Evidenced(.buildAgentDenyRule, .documented), offVersion: "2.4.3"))
         }
@@ -1925,12 +1925,24 @@ public struct HarnessTool: Equatable, Sendable {
     /// Variables every run of the tool is given with these values, such as
     /// one that turns the tool's own updater off; nil for none.
     public let setEnvironment: Evidenced<[String: String]>?
+    /// Variables added only when an isolated account folder is set (omitted on
+    /// `--version` and dev-login runs); nil for none.
+    public let accountSetEnvironment: Evidenced<[String: String]>?
+    /// Variable that relocates a per-account Unix domain socket under `TMPDIR`
+    /// when an isolated account folder is set; nil for none.
+    public let accountSocketVariable: Evidenced<String>?
+    /// Host-HOME-relative config/cache paths passed through when the account
+    /// folder overrides `HOME`; nil for none.
+    public let accountHomePassthrough: Evidenced<[String: String]>?
 
     public init(
         name: String, accountFolderVariable: Evidenced<String?>, version: Evidenced<[String]>,
         status: Evidenced<StatusCheck>, signIn: Evidenced<SignIn>, installer: Evidenced<Installer?>,
         environment: Evidenced<[String]>, extraSearchFolders: Evidenced<[String]>, keyVariable: Evidenced<String>? = nil,
-        setEnvironment: Evidenced<[String: String]>? = nil
+        setEnvironment: Evidenced<[String: String]>? = nil,
+        accountSetEnvironment: Evidenced<[String: String]>? = nil,
+        accountSocketVariable: Evidenced<String>? = nil,
+        accountHomePassthrough: Evidenced<[String: String]>? = nil
     ) {
         self.name = name
         self.accountFolderVariable = accountFolderVariable
@@ -1942,6 +1954,9 @@ public struct HarnessTool: Equatable, Sendable {
         self.extraSearchFolders = extraSearchFolders
         self.keyVariable = keyVariable
         self.setEnvironment = setEnvironment
+        self.accountSetEnvironment = accountSetEnvironment
+        self.accountSocketVariable = accountSocketVariable
+        self.accountHomePassthrough = accountHomePassthrough
     }
 }
 

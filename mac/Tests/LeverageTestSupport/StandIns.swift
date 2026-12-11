@@ -251,9 +251,9 @@ public struct StandInScenario: Encodable, Sendable {
     public struct Directive: Encodable, Sendable {
         /// The tool's program: `claude`, `codex`, `agy` or `grok`.
         public var tool: String
-        /// The account folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) the
-        /// directive applies to; nil for `agy` and `grok`, which have one
-        /// sign-in for the Mac, or for a run with no folder.
+        /// The account folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `HOME` for
+        /// `agy`, `GROK_HOME`) the directive applies to; nil for a run with no
+        /// isolated account folder (such as dev login).
         public var account: String?
         /// The first work prompt of the account it applies to, 1 first.
         public var onPrompt: Int

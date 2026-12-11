@@ -136,8 +136,8 @@ struct GrokTranslation: IsolatedHarnessTranslation {
     /// or `!`. Any other failure — a 401 from an MCP server, another program's
     /// "You are not authenticated" inside a longer message, or a phrase like
     /// "You are not authenticated with GitHub" — is a plain failure, after which
-    /// the sign-in probe (`grok models`) decides: with one Grok login per Mac a
-    /// wrong sign-out would stop all Grok work.
+    /// the sign-in probe (`grok models`) decides: a wrong sign-out would disrupt
+    /// work running on that Grok login unnecessarily.
     static let signedOutStart = "you are not authenticated"
 
     func outcome(of evidence: RunEvidence, at now: Date) -> RunOutcome {
