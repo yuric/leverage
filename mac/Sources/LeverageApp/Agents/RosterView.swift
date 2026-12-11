@@ -42,9 +42,13 @@ struct RosterView: View {
                 context.navigator.presentAddCredential()
             }
         }) {
+            let existingNames = floor.floor.map {
+                $0.cards.map(\.seat.name) + $0.disabledSeats.map(\.name)
+            } ?? []
             ConnectAgentSheet(
                 boardReadOffered: model.boardReadOffered,
                 agentActionsEnabled: model.agentActionsEnabled == true,
+                existingAgentNames: existingNames,
                 connected: {},
                 finish: { isConnecting = false },
                 addLogin: {
