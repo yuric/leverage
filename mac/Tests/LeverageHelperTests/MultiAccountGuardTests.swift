@@ -260,7 +260,7 @@ struct MultiAccountGuardTests {
         timings.readQueueLimit = Patience.scaled(.seconds(10))
         let sleepDuration = Patience.scaled(.milliseconds(300))
         let read = UsageRead(
-            api: rig.api, settings: rig.settings, timings: timings, http: ProviderHTTP(), vault: MemoryTokenVault(),
+            api: rig.api, settings: rig.settings, timings: timings, http: try Self.stubHTTP(), vault: MemoryTokenVault(),
             log: quietLog,
             readers: { _ in SlowCountingReader(active: active, peak: peak, duration: sleepDuration) },
             testedVersions: { _ in [version] },
@@ -387,7 +387,7 @@ struct MultiAccountGuardTests {
             adaptiveLimit: UsageRead.adaptiveConcurrencyLimit(
                 base: 4, readLimit: scaledRead, targetDrainWindow: scaledTarget, maxCap: 20))
         let read = UsageRead(
-            api: rig.api, settings: rig.settings, timings: timings, http: ProviderHTTP(), vault: MemoryTokenVault(),
+            api: rig.api, settings: rig.settings, timings: timings, http: try Self.stubHTTP(), vault: MemoryTokenVault(),
             log: quietLog,
             readers: { _ in SlowCountingReader(active: active, peak: peak, duration: Patience.scaled(.milliseconds(100))) },
             testedVersions: { _ in [version] },
@@ -414,7 +414,7 @@ struct MultiAccountGuardTests {
         let smallPeak = Locked(0)
         let smallActive = Locked(0)
         let smallRead = UsageRead(
-            api: rig.api, settings: rig.settings, timings: timings, http: ProviderHTTP(), vault: MemoryTokenVault(),
+            api: rig.api, settings: rig.settings, timings: timings, http: try Self.stubHTTP(), vault: MemoryTokenVault(),
             log: quietLog,
             readers: { _ in SlowCountingReader(active: smallActive, peak: smallPeak, duration: Patience.scaled(.milliseconds(80))) },
             testedVersions: { _ in [version] },
@@ -443,7 +443,7 @@ struct MultiAccountGuardTests {
         var timings = fastTimings
         timings.readQueueLimit = Patience.scaled(.milliseconds(60))
         let read = UsageRead(
-            api: rig.api, settings: rig.settings, timings: timings, http: ProviderHTTP(), vault: MemoryTokenVault(),
+            api: rig.api, settings: rig.settings, timings: timings, http: try Self.stubHTTP(), vault: MemoryTokenVault(),
             log: quietLog,
             readers: { _ in
                 FlaggingReader { readerCalled.update { $0 = true } }
@@ -552,7 +552,7 @@ struct MultiAccountGuardTests {
         var readTimings = fastTimings
         readTimings.readLimit = Patience.scaled(.seconds(30))
         let read = UsageRead(
-            api: rig.api, settings: rig.settings, timings: readTimings, http: ProviderHTTP(), vault: MemoryTokenVault(),
+            api: rig.api, settings: rig.settings, timings: readTimings, http: try Self.stubHTTP(), vault: MemoryTokenVault(),
             log: quietLog, testedVersions: { _ in [provider == .grok ? "1.0.106" : "1.5.27"] })
         let readResult = await read.run(helperRequest(
             .readUsage, credential: credential, params: .init(provider: provider, credentialKind: .login)))
@@ -565,6 +565,13 @@ struct MultiAccountGuardTests {
         #expect(signedInAgain.outcome == .finished)
         let created = try #require(rig.folders.existing(for: credential))
         #expect(rig.tools.isSignedIn(toolName, accountFolder: created))
+    }
+
+    private static func stubHTTP() throws -> ProviderHTTP {
+        try ProviderHTTP(
+            executableURL: URL(fileURLWithPath: "/test/LeverageHelper"),
+            environment: [:],
+            standIn: ProviderHTTP.StandIn { _ in .reply(finishes: false) })
     }
 
     private struct SlowCountingReader: UsageReader {
