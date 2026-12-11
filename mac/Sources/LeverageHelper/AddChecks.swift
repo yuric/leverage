@@ -40,11 +40,17 @@ struct AddChecks: Sendable {
     var tokens: TokenChecks? = nil
     var pendingSignInCodes: PendingSignInCodes? = nil
     var openSignInURL: SignInWindow.OpenURL? = nil
+    static let defaultMaxConcurrentVerifies = 8
+
     var facts = AccountFacts()
     var signInGate = ProviderSignInGate()
     var verifyGate = ConcurrencyGate(
-        limit: UsageRead.defaultMaxConcurrentReads,
-        adaptiveLimit: UsageRead.adaptiveConcurrencyLimit())
+        limit: AddChecks.defaultMaxConcurrentVerifies,
+        adaptiveLimit: UsageRead.adaptiveConcurrencyLimit(
+            base: AddChecks.defaultMaxConcurrentVerifies,
+            readLimit: .seconds(30),
+            targetDrainWindow: .seconds(120),
+            maxCap: 20))
 
     var locator: ToolLocator { ToolLocator(settings: settings, timings: timings) }
     var folders: AccountFolders { AccountFolders(supportFolder: settings.supportFolder) }

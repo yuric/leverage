@@ -18,12 +18,14 @@ final class ConcurrencyGate: @unchecked Sendable {
     private let limit: Int
     private let adaptiveLimit: (@Sendable (Int) -> Int)?
     private var active = 0
+    private var highWaterLimit: Int
     private var waiters: [Waiter] = []
 
     init(limit: Int, adaptiveLimit: (@Sendable (Int) -> Int)? = nil) {
         precondition(limit >= 1, "ConcurrencyGate limit must be at least 1")
         self.limit = limit
         self.adaptiveLimit = adaptiveLimit
+        self.highWaterLimit = limit
     }
 
     /// Number of callers currently queued behind this gate (used by tests to
@@ -32,9 +34,15 @@ final class ConcurrencyGate: @unchecked Sendable {
         lock.withLock { waiters.count }
     }
 
-    private func effectiveLimit(inFlight: Int) -> Int {
+    /// Effective concurrency cap for `inFlight` callers. When adaptive scaling
+    /// is enabled, retains a sticky high-water mark while any work or waiter
+    /// remains in flight so the tail of a large burst never shrinks back to the
+    /// baseline cap and misses its queue deadline (resets once completely idle).
+    private func effectiveLimitLocked(inFlight: Int) -> Int {
         guard let adaptiveLimit else { return limit }
-        return max(1, adaptiveLimit(inFlight))
+        let computed = max(limit, adaptiveLimit(inFlight))
+        highWaterLimit = max(highWaterLimit, computed)
+        return highWaterLimit
     }
 
     /// Runs `body` while holding one permit, returning `nil` without running
@@ -54,6 +62,18 @@ final class ConcurrencyGate: @unchecked Sendable {
     func acquire(until deadline: ContinuousClock.Instant? = nil) async -> Bool {
         if Task.isCancelled { return false }
         if let deadline, ContinuousClock.now >= deadline { return false }
+        // Fast path: acquire immediately without creating a continuation or
+        // deadline timer task when capacity is already available.
+        let acquiredImmediately: Bool = lock.withLock {
+            let target = effectiveLimitLocked(inFlight: active + waiters.count + 1)
+            if active < target, waiters.isEmpty {
+                active += 1
+                return true
+            }
+            return false
+        }
+        if acquiredImmediately { return true }
+
         let waiter = Waiter()
         let timer: Task<Void, Never>? = deadline.map { cutoff in
             Task { [weak self] in
@@ -69,7 +89,7 @@ final class ConcurrencyGate: @unchecked Sendable {
                         waiter.settled = true
                         return (false, [])
                     }
-                    let target = effectiveLimit(inFlight: active + waiters.count + 1)
+                    let target = effectiveLimitLocked(inFlight: active + waiters.count + 1)
                     if active < target, waiters.isEmpty {
                         active += 1
                         waiter.settled = true
@@ -77,8 +97,9 @@ final class ConcurrencyGate: @unchecked Sendable {
                     }
                     waiter.continuation = continuation
                     waiters.append(waiter)
-                    // If adaptive scaling increased the limit because of the new
-                    // queue depth, wake oldest waiters up to the new cap.
+                    // If adaptive scaling increased the sticky high-water limit
+                    // because of the new queue depth, wake oldest waiters up to
+                    // the new cap.
                     var woken: [CheckedContinuation<Bool, Never>] = []
                     while active < target, !waiters.isEmpty {
                         let candidate = waiters.removeFirst()
@@ -120,22 +141,23 @@ final class ConcurrencyGate: @unchecked Sendable {
     }
 
     /// Releases one held permit, handing it directly to the oldest waiting
-    /// task if any and within the current effective concurrency limit.
+    /// task if any, and resetting the sticky adaptive high-water mark once the
+    /// gate drains completely idle.
     func release() {
         let next: CheckedContinuation<Bool, Never>? = lock.withLock {
             assert(active > 0, "ConcurrencyGate.release() called with no active permit")
-            let target = effectiveLimit(inFlight: max(0, active - 1) + waiters.count)
-            if active <= target {
-                while !waiters.isEmpty {
-                    let candidate = waiters.removeFirst()
-                    if !candidate.settled, let continuation = candidate.continuation {
-                        candidate.settled = true
-                        candidate.continuation = nil
-                        return continuation
-                    }
+            while !waiters.isEmpty {
+                let candidate = waiters.removeFirst()
+                if !candidate.settled, let continuation = candidate.continuation {
+                    candidate.settled = true
+                    candidate.continuation = nil
+                    return continuation
                 }
             }
             active = max(0, active - 1)
+            if active == 0, waiters.isEmpty {
+                highWaterLimit = limit
+            }
             return nil
         }
         next?.resume(returning: true)

@@ -464,13 +464,16 @@ public enum ProviderCatalog {
 
     /// A deterministic, short per-account Unix domain socket path that always
     /// fits within macOS's 104-byte `sockaddr_un.sun_path` limit (103 bytes +
-    /// NUL), preferring the user's private `TMPDIR` when it leaves room.
+    /// NUL), preferring the user's private `TMPDIR` (or macOS's per-user
+    /// `NSTemporaryDirectory()`) when it leaves room.
     public static func accountSocketPath(for accountFolder: String, tmpDir: String?) -> String {
         let hash = fnv1a64Hex(accountFolder)
         let filename = "lvg-\(hash).sock" // 25 bytes
         // macOS sun_path max is 103 UTF-8 bytes excluding NUL.
         let maxSunPath = 103
-        if let raw = tmpDir?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+        for candidateBase in [tmpDir, NSTemporaryDirectory()] {
+            guard let raw = candidateBase?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty else { continue }
             let trimmed = raw.count > 1 ? raw.replacingOccurrences(of: "/+$", with: "", options: .regularExpression) : raw
             let candidate = trimmed == "/" ? "/\(filename)" : "\(trimmed)/\(filename)"
             if candidate.utf8.count <= maxSunPath {

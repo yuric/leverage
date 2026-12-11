@@ -159,6 +159,12 @@ struct AddCredentialModelTests {
         model.pick(.codex)
         #expect(model.additionalLoginHint
             == "You already have a Codex login. Make sure your browser is signed in to the account you want to add.")
+
+        // Resuming the only pending login of a provider does not falsely warn that another login exists (R3).
+        let resumed = makeModel(api)
+        await resumed.load()
+        await resumed.resume(pending)
+        #expect(resumed.additionalLoginHint == nil)
     }
 
     @Test("a Claude, Codex, Gemini, or Grok login can be added again")

@@ -187,7 +187,7 @@ struct CredentialCleanupTests {
         let verify = helperRequest(.verify, credential: sibling, params: .init(provider: .claude, credentialKind: .login))
         #expect(await runtime.handle(verify)?.outcome == .finished)
         let old = add(retired), fresh = add(replacement)
-        let queue = RequestLoopTests.Queue((beforePickup ? [fresh] : [old, fresh]).map { .success($0) })
+        let queue = RequestLoopTests.Queue([.success(beforePickup ? fresh : old)])
         let outcomes = Locked([UUID: HelperRequestOutcome]())
         rig.api.script {
             $0.next = { _ in try await queue.next() }
@@ -207,14 +207,16 @@ struct CredentialCleanupTests {
         if beforePickup {
             #expect(await eventually { windowPID(replacement) != nil })
         } else {
+            // Wait until `old` opens its sign-in window first so `old` deterministically
+            // holds Claude's sign-in gate before `fresh` arrives.
+            #expect(await eventually { windowPID(retired) != nil })
+            let replacementQueue = RequestLoopTests.Queue([.success(fresh)])
+            rig.api.script { $0.next = { _ in try await replacementQueue.next() } }
             // Same-provider sign-ins serialize so two interactive OAuth flows
             // never collide on a localhost callback port: `fresh` queues behind
             // `old` (staying in `.running` without claiming a window opened)
             // until `forget(retired)` cancels `old`.
-            #expect(await eventually {
-                windowPID(retired) != nil
-                    && runtime.checks.signInGate.waitingCount(for: .claude) == 1
-            })
+            #expect(await eventually { runtime.checks.signInGate.waitingCount(for: .claude) == 1 })
             #expect(windowPID(replacement) == nil)
             #expect(!rig.progress(of: fresh.id).contains { $0.state == .waitingForSignIn })
         }

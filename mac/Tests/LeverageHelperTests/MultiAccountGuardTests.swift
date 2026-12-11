@@ -285,6 +285,73 @@ struct MultiAccountGuardTests {
         #expect(peak.value == 2)
     }
 
+    @Test("sticky high-water adaptive gate drains 40 and 50 worst-case reads at exact 1:100 production time scale with zero drops")
+    func stickyHighWaterAdaptiveGateDrainsWorstCaseBursts() async {
+        // Exact 1:100 scale of production (15s read -> 150ms, 60s target -> 600ms,
+        // 70s readQueueLimit -> 700ms, 90s PICKUP_TIMEOUT -> 900ms), zero subprocess jitter.
+        let scaledRead = Patience.scaled(.milliseconds(150))
+        let scaledTarget = Patience.scaled(.milliseconds(600))
+        let scaledQueueLimit = Patience.scaled(.milliseconds(700))
+        let scaledPickupBudget = Patience.scaled(.milliseconds(900))
+        let gate = ConcurrencyGate(
+            limit: 4,
+            adaptiveLimit: UsageRead.adaptiveConcurrencyLimit(
+                base: 4, readLimit: scaledRead, targetDrainWindow: scaledTarget, maxCap: 20))
+
+        for (count, expectedPeak) in [(40, 10), (50, 13)] {
+            let active = Locked(0)
+            let peak = Locked(0)
+            let started = ContinuousClock.now
+            let deadline = started + scaledQueueLimit
+            let outcomes = await withTaskGroup(of: Bool.self) { group in
+                for _ in 0..<count {
+                    group.addTask {
+                        let ran: Bool? = await gate.withPermit(until: deadline) {
+                            let current = active.update { value -> Int in
+                                value += 1
+                                return value
+                            }
+                            peak.update { $0 = max($0, current) }
+                            try? await Task.sleep(for: scaledRead)
+                            active.update { $0 -= 1 }
+                            return true
+                        }
+                        return ran == true
+                    }
+                }
+                var collected: [Bool] = []
+                for await item in group { collected.append(item) }
+                return collected
+            }
+            let elapsed = ContinuousClock.now - started
+            #expect(outcomes.count == count)
+            #expect(outcomes.allSatisfy { $0 }, "burst of \(count) worst-case reads must drop zero items")
+            #expect(peak.value == expectedPeak)
+            #expect(elapsed < scaledPickupBudget, "burst of \(count) must drain well inside 90s pickup ratio")
+        }
+
+        // Once completely idle, sticky high-water cap resets back to base 4.
+        let smallActive = Locked(0)
+        let smallPeak = Locked(0)
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    _ = await gate.withPermit {
+                        let current = smallActive.update { value -> Int in
+                            value += 1
+                            return value
+                        }
+                        smallPeak.update { $0 = max($0, current) }
+                        try? await Task.sleep(for: Patience.scaled(.milliseconds(60)))
+                        smallActive.update { $0 -= 1 }
+                        return true
+                    }
+                }
+            }
+        }
+        #expect(smallPeak.value == 4, "sticky high-water cap must reset back to base 4 once idle")
+    }
+
     @Test("UsageRead adaptive scaling drains 40 concurrent credentials well within the 90-second ratio without timing out")
     func usageReadScalesForFortyCredentialsWithinBudget() async throws {
         // Verify the production formula directly for 1..50 credentials against 15s readLimit / 60s target.
@@ -307,13 +374,14 @@ struct MultiAccountGuardTests {
         let entry = try #require(ProviderCatalog.entry(for: "claude"))
         let version = try #require(await ToolLocator(settings: rig.settings, timings: fastTimings).locate(entry)).version
 
-        // 1:100 time scale of production (15s read -> 150ms, 60s drain target -> 600ms, 90s pickup -> 900ms).
-        let scaledRead = Patience.scaled(.milliseconds(150))
-        let scaledTarget = Patience.scaled(.milliseconds(600))
-        let scaledPickup = Patience.scaled(.milliseconds(2500))
+        // Preserve the exact 15:60:70 production ratio scaled above Python stand-in startup overhead
+        // (each UsageRead runs `claude --version` + `claude auth status` + reader).
+        let scaledRead = Patience.scaled(.seconds(2))
+        let scaledTarget = Patience.scaled(.seconds(8))
+        let scaledQueueLimit = Patience.scaled(.milliseconds(9333))
         var timings = fastTimings
-        timings.readLimit = Patience.scaled(.seconds(2))
-        timings.readQueueLimit = scaledPickup
+        timings.readLimit = scaledRead
+        timings.readQueueLimit = scaledQueueLimit
         let gate = ConcurrencyGate(
             limit: 4,
             adaptiveLimit: UsageRead.adaptiveConcurrencyLimit(
@@ -321,7 +389,7 @@ struct MultiAccountGuardTests {
         let read = UsageRead(
             api: rig.api, settings: rig.settings, timings: timings, http: ProviderHTTP(), vault: MemoryTokenVault(),
             log: quietLog,
-            readers: { _ in SlowCountingReader(active: active, peak: peak, duration: scaledRead) },
+            readers: { _ in SlowCountingReader(active: active, peak: peak, duration: Patience.scaled(.milliseconds(100))) },
             testedVersions: { _ in [version] },
             readGate: gate)
 
@@ -338,10 +406,28 @@ struct MultiAccountGuardTests {
         }
 
         #expect(results.count == 40)
-        #expect(results.allSatisfy { $0.outcome == .finished })
+        #expect(results.allSatisfy { $0.outcome == .finished }, "sticky high-water scaling must drop zero reads")
         #expect(readings.value.count == 40)
-        #expect(peak.value > 4, "adaptive gate must scale above base 4 for 40 concurrent reads")
-        #expect(peak.value <= 20)
+        #expect(peak.value == 10, "40 reads at 15:60 ratio must hold concurrency at 10 across all waves")
+
+        // Once completely idle, the sticky high-water mark resets back to base 4.
+        let smallPeak = Locked(0)
+        let smallActive = Locked(0)
+        let smallRead = UsageRead(
+            api: rig.api, settings: rig.settings, timings: timings, http: ProviderHTTP(), vault: MemoryTokenVault(),
+            log: quietLog,
+            readers: { _ in SlowCountingReader(active: smallActive, peak: smallPeak, duration: Patience.scaled(.milliseconds(80))) },
+            testedVersions: { _ in [version] },
+            readGate: gate)
+        await withTaskGroup(of: Void.self) { group in
+            for id in credentials.prefix(6) {
+                group.addTask {
+                    _ = await smallRead.run(helperRequest(
+                        .readUsage, credential: id, params: .init(provider: .claude, credentialKind: .login)))
+                }
+            }
+        }
+        #expect(smallPeak.value == 4, "sticky high-water cap must reset back to base 4 after draining idle")
     }
 
     @Test("UsageRead drops an expired queued read without sending .running or invoking the provider reader")

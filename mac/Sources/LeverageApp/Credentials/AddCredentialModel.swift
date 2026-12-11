@@ -128,11 +128,15 @@ final class AddCredentialModel {
     var provider: Provider? { selection?.provider }
     var isToken: Bool { selection?.kind == .apiToken }
     /// Reminder shown on step 2 (and while waiting for browser sign-in) when
-    /// adding a 2nd+ login of a provider that already has a connected or
+    /// adding a 2nd+ login of a provider that already has a connected or other
     /// unfinished login, so the owner switches browser accounts before
-    /// completing OAuth.
+    /// completing OAuth. Excludes the login currently being resumed or retried.
     var additionalLoginHint: String? {
-        guard let selection, selection.kind == .login, existingLoginProviders.contains(selection.provider) else { return nil }
+        guard let selection, selection.kind == .login else { return nil }
+        let selfIDs = Set([credentialID, currentLoginID, retryLoginID].compactMap { $0 })
+        let hasOther = existingConnectedLogins.contains(selection.provider)
+            || existingPendingLogins.contains { $0.provider == selection.provider && !selfIDs.contains($0.id) }
+        guard hasOther else { return nil }
         return CredentialsCopy.switchBrowserAccount.filled(["provider": selection.name])
     }
     /// Kept for Retry and cleared on Back, Cancel, or a pass.
@@ -180,7 +184,8 @@ final class AddCredentialModel {
     @ObservationIgnored private let onAdded: @MainActor () -> Void
     @ObservationIgnored private let timing: FollowTiming
     private var added: Set<Provider> = []
-    private var existingLoginProviders: Set<Provider> = []
+    private var existingConnectedLogins: Set<Provider> = []
+    private var existingPendingLogins: [(id: UUID, provider: Provider)] = []
     @ObservationIgnored private var addKey: IdempotencyKey?
     @ObservationIgnored private var addedRequest: AddCredentialRequest?
     @ObservationIgnored private var cancelled = false
@@ -244,10 +249,10 @@ final class AddCredentialModel {
         do {
             let list = try await api.credentials()
             added = Set(list.credentials.map(\.credential.provider))
-            existingLoginProviders = Set(
+            existingConnectedLogins = Set(
                 list.credentials.filter { $0.credential.kind == .login }.map(\.credential.provider)
-                + list.pendingLogins.filter { $0.id != credentialID }.map(\.provider)
             )
+            existingPendingLogins = list.pendingLogins.map { ($0.id, $0.provider) }
             rebuildProviders()
         } catch is CancellationError {
             return

@@ -144,7 +144,7 @@
     "tool.account_home_passthrough": {
       "source": "https://github.com/yuric/leverage/blob/9a5fa5f4d152e881a259b35670e1584fc854ec7f/mac/Sources/LeverageKit/ProviderCatalog.swift#L415-L433",
       "evidence": "PRD",
-      "note": "When HOME is overridden to an account folder for agy, child build commands would otherwise lose the owner's git, Docker, GitHub CLI, npm, Rust, and Go configuration and write caches into the account folder; passing host-HOME-relative config and cache paths keeps build tools working while keeping agy's auth isolated."
+      "note": "When HOME is overridden to an account folder for agy, child build commands would otherwise lose the owner's git (~/.gitconfig; note GIT_CONFIG_GLOBAL does not read ~/.config/git/config), Docker, GitHub CLI, npm, Rust, and Go configuration and write caches into the account folder; passing host-HOME-relative config and cache paths keeps build tools working while keeping agy's auth isolated."
     },
     "tool.extra_search_folders": {
       "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/docs/adr/0022-providers-and-harnesses.md?plain=1#L86-L88",

@@ -314,10 +314,11 @@ struct ProviderCatalogTests {
         #expect(sock2.utf8.count <= 103)
         #expect(sock1 != sock2)
 
-        // Overlong TMPDIR falls back to /tmp so sun_path never overflows.
+        // Overlong TMPDIR falls back to user-private NSTemporaryDirectory() (or /tmp) so sun_path never overflows.
         let overlongTmp = "/" + String(repeating: "x", count: 95)
         let fallbackSock = ProviderCatalog.accountSocketPath(for: longGrok1, tmpDir: overlongTmp)
-        #expect(fallbackSock.hasPrefix("/tmp/lvg-"))
+        #expect(!fallbackSock.hasPrefix(overlongTmp))
+        #expect(fallbackSock.hasSuffix(".sock"))
         #expect(fallbackSock.utf8.count <= 103)
 
         let sshParent = parent.merging(
