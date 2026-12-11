@@ -3,7 +3,7 @@
   "provider": "grok",
   "display_name": "Grok",
   "runs_work": true,
-  "single_login": true,
+  "single_login": false,
   "sources": {
     "display_name": {
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L342",
@@ -15,9 +15,9 @@
       "note": "The runner starts only a login's tool; PRD, Open decisions: an API token is not an available candidate."
     },
     "single_login": {
-      "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/docs/PRD.md?plain=1#L697",
+      "source": "https://github.com/yuric/leverage/blob/9a5fa5f4d152e881a259b35670e1584fc854ec7f/docs/PRD.md?plain=1#L792-L802",
       "evidence": "PRD",
-      "note": "How Grok Build keeps an account is not captured, so a Mac holds one Grok login (PRD, Two kinds)."
+      "note": "Grok Build isolates each account via GROK_HOME, so a workspace holds multiple Grok logins."
     }
   }
 }

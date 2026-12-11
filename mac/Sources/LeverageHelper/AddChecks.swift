@@ -41,6 +41,7 @@ struct AddChecks: Sendable {
     var pendingSignInCodes: PendingSignInCodes? = nil
     var openSignInURL: SignInWindow.OpenURL? = nil
     var facts = AccountFacts()
+    var signInGate = ProviderSignInGate()
 
     var locator: ToolLocator { ToolLocator(settings: settings, timings: timings) }
     var folders: AccountFolders { AccountFolders(supportFolder: settings.supportFolder) }
@@ -93,7 +94,7 @@ struct AddChecks: Sendable {
                 }
             }
         }
-        let result = await checks(entry, folder: folder, mode: mode, run: &run)
+        let result = await checks(entry, provider: provider, folder: folder, mode: mode, run: &run)
         if result.outcome == .failed, mode == .add {
             folders.remove(for: credential)
         }
@@ -101,7 +102,7 @@ struct AddChecks: Sendable {
     }
 
     private func checks(
-        _ entry: ProviderEntry, folder: URL?, mode: Mode, run: inout CheckRun
+        _ entry: ProviderEntry, provider: Provider, folder: URL?, mode: Mode, run: inout CheckRun
     ) async -> HelperRequestResult {
         // 1. Installed.
         let tool: LocatedTool
@@ -119,12 +120,17 @@ struct AddChecks: Sendable {
         if await !probe().signedIn {
             if !mode.waitsForSignIn { return await run.fail(.signedIn, .notSignedIn) }
             await run.report(HelperCheckProgress(check: .signedIn, state: .waitingForSignIn))
-            let codes = cleanup?.pendingSignInCodes ?? pendingSignInCodes ?? PendingSignInCodes()
-            let window = SignInWindow(
-                locator: locator, timings: timings, pendingCodes: codes, log: log, openURL: openSignInURL)
-            guard await window.waitForSignIn(
-                entry, tool: tool, accountFolder: folder, credentialID: run.request.credentialID, probe: probe
-            ) else {
+            let credentialID = run.request.credentialID
+            let signedIn = await signInGate.withLock(for: provider) {
+                guard !Task.isCancelled else { return false }
+                let codes = cleanup?.pendingSignInCodes ?? pendingSignInCodes ?? PendingSignInCodes()
+                let window = SignInWindow(
+                    locator: locator, timings: timings, pendingCodes: codes, log: log, openURL: openSignInURL)
+                return await window.waitForSignIn(
+                    entry, tool: tool, accountFolder: folder, credentialID: credentialID, probe: probe
+                )
+            } ?? false
+            guard signedIn else {
                 return await run.fail(.signedIn, Task.isCancelled ? .timedOut : .notSignedIn)
             }
         }

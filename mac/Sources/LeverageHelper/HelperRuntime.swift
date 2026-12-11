@@ -34,7 +34,8 @@ final class HelperRuntime: Sendable {
         vault: any TokenVault = MemoryTokenVault(),
         http: ProviderHTTP = ProviderHTTP(), usageReaders: @escaping UsageReaders.Lookup = UsageReaders.reader(for:),
         testedVersions: @escaping @Sendable (Provider) -> [String] = { $0.testedToolVersions },
-        hosting: (any HostingAPI)?? = nil, hostedTimings: HostedTimings = .standard
+        hosting: (any HostingAPI)?? = nil, hostedTimings: HostedTimings = .standard,
+        maxConcurrentUsageReads: Int = UsageRead.defaultMaxConcurrentReads
     ) {
         self.api = api
         self.settings = settings
@@ -50,7 +51,8 @@ final class HelperRuntime: Sendable {
             tokens: TokenChecks(pending: pending, vault: vault, http: http, timeout: timings.readLimit, cleanup: cleanup))
         usageRead = UsageRead(
             api: api, settings: settings, timings: timings, http: http, vault: vault, log: log,
-            readers: usageReaders, testedVersions: testedVersions)
+            readers: usageReaders, testedVersions: testedVersions,
+            readGate: ConcurrencyGate(limit: maxConcurrentUsageReads))
         installer = ToolInstaller(settings: settings, timings: timings, fetch: fetch)
         let session = PipedHostedSession()
         hostedSession = session

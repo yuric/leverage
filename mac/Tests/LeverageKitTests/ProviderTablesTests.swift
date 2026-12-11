@@ -57,7 +57,7 @@ struct ProviderTablesTests {
             #expect(tables.singleLogin(provider) == provider.descriptor.singleLogin, "\(provider)")
         }
         #expect(Provider.allCases.filter(tables.runsWork) == Provider.allCases)
-        #expect(Provider.allCases.filter(tables.singleLogin) == [.gemini, .grok])
+        #expect(Provider.allCases.filter(tables.singleLogin).isEmpty)
     }
 
     @Test("a provider can review when its harness can")

@@ -35,7 +35,8 @@ struct EvalRunTests {
             try JSONSerialization.data(withJSONObject: scenario)
                 .write(to: tools.state.appendingPathComponent("scenario.json"))
             for tool in signIn {
-                try tools.signIn(tool, accountFolder: ["claude", "codex"].contains(tool) ? account : nil)
+                let needsFolder = ProviderCatalog.entries.first { $0.toolName == tool }?.accountFolderVariable.value != nil
+                try tools.signIn(tool, accountFolder: needsFolder ? account : nil)
             }
             try writeInputs(ids: (1...cases).map { String(format: "%02d-made-up-case", $0) })
         }
@@ -406,20 +407,21 @@ struct EvalRunTests {
     @Test("the Gemini tool is agy, found only in LEVERAGE_TOOL_DIR")
     func geminiIsAgy() async throws {
         let setup = try Setup(cases: 1, signIn: ["agy"])
-        #expect(await setup.run(setup.arguments(provider: "gemini", accountFolder: false)) == 0)
+        #expect(await setup.run(setup.arguments(provider: "gemini")) == 0)
 
         #expect(setup.lines.first == "eval: gemini: tool \(setup.tools.tool("agy").path)")
         #expect(try setup.results().map { Self.string($0["verdict"]) } == ["passed"])
     }
 
     @Test("--account-folder reaches the tool as its account-folder variable, and nothing else of the parent's does",
-          arguments: ["claude", "codex"])
+          arguments: ["claude", "codex", "gemini", "grok"])
     func accountFolder(provider: String) async throws {
-        let setup = try Setup(cases: 1, signIn: [provider])
+        let tool = provider == "gemini" ? "agy" : provider
+        let setup = try Setup(cases: 1, signIn: [tool])
         #expect(await setup.run(setup.arguments(provider: provider)) == 0)
 
         let call = try #require(try setup.prompts().first)
-        let variable = provider == "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"
+        let variable = try #require(ProviderCatalog.entry(for: provider)?.accountFolderVariable.value)
         #expect(call.env[variable] == setup.account.path)
         #expect(call.env["FOO"] == nil)
         #expect(call.env.keys.allSatisfy { !$0.hasPrefix("LEVERAGE_") })

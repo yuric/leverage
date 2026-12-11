@@ -267,18 +267,19 @@ struct GrokAgentStdioTests {
     }
 
     private func makeAccount(_ rig: HelperRig, reply: String? = nil) throws -> ReaderAccount {
-        try rig.tools.signIn("grok")
+        let folder = try rig.folders.createFresh(for: UUID())
+        try rig.tools.signIn("grok", accountFolder: folder)
         if let reply {
             try rig.tools.write(scenario: .init(usage: [
-                .init(tool: "grok", reply: reply),
+                .init(tool: "grok", account: folder, reply: reply),
             ]))
         }
         let entry = try #require(ProviderCatalog.entry(for: "grok"))
         let tool = LocatedTool(path: rig.tools.tool("grok").path, version: "grok 1.0.106")
         let locator = ToolLocator(settings: rig.settings, timings: fastTimings)
         return ReaderAccount(
-            entry: entry, tool: tool, accountFolder: nil,
-            environment: locator.toolEnvironment(entry, toolPath: tool.path, accountFolder: nil),
+            entry: entry, tool: tool, accountFolder: folder,
+            environment: locator.toolEnvironment(entry, toolPath: tool.path, accountFolder: folder),
             workingDirectory: try rig.folder.folder("reads"),
             deadline: ContinuousClock.now + fastTimings.commandLimit)
     }

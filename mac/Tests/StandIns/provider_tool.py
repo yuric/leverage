@@ -12,11 +12,10 @@ and talks to the stand-in only through files beside it, in `state/`:
   state/acp-server.jsonl     one line per JSON-RPC request received by agy acp
   state/counters.json        how many review prompts have been answered,
                              and each account's work prompts
-  state/signed-in-<tool>     the sign-in of a tool with one sign-in for the
-                             Mac (agy, grok) or with no account folder set
+  state/signed-in-<tool>     the sign-in of a tool with no account folder set
   <account folder>/.standin-signed-in
                              the sign-in of one account (CLAUDE_CONFIG_DIR,
-                             CODEX_HOME)
+                             CODEX_HOME, HOME for agy, GROK_HOME)
   state/runner/<pid>.json    what the stand-in runner was started with
 
 Nothing reaches the stand-in through the environment except what the real
@@ -325,14 +324,20 @@ def sign_in(tool):
     write_sign_in_mark(tool)
 
 
+def agy_mode_file():
+    return os.path.join(os.path.dirname(mark_file("agy")), ".standin-agy-mode")
+
+
 def set_agy_mode(mode):
-    with open(state_path("agy-mode"), "w", encoding="utf-8") as handle:
+    path = agy_mode_file()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
         handle.write(mode)
 
 
 def get_agy_mode():
     try:
-        with open(state_path("agy-mode"), encoding="utf-8") as handle:
+        with open(agy_mode_file(), encoding="utf-8") as handle:
             return handle.read().strip()
     except FileNotFoundError:
         return "ok"

@@ -28,8 +28,8 @@ struct IsolatedRunStandInTests {
     static let cases = [
         Case(tool: "claude", provider: "claude", accountVariable: "CLAUDE_CONFIG_DIR"),
         Case(tool: "codex", provider: "codex", accountVariable: "CODEX_HOME"),
-        Case(tool: "agy", provider: "gemini", accountVariable: nil),
-        Case(tool: "grok", provider: "grok", accountVariable: nil),
+        Case(tool: "agy", provider: "gemini", accountVariable: "HOME"),
+        Case(tool: "grok", provider: "grok", accountVariable: "GROK_HOME"),
         Case(tool: "opencode", provider: "openrouter", accountVariable: nil),
     ]
 

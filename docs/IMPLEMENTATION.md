@@ -4279,16 +4279,20 @@ skeleton's pull request description, as rule AR-004 asks.
     ruling, and whether any of findings 4 to 7 should be closed after all.
 
 <!-- markdownlint-disable-next-line MD029 -->
-81. **One Grok login per Mac, said in Add credential
-    ([Credentials](PRD.md#credentials)).** How Grok Build keeps an account
-    is not captured, so no folder per Grok login is verified. *Chosen
-    meanwhile, proposed by the orchestrator under the owner's delegation
-    (2026-12-07):* a Mac holds one Grok login, and Add credential says, for
-    every provider that takes one login per Mac (Grok and Gemini),
-    that this Mac has it where a second one would be added. The PRD's
-    Credentials list carries the proposed sentence. Open: the owner
-    confirms it, or asks for a folder per Grok login once how Grok Build
-    keeps an account is captured.
+81. **Unlimited accounts per provider in Add credential
+    ([Credentials](PRD.md#credentials)).** *Decided by the owner (2026-12-10):*
+    remove the one-login-per-Mac restriction on Grok and Gemini so teams can add
+    as many accounts of any provider as needed without graying out providers in
+    Add credential. Grok isolates each account via `GROK_HOME` (`probe`,
+    `grok 1.0.106`), and Gemini (`agy`) isolates each account via `HOME` plus
+    `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` (`probe`, `agy 1.5.28`), bypassing
+    macOS Keychain. Setup Assistant Screen 2 (OB-13) stays unchanged to guide
+    new users to two different providers, while Add credential adds a Step 2
+    browser account-switch reminder for 2nd+ logins of the same provider and
+    `LeverageHelper` serializes interactive sign-ins per provider and caps
+    concurrent usage reads at four. A migration syncs existing
+    `credentials.single_login` rows from the descriptors while keeping the
+    FR-064 column and partial unique index intact.
 
 ## Waiting for the owner
 

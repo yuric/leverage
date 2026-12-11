@@ -218,15 +218,19 @@ def grok_agent_stdio(replies, directive, signed_in, record):
 
 def dispatch(tool, argv, directives, replies, account, signed_in, record):
     directive = {}
-    for entry in directives:
-        if (entry.get("tool") == tool
-                and (os.path.realpath(entry["account"]) if entry.get("account") else None) == account):
-            directive.update(entry)
     if argv == ["--version"]:
+        for entry in directives:
+            if (entry.get("tool") == tool
+                    and (not entry.get("account") or os.path.realpath(entry["account"]) == account)):
+                directive.update(entry)
         if "version" in directive:
             print(directive["version"])
             return 0
         return None
+    for entry in directives:
+        if (entry.get("tool") == tool
+                and (os.path.realpath(entry["account"]) if entry.get("account") else None) == account):
+            directive.update(entry)
     if tool == "codex":
         return app_server(replies, directive, account, signed_in, record)
     if tool == "grok" and argv == ["agent", "stdio"]:

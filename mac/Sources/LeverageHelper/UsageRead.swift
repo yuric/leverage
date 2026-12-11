@@ -4,6 +4,8 @@ import LeverageKit
 /// Runs one read, then reports its observation before returning the
 /// request result. The clock starts before the first provider call.
 struct UsageRead: Sendable {
+    static let defaultMaxConcurrentReads = 4
+
     let api: any HelperAPI
     let settings: HelperSettings
     let timings: HelperTimings
@@ -13,6 +15,7 @@ struct UsageRead: Sendable {
     var readers: UsageReaders.Lookup = UsageReaders.reader(for:)
     var testedVersions: @Sendable (Provider) -> [String] = { $0.testedToolVersions }
     var now: @Sendable () -> Date = { Date() }
+    var readGate = ConcurrencyGate(limit: UsageRead.defaultMaxConcurrentReads)
 
     private struct Observation: Sendable {
         var reading = UsageReading(state: .unavailable)
@@ -28,17 +31,23 @@ struct UsageRead: Sendable {
               let kind = request.params.credentialKind else {
             return await check.fail(.readingTaken, .noAnswer)
         }
-        let observedAt = now()
         await check.report(HelperCheckProgress(check: .readingTaken, state: .running))
-        let observation: Observation
-        do {
-            observation = try await observe(provider, credentialID: credential, kind: kind)
-        } catch is TimeExpired {
-            observation = Observation(failure: .timedOut)
-        } catch let error as ProviderHTTP.Failure {
-            observation = Observation(failure: error.checkFailure)
-        } catch {
-            observation = Observation(failure: .noAnswer)
+        let outcome: (observedAt: Date, observation: Observation)? = await readGate.withPermit {
+            let observedAt = now()
+            let observation: Observation
+            do {
+                observation = try await observe(provider, credentialID: credential, kind: kind)
+            } catch is TimeExpired {
+                observation = Observation(failure: .timedOut)
+            } catch let error as ProviderHTTP.Failure {
+                observation = Observation(failure: error.checkFailure)
+            } catch {
+                observation = Observation(failure: .noAnswer)
+            }
+            return (observedAt, observation)
+        }
+        guard let (observedAt, observation) = outcome else {
+            return check.result(.failed)
         }
 
         check.toolVersion = observation.version

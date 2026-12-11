@@ -237,14 +237,17 @@ class ConstraintsTest < ActiveSupport::TestCase
   end
 
   test "FR-064: at most one login per workspace of a single-login provider; others and tokens are not limited" do
-    credential(provider: "gemini")
-    credential(provider: "grok")
-    assert_rejected(ActiveRecord::RecordNotUnique) { credential(provider: "gemini") }
-    assert_rejected(ActiveRecord::RecordNotUnique) { credential(provider: "grok") }
-    assert_accepted { credential(provider: "grok", workspace_id: insert("workspaces", {})) }
+    credential(provider: "gemini", single_login: true)
+    credential(provider: "grok", single_login: true)
+    assert_rejected(ActiveRecord::RecordNotUnique) { credential(provider: "gemini", single_login: true) }
+    assert_rejected(ActiveRecord::RecordNotUnique) { credential(provider: "grok", single_login: true) }
+    assert_accepted { credential(provider: "grok", single_login: true, workspace_id: insert("workspaces", {})) }
     assert_accepted do
-      credential(provider: "codex")
-      credential(provider: "codex")
+      %w[claude codex gemini grok].each do |provider|
+        other = insert("workspaces", {})
+        credential(provider: provider, workspace_id: other)
+        credential(provider: provider, workspace_id: other)
+      end
       credential(provider: "gemini_api", kind: "api_token")
       credential(provider: "gemini_api", kind: "api_token")
       credential(provider: "grok_api", kind: "api_token")

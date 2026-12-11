@@ -123,32 +123,54 @@ struct LoginReaderTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: reads.path).isEmpty)
     }
 
-    @Test("Gemini and Grok reads run end-to-end through UsageRead in clean working directories",
+    @Test("two Gemini or Grok accounts run in distinct isolated account and working directories",
           arguments: [Provider.gemini, .grok])
-    func singleLoginReads(provider: Provider) async throws {
+    func twoGeminiOrGrokAccounts(provider: Provider) async throws {
         let rig = try HelperRig()
         let (tool, version) = standIn(for: provider)
-        try rig.tools.signIn(tool)
-        let reply = provider == .gemini ? "gemini/usage-ok.json" : "grok/usage-credit-and-spend.json"
-        try rig.tools.write(scenario: .init(usage: [
-            .init(tool: tool, version: version),
-            .init(tool: tool, reply: reply),
-        ]))
+        let ids = [UUID(), UUID()]
+        let folders = try ids.map { try rig.folders.createFresh(for: $0) }
+        for folder in folders {
+            try rig.tools.signIn(tool, accountFolder: folder)
+        }
+        let replies = provider == .gemini
+            ? ["gemini/usage-ok.json", "gemini/usage-disabled-bucket.json"]
+            : ["grok/usage-ok.json", "grok/usage-credit-and-spend.json"]
+        let scenarios = folders.indices.map { index in
+            StandInScenario.UsageDirective(tool: tool, account: folders[index], reply: replies[index])
+        }
+        try rig.tools.write(scenario: .init(usage: [.init(tool: tool, version: version)] + scenarios))
         let readings = UsageReadTests.recordReadings(rig)
         let enteredDirectories = Locked<[String]>([])
         let read = usageRead(rig, readers: { p in
             UsageReaders.reader(for: p).map { InspectWorkingFolder(reader: $0, entered: enteredDirectories) }
         })
 
-        let result = await read.run(loginRequest(UUID(), provider: provider))
-        #expect(result.outcome == .finished)
-        let reading = try #require(readings.value.first)
-        let expected = try LoginReaderFixtureTests.Reply.load(StandIns.replies.appendingPathComponent(reply)).meta.expect
-        #expect(reading.state == expected.state)
-        #expect(reading.figures == expected.figures)
-        #expect(reading.resets == expected.resets)
-        #expect(enteredDirectories.value.count == 1)
-        #expect(enteredDirectories.value.allSatisfy { !FileManager.default.fileExists(atPath: $0) })
+        for id in ids {
+            let result = await read.run(loginRequest(id, provider: provider))
+            #expect(result.outcome == .finished)
+        }
+
+        let actual = readings.value
+        #expect(actual.map(\.credentialID) == ids)
+        try #require(actual.count == replies.count)
+        for (reading, name) in zip(actual, replies) {
+            let expected = try LoginReaderFixtureTests.Reply.load(StandIns.replies.appendingPathComponent(name)).meta.expect
+            #expect(reading.state == expected.state)
+            #expect(reading.figures == expected.figures)
+            #expect(reading.resets == expected.resets)
+        }
+        let directories = enteredDirectories.value
+        #expect(Set(directories).count == 2)
+        #expect(directories.allSatisfy { !FileManager.default.fileExists(atPath: $0) })
+
+        let expectedUsageArgv = provider == .gemini ? ["usage", "--json"] : ["agent", "stdio"]
+        let accountVariable = provider == .gemini ? "HOME" : "GROK_HOME"
+        let calls = try rig.tools.calls().filter { $0.tool == tool && $0.argv == expectedUsageArgv }
+        #expect(calls.map { $0.env[accountVariable] } == folders.map { Optional($0.path) })
+        if provider == .gemini {
+            #expect(calls.allSatisfy { $0.env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1" })
+        }
     }
 
     private func usageRead(

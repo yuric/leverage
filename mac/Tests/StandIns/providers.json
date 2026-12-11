@@ -64,7 +64,7 @@
     "agy": {
       "harness": "agy",
       "provider": "gemini",
-      "account_variable": null
+      "account_variable": "HOME"
     },
     "claude": {
       "harness": "claude_code",
@@ -79,7 +79,7 @@
     "grok": {
       "harness": "grok",
       "provider": "grok",
-      "account_variable": null
+      "account_variable": "GROK_HOME"
     },
     "opencode": {
       "harness": "opencode",

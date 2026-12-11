@@ -3,7 +3,10 @@ import LeverageKit
 
 /// Antigravity, the harness `agy`, which runs Gemini logins (PV-2): its
 /// command line, the reading of its output, and its limit and sign-out
-/// rules (FR-068). One sign-in for the Mac: no account variable.
+/// rules (FR-068). Each account keeps its own isolated `HOME` folder with
+/// `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, so file-backed tokens live under
+/// `<accountFolder>/.gemini/antigravity-cli` without touching the Mac's
+/// Keychain or personal Antigravity login.
 ///
 /// The check: `agy -p <prompt> --output-format json --print-timeout <n>s`
 /// (probe). A review adds `--mode plan` and a build `--mode accept-edits`
@@ -27,9 +30,9 @@ import LeverageKit
 /// A mention reply or a recommendation (FR-131) runs the check's arguments,
 /// with no mode, since `--mode plan` answers with a plan to approve. The
 /// owner wants Antigravity to reply (2026-12-03), knowing that no flag turns
-/// off its file and shell tools, hooks or plugins: it runs with the owner's
-/// own Antigravity settings, so a reply runs with full tools in an empty
-/// temporary folder. Isolation is best-effort and not verified.
+/// off its file and shell tools, hooks or plugins: it runs with full tools in
+/// an empty temporary folder under its account's isolated `HOME`. Isolation
+/// is best-effort and not verified.
 struct AgyTranslation: IsolatedHarnessTranslation {
     var usesOutputFile: Bool { false }
 

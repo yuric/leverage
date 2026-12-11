@@ -2,9 +2,9 @@ import Foundation
 import LeverageKit
 
 /// Grok Build, the harness `grok` (PV-2): its command line, the reading of
-/// its output, and its limit and sign-out rules (FR-068). It has never run
-/// a prompt on this Mac (not signed in), so every flag here is `help`. One
-/// sign-in for the Mac (CL-21).
+/// its output, and its limit and sign-out rules (FR-068). Each account keeps
+/// its own isolated `GROK_HOME` settings folder (`auth.json`, config, and
+/// sessions).
 ///
 /// The check: `grok -p <prompt> --cwd <folder> --output-format json`. A
 /// review adds `--permission-mode plan` and a build `--permission-mode

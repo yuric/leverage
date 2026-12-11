@@ -162,7 +162,6 @@ func withQuestionsApprovalsWorld(
 ) async throws {
     let folder = try TestFolder(name)
     let tools = try StandIns.copy(into: folder.url)
-    try tools.signIn("agy")
     let owner = try await EndToEnd.owner()
     guard let helperToken = try await owner.issueHelperToken(
         name: "End-to-end Mac", idempotencyKey: IdempotencyKey().value

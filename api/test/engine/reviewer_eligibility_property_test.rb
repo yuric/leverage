@@ -143,9 +143,9 @@ class ReviewerEligibilityPropertyTest < ActiveSupport::TestCase
     end
   end
 
-  # World 42 is the first whose answer is the give-back rule's.
-  test "the first fifty worlds reach every answer" do
-    answers = (0...50).map { |world| check_world(world) }
+  # World 50 is the first whose answer is the give-back rule's.
+  test "the first sixty worlds reach every answer" do
+    answers = (0...60).map { |world| check_world(world) }
 
     assert_includes answers, RE::PROVIDER_RULE
     assert_includes answers, nil

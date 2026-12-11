@@ -1761,7 +1761,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canDisableFileAndShellTools: false,
                 allowsBestEffortIsolation: true,
                 hasImageTool: true,
-                tool: HarnessTool(name: "agy", accountFolderVariable: Evidenced(nil, .help), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help), signIn: Evidenced(SignIn(arguments: ["acp"], opensBrowserItself: .yes, readsFromTerminal: .no, acpAuthMethods: ["oauth-personal", "oauth-business"]), .probe), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://antigravity.google/cli/install.sh")!, allowedHosts: ["antigravity.google"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil, setEnvironment: nil),
+                tool: HarnessTool(name: "agy", accountFolderVariable: Evidenced("HOME", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help), signIn: Evidenced(SignIn(arguments: ["acp"], opensBrowserItself: .yes, readsFromTerminal: .no, acpAuthMethods: ["oauth-personal", "oauth-business"]), .probe), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://antigravity.google/cli/install.sh")!, allowedHosts: ["antigravity.google"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil, setEnvironment: Evidenced(["AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"], .probe)),
                 keyHiddenFromCommands: nil,
                 subagents: SubagentFacts(usageRead: Evidenced(.unknown, .unverified), usageReadVersion: nil, off: Evidenced(.noneKnown, .unverified), offVersion: nil))
         case .claudeCode: return HarnessDescriptor(
@@ -1806,7 +1806,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canDisableFileAndShellTools: false,
                 allowsBestEffortIsolation: true,
                 hasImageTool: false,
-                tool: HarnessTool(name: "grok", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")), .probe), signIn: Evidenced(SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .binary(binaryURL: "https://x.ai/cli/grok-{version}-macos-aarch64", installFolder: ".grok/bin", signingTeam: "5Y6N3AJ54S", manualScript: URL(string: "https://x.ai/cli/install.sh")!), url: URL(string: "https://x.ai/cli/stable")!, allowedHosts: ["x.ai"]), .documented), environment: Evidenced([], .unverified), extraSearchFolders: Evidenced([".grok/bin"], .documented), keyVariable: nil, setEnvironment: Evidenced(["GROK_DISABLE_AUTOUPDATER": "1"], .documented)),
+                tool: HarnessTool(name: "grok", accountFolderVariable: Evidenced("GROK_HOME", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")), .probe), signIn: Evidenced(SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .binary(binaryURL: "https://x.ai/cli/grok-{version}-macos-aarch64", installFolder: ".grok/bin", signingTeam: "5Y6N3AJ54S", manualScript: URL(string: "https://x.ai/cli/install.sh")!), url: URL(string: "https://x.ai/cli/stable")!, allowedHosts: ["x.ai"]), .documented), environment: Evidenced([], .unverified), extraSearchFolders: Evidenced([".grok/bin"], .documented), keyVariable: nil, setEnvironment: Evidenced(["GROK_DISABLE_AUTOUPDATER": "1"], .documented)),
                 keyHiddenFromCommands: nil,
                 subagents: SubagentFacts(usageRead: Evidenced(.no, .documented), usageReadVersion: nil, off: Evidenced(.noneKnown, .unverified), offVersion: nil))
         case .opencode: return HarnessDescriptor(
@@ -2084,13 +2084,13 @@ extension Provider {
                 provider: .gemini,
                 displayName: "Gemini",
                 runsWork: true,
-                singleLogin: true,
+                singleLogin: false,
                 api: nil)
         case .grok: return ProviderDescriptor(
                 provider: .grok,
                 displayName: "Grok",
                 runsWork: true,
-                singleLogin: true,
+                singleLogin: false,
                 api: nil)
         case .claudeApi: return ProviderDescriptor(
                 provider: .claudeApi,

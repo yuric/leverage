@@ -162,6 +162,9 @@ struct AddCredentialForm: View {
             if let line = model.nameLine {
                 problem(line)
             }
+            if let hint = model.additionalLoginHint {
+                aside(hint)
+            }
             if model.isToken {
                 FormField(label: AddTokenCopy.tokenLabel.text) {
                     SecureField(AddTokenCopy.tokenLabel.text, text: $model.token)
@@ -205,6 +208,9 @@ struct AddCredentialForm: View {
             }
             if let note = model.signInNote {
                 aside(note)
+                if let hint = model.additionalLoginHint {
+                    aside(hint)
+                }
             }
             if model.showsSignInCodeInput {
                 SignInCodeEntryView(

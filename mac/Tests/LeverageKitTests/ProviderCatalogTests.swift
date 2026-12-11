@@ -163,12 +163,11 @@ struct ProviderCatalogTests {
             .documented))
     }
 
-    @Test("Gemini: one sign-in for the Mac, ACP loopback login without terminal code paste")
+    @Test("Gemini: isolated HOME with file-backed token storage, ACP loopback login without terminal code paste")
     func gemini() throws {
         let gemini = try entry("gemini")
-        // The PRD says Antigravity keeps one sign-in for the Mac, and
-        // `agy --help` lists no account variable: help, not probe.
-        #expect(gemini.accountFolderVariable == Evidenced(nil, .help))
+        #expect(gemini.accountFolderVariable == Evidenced("HOME", .probe))
+        #expect(gemini.setEnvironment == ["AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"])
         #expect(gemini.environment == Evidenced([], .probe))
         #expect(gemini.status == Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help))
         #expect(gemini.signIn == Evidenced(
@@ -195,10 +194,10 @@ struct ProviderCatalogTests {
         #expect(signIn.permits(URL(string: address)!) == permitted)
     }
 
-    @Test("Grok: treated as one sign-in for the Mac, status from its text, signed binary installer")
+    @Test("Grok: isolated GROK_HOME folder, status from its text, signed binary installer")
     func grok() throws {
         let grok = try entry("grok")
-        #expect(grok.accountFolderVariable == Evidenced(nil, .unverified))
+        #expect(grok.accountFolderVariable == Evidenced("GROK_HOME", .probe))
         #expect(grok.environment == Evidenced([], .unverified))
         #expect(grok.status == Evidenced(
             StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")),
@@ -255,16 +254,36 @@ struct ProviderCatalogTests {
         let gemini = ProviderCatalog.toolEnvironment(
             for: try entry("gemini"), from: parent, toolFolder: "/Users/someone/.local/bin",
             accountFolder: nil, supportFolder: "/support")
-        #expect(Set(gemini.keys) == ["PATH", "HOME", "TMPDIR", "LANG"])
+        #expect(Set(gemini.keys) == ["PATH", "HOME", "TMPDIR", "LANG", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"])
+        #expect(gemini["HOME"] == "/Users/someone")
+        #expect(gemini["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1")
         #expect(gemini["PATH"] == "/Users/someone/.local/bin:/support/tools/gemini:/opt/homebrew/bin"
             + ":/usr/local/bin:/usr/bin:/bin")
+
+        // When Gemini runs for an account, HOME switches to the account folder
+        // while PATH still keeps the host HOME's tool search folders.
+        let geminiAccount = ProviderCatalog.toolEnvironment(
+            for: try entry("gemini"), from: parent, toolFolder: "/Users/someone/.local/bin",
+            accountFolder: "/support/accounts/gem-1", supportFolder: "/support")
+        #expect(geminiAccount["HOME"] == "/support/accounts/gem-1")
+        #expect(geminiAccount["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1")
+        #expect(geminiAccount["PATH"] == gemini["PATH"])
+
+        let grokAccount = ProviderCatalog.toolEnvironment(
+            for: try entry("grok"), from: parent, toolFolder: "/Users/someone/.grok/bin",
+            accountFolder: "/support/accounts/grok-1", supportFolder: "/support")
+        #expect(grokAccount["GROK_HOME"] == "/support/accounts/grok-1")
+        #expect(grokAccount["HOME"] == "/Users/someone")
+        #expect(grokAccount["GROK_DISABLE_AUTOUPDATER"] == "1")
 
         let sshParent = parent.merging(
             ["SSH_CONNECTION": "1 2 3 4", "SSH_CLIENT": "1 2 3", "SSH_TTY": "/dev/ttys001"],
             uniquingKeysWith: { _, new in new })
         let geminiSignIn = ProviderCatalog.signInEnvironment(
             for: try entry("gemini"), from: sshParent, toolFolder: "/Users/someone/.local/bin",
-            accountFolder: nil, supportFolder: "/support")
+            accountFolder: "/support/accounts/gem-1", supportFolder: "/support")
+        #expect(geminiSignIn["HOME"] == "/support/accounts/gem-1")
+        #expect(geminiSignIn["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1")
         #expect(geminiSignIn["AGY_CLI_CDE_AUTH_ACTION"] == nil)
         #expect(geminiSignIn["SSH_CONNECTION"] == nil)
         #expect(geminiSignIn["SSH_CLIENT"] == nil)

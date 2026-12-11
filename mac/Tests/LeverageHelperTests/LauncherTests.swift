@@ -137,16 +137,17 @@ struct LauncherTests {
         await launcher.stopAll()
     }
 
-    @Test("a Gemini seat gets no settings folder: Antigravity is one sign-in for the Mac")
-    func noFolderForGemini() async throws {
+    @Test("a Gemini seat gets its isolated account settings folder")
+    func folderForGemini() async throws {
         let rig = try HelperRig()
+        let seat = Seat()
         let launcher = rig.launcher()
 
-        let result = await launcher.start(try startRequest(rig, Seat(), provider: .gemini))
+        let result = await launcher.start(try startRequest(rig, seat, provider: .gemini))
         let start = try #require(try await startedRunner(rig).first)
 
         #expect(result.outcome == .finished)
-        #expect(start.env[EnvironmentKeys.settingsDir] == nil)
+        #expect(start.env[EnvironmentKeys.settingsDir] == rig.folders.folder(for: seat.credential).path)
         #expect(start.env[EnvironmentKeys.toolPath] == rig.tools.tool("agy").path)
         await launcher.stopAll()
     }
@@ -547,6 +548,7 @@ struct LauncherTests {
     func generalRoleChangeHandsOver(oldRole: SeatRole) async throws {
         let rig = try HelperRig()
         let seat = Seat()
+        _ = try rig.folders.createFresh(for: seat.credential)
         let launcher = rig.launcher()
         let newRole: SeatRole = oldRole == .general ? .builder : .general
         let firstRequest = helperRequest(

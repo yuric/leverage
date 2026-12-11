@@ -787,18 +787,17 @@ A credential is not the seat's own token. The seat token signs a seat in to this
 
 Credentials live on the owner's Mac. A login stays inside the provider's own tool, and an API token stays in the macOS Keychain. Neither ever reaches the server or its database, wherever the server runs. The server keeps only the fields listed for `credentials` and `credential_readings` under Data model. It never keeps the secret, the settings folder or the keychain reference, and every other record names a credential by its id only. The helper does everything that uses a credential: it starts the provider's tool, runs the checks, reads usage and reports to the server. No secret appears in the repository, a log, an event, a test fixture or a screenshot.
 
-Leverage shares nothing with any other program on the Mac: no code, no usage readers, no storage and no credentials. The one sign-in it cannot keep apart is Antigravity's, which that tool holds once for the whole Mac (see Two kinds). Every reader is written and tested in this repository.
+Leverage shares nothing with any other program on the Mac: no code, no usage readers, no storage and no credentials. Every login provider keeps each account in its own settings folder created by the helper (see Two kinds). Every reader is written and tested in this repository.
 
 ### Two kinds
 
 | Kind | Providers | How the app uses it | What the app keeps |
 | --- | --- | --- | --- |
-| Login | Claude (Claude Code), Codex (OpenAI), Gemini (Antigravity), Grok (Grok Build) | The helper runs the provider's tool without a screen, pointed at that account's settings folder. | On the server: the fields listed for `credentials` under Data model. On the Mac: a settings folder the helper creates for that account, except for Gemini and Grok, which use no account settings folder. Never the sign-in token. |
+| Login | Claude (Claude Code), Codex (OpenAI), Gemini (Antigravity), Grok (Grok Build) | The helper runs the provider's tool without a screen, pointed at that account's settings folder. | On the server: the fields listed for `credentials` under Data model. On the Mac: a settings folder the helper creates for that account. Never the sign-in token. |
 | API token | Claude API, OpenAI API, Gemini API, Grok API, OpenRouter | The helper calls the provider's API to check the token and to read what the provider reports. A task on a token is carried out through opencode, a command-line harness that takes the token as its key, once the token's provider carries out work (see Providers and harnesses). | On the server: the same fields, with a masked label made on the Mac. On the Mac: the token, in the macOS Keychain. |
 
 - Logins and API tokens are listed in separate sections, each grouped by provider. A provider with no credential is not shown.
-- Two accounts of one provider are two credentials with separate limits. Claude and Codex keep each account in its own settings folder; the helper creates that folder and never adopts one that another program created. How Grok Build keeps an account is not yet captured; until it is, a Mac holds one Grok login. For every provider that takes one login per Mac, Grok and Gemini, Add credential says so where a second one would be added (proposed by the orchestrator under the owner's delegation, 2026-12-07).
-- Antigravity has one sign-in for the whole Mac, so a Mac holds one Gemini login. Every program on that Mac that uses the tool uses that sign-in, and Leverage does not manage or copy it.
+- Two accounts of one provider are two credentials with separate limits. All four login providers — Claude (`CLAUDE_CONFIG_DIR`), Codex (`CODEX_HOME`), Gemini (`HOME` with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`), and Grok (`GROK_HOME`) — keep each account in its own settings folder; the helper creates that folder and never adopts one that another program created. A workspace can hold as many accounts of any provider as needed; if a provider descriptor sets `single_login`, Add credential says so where a second one would be added (FR-064).
 - A login and an API token of one vendor count as the same provider. OpenRouter counts as its own provider.
 - Each credential carries a model, an effort setting and a strength rank. They are used when work reaches the credential by handoff from another provider. Add credential sets the strength rank to 1, leaves the effort setting empty, and sets the model to the one the provider's tool names as its default; where the tool names none, the model stays empty, which means the tool's own default. A login's model must be one the model catalog lists.
 - A seat the app runs has exactly one credential. The helper starts and stops it. A started seat is the reference runner, which polls and claims as that seat. For each claim it drives the provider's tool without a screen, pointed at the settings folder of the credential that claim runs on. A seat that connects on its own, any MCP agent included, needs no credential, never hands off, and is never held for `credential_limit` or `credential_signed_out`.
@@ -819,7 +818,7 @@ One button, Add credential, opens a pop-up with two steps. The owner never has t
 
 The app then runs the checks itself through the helper, ticks each one off, saves the credential and closes the pop-up.
 
-- **Login checks.** The tool is installed. It is signed in, to the folder the helper created for this account or, for Gemini and Grok, to the tool's one sign-in for the Mac (Antigravity's, or Grok Build's); if not, the app opens the provider's own sign-in window and waits. One short test prompt gets an answer.
+- **Login checks.** The tool is installed. It is signed in, to the folder the helper created for this account; if not, the app opens the provider's own sign-in window and waits (serializing interactive sign-ins per provider so concurrent flows do not collide on localhost callback ports). When adding a second or subsequent login of a provider that already has one, step 2 reminds the owner to switch to the intended account in their browser. One short test prompt gets an answer.
 - **A missing tool.** The helper checks whether the provider's tool is installed. If it is not, the pop-up shows what will be installed and from where, and the helper installs it after the owner confirms. Show the manual installation command with Copy. If the install stops responding, the owner can check its status before starting another. For a token whose provider carries out work, the tool is its harness, opencode.
 - **Sign-in.** It happens in the provider's own sign-in flow. For Antigravity (`agy`), Leverage drives its `acp` JSON-RPC loopback sign-in (`oauth-personal`, falling back to `oauth-business` when personal plans are disallowed) so the tool opens the browser itself and finishes OAuth with no manual code paste; for any browser-plus-code tool (`reads_from_terminal`), Leverage opens the verified authorization link, accepts the pasted authorization code locally without logging or storing it, and writes it once to standard input; otherwise the owner signs in through the tool's own sign-in window. Leverage never sees a password and never sends sign-in links or authorization codes to the server.
 - **Token checks.** A token whose provider carries out work first gets the login's first check: opencode is installed. A missing opencode is offered for install in the same way, with the same sentences, and the Add waits for it while the pasted token stays in the helper's memory. Verify fails at once with "OpenCode is not installed." and the offer, without checking the token, and leaves the token as it was. Then one small request from the helper confirms the token works. The helper then reads what the provider reports about it. The pasted token stays on the owner's Mac. It goes into the macOS Keychain and is never sent to the server, in the Add command or in any other call.
@@ -1014,13 +1013,13 @@ for Agent stopped repeatedly link to the work event through `cause_id`.
   sign-in and goes on";
   `mac/Tests/LeverageAppTests/AddCredentialModelTests.swift` "waiting for the
   owner's sign-in says so, and goes away by itself once the sign-in is seen".)
-- [ ] Two accounts of one provider show separate limits and both stay signed in, for Claude and Codex, and for Grok when two accounts are available.
+- [ ] Two accounts of one provider show separate limits and both stay signed in, for Claude, Codex, Gemini, and Grok.
   (Proven with stand-in tools:
   `mac/Tests/LeverageEndToEndTests/AddAndReadEndToEndTests.swift` "Add schedules
   a first read, Refresh preserves sign-in, and Verify finds a sign-out", run by
-  `scripts/e2e_credentials.sh` with two Claude and two Codex logins; the two
-  accounts of each show different figures and every login stays active. Grok has
-  one login only, so its clause does not arise.)
+  `scripts/e2e_credentials.sh` with two Claude, two Codex, two Gemini, and two
+  Grok logins; the two accounts of each show different figures, signing out one
+  leaves the other active, and every login stays isolated in its own folder.)
 - [ ] A Codex account shows the same number of resets as the Codex tool reports for it.
   (Partly proven with made-up replies:
   `mac/Tests/LeverageHelperTests/LoginReaderFixtureTests.swift` runs
@@ -1979,7 +1978,7 @@ Constraints the database enforces, not the application code alone:
 - `task_steps` allows at most one open row per task.
 - `rule_checks` is unique on task, rule version, hook, round, subject and input hash.
 - A change to `tasks.state` without an event for that task in the same transaction is rejected by a trigger.
-- `credentials.single_login` is set from the provider descriptor when a credential is added, and one partial unique index on it allows one login per workspace for every provider whose descriptor says so: Gemini and Grok today (FR-064).
+- `credentials.single_login` is set from the provider descriptor when a credential is added, and one partial unique index on it allows one login per workspace for any provider whose descriptor sets `single_login: true` (none of the four shipped login providers today, FR-064).
 - Every table carries `workspace_id` and every query filters on it. Row-level security is added if one installation ever serves several owners.
 
 ### What the replay test rebuilds

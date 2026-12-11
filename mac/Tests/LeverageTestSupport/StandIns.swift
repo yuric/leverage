@@ -160,6 +160,13 @@ public struct StandInTools: Sendable {
         try Data("signed in\n".utf8).write(to: mark)
     }
 
+    public func signOut(_ tool: String, accountFolder: URL? = nil) throws {
+        let mark = markFile(tool, accountFolder: accountFolder)
+        if FileManager.default.fileExists(atPath: mark.path) {
+            try FileManager.default.removeItem(at: mark)
+        }
+    }
+
     public func isSignedIn(_ tool: String, accountFolder: URL? = nil) -> Bool {
         FileManager.default.fileExists(atPath: markFile(tool, accountFolder: accountFolder).path)
     }
@@ -207,7 +214,8 @@ public struct StandInTools: Sendable {
     }
 
     private func markFile(_ tool: String, accountFolder: URL?) -> URL {
-        if let accountFolder, ["claude", "codex"].contains(tool) {
+        if let accountFolder,
+           ProviderCatalog.entries.first(where: { $0.toolName == tool })?.accountFolderVariable.value != nil {
             return accountFolder.appendingPathComponent(".standin-signed-in")
         }
         return state.appendingPathComponent("signed-in-\(tool)")

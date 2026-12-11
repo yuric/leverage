@@ -1,15 +1,34 @@
 require "test_helper"
+require "fileutils"
+require "tmpdir"
 require_relative "rows"
 require_relative "../../db/migrate/20261201010000_add_single_login_to_credentials"
 
 # FR-064: the migration that adds credentials.single_login stops on a
 # workspace that already holds two logins of a single-login provider,
 # naming them, and otherwise sets the column from the provider descriptors
-# and adds the one partial unique index.
+# and adds the one partial unique index. Tested with a copy of the contract
+# where grok and gemini declare single_login: true, as when the migration ran.
 class SingleLoginMigrationTest < ActiveSupport::TestCase
   include DbRows
 
-  setup { earlier_schema }
+  setup do
+    earlier_schema
+    @contract = Dir.mktmpdir("contract")
+    FileUtils.cp_r("#{Rails.root.join("contract")}/.", @contract)
+    %w[grok gemini].each do |provider|
+      path = Pathname.new(@contract).join("providers/#{provider}.json")
+      data = JSON.parse(path.read)
+      data["single_login"] = true
+      path.write(JSON.pretty_generate(data))
+    end
+    Leverage::Contract.root = @contract
+  end
+
+  teardown do
+    Leverage::Contract.root = nil
+    FileUtils.remove_entry(@contract) if @contract
+  end
 
   test "it sets single_login from each provider's descriptor and adds the index" do
     grok = old_credential(provider: "grok")

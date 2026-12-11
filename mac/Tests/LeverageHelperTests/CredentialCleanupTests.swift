@@ -204,8 +204,18 @@ struct CredentialCleanupTests {
             else { return nil }
             return Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
         }
-        #expect(await eventually { windowPID(replacement) != nil && (beforePickup || windowPID(retired) != nil) })
-        let freshPID = try #require(windowPID(replacement))
+        if beforePickup {
+            #expect(await eventually { windowPID(replacement) != nil })
+        } else {
+            // Same-provider sign-ins serialize so two interactive OAuth flows
+            // never collide on a localhost callback port: `fresh` waits for
+            // `old` until `forget(retired)` cancels `old`.
+            #expect(await eventually {
+                windowPID(retired) != nil
+                    && rig.progress(of: fresh.id).contains { $0.state == .waitingForSignIn }
+            })
+            #expect(windowPID(replacement) == nil)
+        }
         let oldPID = windowPID(retired)
         let freshFolder = try #require(rig.folders.existing(for: replacement))
 
@@ -220,8 +230,10 @@ struct CredentialCleanupTests {
         await LocalChannel(cleanup: runtime.cleanup, log: quietLog).run(input: pipe.fileHandleForReading)
         #expect(try !removals.contains(retired))
         #expect(rig.folders.existing(for: retired) == nil)
-        #expect(isAlive(freshPID))
         if let oldPID { #expect(!isAlive(oldPID)) }
+        #expect(await eventually { windowPID(replacement) != nil })
+        let freshPID = try #require(windowPID(replacement))
+        #expect(isAlive(freshPID))
 
         if beforePickup {
             let late = RequestLoopTests.Queue([.success(old)])

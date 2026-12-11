@@ -83,7 +83,8 @@ struct SignInStatusTests {
         let folder = try TemporaryFolder(prefix: "sign-in-status")
         let tools = try StandIns.copy(into: folder.url)
         let entry = try #require(ProviderCatalog.entry(for: "gemini"))
-        try tools.signIn("agy")
+        let account = try folder.folder("account")
+        try tools.signIn("agy", accountFolder: account)
         let log = CapturedLog()
 
         let answer = await check(entry, tool: tools.tool("agy"), environment: [:], log: log)

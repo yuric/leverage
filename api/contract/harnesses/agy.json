@@ -29,7 +29,7 @@
     "version_arguments": [
       "--version"
     ],
-    "account_folder_variable": null,
+    "account_folder_variable": "HOME",
     "status": {
       "arguments": null,
       "reading": "test_prompt"
@@ -54,6 +54,9 @@
       ]
     },
     "environment": [],
+    "set_environment": {
+      "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"
+    },
     "extra_search_folders": []
   },
   "sources": {
@@ -96,9 +99,9 @@
       "evidence": "probe"
     },
     "tool.account_folder_variable": {
-      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L326-L328",
-      "evidence": "help",
-      "note": "One sign-in for the Mac: the PRD states it, and `agy --help` lists no account variable. No probe showed that none exists."
+      "source": "https://github.com/yuric/leverage/blob/9a5fa5f4d152e881a259b35670e1584fc854ec7f/mac/Sources/LeverageKit/ProviderCatalog.swift#L415-L433",
+      "evidence": "probe",
+      "note": "Probed on agy 1.5.28 on 2026-12-10: agy -p and agy usage ignore ANTIGRAVITY_GEMINI_DIR, GEMINI_HOME, and XDG_* and resolve appDataDir as $HOME/.gemini/antigravity-cli (common.go:217). Setting HOME to the account folder isolates each Gemini login while ProviderCatalog still builds PATH from the parent HOME."
     },
     "tool.version_arguments": {
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L329",
@@ -122,6 +125,11 @@
     "tool.environment": {
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L340",
       "evidence": "probe"
+    },
+    "tool.set_environment": {
+      "source": "https://github.com/yuric/leverage/blob/9a5fa5f4d152e881a259b35670e1584fc854ec7f/mac/Sources/LeverageKit/ProviderCatalog.swift#L422-L429",
+      "evidence": "probe",
+      "note": "Probed on agy 1.5.28 on 2026-12-10 via --log-file (composite_token_storage.go:234): AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 bypasses the shared OS keyring (macOS Keychain and Linux D-Bus Secret Service) and stores OAuth tokens in file-based storage under $HOME/.gemini/antigravity-cli, isolating accounts with no macOS Keychain prompts."
     },
     "tool.extra_search_folders": {
       "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/docs/adr/0022-providers-and-harnesses.md?plain=1#L86-L88",

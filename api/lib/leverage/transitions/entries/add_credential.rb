@@ -24,7 +24,7 @@ module Leverage
       #
       # A provider must match the kind, and only tokens carry the fixed
       # mask. A second login of a provider that allows a single login
-      # (Providers.single_login?: Gemini and Grok) and a used credential id
+      # (Providers.single_login?) and a used credential id
       # are invalid. The row carries that single_login, and the database's
       # partial unique index refuses a second such login with the same
       # message if this check is ever passed over (FR-064). Duplicate names

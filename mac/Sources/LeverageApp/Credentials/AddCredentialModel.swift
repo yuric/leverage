@@ -34,9 +34,8 @@ final class AddCredentialModel {
         let isAdded: Bool
         var id: Provider { provider }
         /// Why an added provider cannot be picked again, said where a
-        /// second login would be added, for every provider that takes one
-        /// login per Mac (Grok and Gemini; PRD, Credentials, proposed
-        /// 2026-12-07).
+        /// second login would be added, for any provider whose descriptor
+        /// declares one login per Mac (FR-064).
         var addedNote: String? {
             isAdded ? CredentialsCopy.addedOnePerMac.filled(["provider": name]) : nil
         }
@@ -128,6 +127,13 @@ final class AddCredentialModel {
     private(set) var selection: ProviderChoice?
     var provider: Provider? { selection?.provider }
     var isToken: Bool { selection?.kind == .apiToken }
+    /// Reminder shown on step 2 (and while waiting for browser sign-in) when
+    /// adding a 2nd+ login of a provider that already has one, so the owner
+    /// switches browser accounts before completing OAuth.
+    var additionalLoginHint: String? {
+        guard let selection, selection.kind == .login, added.contains(selection.provider) else { return nil }
+        return CredentialsCopy.switchBrowserAccount.filled(["provider": selection.name])
+    }
     /// Kept for Retry and cleared on Back, Cancel, or a pass.
     var token = ""
     var name = "" {
@@ -172,7 +178,7 @@ final class AddCredentialModel {
     @ObservationIgnored private(set) var credentialID: UUID
     @ObservationIgnored private let onAdded: @MainActor () -> Void
     @ObservationIgnored private let timing: FollowTiming
-    @ObservationIgnored private var added: Set<Provider> = []
+    private var added: Set<Provider> = []
     @ObservationIgnored private var addKey: IdempotencyKey?
     @ObservationIgnored private var addedRequest: AddCredentialRequest?
     @ObservationIgnored private var cancelled = false

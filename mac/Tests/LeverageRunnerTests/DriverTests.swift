@@ -28,8 +28,8 @@ struct DriverTests {
     static let cases = [
         Case(tool: "claude", provider: "claude", accountVariable: "CLAUDE_CONFIG_DIR", tokens: 150),
         Case(tool: "codex", provider: "codex", accountVariable: "CODEX_HOME", tokens: 240),
-        Case(tool: "agy", provider: "gemini", accountVariable: nil, tokens: 110),
-        Case(tool: "grok", provider: "grok", accountVariable: nil, tokens: 85),
+        Case(tool: "agy", provider: "gemini", accountVariable: "HOME", tokens: 110),
+        Case(tool: "grok", provider: "grok", accountVariable: "GROK_HOME", tokens: 85),
     ]
 
     static let fakeSeatToken = "lvs_made_up_seat_token_never_for_a_tool"
@@ -148,7 +148,7 @@ struct DriverTests {
         let setup = try Setup()
         try setup.signIn(test)
         try setup.tools.write(scenario: StandInScenario(directives: [
-            .reply("grok/run-unrecognised.json", tool: "grok", account: nil, onPrompt: 1),
+            .reply("grok/run-unrecognised.json", tool: "grok", account: setup.account, onPrompt: 1),
         ]))
         let driver = try setup.driver(test)
         let run = try await driver.execute(prompt: Self.buildPrompt, in: setup.work, purpose: .build)
@@ -214,14 +214,15 @@ struct DriverTests {
         #expect(!env.values.contains { $0.contains(Self.fakeSeatToken) || $0.contains(Self.fakeHelperToken) })
         #expect(env["FOO"] == nil)
         #expect(env["PATH"] == "\(setup.tools.bin.path):/usr/bin:/bin")
-        #expect(env["HOME"] == setup.folder.url.path)
+        #expect(env["HOME"] == (test.accountVariable == "HOME" ? setup.account.path : setup.folder.url.path))
         #expect(env["LANG"] == "en_US.UTF-8")
         if let variable = test.accountVariable {
             #expect(env[variable] == setup.account.path)
         }
-        for other in ["CLAUDE_CONFIG_DIR", "CODEX_HOME"] where other != test.accountVariable {
+        for other in ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"] where other != test.accountVariable {
             #expect(env[other] == nil)
         }
+        #expect((env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1") == (test.tool == "agy"))
         #expect((env["USER"] != nil) == (test.tool == "claude"), "only Claude's allow-list has USER")
     }
 

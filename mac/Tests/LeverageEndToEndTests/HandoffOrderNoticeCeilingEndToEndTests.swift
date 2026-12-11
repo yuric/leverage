@@ -139,9 +139,6 @@ struct HandoffOrderEndToEndTests {
                 .reply("codex/run-limit-five-hour.json", tool: "codex", account: world.accountFolder(team),
                        onPrompt: 2, resetInSeconds: 3600, times: 1),
             ]))
-            // Antigravity keeps one sign-in for the whole Mac: the owner
-            // signed in to it before adding a Gemini login.
-            try world.tools.signIn("agy")
             let ceiling = try await setOwnerCeiling(world)
             _ = try await world.addLogin(.codex, name: "Reviewer", id: reviewerLogin)
             _ = try await world.addLogin(.claude, name: "Claude", id: claude)
