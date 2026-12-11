@@ -93,8 +93,10 @@ struct UsageReadTests {
     func noStatusCommandProceedsToReader(signedIn: Bool) async throws {
         let rig = try HelperRig()
         let readings = Self.recordReadings(rig)
+        let credential = UUID()
+        let folder = try rig.folders.createFresh(for: credential)
         if signedIn {
-            try rig.tools.signIn("agy")
+            try rig.tools.signIn("agy", accountFolder: folder)
         }
         try rig.tools.write(scenario: .init(usage: [
             .init(tool: "agy", version: "1.5.27"),
@@ -105,7 +107,7 @@ struct UsageReadTests {
             api: rig.api, settings: rig.settings, timings: timings, http: ProviderHTTP(),
             vault: MemoryTokenVault(), log: quietLog)
 
-        let result = await read.run(loginRequest(UUID(), provider: .gemini))
+        let result = await read.run(loginRequest(credential, provider: .gemini))
         #expect(result.outcome == .finished)
         let reading = try #require(readings.value.first)
         #expect(reading.state == (signedIn ? .ok : .signedOut))
@@ -153,7 +155,9 @@ struct UsageReadTests {
     func versionGateSemverRange(installedVersion: String, shouldRunReader: Bool) async throws {
         let rig = try HelperRig()
         let readings = Self.recordReadings(rig)
-        try rig.tools.signIn("agy")
+        let credential = UUID()
+        let folder = try rig.folders.createFresh(for: credential)
+        try rig.tools.signIn("agy", accountFolder: folder)
         try rig.tools.write(scenario: .init(usage: [
             .init(tool: "agy", version: installedVersion),
         ]))
@@ -164,7 +168,7 @@ struct UsageReadTests {
             api: rig.api, settings: rig.settings, timings: timings, http: ProviderHTTP(), vault: MemoryTokenVault(),
             log: quietLog, readers: { _ in ProbeReader(started: started) }, testedVersions: { _ in ["1.5.27"] })
 
-        _ = await read.run(loginRequest(UUID(), provider: .gemini))
+        _ = await read.run(loginRequest(credential, provider: .gemini))
         #expect(started.value == shouldRunReader)
         #expect(readings.value.first?.state == (shouldRunReader ? .ok : .unavailable))
         #expect(readings.value.first?.toolVersion == installedVersion)

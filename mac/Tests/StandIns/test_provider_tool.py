@@ -181,6 +181,9 @@ class StandInTestCase(unittest.TestCase):
         env.update(extra)
         return env
 
+    def agy_env(self, folder, **extra):
+        return self.env(HOME=folder, AGY_CLI_FORCE_FILE_TOKEN_STORAGE="1", **extra)
+
     def run_tool(self, tool, *argv, env=None, cwd=None, input_text=None, timeout=30):
         return subprocess.run([os.path.join(self.root, "bin", tool), *argv], env=env or self.env(),
                               cwd=cwd or self.work,
@@ -248,18 +251,24 @@ class VersionsAndStatus(StandInTestCase):
         self.assertTrue(signed.stderr.startswith("Logged in using ChatGPT"))
 
     def test_grok_status_is_read_from_its_text(self):
-        out = self.run_tool("grok", "models")
+        one, two = self.account("grok-one"), self.account("grok-two")
+        out = self.run_tool("grok", "models", env=self.env(GROK_HOME=one))
         self.assertEqual(out.returncode, 0)
         self.assertIn("You are not authenticated.", out.stdout)
-        self.assertEqual(self.run_tool("grok", "login", "--oauth").returncode, 0)
-        signed = self.run_tool("grok", "models")
+        self.assertEqual(self.run_tool("grok", "login", "--oauth", env=self.env(GROK_HOME=one)).returncode, 0)
+        signed = self.run_tool("grok", "models", env=self.env(GROK_HOME=one))
         self.assertNotIn("You are not authenticated.", signed.stdout)
         self.assertIn("standin.owner@example.invalid", signed.stdout)
+        other = self.run_tool("grok", "models", env=self.env(GROK_HOME=two))
+        self.assertIn("You are not authenticated.", other.stdout, "a Grok sign-in is per GROK_HOME folder")
 
     def test_agy_acp_personal_and_business_signin_flows(self):
-        self.assertNotEqual(self.run_tool("agy", "login").returncode, 0)
+        one, two = self.account("agy-one"), self.account("agy-two")
+        env_one = self.agy_env(one)
+        env_two = self.agy_env(two)
+        self.assertNotEqual(self.run_tool("agy", "login", env=env_one).returncode, 0)
         prompt = ["-p", "Reply with the single word ready.", "--output-format", "json"]
-        signed_out = self.run_tool("agy", *prompt)
+        signed_out = self.run_tool("agy", *prompt, env=env_one)
         self.assertNotEqual(signed_out.returncode, 0)
 
         # Reject SSH environment in ACP authenticate just like real agy acp.
@@ -267,37 +276,41 @@ class VersionsAndStatus(StandInTestCase):
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}\n'
             '{"jsonrpc":"2.0","id":2,"method":"authenticate","params":{"methodId":"oauth-personal"}}\n'
         )
-        ssh_out = self.run_tool("agy", "acp", env=self.env(SSH_CONNECTION="1 2 3 4"), input_text=ssh_session)
+        ssh_out = self.run_tool("agy", "acp", env=self.agy_env(one, SSH_CONNECTION="1 2 3 4"), input_text=ssh_session)
         self.assertEqual(ssh_out.returncode, 0)
         self.assertIn("SSH", ssh_out.stdout)
-        self.assertNotEqual(self.run_tool("agy", *prompt).returncode, 0)
+        self.assertNotEqual(self.run_tool("agy", *prompt, env=env_one).returncode, 0)
 
-        # Personal OAuth happy path.
-        personal_out = self.run_tool("agy", "acp", input_text=ssh_session)
+        # Personal OAuth happy path — isolated to account one, leaving account two signed out.
+        personal_out = self.run_tool("agy", "acp", env=env_one, input_text=ssh_session)
         self.assertEqual(personal_out.returncode, 0)
         lines = [json.loads(line) for line in personal_out.stdout.splitlines() if line.strip()]
         self.assertEqual(lines[0]["id"], 1)
         self.assertIn("oauth-personal", [m["id"] for m in lines[0]["result"]["authMethods"]])
         self.assertEqual(lines[1], {"jsonrpc": "2.0", "id": 2, "result": {}})
 
-        signed_in = self.run_tool("agy", *prompt)
+        signed_in = self.run_tool("agy", *prompt, env=env_one)
         self.assertEqual(signed_in.returncode, 0)
         answer = json.loads(signed_in.stdout)
         self.assertEqual((answer["status"], answer["response"]), ("SUCCESS", "ready\n"))
+        self.assertNotEqual(self.run_tool("agy", *prompt, env=env_two).returncode, 0,
+                            "an agy sign-in is per HOME account folder")
 
-        # Personal ineligible on -p, then recovered by oauth-business.
+        # Personal ineligible on -p for account two does not clobber account one's mode.
         self.write_scenario({"agy_acp": {"personal_ineligible_on_prompt": True}})
-        self.assertEqual(self.run_tool("agy", "acp", input_text=ssh_session).returncode, 0)
-        ineligible = self.run_tool("agy", *prompt)
+        self.assertEqual(self.run_tool("agy", "acp", env=env_two, input_text=ssh_session).returncode, 0)
+        ineligible = self.run_tool("agy", *prompt, env=env_two)
         self.assertEqual(ineligible.returncode, 1)
         self.assertIn("Personal plans are not allowed", json.loads(ineligible.stdout)["error"])
+        self.assertEqual(self.run_tool("agy", *prompt, env=env_one).returncode, 0,
+                         "account one keeps its own agy-mode")
 
         business_session = (
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}\n'
             '{"jsonrpc":"2.0","id":2,"method":"authenticate","params":{"methodId":"oauth-business"}}\n'
         )
-        self.assertEqual(self.run_tool("agy", "acp", input_text=business_session).returncode, 0)
-        recovered = self.run_tool("agy", *prompt)
+        self.assertEqual(self.run_tool("agy", "acp", env=env_two, input_text=business_session).returncode, 0)
+        recovered = self.run_tool("agy", *prompt, env=env_two)
         self.assertEqual(recovered.returncode, 0)
         self.assertEqual(json.loads(recovered.stdout)["status"], "SUCCESS")
 
@@ -309,11 +322,33 @@ class VersionsAndStatus(StandInTestCase):
             "ineligible_json_error": "Eligibility check failed",
             "eof_exit_code": 2,
         }})
-        self.assertEqual(self.run_tool("agy", "acp", input_text=ssh_session).returncode, 2)
-        stderr_ineligible = self.run_tool("agy", *prompt)
+        self.assertEqual(self.run_tool("agy", "acp", env=env_one, input_text=ssh_session).returncode, 2)
+        stderr_ineligible = self.run_tool("agy", *prompt, env=env_one)
         self.assertEqual(stderr_ineligible.returncode, 1)
         self.assertEqual(json.loads(stderr_ineligible.stdout)["error"], "Eligibility check failed")
         self.assertIn("Consumer account sign-in is disabled by administrator policy.", stderr_ineligible.stderr)
+
+    def test_agy_requires_file_token_storage_flag_to_use_home_as_account_folder(self):
+        folder = self.account("agy-flag-check")
+        prompt = ["-p", "Reply with the single word ready.", "--output-format", "json"]
+        # Signing into the isolated folder with the account-scoped flag does NOT
+        # sign in a host/dev-login invocation that omits the flag.
+        acp_session = (
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}\n'
+            '{"jsonrpc":"2.0","id":2,"method":"authenticate","params":{"methodId":"oauth-personal"}}\n'
+        )
+        self.assertEqual(self.run_tool("agy", "acp", env=self.agy_env(folder), input_text=acp_session).returncode, 0)
+        self.assertEqual(self.run_tool("agy", *prompt, env=self.agy_env(folder)).returncode, 0)
+        self.assertNotEqual(self.run_tool("agy", *prompt, env=self.env(HOME=folder)).returncode, 0,
+                            "without AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1, agy checks the host/Keychain sign-in mark")
+        # Host sign-in mark (state/signed-in-agy) signs in dev-login runs only.
+        os.makedirs(self.state(), exist_ok=True)
+        with open(self.state("signed-in-agy"), "w") as handle:
+            handle.write("signed in\n")
+        self.assertEqual(self.run_tool("agy", *prompt, env=self.env(HOME=self.home)).returncode, 0)
+        other = self.account("agy-unauthenticated")
+        self.assertNotEqual(self.run_tool("agy", *prompt, env=self.agy_env(other)).returncode, 0,
+                            "host sign-in does not bleed into an isolated account folder")
 
 
 class Prompts(StandInTestCase):
@@ -689,11 +724,13 @@ class JobPrompts(StandInTestCase):
         """Signs every stand-in in; returns {tool: function(prompt) -> (exit status, answer text)}."""
         claude_env = self.env(CLAUDE_CONFIG_DIR=self.account("claude"))
         codex_env = self.env(CODEX_HOME=self.account("codex"))
+        agy_account = self.account("agy")
+        agy_env = self.agy_env(agy_account)
+        grok_env = self.env(GROK_HOME=self.account("grok"))
         self.run_tool("claude", "auth", "login", env=claude_env)
         self.run_tool("codex", "login", env=codex_env)
-        self.run_tool("grok", "login", "--oauth")
-        os.makedirs(self.state(), exist_ok=True)
-        open(self.state("signed-in-agy"), "w").close()
+        self.run_tool("grok", "login", "--oauth", env=grok_env)
+        open(os.path.join(agy_account, ".standin-signed-in"), "w").close()
         last = os.path.join(self.tmp, "last.txt")
 
         def claude(prompt):
@@ -709,11 +746,12 @@ class JobPrompts(StandInTestCase):
                 return out.returncode, handle.read()
 
         def agy(prompt):
-            out = self.run_tool("agy", "-p", prompt, "--output-format", "json", "--print-timeout", "60s")
+            out = self.run_tool("agy", "-p", prompt, "--output-format", "json", "--print-timeout", "60s",
+                                env=agy_env)
             return out.returncode, json.loads(out.stdout)["response"]
 
         def grok(prompt):
-            out = self.run_tool("grok", "-p", prompt, "--cwd", self.work)
+            out = self.run_tool("grok", "-p", prompt, "--cwd", self.work, env=grok_env)
             return out.returncode, out.stdout
 
         return {"claude": claude, "codex": codex, "agy": agy, "grok": grok}
@@ -770,6 +808,8 @@ class JobPrompts(StandInTestCase):
         self.tools_ready()
         claude_env = self.env(CLAUDE_CONFIG_DIR=self.account("claude"))
         codex_env = self.env(CODEX_HOME=self.account("codex"))
+        agy_env = self.agy_env(self.account("agy"))
+        grok_env = self.env(GROK_HOME=self.account("grok"))
         last = os.path.join(self.tmp, "last.txt")
 
         def claude(prompt):
@@ -791,12 +831,12 @@ class JobPrompts(StandInTestCase):
         # its folder tells the two apart.
         def agy(prompt):
             out = self.run_tool("agy", "-p", prompt, "--output-format", "json", "--print-timeout", "60s",
-                                cwd=self.isolated_folder(prompt))
+                                env=agy_env, cwd=self.isolated_folder(prompt))
             return out.returncode, json.loads(out.stdout)["response"] if out.returncode == 0 else out.stderr
 
         def grok(prompt):
             out = self.run_tool("grok", "-p", prompt, "--cwd", self.isolated_folder(prompt),
-                                "--permission-mode", "plan")
+                                "--permission-mode", "plan", env=grok_env)
             return out.returncode, out.stdout if out.returncode == 0 else out.stderr
 
         return {"claude": claude, "codex": codex, "agy": agy, "grok": grok}
@@ -827,6 +867,8 @@ class JobPrompts(StandInTestCase):
         tools = self.tools_ready()
         claude_env = self.env(CLAUDE_CONFIG_DIR=self.account("claude"))
         codex_env = self.env(CODEX_HOME=self.account("codex"))
+        agy_env = self.agy_env(self.account("agy"))
+        grok_env = self.env(GROK_HOME=self.account("grok"))
         last = os.path.join(self.tmp, "last.txt")
         for prompt in (self.mention_prompt(), self.solutions_prompt()):
             # A build's flags: Claude Code's acceptEdits with tools, Codex's workspace-write.
@@ -837,8 +879,8 @@ class JobPrompts(StandInTestCase):
                                        "-C", self.work, "-o", last, env=codex_env),
                 # Antigravity's build mode, and Grok without plan mode.
                 "agy": self.run_tool("agy", "-p", prompt, "--output-format", "json", "--print-timeout", "60s",
-                                     "--mode", "accept-edits"),
-                "grok": self.run_tool("grok", "-p", prompt, "--cwd", self.work),
+                                     "--mode", "accept-edits", env=agy_env),
+                "grok": self.run_tool("grok", "-p", prompt, "--cwd", self.work, env=grok_env),
             }
             for tool, out in runs.items():
                 with self.subTest(tool=tool, frame=prompt.split("\n", 1)[0]):
@@ -854,18 +896,19 @@ class JobPrompts(StandInTestCase):
         # recommendation run in a check's folder (the work root's jobs/<id>)
         # must be refused too; the same holds for every tool.
         tools = self.tools_ready()
+        envs = {"agy": self.agy_env(self.account("agy")), "grok": self.env(GROK_HOME=self.account("grok"))}
         for prompt in (self.mention_prompt(), self.solutions_prompt()):
             for tool in ("agy", "grok"):
                 with self.subTest(tool=tool, frame=prompt.split("\n", 1)[0]):
                     argv = (["-p", prompt, "--output-format", "json", "--print-timeout", "60s"] if tool == "agy"
                             else ["-p", prompt, "--cwd", self.work, "--permission-mode", "plan"])
-                    out = self.run_tool(tool, *argv)
+                    out = self.run_tool(tool, *argv, env=envs[tool])
                     self.assertEqual(out.returncode, 2)
                     self.assertIn("outside a folder made for it", out.stderr)
         # A mention in a recommendation's folder is refused as well.
         wrong = tempfile.mkdtemp(prefix="leverage-recommendation-", dir=self.tmp)
         out = self.run_tool("agy", "-p", self.mention_prompt(), "--output-format", "json", "--print-timeout", "60s",
-                            cwd=wrong)
+                            env=envs["agy"], cwd=wrong)
         self.assertEqual(out.returncode, 2)
         self.assertEqual(tools["agy"](self.check_prompt())[0], 0, "a check runs in any folder")
 
@@ -1098,8 +1141,7 @@ class QuestionsAndApprovals(StandInTestCase):
 
     def setUp(self):
         super().setUp()
-        os.makedirs(self.state(), exist_ok=True)
-        open(self.state("signed-in-agy"), "w").close()
+        open(os.path.join(self.home, ".standin-signed-in"), "w").close()
 
     def prompt(self, kind, *blocks, nonce=NONCE, instruction="Work from the material below."):
         parts = [f"LEVERAGE {kind}", instruction]
@@ -1110,7 +1152,7 @@ class QuestionsAndApprovals(StandInTestCase):
         return "\n".join(parts)
 
     def answer(self, prompt):
-        out = self.run_tool("agy", "-p", prompt, "--output-format", "json")
+        out = self.run_tool("agy", "-p", prompt, "--output-format", "json", env=self.agy_env(self.home))
         self.assertEqual(out.returncode, 0)
         return json.loads(out.stdout)["response"].splitlines()
 
@@ -1212,7 +1254,7 @@ class QuestionsAndApprovals(StandInTestCase):
     def gated_answer(self, prompt, directive, path, *, relative=False):
         self.write_scenario({directive: os.path.basename(path) if relative else path})
         with subprocess.Popen([os.path.join(self.root, "bin", "agy"), "-p", prompt, "--output-format", "json"],
-                              env=self.env(), cwd=self.work, stdin=subprocess.DEVNULL,
+                              env=self.agy_env(self.home), cwd=self.work, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, text=True) as process:
             try:
                 with self.assertRaises(subprocess.TimeoutExpired):
@@ -1815,8 +1857,8 @@ class UsageDirectives(StandInTestCase):
             ("claude", "CLAUDE_CONFIG_DIR", ["-p", "/usage"], None),
             ("claude", "CLAUDE_CONFIG_DIR", ["-p", "--input-format", "stream-json", "--output-format", "stream-json"], None),
             ("codex", "CODEX_HOME", ["app-server"], b'{"id":1,"method":"initialize"}\n'),
-            ("agy", None, ["usage", "--json"], None),
-            ("grok", None, ["agent", "stdio"], b'{"jsonrpc":"2.0","id":1,"method":"initialize"}\n'),
+            ("agy", "HOME", ["usage", "--json"], None),
+            ("grok", "GROK_HOME", ["agent", "stdio"], b'{"jsonrpc":"2.0","id":1,"method":"initialize"}\n'),
         )
         for tool, variable, argv, first_line in cases:
             with self.subTest(tool=tool, argv=argv):
@@ -1825,7 +1867,10 @@ class UsageDirectives(StandInTestCase):
                 if account:
                     directive["account"] = account
                 self.write_scenario({"usage": [directive]})
-                env = self.env(**{variable: account}) if variable else self.env()
+                if tool == "agy":
+                    env = self.agy_env(account)
+                else:
+                    env = self.env(**{variable: account}) if variable else self.env()
                 with subprocess.Popen([os.path.join(self.root, "bin", tool), *argv], cwd=self.work,
                                       env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
                     try:
@@ -1860,17 +1905,28 @@ class UsageDirectives(StandInTestCase):
         self.assertEqual(self.records("claude-usage.jsonl"), [request])
 
     def test_agy_usage_json_plays_reply_and_respects_sign_in(self):
-        out = self.run_tool("agy", "usage", "--json")
+        one, two = self.account("agy-usage-1"), self.account("agy-usage-2")
+        out = self.run_tool("agy", "usage", "--json", env=self.agy_env(one))
         self.assertEqual(out.returncode, 1)
         self.assertIn("Please sign in to view account usage", out.stderr)
 
-        self.run_tool("agy", "acp", input_text=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}}) + "\n" + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "authenticate", "params": {"methodId": "oauth-personal"}}) + "\n")
-        ok = self.run_tool("agy", "usage", "--json")
+        self.run_tool(
+            "agy", "acp", env=self.agy_env(one),
+            input_text=(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}})
+                        + "\n"
+                        + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "authenticate",
+                                      "params": {"methodId": "oauth-personal"}})
+                        + "\n"),
+        )
+        ok = self.run_tool("agy", "usage", "--json", env=self.agy_env(one))
         self.assertEqual(ok.returncode, 0, ok.stderr)
         self.assertEqual(json.loads(ok.stdout)["command"]["name"], "usage")
+        other = self.run_tool("agy", "usage", "--json", env=self.agy_env(two))
+        self.assertEqual(other.returncode, 1, "signing into account one does not sign in account two")
 
     def test_grok_agent_stdio_answers_and_records_requests(self):
-        self.write_scenario({"usage": [{"tool": "grok", "reply": "grok/usage-credit-and-spend.json"}]})
+        account = self.account("grok-stdio")
+        self.write_scenario({"usage": [{"tool": "grok", "account": account, "reply": "grok/usage-credit-and-spend.json"}]})
         requests = [
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}},
             {"jsonrpc": "2.0", "id": 2, "method": "_x.ai/auth/info", "params": {}},
@@ -1880,7 +1936,7 @@ class UsageDirectives(StandInTestCase):
         proc = subprocess.run(
             [os.path.join(self.root, "bin", "grok"), "agent", "stdio"],
             input="".join(json.dumps(item) + "\n" for item in requests),
-            text=True, capture_output=True, timeout=30, cwd=self.work, env=self.env(),
+            text=True, capture_output=True, timeout=30, cwd=self.work, env=self.env(GROK_HOME=account),
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         responses = [json.loads(line) for line in proc.stdout.splitlines()]
@@ -1891,7 +1947,8 @@ class UsageDirectives(StandInTestCase):
         self.assertEqual(self.records("grok-agent-stdio.jsonl"), requests)
 
     def test_grok_agent_stdio_default_signed_in_uses_meta_auth_method_id(self):
-        self.run_tool("grok", "login", "--oauth")
+        account = self.account("grok-default")
+        self.run_tool("grok", "login", "--oauth", env=self.env(GROK_HOME=account))
         self.write_scenario({})
         requests = [
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}},
@@ -1900,7 +1957,7 @@ class UsageDirectives(StandInTestCase):
         proc = subprocess.run(
             [os.path.join(self.root, "bin", "grok"), "agent", "stdio"],
             input="".join(json.dumps(item) + "\n" for item in requests),
-            text=True, capture_output=True, timeout=30, cwd=self.work, env=self.env(),
+            text=True, capture_output=True, timeout=30, cwd=self.work, env=self.env(GROK_HOME=account),
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         responses = [json.loads(line) for line in proc.stdout.splitlines()]

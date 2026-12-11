@@ -29,7 +29,8 @@
     "version_arguments": [
       "--version"
     ],
-    "account_folder_variable": null,
+    "account_folder_variable": "GROK_HOME",
+    "account_socket_variable": "GROK_LEADER_SOCKET",
     "status": {
       "arguments": [
         "models"
@@ -104,9 +105,14 @@
       "evidence": "probe"
     },
     "tool.account_folder_variable": {
-      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L343-L345",
-      "evidence": "unverified",
-      "note": "How Grok Build keeps an account is not known; it is treated as one sign-in for the Mac (CL-21)."
+      "source": "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/14-headless-mode.md#L639-L652",
+      "evidence": "documented",
+      "note": "xAI's headless documentation and grok 1.0.106 built-in docs document GROK_HOME as overriding ~/.grok (auth.json, config.toml, leader.sock, sessions). Offline signed-out probes on grok 1.0.106 on 2026-12-10 (blocked proxy, zero provider network calls) confirmed `grok models` answers 'You are not authenticated.' with a fresh GROK_HOME and `grok agent stdio` / `grok -p` run with use_leader=false (no detached leader daemon). A signed-in round-trip (`grok login --oauth` -> `grok -p` -> `grok agent stdio`) is unverified."
+    },
+    "tool.account_socket_variable": {
+      "source": "https://github.com/yuric/leverage/blob/9a5fa5f4d152e881a259b35670e1584fc854ec7f/mac/Sources/LeverageKit/ProviderCatalog.swift#L415-L433",
+      "evidence": "probe",
+      "note": "Offline probe on grok 1.0.106 on 2026-12-10 (blocked proxy, zero provider network calls): `grok agent leader` fails with InvalidInput 'path must be shorter than SUN_LEN' when GROK_HOME sits under macOS Application Support (106+ bytes for leader.sock > 103-byte sun_path limit), and succeeds ('Leader server listening', 'IPC socket created') when GROK_LEADER_SOCKET points to a short per-account socket path under TMPDIR. Signed-in round-trip unverified."
     },
     "tool.version_arguments": {
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L346",

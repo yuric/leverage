@@ -114,8 +114,13 @@ struct AddChecksTests {
         #expect(states.last == .passed)
         #expect(!captured.text.contains("oauth-personal"))
         #expect(!rig.everythingSent().contains("oauth-personal"))
-        // Antigravity is one sign-in for the Mac: no folder is made for it.
-        #expect(rig.folders.existing(for: credential) == nil)
+        // Antigravity isolates each Gemini login in its own HOME folder with file-backed tokens.
+        let folder = try #require(rig.folders.existing(for: credential))
+        #expect(rig.tools.isSignedIn("agy", accountFolder: folder))
+        #expect(!rig.tools.isSignedIn("agy"))
+        #expect(acpCalls.allSatisfy {
+            $0.env["HOME"] == folder.path && $0.env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1"
+        })
     }
 
     @Test("Gemini falls back from oauth-personal to oauth-business when agy -p reports personal plans are disallowed",

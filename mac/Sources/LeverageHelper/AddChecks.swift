@@ -40,7 +40,17 @@ struct AddChecks: Sendable {
     var tokens: TokenChecks? = nil
     var pendingSignInCodes: PendingSignInCodes? = nil
     var openSignInURL: SignInWindow.OpenURL? = nil
+    static let defaultMaxConcurrentVerifies = 8
+
     var facts = AccountFacts()
+    var signInGate = ProviderSignInGate()
+    var verifyGate = ConcurrencyGate(
+        limit: AddChecks.defaultMaxConcurrentVerifies,
+        adaptiveLimit: UsageRead.adaptiveConcurrencyLimit(
+            base: AddChecks.defaultMaxConcurrentVerifies,
+            readLimit: .seconds(30),
+            targetDrainWindow: .seconds(120),
+            maxCap: 20))
 
     var locator: ToolLocator { ToolLocator(settings: settings, timings: timings) }
     var folders: AccountFolders { AccountFolders(supportFolder: settings.supportFolder) }
@@ -50,7 +60,9 @@ struct AddChecks: Sendable {
     }
 
     func verify(_ request: HelperRequest) async -> HelperRequestResult {
-        await run(request, mode: .verify)
+        await verifyGate.withPermit {
+            await run(request, mode: .verify)
+        } ?? CheckRun(request: request, api: api, log: log).result(.failed)
     }
 
     func signInAgain(_ request: HelperRequest) async -> HelperRequestResult {
@@ -93,7 +105,7 @@ struct AddChecks: Sendable {
                 }
             }
         }
-        let result = await checks(entry, folder: folder, mode: mode, run: &run)
+        let result = await checks(entry, provider: provider, folder: folder, mode: mode, run: &run)
         if result.outcome == .failed, mode == .add {
             folders.remove(for: credential)
         }
@@ -101,7 +113,7 @@ struct AddChecks: Sendable {
     }
 
     private func checks(
-        _ entry: ProviderEntry, folder: URL?, mode: Mode, run: inout CheckRun
+        _ entry: ProviderEntry, provider: Provider, folder: URL?, mode: Mode, run: inout CheckRun
     ) async -> HelperRequestResult {
         // 1. Installed.
         let tool: LocatedTool
@@ -110,7 +122,8 @@ struct AddChecks: Sendable {
         case .failure(let failed): return failed.result
         }
 
-        // 2. Signed in, to this account's folder or the Mac's one sign-in.
+        // 2. Signed in, to this account's isolated settings folder (or shared
+        // sign-in when a descriptor declares no account folder variable).
         await run.report(HelperCheckProgress(check: .signedIn, state: .running))
         let status = ToolStatus(locator: locator, prober: prober, settings: settings)
         let probe: @Sendable () async -> SignInProbeResult = {
@@ -118,13 +131,27 @@ struct AddChecks: Sendable {
         }
         if await !probe().signedIn {
             if !mode.waitsForSignIn { return await run.fail(.signedIn, .notSignedIn) }
-            await run.report(HelperCheckProgress(check: .signedIn, state: .waitingForSignIn))
-            let codes = cleanup?.pendingSignInCodes ?? pendingSignInCodes ?? PendingSignInCodes()
-            let window = SignInWindow(
-                locator: locator, timings: timings, pendingCodes: codes, log: log, openURL: openSignInURL)
-            guard await window.waitForSignIn(
-                entry, tool: tool, accountFolder: folder, credentialID: run.request.credentialID, probe: probe
-            ) else {
+            let credentialID = run.request.credentialID
+            let reporter = run
+            let signInDeadline = ContinuousClock.now + timings.waitAtMost
+            let acquiredResult: Bool? = await signInGate.withLock(for: provider, until: signInDeadline) {
+                guard !Task.isCancelled else { return false }
+                let remaining = signInDeadline - ContinuousClock.now
+                guard remaining > .zero else { return false }
+                await reporter.report(HelperCheckProgress(check: .signedIn, state: .waitingForSignIn))
+                var windowTimings = timings
+                windowTimings.waitAtMost = remaining
+                let codes = cleanup?.pendingSignInCodes ?? pendingSignInCodes ?? PendingSignInCodes()
+                let window = SignInWindow(
+                    locator: locator, timings: windowTimings, pendingCodes: codes, log: log, openURL: openSignInURL)
+                return await window.waitForSignIn(
+                    entry, tool: tool, accountFolder: folder, credentialID: credentialID, probe: probe
+                )
+            }
+            guard let signedIn = acquiredResult else {
+                return await run.fail(.signedIn, .timedOut)
+            }
+            guard signedIn else {
                 return await run.fail(.signedIn, Task.isCancelled ? .timedOut : .notSignedIn)
             }
         }
@@ -224,7 +251,7 @@ struct AddChecks: Sendable {
 }
 
 /// One request's checks so far and its progress reports.
-struct CheckRun {
+struct CheckRun: Sendable {
     let request: HelperRequest
     let api: any HelperAPI
     let log: Log

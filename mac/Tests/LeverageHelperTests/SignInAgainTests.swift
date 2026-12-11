@@ -88,7 +88,12 @@ struct SignInAgainTests {
         let calls = try rig.tools.calls().filter { $0.tool == "agy" }
         #expect(calls.filter { $0.argv == ["acp"] }.count == 1)
         #expect(calls.filter { $0.argv.first == "-p" }.count == 2)
-        #expect(rig.folders.existing(for: credential) == nil)
+        let folder = try #require(rig.folders.existing(for: credential))
+        #expect(rig.tools.isSignedIn("agy", accountFolder: folder))
+        #expect(!rig.tools.isSignedIn("agy"))
+        #expect(calls.filter { $0.argv == ["acp"] }.allSatisfy {
+            $0.env["HOME"] == folder.path && $0.env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1"
+        })
     }
 
     @Test("Gemini Sign in again falls back to oauth-business when personal plans are disallowed")

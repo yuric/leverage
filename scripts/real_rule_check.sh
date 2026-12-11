@@ -10,10 +10,12 @@
 #   <p>             claude, codex, gemini (the tool agy) or grok
 #   --through-app   Gemini only: the orchestrator is a seat the helper starts
 #                   on a Gemini login added through Add credential, as
-#                   scripts/real_gemini_through_app.sh adds it (Antigravity
-#                   keeps one sign-in for the whole Mac); without it the
-#                   orchestrator connects on its own and the script starts
-#                   one LeverageRunner for it
+#                   scripts/real_gemini_through_app.sh adds it (on the real
+#                   tool path, Gemini creates a fresh isolated account folder
+#                   and opens browser OAuth sign-in during the 10-minute wait);
+#                   without it the orchestrator connects on its own and the
+#                   script starts one LeverageRunner for it with
+#                   LEVERAGE_DEV_TOOL_LOGIN=1 (host sign-in)
 #
 # It refuses (exit 2, before anything starts) when CI is set; when
 # LEVERAGE_REAL_PROVIDER is not exactly <p>; for an unknown provider, a
@@ -39,8 +41,8 @@
 #    orchestrator connects on its own, and the test starts LeverageRunner with
 #    the tool found here and, on the real path, LEVERAGE_DEV_TOOL_LOGIN=1,
 #    so the tool uses the sign-in it already holds; with --through-app the
-#    real helper starts it on the Gemini login. Nobody signs in here;
-#    nothing reads an account folder;
+#    real helper starts it on the Gemini login (isolated account folder; on
+#    the real path the maintainer completes the browser OAuth prompt);
 # 3. leverage:verify_log on the project's database;
 # 4. the secret scan over this script's log, the containers', the helper's
 #    and the runner's logs, a data-only dump and the output folder: what
@@ -96,7 +98,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ "$through_app" = 1 ] && [ "$provider" != gemini ]; then
-  refuse "--through-app is for gemini only: only Antigravity's login can be added with no sign-in"
+  refuse "--through-app is supported for gemini only"
 fi
 
 # The path: the real tool, or the stand-ins. Exactly one.

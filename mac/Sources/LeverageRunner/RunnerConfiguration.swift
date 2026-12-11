@@ -321,8 +321,8 @@ enum RuntimeSettings: Sendable, Equatable {
 struct ToolSettings: Sendable, Equatable {
     let entry: ProviderEntry
     let toolPath: String
-    /// The account's settings folder; nil for a provider with one sign-in
-    /// for the Mac, and under the developer switch (PV-6).
+    /// The account's settings folder; nil when a descriptor declares no
+    /// account folder variable, or under the developer switch (PV-6).
     let accountFolder: String?
     let toolDir: String?
     /// The tool's whole environment (CL-10), from the one home of it. It

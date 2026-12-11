@@ -204,10 +204,6 @@ func withRuleChecksWorld(
 ) async throws {
     let folder = try TestFolder(name)
     let tools = try StandIns.copy(into: folder.url)
-    // Antigravity keeps one sign-in for the whole Mac and has no sign-in
-    // command of its own: the owner has signed in to it before adding a
-    // Gemini login (what scripts/real_gemini_through_app.sh relies on).
-    try tools.signIn("agy")
     let work = try folder.folder("work")
     let owner = try await EndToEnd.owner()
     try folder.record(secrets: [

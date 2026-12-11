@@ -160,6 +160,13 @@ public struct StandInTools: Sendable {
         try Data("signed in\n".utf8).write(to: mark)
     }
 
+    public func signOut(_ tool: String, accountFolder: URL? = nil) throws {
+        let mark = markFile(tool, accountFolder: accountFolder)
+        if FileManager.default.fileExists(atPath: mark.path) {
+            try FileManager.default.removeItem(at: mark)
+        }
+    }
+
     public func isSignedIn(_ tool: String, accountFolder: URL? = nil) -> Bool {
         FileManager.default.fileExists(atPath: markFile(tool, accountFolder: accountFolder).path)
     }
@@ -207,7 +214,8 @@ public struct StandInTools: Sendable {
     }
 
     private func markFile(_ tool: String, accountFolder: URL?) -> URL {
-        if let accountFolder, ["claude", "codex"].contains(tool) {
+        if let accountFolder,
+           ProviderCatalog.entries.first(where: { $0.toolName == tool })?.accountFolderVariable.value != nil {
             return accountFolder.appendingPathComponent(".standin-signed-in")
         }
         return state.appendingPathComponent("signed-in-\(tool)")
@@ -243,9 +251,9 @@ public struct StandInScenario: Encodable, Sendable {
     public struct Directive: Encodable, Sendable {
         /// The tool's program: `claude`, `codex`, `agy` or `grok`.
         public var tool: String
-        /// The account folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) the
-        /// directive applies to; nil for `agy` and `grok`, which have one
-        /// sign-in for the Mac, or for a run with no folder.
+        /// The account folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `HOME` for
+        /// `agy`, `GROK_HOME`) the directive applies to; nil for a run with no
+        /// isolated account folder (such as dev login).
         public var account: String?
         /// The first work prompt of the account it applies to, 1 first.
         public var onPrompt: Int

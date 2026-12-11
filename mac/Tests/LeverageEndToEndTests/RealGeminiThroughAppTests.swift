@@ -11,8 +11,9 @@ import Testing
 /// The path is the end-to-end run's: the real API in its containers, the real
 /// helper, the real runner, with the real `agy` found where the helper looks
 /// (the Mac's `~/.local/bin`, Homebrew's folders, then `PATH`). Antigravity
-/// keeps one sign-in for the whole Mac and it is already signed in, so the
-/// Gemini login is added through Add credential with no sign-in by anyone.
+/// isolates each Gemini login in its own account folder (`HOME` +
+/// `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`), so Add credential opens browser
+/// sign-in during the 10-minute wait for the maintainer to complete.
 ///
 /// The builder is a seat the app runs on that login. The reviewer cannot be:
 /// the runner offers no Gemini reviewer (CL-8, WP11's step 0: agy's plan mode

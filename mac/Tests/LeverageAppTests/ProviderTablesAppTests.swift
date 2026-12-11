@@ -200,11 +200,11 @@ struct ProviderTablesAppTests {
             api: owner, onAdded: {}, timing: .quick, helper: FakeAppRuntime().helper,
             tables: .madeUp(provider: .claude, runsWork: true, singleLogin: true))
         await model.load()
-        #expect(model.providers.filter(\.isAdded).map(\.provider) == [.claude, .gemini])
+        #expect(model.providers.filter(\.isAdded).map(\.provider) == [.claude])
 
         let generated = AddCredentialModel(api: owner, onAdded: {}, timing: .quick, helper: FakeAppRuntime().helper)
         await generated.load()
-        #expect(generated.providers.filter(\.isAdded).map(\.provider) == [.gemini])
+        #expect(generated.providers.filter(\.isAdded).isEmpty)
     }
 
     @Test("the setup assistant's review notes follow the harness's canReview")

@@ -155,14 +155,14 @@ struct UsageRefreshReadsOnlyTests {
     func geminiRefresh() async throws {
         let rig = try HelperRig()
         let credential = UUID()
-        try rig.tools.signIn("agy")
+        let folder = try rig.folders.createFresh(for: credential)
+        try rig.tools.signIn("agy", accountFolder: folder)
         try rig.tools.write(scenario: .init(usage: [
             .init(tool: "agy", version: "1.5.27"),
-            .init(tool: "agy", reply: "gemini/usage-ok.json"),
+            .init(tool: "agy", account: folder, reply: "gemini/usage-ok.json"),
         ]))
         let readings = UsageReadTests.recordReadings(rig)
-        let signInFile = rig.tools.state.appendingPathComponent("signed-in-agy")
-        let before = try Data(contentsOf: signInFile)
+        let before = try Self.snapshot(of: folder)
 
         var timings = fastTimings
         timings.readLimit = Patience.scaled(.seconds(45))
@@ -187,22 +187,22 @@ struct UsageRefreshReadsOnlyTests {
             #expect(!Self.spending.contains { arg.lowercased().contains($0) })
         }
 
-        #expect(try Data(contentsOf: signInFile) == before)
-        #expect(rig.tools.isSignedIn("agy"))
+        #expect(try Self.snapshot(of: folder) == before)
+        #expect(rig.tools.isSignedIn("agy", accountFolder: folder))
     }
 
     @Test("a Grok refresh runs only version, status and read-only agent stdio billing, and keeps sign-in intact")
     func grokRefresh() async throws {
         let rig = try HelperRig()
         let credential = UUID()
-        try rig.tools.signIn("grok")
+        let folder = try rig.folders.createFresh(for: credential)
+        try rig.tools.signIn("grok", accountFolder: folder)
         try rig.tools.write(scenario: .init(usage: [
             .init(tool: "grok", version: "grok 1.0.106"),
-            .init(tool: "grok", reply: "grok/usage-credit-and-spend.json"),
+            .init(tool: "grok", account: folder, reply: "grok/usage-credit-and-spend.json"),
         ]))
         let readings = UsageReadTests.recordReadings(rig)
-        let signInFile = rig.tools.state.appendingPathComponent("signed-in-grok")
-        let before = try Data(contentsOf: signInFile)
+        let before = try Self.snapshot(of: folder)
 
         var timings = fastTimings
         timings.readLimit = Patience.scaled(.seconds(45))
@@ -230,8 +230,8 @@ struct UsageRefreshReadsOnlyTests {
             #expect(!Self.spending.contains { method.lowercased().contains($0) })
         }
 
-        #expect(try Data(contentsOf: signInFile) == before)
-        #expect(rig.tools.isSignedIn("grok"))
+        #expect(try Self.snapshot(of: folder) == before)
+        #expect(rig.tools.isSignedIn("grok", accountFolder: folder))
     }
 
     // MARK: the token readers

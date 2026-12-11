@@ -98,8 +98,8 @@ class ProvidersTest < ActiveSupport::TestCase
     %w[claude codex gemini grok].each { |login| assert P.installs_tool?(login), login }
   end
 
-  test "the real descriptors: Gemini and Grok allow a single login, with their display names" do
-    assert_equal %w[gemini grok], P.names.select { |provider| P.single_login?(provider) }
+  test "the real descriptors: no shipped provider is single-login, and display names are set" do
+    assert_equal [], P.names.select { |provider| P.single_login?(provider) }
     assert_equal "Gemini", P.display_name("gemini")
     assert_equal "Grok", P.display_name("grok")
     assert_equal "Claude API", P.display_name("claude_api")

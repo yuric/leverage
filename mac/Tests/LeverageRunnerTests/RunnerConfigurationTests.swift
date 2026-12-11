@@ -169,8 +169,8 @@ struct RunnerConfigurationTests {
         #expect(refusal { $0["LEVERAGE_TOOL_TIMEOUT_SECONDS"] = "0" } == .invalidTimeout("0"))
     }
 
-    @Test("Claude or Codex with no account folder is refused unless the developer switch is set (PV-6)",
-          arguments: ["claude", "codex"])
+    @Test("Every login with no account folder is refused unless the developer switch is set (PV-6)",
+          arguments: ["claude", "codex", "gemini", "grok"])
     func accountFolder(provider: String) throws {
         let base = environment(provider)
         let expected = Provider(rawValue: provider)!
@@ -203,25 +203,46 @@ struct RunnerConfigurationTests {
         #expect(refused == (harness.canReview ? nil : .reviewerNotOffered(login)), "\(provider)")
     }
 
-    @Test("Gemini and Grok need no account folder", arguments: ["gemini", "grok"])
-    func oneSignInForTheMac(provider: String) throws {
-        var values = environment(provider)
-        values["LEVERAGE_SETTINGS_DIR"] = nil
+    @Test("Gemini and Grok use their isolated account folders and set their environment", arguments: ["gemini", "grok"])
+    func isolatedAccountFolders(provider: String) throws {
+        let values = environment(provider)
         let configuration = try RunnerConfiguration(environment: values, readSeatToken: { fakeToken })
-        #expect(try #require(configuration.run.tool).accountFolder == nil)
+        let tool = try #require(configuration.run.tool)
+        #expect(tool.accountFolder == account.path)
+        if provider == "gemini" {
+            #expect(tool.toolEnvironment["HOME"] == account.path)
+            #expect(tool.toolEnvironment["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1")
+            #expect(tool.toolEnvironment["GIT_CONFIG_GLOBAL"] == "\(folder.url.path)/.gitconfig")
+        } else {
+            #expect(tool.toolEnvironment["GROK_HOME"] == account.path)
+            #expect(tool.toolEnvironment["GROK_DISABLE_AUTOUPDATER"] == "1")
+            let socket = try #require(tool.toolEnvironment["GROK_LEADER_SOCKET"])
+            #expect(socket.utf8.count <= 103)
+        }
+    }
+
+    @Test("LEVERAGE_DEV_TOOL_LOGIN=1 on Gemini keeps host HOME and omits account-scoped file-token storage")
+    func geminiDevLoginKeepsHostKeychain() throws {
+        var values = environment("gemini")
+        values["LEVERAGE_SETTINGS_DIR"] = nil
+        values["LEVERAGE_DEV_TOOL_LOGIN"] = "1"
+        let configuration = try RunnerConfiguration(environment: values, readSeatToken: { fakeToken })
+        let tool = try #require(configuration.run.tool)
+        #expect(tool.accountFolder == nil)
+        #expect(tool.toolEnvironment["HOME"] == values["HOME"])
+        #expect(tool.toolEnvironment["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == nil)
+        #expect(tool.toolEnvironment["GIT_CONFIG_GLOBAL"] == nil)
     }
 
     @Test("a Gemini reviewer is refused: agy's plan mode did not answer a plain prompt (step 0, CL-8)")
     func geminiReviewer() {
-        var values = environment("gemini", role: "reviewer")
-        values["LEVERAGE_SETTINGS_DIR"] = nil
+        let values = environment("gemini", role: "reviewer")
         #expect(refusal({ _ in }, base: values) == .reviewerNotOffered(.gemini))
     }
 
     @Test("General runs on every login", arguments: ["claude", "codex", "gemini", "grok"])
     func generalOnEveryLogin(provider: String) throws {
-        var values = environment(provider, role: "general")
-        if provider == "gemini" || provider == "grok" { values["LEVERAGE_SETTINGS_DIR"] = nil }
+        let values = environment(provider, role: "general")
         let configuration = try RunnerConfiguration(environment: values, readSeatToken: { fakeToken })
         #expect(configuration.role == .general)
         #expect(configuration.run.provider.rawValue == provider)
@@ -232,7 +253,6 @@ struct RunnerConfigurationTests {
     func generalContinuation(provider: String) throws {
         let id = UUID()
         var values = environment(provider, role: "general")
-        if provider == "gemini" { values["LEVERAGE_SETTINGS_DIR"] = nil }
 
         values["LEVERAGE_CONTINUE_TASK_ID"] = id.contractString
         #expect(try RunnerConfiguration(environment: values, readSeatToken: { fakeToken }).continuing == .task(id))
@@ -330,8 +350,7 @@ struct RunnerConfigurationTests {
     @Test("the planner and the orchestrator are run, on every login", arguments: ["planner", "orchestrator"])
     func jobRoles(role: String) throws {
         for provider in ["claude", "codex", "gemini", "grok"] {
-            var values = environment(provider, role: role)
-            if provider == "gemini" || provider == "grok" { values["LEVERAGE_SETTINGS_DIR"] = nil }
+            let values = environment(provider, role: role)
             let configuration = try RunnerConfiguration(environment: values, readSeatToken: { fakeToken })
             #expect(configuration.role.rawValue == role)
         }

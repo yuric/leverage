@@ -12,11 +12,10 @@ and talks to the stand-in only through files beside it, in `state/`:
   state/acp-server.jsonl     one line per JSON-RPC request received by agy acp
   state/counters.json        how many review prompts have been answered,
                              and each account's work prompts
-  state/signed-in-<tool>     the sign-in of a tool with one sign-in for the
-                             Mac (agy, grok) or with no account folder set
+  state/signed-in-<tool>     the sign-in of a tool with no account folder set
   <account folder>/.standin-signed-in
                              the sign-in of one account (CLAUDE_CONFIG_DIR,
-                             CODEX_HOME)
+                             CODEX_HOME, HOME for agy, GROK_HOME)
   state/runner/<pid>.json    what the stand-in runner was started with
 
 Nothing reaches the stand-in through the environment except what the real
@@ -57,8 +56,8 @@ Directives (plan HD-11), in the same file, each for one account:
       "sign_out": true},
      {"tool": "grok", "account": null, "on_prompt": 1, "reply": "..."}]}
 
-`account` is the account folder the run's variable names, or null for agy
-and grok (one sign-in for the Mac) and for a run with no folder. A directive
+`account` is the account folder the run's variable names, or null for a
+run with no isolated account folder (such as dev login). A directive
 counts the account's work prompts, the build and review prompts; the "ready"
 prompt of the answering check is not one. The on_prompt-th work prompt, and
 the times - 1 after it, are answered with the reply file (under replies/),
@@ -183,6 +182,13 @@ with open(os.path.join(ROOT, "providers.json"), encoding="utf-8") as _handle:
     _TOOLS = json.load(_handle)["tools"]
 # The variable that selects a tool's account folder, for a tool that has one.
 ACCOUNT_VARIABLES = {tool: facts["account_variable"] for tool, facts in _TOOLS.items() if facts["account_variable"]}
+# Extra account-scoped env pairs required for the tool to use its account folder
+# (for example AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 for agy; absent on dev-login runs).
+ACCOUNT_SET_ENV = {
+    tool: facts["account_set_environment"]
+    for tool, facts in _TOOLS.items()
+    if facts.get("account_set_environment")
+}
 # The folder of replies/ each tool's files are in: the provider's id.
 PROVIDER_FOLDERS = {tool: facts["provider"] for tool, facts in _TOOLS.items()}
 # The variable that carries a token in a token harness's environment.
@@ -293,9 +299,20 @@ def next_review_round():
 # --- Sign-in ------------------------------------------------------------------
 
 
-def mark_file(tool):
+def account_folder_env(tool):
+    """The isolated account folder path from the tool's env, or None when the
+    run uses no isolated account folder (e.g. dev login without account-scoped env)."""
     variable = ACCOUNT_VARIABLES.get(tool)
-    folder = os.environ.get(variable) if variable else None
+    if not variable:
+        return None
+    required = ACCOUNT_SET_ENV.get(tool)
+    if required and any(os.environ.get(key) != value for key, value in required.items()):
+        return None
+    return os.environ.get(variable) or None
+
+
+def mark_file(tool):
+    folder = account_folder_env(tool)
     if folder:
         return os.path.join(folder, MARK)
     return state_path(f"signed-in-{tool}")
@@ -325,14 +342,20 @@ def sign_in(tool):
     write_sign_in_mark(tool)
 
 
+def agy_mode_file():
+    return os.path.join(os.path.dirname(mark_file("agy")), ".standin-agy-mode")
+
+
 def set_agy_mode(mode):
-    with open(state_path("agy-mode"), "w", encoding="utf-8") as handle:
+    path = agy_mode_file()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
         handle.write(mode)
 
 
 def get_agy_mode():
     try:
-        with open(state_path("agy-mode"), encoding="utf-8") as handle:
+        with open(agy_mode_file(), encoding="utf-8") as handle:
             return handle.read().strip()
     except FileNotFoundError:
         return "ok"
@@ -368,10 +391,9 @@ def play_file(relative, reset_in_seconds=None):
 
 
 def account_of(tool):
-    """The account folder a run of `tool` is for, or None (one sign-in for
-    the Mac, or no folder set)."""
-    variable = ACCOUNT_VARIABLES.get(tool)
-    folder = os.environ.get(variable) if variable else None
+    """The account folder a run of `tool` is for, or None when no isolated
+    account folder is active (such as a dev-login run)."""
+    folder = account_folder_env(tool)
     return os.path.realpath(folder) if folder else None
 
 

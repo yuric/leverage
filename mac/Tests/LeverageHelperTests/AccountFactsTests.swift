@@ -81,7 +81,8 @@ struct AccountFactsTests {
     func providersWithoutFacts(provider: Provider) async throws {
         let rig = try HelperRig()
         let credential = UUID()
-        try rig.tools.signIn("agy")
+        let folder = try rig.folders.createFresh(for: credential)
+        try rig.tools.signIn("agy", accountFolder: folder)
         let log = CapturedLog()
 
         let result = await verify(provider, credential: credential, rig: rig, log: log.log)
@@ -96,11 +97,12 @@ struct AccountFactsTests {
     func grokFacts(known: Bool) async throws {
         let rig = try HelperRig()
         let credential = UUID()
-        try rig.tools.signIn("grok")
+        let folder = try rig.folders.createFresh(for: credential)
+        try rig.tools.signIn("grok", accountFolder: folder)
         let reply = try Self.grokFactsReply(rig.tools)
         try rig.tools.write(scenario: .init(usage: [
             .init(tool: "grok", version: known ? "grok 1.0.106" : "grok 0.1.0"),
-            .init(tool: "grok", reply: reply),
+            .init(tool: "grok", account: folder, reply: reply),
         ]))
         let log = CapturedLog()
 
@@ -129,11 +131,12 @@ struct AccountFactsTests {
     func grokFactsSemverGate(version: String, shouldRead: Bool) async throws {
         let rig = try HelperRig()
         let credential = UUID()
-        try rig.tools.signIn("grok")
+        let folder = try rig.folders.createFresh(for: credential)
+        try rig.tools.signIn("grok", accountFolder: folder)
         let reply = try Self.grokFactsReply(rig.tools)
         try rig.tools.write(scenario: .init(usage: [
             .init(tool: "grok", version: version),
-            .init(tool: "grok", reply: reply),
+            .init(tool: "grok", account: folder, reply: reply),
         ]))
         let log = CapturedLog()
 

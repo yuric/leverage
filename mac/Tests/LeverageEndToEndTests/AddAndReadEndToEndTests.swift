@@ -26,9 +26,11 @@ struct AddAndReadEndToEndTests {
         let claudeTwo = Login(provider: .claude, name: "Claude Two")
         let codexOne = Login(provider: .codex, name: "Codex One")
         let codexTwo = Login(provider: .codex, name: "Codex Two")
-        let gemini = Login(provider: .gemini, name: "Gemini")
-        let grok = Login(provider: .grok, name: "Grok")
-        let logins = [claudeOne, claudeTwo, codexOne, codexTwo, gemini, grok]
+        let geminiOne = Login(provider: .gemini, name: "Gemini One")
+        let geminiTwo = Login(provider: .gemini, name: "Gemini Two")
+        let grokOne = Login(provider: .grok, name: "Grok One")
+        let grokTwo = Login(provider: .grok, name: "Grok Two")
+        let logins = [claudeOne, claudeTwo, codexOne, codexTwo, geminiOne, geminiTwo, grokOne, grokTwo]
         let ids = Set(logins.map(\.id))
         let hasCodex = !Provider.codex.testedToolVersions.isEmpty
         let hasClaude = !Provider.claude.testedToolVersions.isEmpty
@@ -52,10 +54,17 @@ struct AddAndReadEndToEndTests {
         }
         if let version = Provider.gemini.testedToolVersions.first {
             usage.append(.init(tool: "agy", version: version))
+            usage.append(.init(tool: "agy", account: rig.handoffWorld.accountFolder(geminiOne.id),
+                               reply: "gemini/usage-ok.json"))
+            usage.append(.init(tool: "agy", account: rig.handoffWorld.accountFolder(geminiTwo.id),
+                               reply: "gemini/usage-disabled-bucket.json"))
         }
         if let version = Provider.grok.testedToolVersions.first {
             usage.append(.init(tool: "grok", version: "grok \(version)"))
-            usage.append(.init(tool: "grok", reply: try grokReply(tools: rig.tools)))
+            usage.append(.init(tool: "grok", account: rig.handoffWorld.accountFolder(grokOne.id),
+                               reply: try grokReply("ok", tools: rig.tools)))
+            usage.append(.init(tool: "grok", account: rig.handoffWorld.accountFolder(grokTwo.id),
+                               reply: try grokReply("credit-and-spend", tools: rig.tools)))
         }
         try rig.tools.write(scenario: .init(usage: usage))
         for login in logins {
@@ -108,6 +117,12 @@ struct AddAndReadEndToEndTests {
             #expect(rows[claudeOne.id]?.reading?.resets?.reduce(0) { $0 + $1.count } == 0)
             #expect(rows[claudeTwo.id]?.reading?.resets == nil)
         }
+        if hasGemini {
+            #expect(rows[geminiOne.id]?.reading?.figures != rows[geminiTwo.id]?.reading?.figures)
+        }
+        if hasGrok {
+            #expect(rows[grokOne.id]?.reading?.figures != rows[grokTwo.id]?.reading?.figures)
+        }
 
         let beforeRefresh = try rig.tools.calls().count
         for _ in 0..<3 {
@@ -158,14 +173,19 @@ struct AddAndReadEndToEndTests {
         })
 
         try await verifyAll(rig.owner, ids: ids)
+        let signedOutIDs: Set<UUID> = [claudeTwo.id, geminiTwo.id, grokTwo.id]
         try rig.handoffWorld.signOutInTool("claude", account: rig.handoffWorld.accountFolder(claudeTwo.id))
-        try await verifyAll(rig.owner, ids: ids, signedOut: claudeTwo.id)
+        try rig.handoffWorld.signOutInTool("agy", account: rig.handoffWorld.accountFolder(geminiTwo.id))
+        try rig.handoffWorld.signOutInTool("grok", account: rig.handoffWorld.accountFolder(grokTwo.id))
+        try await verifyAll(rig.owner, ids: ids, signedOut: signedOutIDs)
 
-        let beforeSignIn = try await EventFollower.fromNow(owner: rig.owner)
-        _ = try await rig.owner.followed("Sign in again", rig.owner.signInAgain(
-            credentialID: claudeTwo.id, key: IdempotencyKey()), deadline: CredentialsHarness.deadline)
-        _ = try await beforeSignIn.wait(for: "credential.verified", deadline: CredentialsHarness.deadline) {
-            $0.type == .credentialVerified && $0.subjectID == claudeTwo.id
+        for id in [claudeTwo.id, geminiTwo.id, grokTwo.id] {
+            let beforeSignIn = try await EventFollower.fromNow(owner: rig.owner)
+            _ = try await rig.owner.followed("Sign in again", rig.owner.signInAgain(
+                credentialID: id, key: IdempotencyKey()), deadline: CredentialsHarness.deadline)
+            _ = try await beforeSignIn.wait(for: "credential.verified", deadline: CredentialsHarness.deadline) {
+                $0.type == .credentialVerified && $0.subjectID == id
+            }
         }
         let after = try await rig.owner.credentials()
         #expect(Set(after.credentials.map(\.credential.id)) == ids)
@@ -175,9 +195,9 @@ struct AddAndReadEndToEndTests {
         let signIns = calls.filter { call in
             call.argv == ["auth", "login"] || call.argv.first == "login" && call.argv != ["login", "status"]
         }
-        #expect(signIns.map(\.tool).sorted() == ["claude", "claude", "claude", "codex", "codex", "grok"])
+        #expect(signIns.map(\.tool).sorted() == ["claude", "claude", "claude", "codex", "codex", "grok", "grok", "grok"])
         let agyLogins = calls.filter { $0.tool == "agy" && $0.argv == ["acp"] }
-        #expect(agyLogins.count == 1)
+        #expect(agyLogins.count == 3)
         let acpServer = rig.tools.state.appendingPathComponent("acp-server.jsonl")
         let acpLines = try String(contentsOf: acpServer, encoding: .utf8).split(separator: "\n")
         let acpMessages = try acpLines.map {
@@ -246,9 +266,9 @@ struct AddAndReadEndToEndTests {
         return dest
     }
 
-    private func grokReply(tools: StandInTools) throws -> String {
-        let source = tools.replies.appendingPathComponent("grok/usage-ok.json")
-        let dest = "grok/usage-e2e-ok.json"
+    private func grokReply(_ name: String, tools: StandInTools) throws -> String {
+        let source = tools.replies.appendingPathComponent("grok/usage-\(name).json")
+        let dest = "grok/usage-e2e-\(name).json"
         var fixture = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: source))
         guard case .object(var session) = fixture["session"],
               case .object(var billing) = session["_x.ai/billing"]?["result"] else {
@@ -271,13 +291,16 @@ struct AddAndReadEndToEndTests {
         return ended
     }
 
-    private func verifyAll(_ owner: OwnerClient, ids: Set<UUID>, signedOut: UUID? = nil) async throws {
+    private func verifyAll(_ owner: OwnerClient, ids: Set<UUID>, signedOut: Set<UUID> = []) async throws {
         let before = try await EventFollower.fromNow(owner: owner)
         let requests = try await finish(owner.verifyAllCredentials(key: IdempotencyKey()), owner: owner)
         #expect(Set(requests.compactMap(\.credentialID)) == ids)
-        #expect(requests.allSatisfy { $0.state == ($0.credentialID == signedOut ? .failed : .finished) })
+        #expect(requests.allSatisfy { request in
+            let isSignedOut = request.credentialID.map(signedOut.contains) ?? false
+            return request.state == (isSignedOut ? .failed : .finished)
+        })
         for id in ids {
-            let expected: EventType = id == signedOut ? .credentialSignedOut : .credentialVerified
+            let expected: EventType = signedOut.contains(id) ? .credentialSignedOut : .credentialVerified
             _ = try await before.wait(for: expected.rawValue, deadline: CredentialsHarness.deadline) {
                 $0.type == expected && $0.subjectID == id
             }

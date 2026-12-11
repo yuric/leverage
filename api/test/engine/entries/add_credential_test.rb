@@ -1,4 +1,6 @@
 require "test_helper"
+require "fileutils"
+require "tmpdir"
 require_relative "accounts_support"
 
 # add_credential (PRD L595-L609; milestone 2 plan IN-22 to IN-24, CL-20,
@@ -9,6 +11,11 @@ class AddCredentialTest < ActiveSupport::TestCase
   include AccountsSupport
 
   setup { use_scenario }
+
+  teardown do
+    Leverage::Contract.root = nil
+    FileUtils.remove_entry(@contract) if @contract
+  end
 
   def body(id: SecureRandom.uuid, kind: "login", provider: "claude", name: "Made-up work account", **fields)
     { "credential_id" => id, "kind" => kind, "provider" => provider, "name" => name, "masked_label" => nil,
@@ -267,11 +274,14 @@ class AddCredentialTest < ActiveSupport::TestCase
     assert_raises(T::Invalid) { owner_command("add_credential", body(provider: "openrouter")) }
   end
 
-  test "a second Gemini login is invalid (CL-20), also while the first add still runs" do
-    assert_completed(owner_command("add_credential", body(provider: "gemini", name: "Made-up Gemini")))
+  %w[claude codex gemini grok].each do |provider|
+    test "multiple #{provider} logins are valid, also while the first add still runs" do
+      first = assert_completed(owner_command("add_credential", body(provider: provider, name: "Made-up #{provider} 1")))
+      second = assert_completed(owner_command("add_credential", body(provider: provider, name: "Made-up #{provider} 2")))
 
-    error = assert_raises(T::Invalid) { owner_command("add_credential", body(provider: "gemini", name: "Made-up other Gemini")) }
-    assert_includes error.message, "Open the unfinished login in Credentials."
+      assert_not_equal first.result.fetch("credential_id"), second.result.fetch("credential_id")
+      assert_equal 2, Credential.where(workspace_id: @scenario.workspace_id, provider: provider).count
+    end
   end
 
   test "an id that is already a credential is invalid" do
@@ -281,13 +291,8 @@ class AddCredentialTest < ActiveSupport::TestCase
     assert_equal "codex", taken.reload.provider
   end
 
-  test "a second Grok login is invalid even while the first add still runs" do
-    assert_completed(owner_command("add_credential", body(provider: "grok")))
-    assert_raises(T::Invalid) { owner_command("add_credential", body(provider: "grok", name: "Made-up other Grok")) }
-  end
-
   test "FR-064: Add sets single_login from the provider descriptor" do
-    added = { "grok" => "login", "gemini" => "login", "codex" => "login", "grok_api" => "api_token" }
+    added = { "claude" => "login", "codex" => "login", "grok" => "login", "gemini" => "login", "grok_api" => "api_token" }
       .to_h do |provider, kind|
         id = SecureRandom.uuid
         masked = kind == "api_token" ? "••••••••" : nil
@@ -295,26 +300,39 @@ class AddCredentialTest < ActiveSupport::TestCase
         [ provider, Credential.find(id).single_login ]
       end
 
-    assert_equal({ "grok" => true, "gemini" => true, "codex" => false, "grok_api" => false }, added)
+    assert_equal({ "claude" => false, "codex" => false, "grok" => false, "gemini" => false, "grok_api" => false }, added)
   end
 
-  test "FR-064: the database refuses a second Grok login when the application's check is passed over" do
-    assert_completed(owner_command("add_credential", body(provider: "grok")))
+  test "FR-064: a second login of a single-login descriptor is invalid (also while pending) and blocked by the database" do
+    with_single_login_provider("grok") do
+      id = SecureRandom.uuid
+      assert_completed(owner_command("add_credential", body(id: id, provider: "grok", name: "Made-up Grok")))
+      assert_equal true, Credential.find(id).single_login
 
-    error = without_existing_login_check do
-      assert_raises(T::Invalid) { owner_command("add_credential", body(provider: "grok", name: "Made-up other Grok")) }
+      pending_error = assert_raises(T::Invalid) do
+        owner_command("add_credential", body(provider: "grok", name: "Made-up other Grok"))
+      end
+      assert_includes pending_error.message, "A Mac holds one Grok login"
+      assert_includes pending_error.message, "Open the unfinished login in Credentials."
+
+      db_error = without_existing_login_check do
+        assert_raises(T::Invalid) { owner_command("add_credential", body(provider: "grok", name: "Made-up db Grok")) }
+      end
+      assert_equal "A Mac holds one Grok login", db_error.message
+      assert_equal 1, Credential.where(workspace_id: @scenario.workspace_id, provider: "grok").count
     end
-
-    assert_equal "A Mac holds one Grok login", error.message
-    assert_equal 1, Credential.where(workspace_id: @scenario.workspace_id, provider: "grok").count
   end
 
   test "FR-064: a provider that is not single-login still takes several logins without the application's check" do
     without_existing_login_check do
-      2.times { |n| assert_completed(owner_command("add_credential", body(provider: "codex", name: "Made-up Codex #{n}"))) }
+      %w[codex gemini grok].each do |provider|
+        2.times { |n| assert_completed(owner_command("add_credential", body(provider: provider, name: "Made-up #{provider} #{n}"))) }
+      end
     end
 
-    assert_equal 2, Credential.where(workspace_id: @scenario.workspace_id, provider: "codex").count
+    %w[codex gemini grok].each do |provider|
+      assert_equal 2, Credential.where(workspace_id: @scenario.workspace_id, provider: provider).count
+    end
   end
 
   test "a removed credential id cannot be used for a new account" do
@@ -423,6 +441,19 @@ class AddCredentialTest < ActiveSupport::TestCase
   ensure
     entry.define_method(:existing_login?, original)
     entry.send(:private, :existing_login?)
+  end
+
+  def with_single_login_provider(provider)
+    @contract = Dir.mktmpdir("contract")
+    FileUtils.cp_r("#{Rails.root.join("contract")}/.", @contract)
+    path = Pathname.new(@contract).join("providers/#{provider}.json")
+    data = JSON.parse(path.read)
+    data["single_login"] = true
+    path.write(JSON.pretty_generate(data))
+    Leverage::Contract.root = @contract
+    yield
+  ensure
+    Leverage::Contract.root = nil
   end
 
   def add_token(params, **options)

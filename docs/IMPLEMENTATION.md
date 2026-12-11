@@ -4279,16 +4279,32 @@ skeleton's pull request description, as rule AR-004 asks.
     ruling, and whether any of findings 4 to 7 should be closed after all.
 
 <!-- markdownlint-disable-next-line MD029 -->
-81. **One Grok login per Mac, said in Add credential
-    ([Credentials](PRD.md#credentials)).** How Grok Build keeps an account
-    is not captured, so no folder per Grok login is verified. *Chosen
-    meanwhile, proposed by the orchestrator under the owner's delegation
-    (2026-12-07):* a Mac holds one Grok login, and Add credential says, for
-    every provider that takes one login per Mac (Grok and Gemini),
-    that this Mac has it where a second one would be added. The PRD's
-    Credentials list carries the proposed sentence. Open: the owner
-    confirms it, or asks for a folder per Grok login once how Grok Build
-    keeps an account is captured.
+81. **Unlimited accounts per provider in Add credential
+    ([Credentials](PRD.md#credentials)).** *Decided by the owner (2026-12-10):*
+    remove the one-login-per-Mac restriction on Grok and Gemini so teams can add
+    as many accounts of any provider as needed without graying out providers in
+    Add credential. Grok isolates each account via `GROK_HOME` (`documented`,
+    offline signed-out probes on `grok 1.0.106` confirmed `use_leader=false` on
+    `grok -p` and `grok agent stdio`) plus a short per-account
+    `GROK_LEADER_SOCKET` under `TMPDIR` (`probe`, avoiding macOS's 104-byte
+    Unix socket `sun_path` limit). Gemini (`agy`) isolates each account via
+    `HOME` plus account-scoped `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` (offline
+    path-resolution probes on `agy 1.5.28`; omitted when no account folder is
+    set so dev-login runs keep using macOS Keychain) and passes host-HOME-relative
+    config/cache paths (`account_home_passthrough`) so child build commands keep
+    the owner's `git`/`docker`/`gh`/`npm`/`cargo`/`rustup`/`go` settings and
+    XDG caches. Signed-in round-trips (`grok login --oauth` -> `grok -p` ->
+    `grok agent stdio`; `agy acp` -> `agy -p` -> `agy usage --json` and fresh-`HOME`
+    `--mode accept-edits` folder trust) remain to be smoke-checked with real
+    credentials on the owner's Mac. Existing Gemini and Grok logins must use
+    **Sign in again** once after upgrading. Setup Assistant Screen 2 (OB-13)
+    stays unchanged, while Add credential and Sign in again show browser
+    account-switch reminders, Credentials warns on duplicate emails within a
+    provider, and `LeverageHelper` serializes interactive sign-ins per provider
+    within one shared timeout budget and adaptively throttles concurrent usage
+    reads and verifications. A migration syncs existing
+    `credentials.single_login` rows from the descriptors while keeping the
+    FR-064 column and partial unique index intact.
 
 ## Waiting for the owner
 

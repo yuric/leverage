@@ -30,13 +30,12 @@ final class AddCredentialModel {
         let provider: Provider
         let name: String
         let kind: CredentialKind
-        /// A provider with one sign-in for the Mac that already has a login (MA-26).
+        /// A provider whose descriptor declares one sign-in per Mac (`single_login: true`) and that already has a login (MA-26, FR-064).
         let isAdded: Bool
         var id: Provider { provider }
         /// Why an added provider cannot be picked again, said where a
-        /// second login would be added, for every provider that takes one
-        /// login per Mac (Grok and Gemini; PRD, Credentials, proposed
-        /// 2026-12-07).
+        /// second login would be added, for any provider whose descriptor
+        /// declares one login per Mac (FR-064).
         var addedNote: String? {
             isAdded ? CredentialsCopy.addedOnePerMac.filled(["provider": name]) : nil
         }
@@ -128,6 +127,18 @@ final class AddCredentialModel {
     private(set) var selection: ProviderChoice?
     var provider: Provider? { selection?.provider }
     var isToken: Bool { selection?.kind == .apiToken }
+    /// Reminder shown on step 2 (and while waiting for browser sign-in) when
+    /// adding a 2nd+ login of a provider that already has a connected or other
+    /// unfinished login, so the owner switches browser accounts before
+    /// completing OAuth. Excludes the login currently being resumed or retried.
+    var additionalLoginHint: String? {
+        guard let selection, selection.kind == .login else { return nil }
+        let selfIDs = Set([credentialID, currentLoginID, retryLoginID].compactMap { $0 })
+        let hasOther = existingConnectedLogins.contains(selection.provider)
+            || existingPendingLogins.contains { $0.provider == selection.provider && !selfIDs.contains($0.id) }
+        guard hasOther else { return nil }
+        return CredentialsCopy.switchBrowserAccount.filled(["provider": selection.name])
+    }
     /// Kept for Retry and cleared on Back, Cancel, or a pass.
     var token = ""
     var name = "" {
@@ -172,7 +183,9 @@ final class AddCredentialModel {
     @ObservationIgnored private(set) var credentialID: UUID
     @ObservationIgnored private let onAdded: @MainActor () -> Void
     @ObservationIgnored private let timing: FollowTiming
-    @ObservationIgnored private var added: Set<Provider> = []
+    private var added: Set<Provider> = []
+    private var existingConnectedLogins: Set<Provider> = []
+    private var existingPendingLogins: [(id: UUID, provider: Provider)] = []
     @ObservationIgnored private var addKey: IdempotencyKey?
     @ObservationIgnored private var addedRequest: AddCredentialRequest?
     @ObservationIgnored private var cancelled = false
@@ -236,6 +249,10 @@ final class AddCredentialModel {
         do {
             let list = try await api.credentials()
             added = Set(list.credentials.map(\.credential.provider))
+            existingConnectedLogins = Set(
+                list.credentials.filter { $0.credential.kind == .login }.map(\.credential.provider)
+            )
+            existingPendingLogins = list.pendingLogins.map { ($0.id, $0.provider) }
             rebuildProviders()
         } catch is CancellationError {
             return
@@ -248,7 +265,7 @@ final class AddCredentialModel {
         providers = ProviderNames.logins.map {
             ProviderChoice(
                 provider: $0, name: ProviderNames.name($0), kind: .login,
-                // A provider whose tool has one sign-in for the Mac takes one login (CL-20, CL-21, FR-064).
+                // A provider whose descriptor sets `single_login: true` takes one login per workspace (CL-20, CL-21, FR-064).
                 isAdded: tables.singleLogin($0) && added.contains($0))
         } + ProviderNames.tokens.map {
             ProviderChoice(provider: $0, name: ProviderNames.name($0), kind: .apiToken, isAdded: false)

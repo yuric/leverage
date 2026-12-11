@@ -114,14 +114,9 @@ struct RealRuleCheckTests {
             environment[EnvironmentKeys.path] = "/usr/bin:/bin"
             environment[EnvironmentKeys.home] = try folder.folder("home").path
             environment[EnvironmentKeys.toolDir] = standIns.appendingPathComponent("bin").path
-            // Antigravity and Grok Build keep one sign-in for the Mac.
-            if let sharedSignIn = [Provider.gemini: "agy", .grok: "grok"][provider] {
-                try Data("signed in\n".utf8).write(to: standIns.appendingPathComponent("state/signed-in-\(sharedSignIn)"))
-            } else {
-                let account = try folder.folder("account")
-                try Data("signed in\n".utf8).write(to: account.appendingPathComponent(".standin-signed-in"))
-                environment[EnvironmentKeys.settingsDir] = account.path
-            }
+            let account = try folder.folder("account")
+            try Data("signed in\n".utf8).write(to: account.appendingPathComponent(".standin-signed-in"))
+            environment[EnvironmentKeys.settingsDir] = account.path
         } else {
             // The real tool, on the sign-in it already holds for this Mac
             // user: nobody signs in, and no account folder is named.
@@ -156,7 +151,7 @@ struct RealRuleCheckTests {
     @Test("an orchestrator the helper starts on a Gemini login checks a specific and a vague contract")
     func testThroughTheApp() async throws {
         let provider = try #require(RealRuleCheck.provider)
-        try #require(provider == .gemini, "only a Gemini login is added with no sign-in")
+        try #require(provider == .gemini, "--through-app is configured for Gemini only")
         let folder = try TestFolder("real-rule-check-app")
         let owner = try await EndToEnd.owner()
         try folder.record(secrets: [EndToEnd.ownerPassword, owner.transport.token ?? ""].filter { !$0.isEmpty })
@@ -166,7 +161,6 @@ struct RealRuleCheckTests {
         var tools: StandInTools?
         if RealRuleCheck.standIns {
             let copy = try StandIns.copy(into: folder.url)
-            try copy.signIn("agy")
             try writeScenario(failing: #require(cases.1.contract.details), in: copy.root)
             tools = copy
         }

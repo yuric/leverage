@@ -73,30 +73,39 @@ struct AddCredentialModelTests {
 
     // MARK: step 1
 
-    @Test("step 1 offers the four logins, and Gemini and Grok already added are shown as Added and cannot be picked")
+    @Test("step 1 offers all four logins and keeps every shipped provider selectable when already added")
     func stepOne() async {
+        let grokLogin = UUID(uuidString: "ffffffff-7777-4777-8777-ffffffffffff")!
         let existing = [
             Fixtures.credential(Fixtures.loginID, name: "Personal", provider: .claude),
+            Fixtures.credential(Fixtures.secondLoginID, name: "Team", provider: .codex),
             Fixtures.credential(Fixtures.geminiLoginID, name: "Antigravity", provider: .gemini),
+            Fixtures.credential(grokLogin, name: "Grok", provider: .grok),
         ]
         let model = makeModel(owner(existing: existing, answers: [passing()]))
         await model.load()
         #expect(model.step == .pickProvider)
         #expect(model.providers.prefix(4).map(\.name) == ["Claude", "Codex", "Gemini", "Grok"])
-        #expect(model.providers.prefix(4).map(\.isAdded) == [false, false, true, false])
-        model.pick(.gemini)
-        #expect(model.step == .pickProvider)
-        model.pick(.claude)
-        #expect(model.step == .nameIt)
-        #expect(model.provider == .claude)
+        #expect(model.providers.prefix(4).map(\.isAdded) == [false, false, false, false])
+        #expect(model.providers.allSatisfy { $0.addedNote == nil })
+
+        for provider in [Provider.claude, .codex, .gemini, .grok] {
+            model.pick(provider)
+            #expect(model.step == .nameIt)
+            #expect(model.provider == provider)
+            model.back()
+        }
     }
 
-    @Test("a second Grok login cannot be added, and step 1 says Grok takes one login per Mac")
-    func oneGrokLogin() async {
+    @Test("FR-064: a provider whose descriptor declares single_login is shown as Added and cannot be picked again")
+    func singleLoginDescriptorBlocksSecondLogin() async {
         let grokLogin = UUID(uuidString: "ffffffff-7777-4777-8777-ffffffffffff")!
-        let model = makeModel(owner(existing: [
-            Fixtures.credential(grokLogin, name: "Grok", provider: .grok),
-        ], answers: [passing()]))
+        let model = makeModel(
+            owner(existing: [
+                Fixtures.credential(grokLogin, name: "Grok", provider: .grok),
+                Fixtures.credential(Fixtures.loginID, name: "Personal", provider: .claude),
+            ], answers: [passing()]),
+            tables: .madeUp(provider: .grok, runsWork: true, singleLogin: true))
         await model.load()
         let grok = model.providers.first { $0.provider == .grok }
         #expect(grok?.isAdded == true)
@@ -106,22 +115,60 @@ struct AddCredentialModelTests {
         #expect(model.step == .pickProvider)
     }
 
-    @Test("every provider that takes one login per Mac says so once added; one that takes several says nothing")
-    func oneLoginNoteEveryProvider() async {
-        let model = makeModel(owner(existing: [
-            Fixtures.credential(UUID(uuidString: "ffffffff-7777-4777-8777-fffffffffff1")!, name: "Antigravity",
-                                provider: .gemini),
-            Fixtures.credential(UUID(uuidString: "ffffffff-7777-4777-8777-fffffffffff2")!, name: "Personal",
-                                provider: .claude),
-        ], answers: [passing()]))
+    @Test("step 2 reminds the owner to switch browser accounts only when adding a second login of the same provider")
+    func additionalLoginBrowserSwitchHint() async {
+        let grokLogin = UUID(uuidString: "ffffffff-7777-4777-8777-ffffffffffff")!
+        let tokenLogin = UUID(uuidString: "ffffffff-7777-4777-8777-fffffffffff3")!
+        let existing = [
+            Fixtures.credential(Fixtures.loginID, name: "Claude 1", provider: .claude),
+            Fixtures.credential(Fixtures.geminiLoginID, name: "Gemini 1", provider: .gemini),
+            Fixtures.credential(grokLogin, name: "Grok 1", provider: .grok),
+            Fixtures.token(tokenLogin, name: "Router 1", provider: .openrouter, position: 4),
+        ]
+        let model = makeModel(owner(existing: existing, answers: [passing()]))
         await model.load()
-        let gemini = model.providers.first { $0.provider == .gemini }
-        #expect(gemini?.addedNote == "Gemini takes one login per Mac, and this Mac has it.")
-        #expect(model.providers.first { $0.provider == .claude }?.addedNote == nil)
+
+        // First login of Codex -> no browser-switch hint.
+        model.pick(.codex)
+        #expect(model.additionalLoginHint == nil)
+        model.back()
+
+        // Second login of Claude, Gemini, or Grok -> shows browser-switch hint.
+        for (provider, displayName) in [(Provider.claude, "Claude"), (.gemini, "Gemini"), (.grok, "Grok")] {
+            model.pick(provider)
+            #expect(model.additionalLoginHint
+                == "You already have a \(displayName) login. Make sure your browser is signed in to the account you want to add.")
+            #expect(Fixtures.draws(AddCredentialForm(model: model, cancel: {}), width: 440, height: 520))
+            model.back()
+        }
+
+        // Second API token -> no browser-switch hint.
+        model.pick(.openrouter)
+        #expect(model.additionalLoginHint == nil)
     }
 
-    @Test("a Claude or Codex login can be added again: only one sign-in for the Mac is limited to one")
-    func manyClaude() async {
+    @Test("Step 2 browser-switch reminder also shows when a provider has an unfinished pending login (L5)")
+    func additionalLoginHintIncludesPendingLogins() async {
+        let pending = PendingLogin(
+            id: UUID(), provider: .codex, name: "Pending Codex", helperRequestID: nil, state: .waitingForSignIn)
+        let api = owner(existing: [], answers: [passing()])
+        api.script { $0.credentials = { CredentialsList(credentials: [], pendingLogins: [pending], asOfSeq: 1) } }
+        let model = makeModel(api)
+        await model.load()
+
+        model.pick(.codex)
+        #expect(model.additionalLoginHint
+            == "You already have a Codex login. Make sure your browser is signed in to the account you want to add.")
+
+        // Resuming the only pending login of a provider does not falsely warn that another login exists (R3).
+        let resumed = makeModel(api)
+        await resumed.load()
+        await resumed.resume(pending)
+        #expect(resumed.additionalLoginHint == nil)
+    }
+
+    @Test("a Claude, Codex, Gemini, or Grok login can be added again")
+    func manyLoginsOfAnyProvider() async {
         let model = makeModel(owner(existing: Fixtures.credentials().credentials, answers: [passing()]))
         await model.load()
         #expect(model.providers.prefix(4).map(\.isAdded) == [false, false, false, false])
@@ -1435,7 +1482,7 @@ struct AddCredentialModelTests {
             $0.credentials = { CredentialsList(credentials: [], pendingLogins: [pending], asOfSeq: 2) }
             $0.addCredential = { _, _ in throw TransportError(code: .invalid, message: "One login") }
         }
-        let model = makeModel(owner)
+        let model = makeModel(owner, tables: .madeUp(provider: .gemini, runsWork: true, singleLogin: true))
         await start(model, .gemini, name: "Later")
         await model.signIn()
         #expect(model.step == .nameIt)
@@ -1616,7 +1663,7 @@ struct AddCredentialModelTests {
         #expect(model.providers.map(\.provider) == logins + tokens)
         #expect(model.providers.map(\.name) == (logins + tokens).map(\.descriptor.displayName))
         #expect(model.providers.map(\.name).suffix(5) == ["Claude API", "OpenAI API", "Gemini API", "Grok API", "OpenRouter"])
-        #expect(model.providers.filter(\.isAdded).map(\.provider) == [.gemini])
+        #expect(model.providers.filter(\.isAdded).isEmpty)
     }
 
     @Test("step 2 asks for a name and a hidden token and offers Add")
