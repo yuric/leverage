@@ -114,6 +114,12 @@ struct NeedsYouOptions: View {
         }
     }
 
+    static func existingAgentNames(context: ScreenContext, model: NeedsYouModel) -> [String] {
+        context.setup.facts.agents.map(\.name)
+            + model.names.seats.values.map(\.name)
+            + model.names.pages.values.flatMap { $0.names.filter { $0.kind == .seat }.map(\.name) }
+    }
+
     private func submitOther(_ copy: NeedsYouCopy, settles: Bool = false) -> some View {
         Button(copy.text) {
             guard let draft else { return }
@@ -158,7 +164,7 @@ private struct NeedsYouSolutionPresentation: ViewModifier {
             EditContractSheet(model: editor, cancel: model.dismissSolution)
         } else if pick.solution.choice == .connectSeat, let context {
             ConnectAgentSheet(binding: pick.binding,
-                              existingAgentNames: context.setup.facts.agents.map(\.name),
+                              existingAgentNames: NeedsYouOptions.existingAgentNames(context: context, model: model),
                               connected: { Task { await model.load() } },
                               finish: model.dismissSolution, addLogin: {
                                   model.dismissSolution()

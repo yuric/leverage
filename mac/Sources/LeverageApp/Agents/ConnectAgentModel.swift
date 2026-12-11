@@ -208,9 +208,10 @@ final class ConnectAgentModel {
         self.sessionIsCurrent = sessionIsCurrent
         provider = tables.defaultProvider
         self.binding = binding
+        let checklistLoginID = binding == nil ? preferredLoginID : nil
         let agent = binding?.shownValues["agent"]
-        self.preferredLoginID = agent?["credential_id"]?.stringValue.flatMap(UUID.init(uuidString:)) ?? preferredLoginID
-        self.preferredName = preferredName
+        self.preferredLoginID = agent?["credential_id"]?.stringValue.flatMap(UUID.init(uuidString:)) ?? checklistLoginID
+        self.preferredName = binding == nil ? preferredName : nil
         self.existingAgentNames = existingAgentNames
         self.copy = copy
         self.onConnected = onConnected
@@ -306,16 +307,22 @@ final class ConnectAgentModel {
 
     /// Auto-generated name based on provider & role (or OB-41 preferred login name).
     var autoName: String {
-        if mode == .runOnLogin, let preferredLoginID, preferredLoginID == credentialID,
+        let taken = Set(existingAgentNames.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        if binding == nil, mode == .runOnLogin, let preferredLoginID, preferredLoginID == credentialID,
            let preferred = preferredName ?? selectedCredential?.label {
-            return preferred
+            return Self.deduplicateName(preferred, against: taken)
         }
         let base = "\(ProviderNames.name(chosenProvider ?? provider)) \(AgentsCopy.role(role).text)"
-        let taken = Set(existingAgentNames.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
-        if !taken.contains(base.lowercased()) { return base }
+        return Self.deduplicateName(base, against: taken)
+    }
+
+    private static func deduplicateName(_ base: String, against taken: Set<String>) -> String {
+        let trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return base }
+        if !taken.contains(trimmed.lowercased()) { return trimmed }
         var suffix = 2
-        while taken.contains("\(base) \(suffix)".lowercased()) { suffix += 1 }
-        return "\(base) \(suffix)"
+        while taken.contains("\(trimmed) \(suffix)".lowercased()) { suffix += 1 }
+        return "\(trimmed) \(suffix)"
     }
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }

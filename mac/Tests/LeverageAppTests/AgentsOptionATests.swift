@@ -352,10 +352,12 @@ struct AgentsOptionATests {
 
         try probe.click(containing: "Advanced")
         let expanded = try probe.text()
+        #expect(expanded.contains("add an agent"))
         #expect(expanded.contains("agent name"))
         #expect(expanded.contains("what it does"))
-        #expect(expanded.contains("how strong is its model"))
         #expect(expanded.contains("native: run on my login"))
+        #expect(expanded.contains("cancel"))
+        #expect(expanded.contains("add agent"))
 
         try probe.click(containing: "Use an external prompt instead")
         #expect(model.mode == .connectsOnItsOwn)
@@ -371,7 +373,18 @@ struct AgentsOptionATests {
             width: 500, height: 680)
         let preExpandedOCR = try preExpanded.text()
         #expect(preExpandedOCR.contains("using orchestrator (in advanced)"))
-        #expect(preExpandedOCR.contains("how strong is its model"))
+        #expect(preExpandedOCR.contains("agent name"))
+        #expect(preExpandedOCR.contains("what it does"))
+
+        let (axWindow, axHost) = ProbeWindow.host(
+            ConnectAgentForm(model: customized, cancel: {}, addLogin: {}), width: 480, height: 560)
+        defer { axWindow.close() }
+        let hasStrength = await ShellFixtures.eventually(timeout: .seconds(2)) {
+            axHost.layoutSubtreeIfNeeded()
+            return AXProbe.contains(AgentsCopy.strengthLabel.text, in: axHost)
+                && AXProbe.contains(AgentsCopy.permissionHeading.text, in: axHost)
+        }
+        #expect(hasStrength)
     }
 
     @Test("Option A ConnectAgentForm auto-expands Advanced on server duplicate-name refusal")
@@ -425,6 +438,240 @@ struct AgentsOptionATests {
         #expect(Fixtures.draws(ChangeAgentForm(model: change, cancel: {}).environment(\.colorScheme, .dark), width: 460, height: 560))
     }
 
+    // MARK: Review regression coverage
+
+    @Test("SolutionBinding ignores checklist preferredLoginID and preferredName for external prompts and Login A")
+    func solutionBindingIgnoresChecklistPreferences() async throws {
+        let externalBinding = SolutionBinding(
+            itemID: UUID(), revision: 1, choice: .connectSeat,
+            shownValues: ["agent": .object(["provider": .string("codex"), "role": .string("reviewer")])])
+        let owner = makeOwner(logins: [SetupPoints.claude, SetupPoints.codex])
+        let externalModel = ConnectAgentModel(
+            api: owner, copy: { _ in }, onConnected: {},
+            preferredLoginID: SetupPoints.codex.credential.id,
+            preferredName: "Codex, Team",
+            binding: externalBinding)
+        await externalModel.load()
+        #expect(externalModel.mode == .connectsOnItsOwn)
+        #expect(externalModel.name == "Codex Reviewer")
+
+        let loginABinding = SolutionBinding(
+            itemID: UUID(), revision: 1, choice: .connectSeat,
+            shownValues: ["agent": .object([
+                "credential_id": .string(SetupPoints.claude.credential.id.contractString),
+                "role": .string("reviewer"),
+            ])])
+        let loginAModel = ConnectAgentModel(
+            api: owner, copy: { _ in }, onConnected: {},
+            preferredLoginID: SetupPoints.codex.credential.id,
+            preferredName: "Codex, Team",
+            binding: loginABinding)
+        await loginAModel.load()
+        #expect(loginAModel.mode == .runOnLogin)
+        #expect(loginAModel.credentialID == SetupPoints.claude.credential.id)
+        #expect(loginAModel.name == "Claude Reviewer")
+
+        // End-to-end via ConnectAgentSheet inside a checklist ScreenContext (next pending = Codex, Team).
+        let rig = ShellRig()
+        rig.runtime.fakeSetupProgress.stored.value = .skipped
+        rig.owner.script {
+            $0.credentials = { CredentialsList(credentials: [SetupPoints.claude, SetupPoints.codex], asOfSeq: 5) }
+            $0.seats = { SeatsList(seats: [SetupPoints.claudeAgent], asOfSeq: 5) }
+            $0.board = { SetupFixtures.board(asOfSeq: 5) }
+        }
+        let context = ScreenContext(
+            owner: rig.owner, feed: EventFeed(owner: rig.owner),
+            health: HealthLineModel(owner: rig.owner, helper: rig.runtime.helper), runtime: rig.runtime)
+        await context.setup.load()
+        #expect(SetupChecklistHelp.preferredLoginID(context.setup) == SetupPoints.codex.credential.id)
+        let seatsCallsBefore = Fixtures.calls(rig.owner, .listSeats).count
+
+        let extProbe = HostedViewProbe(
+            ConnectAgentSheet(binding: externalBinding, connected: {}, finish: {}, addLogin: {}).environment(context),
+            width: 480, height: 560)
+        let extOCR = try extProbe.text()
+        #expect(extOCR.contains("1. which tool and connection?"))
+        #expect(!extOCR.contains("1. which account should it run on?"))
+
+        let (windowA, hostA) = ProbeWindow.host(
+            ConnectAgentSheet(binding: loginABinding, connected: {}, finish: {}, addLogin: {}).environment(context),
+            width: 480, height: 560)
+        defer {
+            windowA.contentView = nil
+            windowA.close()
+            context.feed.stop()
+        }
+        let pickedPersonal = await ShellFixtures.eventually(timeout: .seconds(2)) {
+            hostA.layoutSubtreeIfNeeded()
+            return AXProbe.all(in: hostA).contains {
+                AXProbe.role($0) == NSAccessibility.Role.button.rawValue
+                    && AXProbe.label($0) == "Claude, Personal"
+                    && ($0.value(forKey: "isAccessibilitySelected") as? Bool) == true
+            }
+        }
+        #expect(pickedPersonal)
+        #expect(Fixtures.calls(rig.owner, .listSeats).count == seatsCallsBefore)
+    }
+
+    @Test("OB-41 preferredName deduplicates case-insensitively against existingAgentNames")
+    func preferredNameCaseInsensitiveDeduplication() async {
+        let owner = makeOwner()
+        let model = ConnectAgentModel(
+            api: owner, copy: { _ in }, onConnected: {},
+            preferredLoginID: Fixtures.secondLoginID,
+            preferredName: "Codex, Team",
+            existingAgentNames: ["codex, team", "CODEX, TEAM 2"])
+        await model.load()
+        #expect(model.credentialID == Fixtures.secondLoginID)
+        #expect(model.autoName == "Codex, Team 3")
+        #expect(model.name == "Codex, Team 3")
+    }
+
+    @Test("ConnectAgentForm stays compact collapsed, caps at <= 520pt with 6 logins + Advanced at 480x560, and matches Step 2 card heights & external AX container")
+    func connectFormViewportCapsAndEqualHeights() async throws {
+        let sixLogins = (1...6).map { index in
+            Fixtures.credential(UUID(), name: "Account \(index)", provider: index.isMultiple(of: 2) ? .codex : .claude, position: index)
+        }
+        let owner = makeOwner(logins: sixLogins)
+        let model = ConnectAgentModel(api: owner, copy: { _ in }, onConnected: {})
+        await model.load()
+
+        let collapsedHost = NSHostingView(rootView: ConnectAgentForm(model: model, cancel: {}, addLogin: {}))
+        let collapsedHeight = collapsedHost.fittingSize.height
+        #expect(collapsedHeight >= 300 && collapsedHeight <= 490)
+
+        let expandedModel = ConnectAgentModel(api: owner, copy: { _ in }, onConnected: {})
+        await expandedModel.load()
+        expandedModel.role = .orchestrator
+        let expandedProbe = HostedViewProbe(
+            ConnectAgentForm(model: expandedModel, cancel: {}, addLogin: {}),
+            width: 480, height: 560)
+        let ocr = try expandedProbe.text()
+        #expect(ocr.contains("add an agent"))
+        #expect(ocr.contains("cancel"))
+        #expect(ocr.contains("add agent"))
+        #expect(ocr.contains("use an external prompt instead"))
+
+        let expandedFittingHeight = NSHostingView(rootView: ConnectAgentForm(model: expandedModel, cancel: {}, addLogin: {}))
+            .fittingSize.height
+        #expect(expandedFittingHeight <= Tokens.minimumWindowHeight - 40)
+
+        let (window, host) = ProbeWindow.host(
+            ConnectAgentForm(model: expandedModel, cancel: {}, addLogin: {}),
+            width: 480, height: 560)
+        defer { window.close() }
+
+        let axReady = await ShellFixtures.eventually(timeout: .seconds(2)) {
+            host.layoutSubtreeIfNeeded()
+            return AXProbe.contains(AgentsCopy.strengthLabel.text, in: host)
+        }
+        #expect(axReady)
+
+        // Verify equal Step 2 role card heights.
+        let roleGroup = AXProbe.all(in: host).first { AXProbe.label($0) == AgentsCopy.stepPickRole.text }
+        let roleContainer = try #require(roleGroup)
+        let roleButtons = AXProbe.all(in: roleContainer).filter {
+            AXProbe.role($0) == NSAccessibility.Role.button.rawValue
+        }
+        #expect(roleButtons.count == 3)
+        let heights = roleButtons.compactMap { ($0.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue.height }
+        #expect(heights.count == 3)
+        if let firstHeight = heights.first {
+            for height in heights {
+                #expect(abs(height - firstHeight) <= 1.0)
+            }
+        }
+
+        // Verify Step 1 external prompt accessibility container.
+        expandedModel.mode = .connectsOnItsOwn
+        let hasExternalGroup = await ShellFixtures.eventually(timeout: .seconds(2)) {
+            host.layoutSubtreeIfNeeded()
+            return AXProbe.all(in: host).contains { AXProbe.label($0) == AgentsCopy.stepPickTool.text }
+        }
+        #expect(hasExternalGroup)
+    }
+
+    @Test("NeedsYouOptions combines setup facts agents and cached model.names seats with zero api.seats calls")
+    func needsYouOptionsSupplementsExistingAgentNamesWithoutSeatsCall() async {
+        let rig = ShellRig()
+        rig.runtime.fakeSetupProgress.stored.value = .skipped
+        rig.owner.script {
+            $0.credentials = { CredentialsList(credentials: [SetupPoints.claude], asOfSeq: 5) }
+            $0.seats = { SeatsList(seats: [SetupPoints.claudeAgent], asOfSeq: 5) }
+            $0.board = { SetupFixtures.board(asOfSeq: 5) }
+        }
+        let context = ScreenContext(
+            owner: rig.owner, feed: EventFeed(owner: rig.owner),
+            health: HealthLineModel(owner: rig.owner, helper: rig.runtime.helper), runtime: rig.runtime)
+        await context.setup.load()
+        defer { context.feed.stop() }
+
+        let seatsCallsBefore = Fixtures.calls(rig.owner, .listSeats).count
+        let needsYou = NeedsYouModel(api: rig.owner, noteRead: { _ in }, openTask: { _, _ in })
+        let cachedSeat = Fixtures.seat(UUID(), name: "Codex Reviewer", role: .reviewer, provider: .codex)
+        needsYou.names.seats[cachedSeat.id] = cachedSeat
+
+        let names = NeedsYouOptions.existingAgentNames(context: context, model: needsYou)
+        #expect(names.contains("Claude, Personal"))
+        #expect(names.contains("Codex Reviewer"))
+        #expect(Fixtures.calls(rig.owner, .listSeats).count == seatsCallsBefore)
+    }
+
+    @Test("AgentFloorCardView avoids stopped connectionLine duplication, shows hidden replyLine in Details, and renders narrow 290pt cards cleanly")
+    func floorCardDetailsStoppedAndReplyAndNarrowCard() async throws {
+        let owner = FakeOwnerAPI()
+        let attemptID = UUID()
+        let snapshot = try decodeFloor(cards: [
+            cardJSON(
+                id: Fixtures.builderID, name: "Stopped Agent", provider: "claude", role: "orchestrator",
+                state: "stopped", credentialID: Fixtures.loginID),
+            cardJSON(
+                id: Fixtures.reviewerID, name: "Waiting With Reply", provider: "codex", role: "reviewer",
+                state: "waiting_on_you", credentialID: Fixtures.secondLoginID, oldestItem: true,
+                openMentionAttemptID: attemptID, replyStartedAt: "2026-12-01T08:13:00Z"),
+        ])
+        owner.script { $0.agentFloor = { _ in snapshot } }
+        let floor = AgentFloorModel(api: owner)
+        let roster = RosterModel(api: owner, noteRead: { _ in })
+        let needsYou = NeedsYouModel(api: owner, noteRead: { _ in }, openTask: { _, _ in })
+        await floor.load()
+
+        let view = AgentFloorContent(
+            floor: floor, roster: roster, needsYou: needsYou,
+            connect: {}, openCredentials: {}, openTask: { _ in }, openItem: { _ in })
+
+        let probe = HostedViewProbe(view, width: 320, height: 760)
+        let collapsedLines = try probe.lines().map { $0.text.lowercased() }
+        let stoppedText = AgentsCopy.chipNotRunning.text.lowercased()
+        #expect(collapsedLines.filter { $0.contains(stoppedText) }.count == 1)
+        #expect(!collapsedLines.joined(separator: " ").contains("replying in chat for"))
+
+        // Click Details bottom-to-top so expanding the upper card doesn't shift the lower button's coordinates.
+        let detailLines = try probe.lines()
+            .filter { $0.text.lowercased().contains("details") }
+            .sorted { $0.center.y < $1.center.y }
+        #expect(detailLines.count == 2)
+        for line in detailLines {
+            try probe.click(at: line.center)
+        }
+        let expandedLines = try probe.lines().map { $0.text.lowercased() }
+        #expect(expandedLines.filter { $0.contains(stoppedText) }.count == 1)
+        #expect(expandedLines.joined(separator: " ").contains("replying in chat for"))
+
+        // Narrow 290pt single card with External prompt + Orchestrator · Starting a task draws cleanly.
+        let narrowSnapshot = try decodeFloor(cards: [
+            cardJSON(
+                id: Fixtures.ownID, name: "External Checker", provider: "grok", role: "orchestrator",
+                state: "starting_a_task", credentialID: nil),
+        ])
+        owner.script { $0.agentFloor = { _ in narrowSnapshot } }
+        await floor.load()
+        let narrowProbe = HostedViewProbe(view, width: 290, height: 260)
+        let narrowOCR = try narrowProbe.text()
+        #expect(narrowOCR.contains("orchestrator"))
+        #expect(narrowOCR.contains("external prompt"))
+    }
+
     // MARK: Helpers
 
     private func decodeFloor(cards: [String], disabled: [String] = []) throws -> AgentFloor {
@@ -452,9 +699,13 @@ struct AgentsOptionATests {
         passed: Int = 0,
         total: Int = 0,
         nextBuildTitle: String? = nil,
-        oldestItem: Bool = false
+        oldestItem: Bool = false,
+        openMentionAttemptID: UUID? = nil,
+        replyStartedAt: String? = nil
     ) -> String {
         let cred = credentialID.map { "\"\($0.contractString)\"" } ?? "null"
+        let mentionID = openMentionAttemptID.map { "\"\($0.contractString)\"" } ?? "null"
+        let replyStarted = replyStartedAt.map { "\"\($0)\"" } ?? "null"
         let workJSON: String
         if let taskTitle {
             workJSON = """
@@ -478,13 +729,13 @@ struct AgentsOptionATests {
         }
         return """
         {
-          "seat": {"id":"\(id.contractString)","name":"\(name)","provider":"\(provider)","role":"\(role)","enabled":true,"paused":\(state == "paused"),"wanted_running":true,"credential_id":\(cred),"permissions":{"work":true,"deliver":true,"create":true},"last_polled_at":"2026-12-01T08:14:00Z","present":true},
+          "seat": {"id":"\(id.contractString)","name":"\(name)","provider":"\(provider)","role":"\(role)","enabled":true,"paused":\(state == "paused"),"wanted_running":\(state != "stopped"),"run_state":"\(state == "stopped" ? "stopped" : "running")","credential_id":\(cred),"permissions":{"work":true,"deliver":true,"create":true},"last_polled_at":"2026-12-01T08:14:00Z","present":true},
           "state":"\(state)",
           "since":"2026-12-01T08:10:00Z",
           "work":\(workJSON),
           "next_build_task":\(nextJSON),
-          "open_mention_attempt_id":null,
-          "reply_started_at":null,
+          "open_mention_attempt_id":\(mentionID),
+          "reply_started_at":\(replyStarted),
           "waiting_for_credential_id":null,
           "credential_name":null,
           "reset_at":null,

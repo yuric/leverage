@@ -22,10 +22,12 @@ struct ConnectAgentSheet: View {
 
     var body: some View {
         let model = box.model {
-            ConnectAgentModel(
+            let checklistLoginID = binding == nil ? SetupChecklistHelp.preferredLoginID(context.setup) : nil
+            let checklistAgentName = binding == nil ? SetupChecklistHelp.preferredAgentName(context.setup) : nil
+            return ConnectAgentModel(
                 api: context.owner, copy: { Pasteboard.copySecret($0) }, onConnected: connected,
-                preferredLoginID: SetupChecklistHelp.preferredLoginID(context.setup),
-                preferredName: SetupChecklistHelp.preferredAgentName(context.setup),
+                preferredLoginID: checklistLoginID,
+                preferredName: checklistAgentName,
                 existingAgentNames: existingAgentNames,
                 binding: binding,
                 planCheck: { [subscription = context.subscription] in await subscription.entitlementsForCount() },
@@ -75,52 +77,46 @@ struct ConnectAgentForm: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            header
-            Group {
-                switch model.phase {
-                case .editing, .connecting:
-                    editingBody.disabled(model.isBusy)
-                case .shown:
-                    if let prompt = model.prompt {
-                        ScrollView {
-                            LandingPromptContent(model: prompt)
-                                .padding(.trailing, 6)
-                        }
-                        .frame(maxHeight: 280)
+        CappedVerticalContainer(maxHeight: Tokens.minimumWindowHeight - 40) {
+            VStack(alignment: .leading, spacing: 14) {
+                header
+                ViewThatFits(in: .vertical) {
+                    phaseBody
+                    ScrollView {
+                        phaseBody
+                            .padding(.trailing, 4)
                     }
-                case .done:
-                    connectedOnLogin
+                    .scrollBounceBehavior(.basedOnSize)
                 }
-            }
-            if let line = model.failure, model.phase == .editing || model.phase == .connecting {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(verbatim: line)
-                        .font(.system(size: Tokens.FontSize.body, weight: .medium))
-                        .foregroundStyle(Tokens.Tone.stop.foreground)
-                    if model.mode == .runOnLogin, case .failed = model.loginRead {
-                        Button(ShellCopy.tryAgain.text) { loginReadAttempt += 1 }
+                if let line = model.failure, model.phase == .editing || model.phase == .connecting {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(verbatim: line)
+                            .font(.system(size: Tokens.FontSize.body, weight: .medium))
+                            .foregroundStyle(Tokens.Tone.stop.foreground)
+                        if model.mode == .runOnLogin, case .failed = model.loginRead {
+                            Button(ShellCopy.tryAgain.text) { loginReadAttempt += 1 }
+                                .buttonStyle(.link)
+                        }
+                    }
+                }
+                if let line = model.planRefusal, model.phase == .editing {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(verbatim: line)
+                            .font(.system(size: Tokens.FontSize.body, weight: .medium))
+                            .foregroundStyle(Tokens.Tone.wait.foreground)
+                        Button(SubscriptionCopy.seePlans.text, action: seePlans)
                             .buttonStyle(.link)
                     }
                 }
+                Rectangle()
+                    .fill(Tokens.Palette.lineSoft)
+                    .frame(height: 1)
+                actions
             }
-            if let line = model.planRefusal, model.phase == .editing {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(verbatim: line)
-                        .font(.system(size: Tokens.FontSize.body, weight: .medium))
-                        .foregroundStyle(Tokens.Tone.wait.foreground)
-                    Button(SubscriptionCopy.seePlans.text, action: seePlans)
-                        .buttonStyle(.link)
-                }
-            }
-            Rectangle()
-                .fill(Tokens.Palette.lineSoft)
-                .frame(height: 1)
-            actions
+            .padding(Tokens.Spacing.sheet)
+            .frame(width: 480)
+            .background(Tokens.Palette.sheet)
         }
-        .padding(Tokens.Spacing.sheet)
-        .frame(width: 480)
-        .background(Tokens.Palette.sheet)
         .interactiveDismissDisabled(!model.canFinish)
         .task(id: loginReadAttempt) {
             if loginReadAttempt > 0 || model.loginRead != .loaded {
@@ -129,6 +125,21 @@ struct ConnectAgentForm: View {
         }
         .onChange(of: model.nameLine) { _, line in
             if line != nil { showsAdvanced = true }
+        }
+    }
+
+    @ViewBuilder
+    private var phaseBody: some View {
+        switch model.phase {
+        case .editing, .connecting:
+            editingBody.disabled(model.isBusy)
+        case .shown:
+            if let prompt = model.prompt {
+                LandingPromptContent(model: prompt)
+                    .padding(.trailing, 6)
+            }
+        case .done:
+            connectedOnLogin
         }
     }
 
@@ -236,6 +247,8 @@ struct ConnectAgentForm: View {
                     providerTile(provider)
                 }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(AgentsCopy.stepPickTool.text)
             FormField(label: AgentsCopy.connectionLabel.text, hint: AgentsCopy.promptModelHint.text) {
                 Picker(AgentsCopy.connectionLabel.text, selection: $model.connection) {
                     ForEach(LandingPromptConnection.allCases, id: \.self) { connection in
@@ -271,6 +284,7 @@ struct ConnectAgentForm: View {
                     roleCard(role)
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(AgentsCopy.stepPickRole.text)
             if model.role == .planner || model.role == .orchestrator {
@@ -311,7 +325,7 @@ struct ConnectAgentForm: View {
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: 54, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 54, maxHeight: .infinity, alignment: .topLeading)
             .background(selected ? Tokens.Palette.primary.opacity(0.14) : Tokens.Palette.control, in: shape)
             .overlay(shape.strokeBorder(selected ? Tokens.Palette.primary : Tokens.Palette.line, lineWidth: selected ? 1.5 : 1))
             .contentShape(shape)
@@ -355,20 +369,17 @@ struct ConnectAgentForm: View {
             .accessibilityLabel(AgentsCopy.advancedTitle.text)
 
             if showsAdvanced {
-                ScrollView {
-                    advancedBody
-                        .padding(12)
-                }
-                .frame(minHeight: 160, maxHeight: 280)
-                .background(
-                    Tokens.Palette.surface,
-                    in: RoundedRectangle(cornerRadius: Tokens.Radius.tab, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: Tokens.Radius.tab, style: .continuous)
-                        .strokeBorder(Tokens.Palette.lineSoft, lineWidth: 1)
-                )
-                .padding(.top, 8)
+                advancedBody
+                    .padding(12)
+                    .background(
+                        Tokens.Palette.surface,
+                        in: RoundedRectangle(cornerRadius: Tokens.Radius.tab, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Tokens.Radius.tab, style: .continuous)
+                            .strokeBorder(Tokens.Palette.lineSoft, lineWidth: 1)
+                    )
+                    .padding(.top, 8)
             }
         }
     }
@@ -527,5 +538,23 @@ private struct SelectableProviderTile: View {
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(subtitle)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Constrains sheet height even when the host proposes an unspecified vertical size (e.g. AppKit `.sheet`).
+private struct CappedVerticalContainer: Layout {
+    let maxHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let constrainedHeight = proposal.height.map { min($0, maxHeight) } ?? maxHeight
+        let size = child.sizeThatFits(ProposedViewSize(width: proposal.width, height: constrainedHeight))
+        return CGSize(width: size.width, height: min(size.height, constrainedHeight))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        let cappedHeight = min(bounds.height, maxHeight)
+        child.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: cappedHeight))
     }
 }

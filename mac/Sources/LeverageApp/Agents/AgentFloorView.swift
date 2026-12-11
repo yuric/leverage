@@ -238,16 +238,7 @@ private struct AgentFloorCardView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .accessibilityAddTraits(.isHeader)
-                HStack(spacing: 4) {
-                    Text(AgentsCopy.role(card.seat.role).text)
-                        .foregroundStyle(Tokens.Palette.muted)
-                    Text(verbatim: "·")
-                        .foregroundStyle(Tokens.Palette.muted)
-                    Text(verbatim: view.statusLabel)
-                        .foregroundStyle(urgentTone?.foreground ?? Tokens.Palette.muted)
-                }
-                .font(.system(size: Tokens.FontSize.badge))
-                .lineLimit(1)
+                roleStatusLine(urgentTone: urgentTone)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if view.isExternalPrompt {
@@ -430,12 +421,37 @@ private struct AgentFloorCardView: View {
         .accessibilityLabel(AgentsCopy.detailsToggle.text)
     }
 
+    private func roleStatusLine(urgentTone: Tokens.Tone?) -> some View {
+        var rolePart = AttributedString(AgentsCopy.role(card.seat.role).text + " · ")
+        rolePart.foregroundColor = Tokens.Palette.muted
+        var statusPart = AttributedString(view.statusLabel)
+        statusPart.foregroundColor = urgentTone?.foreground ?? Tokens.Palette.muted
+        rolePart.append(statusPart)
+        return Text(rolePart)
+            .font(.system(size: Tokens.FontSize.badge))
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+
+    private var showsReplyInBody: Bool {
+        guard view.replyLine != nil, card.state != .waitingOnYou else { return false }
+        if card.work != nil { return true }
+        switch card.state {
+        case .replyingInChat, .working, .startingATask, .reviewing, .doingAJob: return true
+        case .notConnectedYet, .paused, .idle, .waitingForAnAccount, .stopped, .notConnected, .waitingOnYou: return false
+        }
+    }
+
     private func detailsBox(row: RosterRow) -> some View {
         let shape = RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
+        let connectionDetail: String? = switch card.state {
+        case .stopped, .notConnected, .notConnectedYet: nil
+        default: row.connectionLine
+        }
         let lines: [String] = [
             row.providerLine,
             row.loginLine ?? (view.isExternalPrompt ? AgentsCopy.stateConnectsOnItsOwn.text : nil),
-            card.state != .notConnected && card.state != .notConnectedYet ? row.connectionLine : nil,
+            connectionDetail,
             row.lastPolledLine,
             row.permissionsLine,
             row.addedByLine,
@@ -445,6 +461,7 @@ private struct AgentFloorCardView: View {
             view.progressLine,
             view.spendLine,
             view.waitLine,
+            showsReplyInBody ? nil : view.replyLine,
             row.pausedNote,
         ].compactMap { $0 }
 
