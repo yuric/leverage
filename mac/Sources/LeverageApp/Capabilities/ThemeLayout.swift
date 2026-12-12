@@ -4,6 +4,8 @@ import SwiftUI
 struct ThemeLayout: Equatable, Sendable {
     enum Navigation: String, Sendable { case bar, rail }
     var navigation: Navigation?
+    var agentGlobe = false
+    var floatingChat = false
 }
 
 extension EnvironmentValues {
@@ -42,6 +44,10 @@ struct ThemeLinks: Decodable, Equatable, Sendable {
                     continue
                 }
                 layout.navigation = navigation
+            case "agent-globe" where fields.isEmpty:
+                layout.agentGlobe = true
+            case "floating-chat" where fields.isEmpty:
+                layout.floatingChat = true
             default:
                 skipped = true
             }

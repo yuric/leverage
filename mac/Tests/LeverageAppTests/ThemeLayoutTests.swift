@@ -104,4 +104,43 @@ struct ThemeLayoutTests {
         await menu.perform(command, usingShortcuts: true)
         #expect(context.navigator.savedViewID == nil)
     }
+
+    @Test("Orbit and local folders compose links independently of each other and of navigation")
+    func linkedOrbit() async throws {
+        let catalog = await ThemeLoader.discover(bundled: ThemeEntry.bundledRoot, local: ThemeEntry.localRoot)
+        let entry = try #require(catalog.first { $0.manifest?.id == "orbit" })
+        let orbit = try await ThemeLoader.load(entry)
+        let links = try #require(orbit.manifest.capabilities)
+        #expect(!links.skipped)
+        #expect(links.layout == ThemeLayout(navigation: .rail, agentGlobe: true, floatingChat: true))
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let local = folder.appending(path: "Dusk")
+        try FileManager.default.createDirectory(at: local, withIntermediateDirectories: true)
+        let json = try String(contentsOf: entry.folder.appending(path: "theme.json"), encoding: .utf8)
+            .replacingOccurrences(of: #""orbit""#, with: #""dusk""#)
+            .replacingOccurrences(of: #""Orbit""#, with: #""Dusk""#)
+            .replacingOccurrences(of: #""style": "rail""#, with: #""style": "invalid""#)
+        try Data(json.utf8).write(to: local.appending(path: "theme.json"))
+        for asset in [orbit.manifest.preview, orbit.manifest.artwork] {
+            try FileManager.default.copyItem(at: entry.folder.appending(path: asset), to: local.appending(path: asset))
+        }
+        let suite = "layout-test-\(UUID())"
+        let prefs = try #require(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let model = ThemeSelection(defaults: prefs, discover: {
+            await ThemeLoader.discover(bundled: folder.appending(path: "Absent"), local: folder)
+        })
+        await model.refresh()
+        let dusk = try #require(model.entries.first { $0.manifest?.id == "dusk" })
+        await model.choose(dusk)?.value
+        #expect(model.activeTheme?.manifest.capabilities?.skipped == true)
+        #expect(model.layout == ThemeLayout())
+        model.useLayout(true)
+        #expect(model.layout == ThemeLayout(agentGlobe: true, floatingChat: true))
+        let mixed = #"[{"id":"agent-globe","version":1},{"id":"floating-chat","version":1,"send":true}]"#
+        let parsed = try JSONDecoder().decode(ThemeLinks.self, from: Data(mixed.utf8))
+        #expect(parsed.skipped && parsed.layout == ThemeLayout(agentGlobe: true))
+    }
 }

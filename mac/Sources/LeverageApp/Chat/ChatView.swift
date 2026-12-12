@@ -27,14 +27,7 @@ struct ChatContent: View {
             thread
             Text(ChatCopy.notice.text)
                 .font(.callout).foregroundStyle(Tokens.Palette.text2)
-            MentionComposer(draft: $model.draft, api: context.owner, placeholder: ChatCopy.writeMessage.text,
-                            allowsAttachments: true, askingAnotherThan: $askingAnotherThan)
-            if model.draft.canRequestTask { switches }
-            if model.draft.isTooLong { problem(ChatCopy.textTooLong.text) }
-            if let failure = model.commandFailure { problem(failure.text) }
-            Button(ChatCopy.send.text) { Task { await model.send() } }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(!model.draft.chatCanSend || model.sending != nil)
+            ChatComposer(model: model, context: context, askingAnotherThan: $askingAnotherThan)
         }
         .task(id: context.navigator.chatMessageID) {
             await model.follow(revealing: context.navigator.chatMessageID)
@@ -83,23 +76,6 @@ struct ChatContent: View {
             }
         }
         .frame(maxHeight: .infinity)
-    }
-
-    private var switches: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
-            Toggle(ChatCopy.delegate.text, isOn: $model.draft.delegate)
-                .disabled(!model.draft.canDelegate)
-            Toggle(ChatCopy.newTask.text, isOn: $model.draft.requestsTask)
-            if model.draft.requestsTask {
-                Picker(ChatCopy.project.text, selection: $model.draft.project) {
-                    Text(ChatCopy.chooseProject.text).tag(MentionDraft.ProjectChoice.unselected)
-                    Text(AddTaskCopy.noProject.text).tag(MentionDraft.ProjectChoice.noProject)
-                    ForEach(context.paneProjects.filter { $0.contentDeletedAt == nil }, id: \.id) { project in
-                        Text(verbatim: project.name).tag(MentionDraft.ProjectChoice.project(project.id))
-                    }
-                }.accessibilityLabel(ChatCopy.project.text)
-            }
-        }
     }
 
     private func bubble(_ row: OwnerChatMessage) -> some View {
