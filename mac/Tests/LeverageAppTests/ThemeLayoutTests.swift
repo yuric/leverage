@@ -54,10 +54,17 @@ struct ThemeLayoutTests {
         let original = navigator.taskPresentation
         navigator.shortcut(.needsYou)
         #expect(navigator.place == .needsYou && navigator.openTaskID == nil)
+        navigator.open(inboxItem: UUID())
+        navigator.closeInboxItem()
         navigator.shortcut(.board)
         #expect(navigator.taskPresentation === original)
         #expect(navigator.openTaskID == task)
         #expect(navigator.boardFilter.projectID == project)
+        #expect(navigator.savedViewID == view)
+        // Shrinking the window or disabling shortcuts leaves only the sidebar.
+        navigator.shortcut(.chat)
+        navigator.selectBoard()
+        #expect(navigator.taskPresentation === original)
         #expect(navigator.savedViewID == view)
         navigator.shortcut(.chat)
         navigator.selectProject(nil)
@@ -66,5 +73,23 @@ struct ThemeLayoutTests {
         #expect(FloatingNavigation.primary.map(\.place) == [.board, .agents, .chat, .needsYou])
         #expect(!FloatingNavigation.fits(.bar, in: CGSize(width: 860, height: 560)))
         #expect(FloatingNavigation.fits(.rail, in: CGSize(width: 1280, height: 800)))
+    }
+
+    @Test("Command-K can take a shortcut to Needs you and return to a task in a saved view")
+    func keyboard() async throws {
+        let rig = ShellRig()
+        let context = rig.context(subscriptionAccount: nil)
+        let navigator = context.navigator
+        let task = UUID(), view = UUID()
+        navigator.selectSavedView(view)
+        navigator.open(task: task)
+        for place in [Navigator.Place.needsYou, .needsYou, .board] {
+            let menu = CommandMenuModel(context: context)
+            let command = try #require(menu.entries.first { $0.destination == .screen(place) })
+            await menu.perform(command, usingShortcuts: true)
+            #expect(navigator.place == place)
+        }
+        #expect(navigator.openTaskID == task)
+        #expect(navigator.savedViewID == view)
     }
 }

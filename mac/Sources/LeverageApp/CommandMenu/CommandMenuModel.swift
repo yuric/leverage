@@ -226,13 +226,16 @@ final class CommandMenuModel {
         }
     }
 
-    func perform(_ entry: CommandMenuEntry) async {
+    func perform(_ entry: CommandMenuEntry, usingShortcuts: Bool = false) async {
         let navigator = context.navigator
         if entry.destination != .addTask { context.setup.skipAssistant() }
         switch entry.destination {
-        case .inbox(let id): navigator.open(inboxItem: id)
+        case .inbox(let id):
+            if usingShortcuts { navigator.shortcut(.needsYou) }
+            navigator.open(inboxItem: id)
         case .screen(let place):
-            if place == .board { navigator.selectBoard() }
+            if usingShortcuts && (place != .board || navigator.place != .board) { navigator.shortcut(place) }
+            else if place == .board { navigator.selectBoard() }
             else { navigator.show(place) }
         case .task(let id): navigator.open(task: id)
         case .project(let id): navigator.showProjectAlone(id)
@@ -256,6 +259,7 @@ final class CommandMenuModel {
             await context.needsYou.pick(number: number, on: row)
         case .taskInbox(let id):
             guard task?.hasOpenInboxItem(id) == true else { return }
+            if usingShortcuts { navigator.shortcut(.needsYou) }
             navigator.open(inboxItem: id)
         }
     }

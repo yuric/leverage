@@ -7,6 +7,7 @@ import SwiftUI
 struct CommandMenuHost<Content: View>: View {
     let context: ScreenContext
     @ViewBuilder let content: () -> Content
+    @Environment(\.themeLayout) private var layout
     @State private var menu: CommandMenuModel?
     @State private var editor = CommandMenuEditor()
     @State private var windowAllowsShortcuts = false
@@ -64,7 +65,8 @@ struct CommandMenuHost<Content: View>: View {
     private func perform(_ entry: CommandMenuEntry) {
         guard let opened = menu else { return }
         closeMenu()
-        Task { await opened.perform(entry) }
+        let usingShortcuts = layout.navigation != nil
+        Task { await opened.perform(entry, usingShortcuts: usingShortcuts) }
     }
 
     private func handle(_ event: NSEvent, _ window: NSWindow, displayedRow: NeedsYouRow?) -> Bool {

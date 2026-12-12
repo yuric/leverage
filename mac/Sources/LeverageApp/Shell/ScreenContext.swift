@@ -51,6 +51,10 @@ final class Navigator {
     }
 
     func selectBoard() {
+        if returningToBoard {
+            shortcut(.board)
+            return
+        }
         if savedViewID != nil {
             leaveSavedView()
             selectListRow(nil)
@@ -105,22 +109,28 @@ final class Navigator {
 
     @ObservationIgnored weak var boardViewport: NSClipView?
     @ObservationIgnored var returnOrigin: CGPoint?
+    @ObservationIgnored private var returningToBoard = false
     @ObservationIgnored private var returnTask: TaskPresentation?
 
     /// A shortcut is a detour. Explicit project, task or view commands
     /// still start a new navigation and discard the previous return point.
     func shortcut(_ destination: Place) {
         guard destination != place else { return }
+        let hasBoard = place == .board || returningToBoard
         let task = place == .board ? taskPresentation : returnTask
         let origin = place == .board ? boardViewport?.bounds.origin : returnOrigin
         show(destination)
         returnOrigin = origin
         if destination == .board { taskPresentation = task }
-        else { returnTask = task }
+        else {
+            returningToBoard = hasBoard
+            returnTask = task
+        }
     }
 
     /// Shows a tab's screen.
     func show(_ place: Place) {
+        returningToBoard = false
         returnTask = nil
         returnOrigin = nil
         boardViewport = nil
@@ -172,7 +182,7 @@ final class Navigator {
     }
 
     func open(inboxItem id: UUID) {
-        show(.needsYou)
+        if place != .needsYou { show(.needsYou) }
         selectedInboxID = id
         openInboxID = id
     }
