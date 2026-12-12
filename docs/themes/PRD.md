@@ -292,6 +292,10 @@ accounts or workspaces.
 
 ### Expandable task rows
 
+Watercolor links `expandable-task-rows` version 1 with `density` set to
+`regular` and `surface` set to `solid`. Themes can also choose `compact`
+density and a `glass` surface.
+
 Keep the standard list columns and priority marks. Expand and collapse
 by keyboard or pointer. Only an explicit owner command changes Board,
 List or a saved view. The Watercolor example defines the return path.

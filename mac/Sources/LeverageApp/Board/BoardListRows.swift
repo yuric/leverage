@@ -5,6 +5,9 @@ struct BoardListRows: View {
     let groups: [BoardListGroup]
     let projects: [Project]
     let asOf: Date?
+    let expansion: TaskRowExpansion
+    @Environment(\.themeLayout) private var layout
+    @FocusState private var focused: BoardListGroup.Row.ID?
     let selected: BoardListGroup.Row.ID?
     let select: (BoardListGroup.Row.ID) -> Void
     let open: (UUID) -> Void
@@ -41,12 +44,26 @@ struct BoardListRows: View {
                     .accessibilityAddTraits(.isHeader)
                 }
                 ForEach(group.rows) { row in
-                    taskRow(row)
-                    Divider()
+                    VStack(alignment: .leading, spacing: 0) {
+                        let preview = layout.expandableRows ? expansion.preview(for: row.id) : nil
+                        taskRow(row, expanded: preview != nil)
+                        if let preview {
+                            ExpandedTaskDetail(model: preview, card: row.card, open: { openTask(row.id) })
+                                .id(row.card.lastChangedAt)
+                        }
+                        Divider()
+                    }
                 }
             }
         }
         .fixedSize(horizontal: true, vertical: false)
+        .onChange(of: selected, initial: true) { _, id in
+            if layout.expandableRows { focused = id }
+        }
+        .onChange(of: focused) { _, id in
+            // The window handles Return using the selection, including after Tab.
+            if layout.expandableRows, let id, id != selected { select(id) }
+        }
     }
 
     private var header: some View {
@@ -65,14 +82,38 @@ struct BoardListRows: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    private func taskRow(_ row: BoardListGroup.Row) -> some View {
+    private func openTask(_ id: BoardListGroup.Row.ID) {
+        select(id)
+        open(id.task)
+    }
+
+    private func taskRow(_ row: BoardListGroup.Row, expanded: Bool) -> some View {
         let card = row.card
         let project = projects.first { $0.id == card.projectID }
-        return Button {
+        let disclosure: BoardListCopy = expanded ? .collapse : .expand
+        func changeExpansion(_ show: Bool) {
             select(row.id)
+            focused = row.id
+            expansion.setExpanded(show, for: row.id)
+        }
+        return Button {
+            if layout.expandableRows {
+                changeExpansion(!expanded)
+            } else {
+                select(row.id)
+            }
         } label: {
             HStack(alignment: .top, spacing: 8) {
-                column(.priority) { PriorityBars(priority: card.priority) }
+                column(.priority) {
+                    HStack(spacing: 8) {
+                        if layout.expandableRows {
+                            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                .font(.callout.bold()).frame(width: 16)
+                                .accessibilityHidden(true)
+                        }
+                        PriorityBars(priority: card.priority)
+                    }
+                }
                 column(.task) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(verbatim: card.title).font(.body.weight(.medium))
@@ -106,18 +147,36 @@ struct BoardListRows: View {
                 }
             }
             .font(.callout)
-            .padding(8)
+            .padding(.horizontal, 8)
+            .padding(.vertical, layout.expandableRows && layout.compactRows ? 4 : 8)
             .contentShape(Rectangle())
             .background(selected == row.id ? Tokens.Palette.primary.opacity(0.12) : Color.clear)
         }
         .buttonStyle(.plain)
+        .focusable(interactions: layout.expandableRows ? .automatic : .activate)
+        .focused($focused, equals: row.id)
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .space], phases: .down) { press in
+            // Hardware arrow keys also carry the function and numeric-pad flags.
+            guard layout.expandableRows,
+                  press.modifiers.intersection([.command, .option, .control, .shift]).isEmpty else { return .ignored }
+            changeExpansion(press.key == .space ? !expanded : press.key == .rightArrow)
+            return .handled
+        }
         .id(row.id)
-        .simultaneousGesture(TapGesture(count: 2).onEnded { open(card.id) })
+        .simultaneousGesture(TapGesture(count: 2).onEnded { openTask(row.id) })
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected == row.id ? .isSelected : [])
-        .accessibilityAction(named: BoardListCopy.openTask.text) { open(card.id) }
+        .accessibilityActions {
+            if layout.expandableRows {
+                Button(disclosure.text) { changeExpansion(!expanded) }
+            }
+        }
+        .accessibilityAction(named: BoardListCopy.openTask.text) { openTask(row.id) }
         .contextMenu {
-            Button(BoardListCopy.openTask.text) { open(card.id) }
+            if layout.expandableRows {
+                Button(disclosure.text) { changeExpansion(!expanded) }
+            }
+            Button(BoardListCopy.openTask.text) { openTask(row.id) }
             if let setLabels {
                 Button(WorkspaceLabelCopy.setLabels.text) { setLabels(card.id) }
             }

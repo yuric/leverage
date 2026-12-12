@@ -143,4 +143,19 @@ struct ThemeLayoutTests {
         let parsed = try JSONDecoder().decode(ThemeLinks.self, from: Data(mixed.utf8))
         #expect(parsed.skipped && parsed.layout == ThemeLayout(agentGlobe: true))
     }
+
+    @Test("Watercolor and alternate row styles require valid density and surface")
+    func linkedRows() async throws {
+        let catalog = await ThemeLoader.discover(bundled: ThemeEntry.bundledRoot, local: ThemeEntry.localRoot)
+        let entry = try #require(catalog.first { $0.manifest?.id == "watercolor" })
+        let theme = try await ThemeLoader.load(entry)
+        #expect(theme.manifest.capabilities?.layout == ThemeLayout(expandableRows: true, solidRows: true))
+        func rows(_ density: String, _ surface: String) throws -> ThemeLayout {
+            let json = #"[{"id":"expandable-task-rows","version":1,"density":"\#(density)","surface":"\#(surface)"}]"#
+            return try JSONDecoder().decode(ThemeLinks.self, from: Data(json.utf8)).layout
+        }
+        #expect(try rows("compact", "glass") == ThemeLayout(expandableRows: true, compactRows: true))
+        #expect(try rows("small", "glass") == ThemeLayout())
+        #expect(try rows("regular", "web") == ThemeLayout())
+    }
 }

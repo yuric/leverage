@@ -4,6 +4,9 @@ import SwiftUI
 struct ThemeLayout: Equatable, Sendable {
     enum Navigation: String, Sendable { case bar, rail }
     var navigation: Navigation?
+    var expandableRows = false
+    var compactRows = false
+    var solidRows = false
     var agentGlobe = false
     var floatingChat = false
 }
@@ -48,6 +51,16 @@ struct ThemeLinks: Decodable, Equatable, Sendable {
                 layout.agentGlobe = true
             case "floating-chat" where fields.isEmpty:
                 layout.floatingChat = true
+            case "expandable-task-rows":
+                guard fields.count == 2,
+                      case .text(let density) = fields["density"], ["compact", "regular"].contains(density),
+                      case .text(let surface) = fields["surface"], ["solid", "glass"].contains(surface) else {
+                    skipped = true
+                    continue
+                }
+                layout.expandableRows = true
+                layout.compactRows = density == "compact"
+                layout.solidRows = surface == "solid"
             default:
                 skipped = true
             }

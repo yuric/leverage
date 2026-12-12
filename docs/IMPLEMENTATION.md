@@ -229,6 +229,8 @@ theme. Deep Blue links the shared shortcut bar. The sidebar and toolbar
 stay visible and the shortcuts yield at minimum size.
 Orbit adds a shortcut rail, selectable live floor markers and a
 workspace composer that shares Chat’s draft and access checks.
+Watercolor adds expandable List rows with details and criteria.
+Task pages and saved views keep their existing navigation.
 
 The owner approved fresh review and approval on the same task after the
 Mac loses an approved deploy image. The workspace and Mac recovery flow is

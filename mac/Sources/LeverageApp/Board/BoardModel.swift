@@ -250,6 +250,7 @@ final class BoardModel {
     private(set) var asOf: Date?
     /// The Show cancelled switch (MA-1).
     var showCancelled = false
+    let rowExpansion: TaskRowExpansion
 
     @ObservationIgnored private let api: any OwnerAPI
     @ObservationIgnored private let noteRead: @MainActor (Int) -> Void
@@ -268,6 +269,7 @@ final class BoardModel {
     init(api: any OwnerAPI, noteRead: @escaping @MainActor (Int) -> Void, clock: ResetClock = .system) {
         self.api = api
         self.noteRead = noteRead
+        self.rowExpansion = TaskRowExpansion(api: api, noteRead: noteRead)
         self.clock = clock
     }
 
