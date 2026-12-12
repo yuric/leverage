@@ -16,12 +16,26 @@ struct AgentGlobeTests {
         let globe = try #require(AgentGlobeLayout(floor: floor, available: size))
         #expect(globe.markers.map(\.id) == floor.cards.map(\.id))
         #expect(globe.width <= size.width - 290)
+        #expect(globe.width * 2 + 12 <= size.width)
         #expect(AgentGlobeLayout(floor: floor, available: CGSize(width: 530, height: 380)) == nil)
         #expect(AgentGlobeLayout(floor: floor, available: CGSize(width: 920, height: 120)) == nil)
         let crowded = try snapshot(extraSeats: 48)
         #expect(AgentGlobeLayout(floor: crowded, available: size) == nil)
         let longName = try snapshot(name: String(repeating: "A", count: 90))
         #expect(AgentGlobeLayout(floor: longName, available: size) == nil)
+    }
+
+    @Test("A paused, disconnected marker shows both the floor state and the connection")
+    func disconnectedWhilePaused() throws {
+        let size = CGSize(width: 800, height: 350)
+        let paused = try snapshot(state: "paused", offline: true)
+        let layout = try #require(AgentGlobeLayout(floor: paused, available: size))
+        let globe = AgentGlobe(layout: layout, selected: nil, select: { _ in })
+        let probe = HostedViewProbe(globe, width: layout.width, height: size.height)
+        let text = try probe.text()
+        #expect(text.contains("paused"))
+        #expect(text.contains("not connected"))
+        #expect(!text.contains("connected by prompt"))
     }
 
     @Test("A marker reveals its card, a card selects its marker and live refresh removes only disabled seats")
@@ -85,13 +99,16 @@ struct AgentGlobeTests {
     }
 
     private func snapshot(
-        name: String = "Atlas", state: String = "idle", disabled: Bool = false, extraSeats: Int = 0
+        name: String = "Atlas", state: String = "idle", disabled: Bool = false, extraSeats: Int = 0,
+        offline: Bool = false
     ) throws -> AgentFloor {
         func card(_ id: UUID, _ name: String, _ state: String) -> String {
             """
             {"seat":{"id":"\(id)","name":"\(name)","provider":"codex","role":"general","enabled":true,
-             "paused":false,"wanted_running":false,"permissions":{"work":true,"deliver":true,"create":true},
-             "last_polled_at":"2026-12-01T08:12:00Z","present":\(state != "not_connected")},"state":"\(state)","more_items":0}
+             "paused":\(state == "paused"),"wanted_running":false,"permissions":{"work":true,"deliver":true,"create":true},
+             "last_polled_at":"2026-12-01T08:12:00Z",
+             "present":\(state != "not_connected" && !(id == AgentFixtures.reviewerID && offline))},
+             "state":"\(state)","more_items":0}
             """
         }
         var cards = [card(AgentFixtures.builderID, name, "idle")]
