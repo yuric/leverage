@@ -18,6 +18,24 @@ final class ThemeSelection {
     private(set) var scan = 0
     private(set) var pending: URL?
 
+    private static let layoutsKey = "appThemeLayouts"
+    private var preferences: [String: Bool]
+
+    var availableLayout: ThemeLayout { activeTheme?.manifest.capabilities?.layout ?? ThemeLayout() }
+
+    var usesLayout: Bool {
+        guard let id = activeTheme?.manifest.id else { return false }
+        return preferences[id] == true && availableLayout != ThemeLayout()
+    }
+
+    var layout: ThemeLayout { usesLayout ? availableLayout : ThemeLayout() }
+
+    func useLayout(_ enabled: Bool) {
+        guard let id = activeTheme?.manifest.id, availableLayout != ThemeLayout() else { return }
+        preferences[id] = enabled
+        defaults.set(preferences, forKey: Self.layoutsKey)
+    }
+
     private let defaults: UserDefaults
     private let discover: @MainActor () async -> [ThemeEntry]
     private let load: @MainActor (ThemeEntry) async throws -> LoadedTheme
@@ -31,6 +49,7 @@ final class ThemeSelection {
          },
          load: @escaping @MainActor (ThemeEntry) async throws -> LoadedTheme = { try await ThemeLoader.load($0) }) {
         self.defaults = defaults
+        preferences = defaults.dictionary(forKey: Self.layoutsKey) as? [String: Bool] ?? [:]
         self.discover = discover
         self.load = load
         let base = defaults.string(forKey: AppAppearance.preferenceKey).flatMap(AppAppearance.init(rawValue:))

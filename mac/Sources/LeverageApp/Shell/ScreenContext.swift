@@ -103,8 +103,27 @@ final class Navigator {
     /// request once. Not observed: taking it changes nothing on screen.
     @ObservationIgnored private var editRequest: UUID?
 
+    @ObservationIgnored weak var boardViewport: NSClipView?
+    @ObservationIgnored var returnOrigin: CGPoint?
+    @ObservationIgnored private var returnTask: TaskPresentation?
+
+    /// A shortcut is a detour. Explicit project, task or view commands
+    /// still start a new navigation and discard the previous return point.
+    func shortcut(_ destination: Place) {
+        guard destination != place else { return }
+        let task = place == .board ? taskPresentation : returnTask
+        let origin = place == .board ? boardViewport?.bounds.origin : returnOrigin
+        show(destination)
+        returnOrigin = origin
+        if destination == .board { taskPresentation = task }
+        else { returnTask = task }
+    }
+
     /// Shows a tab's screen.
     func show(_ place: Place) {
+        returnTask = nil
+        returnOrigin = nil
+        boardViewport = nil
         self.place = place
         taskPresentation = nil
         openInboxID = nil

@@ -5,14 +5,15 @@ import Foundation
 import LeverageAppServices
 #endif
 
-/// Version 1 is presentation data only. Ignore unknown keys, including future layout links.
-struct ThemeManifest: Codable, Equatable, Sendable {
+/// Version 1 is presentation data only. Only installed capabilities can supply behavior.
+struct ThemeManifest: Decodable, Equatable, Sendable {
     let version: Int
     let id, name, base, preview, artwork: String
     let focusX, focusY, glass: Double
     let surface, text, secondary, accent: String
     let font: String?
     let serif: Bool?
+    var capabilities: ThemeLinks?
 }
 
 /// A folder remains identifiable even if its manifest is missing or duplicates another ID.

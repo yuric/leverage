@@ -14,6 +14,7 @@ struct LeverageApp: App {
         Window(ShellCopy.appName.text, id: Self.windowID) {
             WindowRoot(model: model, delegate: delegate, settingsAreOpen: settingsAreOpen)
                 .leverageTheme(themes.activeTheme)
+                .environment(\.themeLayout, themes.layout)
                 .preferredColorScheme(themes.appearance.colorScheme)
                 .onChange(of: themes.appearance, initial: true) { _, chosen in chosen.apply() }
                 .task { await themes.refresh() }
@@ -56,6 +57,7 @@ struct LeverageApp: App {
                 AppVersionView()
             }
                 .leverageTheme(themes.activeTheme)
+                .environment(\.themeLayout, themes.layout)
                 .preferredColorScheme(themes.appearance.colorScheme)
                 .onChange(of: themes.appearance, initial: true) { _, chosen in chosen.apply() }
                 .onChange(of: settingsAreOpen) { _, open in

@@ -48,6 +48,7 @@ struct RootView: View {
 /// floating side pane, the toolbar, and the screen the owner is on, with
 /// the Add task sheet over it, and the setup spotlight while the checklist shows.
 struct AppShell: View {
+    @Environment(\.themeLayout) private var layout
     let context: ScreenContext
     let settingsAreOpen: Bool
     let signOut: @MainActor () async -> Void
@@ -63,7 +64,10 @@ struct AppShell: View {
             case .assistant:
                 SetupAssistantView()
             case .checklist, .none:
-                app
+                GeometryReader { bounds in
+                    let style = layout.navigation.flatMap { FloatingNavigation.fits($0, in: bounds.size) ? $0 : nil }
+                    app(style)
+                }
             }
         }
         .spotlightSheet(isPresented: $navigator.isAddTaskPresented) {
@@ -74,16 +78,20 @@ struct AppShell: View {
         .task { await context.startInbox() }
     }
 
-    private var app: some View {
+    private func app(_ navigation: ThemeLayout.Navigation?) -> some View {
         HStack(alignment: .top, spacing: Tokens.Spacing.window) {
             SidePane(context: context, settingsAreOpen: settingsAreOpen, signOut: signOut)
             VStack(spacing: 0) {
                 Toolbar(context: context)
-                content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.leading, 16)
-                    .padding(.trailing, 10)
-                    .padding(.bottom, 20)
+                HStack(spacing: 0) {
+                    content
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(.leading, 16)
+                        .padding(.trailing, 10)
+                        .padding(.bottom, navigation == .bar ? 0 : 20)
+                    if navigation == .rail { FloatingNavigation(context: context, style: .rail) }
+                }
+                if navigation == .bar { FloatingNavigation(context: context, style: .bar) }
             }
         }
         .padding(Tokens.Spacing.window)

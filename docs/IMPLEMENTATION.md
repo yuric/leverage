@@ -221,10 +221,12 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 ### In flight
 
-[Mac themes, Phase 1](themes/PRD.md) (FR-005) merged in
-[PR #521](https://github.com/yuric/leverage/pull/521). The owner requested
-delivery in the next signed beta. The [release source check](DEPLOY.md#selecting-a-release-commit)
-on `codex/mac-beta-release-gate` separates Mac beta publication from CI.
+[Mac themes](themes/PRD.md) (FR-005) shipped in beta.490 with
+[Phase 1](https://github.com/yuric/leverage/pull/521) and the
+[Mac beta release check](https://github.com/yuric/leverage/pull/523).
+The owner approved Phase 2. Settings now remembers an opt-in for each
+theme. Deep Blue links the shared shortcut bar. The sidebar and toolbar
+stay visible and the shortcuts yield at minimum size.
 
 The owner approved fresh review and approval on the same task after the
 Mac loses an approved deploy image. The workspace and Mac recovery flow is

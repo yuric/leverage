@@ -6,7 +6,7 @@ import LeverageKit
 /// each refusal and each transport error (MA-19), which every screen uses.
 enum ShellCopy: OwnerFacingCopy {
     // The app and its window.
-    case appName
+    case appName, moreDestinations
     case tabBoard, tabNeedsYou, tabChat, tabDecided, tabActivity, tabAgents, tabCredentials, tabHandoff, tabImaginarium, tabRules
     case projects, allProjects, manageProjects, manageProjectsAccessibility
     case addTask, backToBoard, signOut
@@ -53,6 +53,7 @@ enum ShellCopy: OwnerFacingCopy {
     var text: String {
         switch self {
         case .appName: "Leverage"
+        case .moreDestinations: "More"
         case .tabBoard: "Task board"
         case .tabNeedsYou: "Needs you"
         case .tabChat: "Chat"
