@@ -49,6 +49,7 @@ struct BoardListRows: View {
                         taskRow(row, expanded: preview != nil)
                         if let preview {
                             ExpandedTaskDetail(model: preview, card: row.card, open: { openTask(row.id) })
+                                .id(row.card.lastChangedAt)
                         }
                         Divider()
                     }
@@ -58,6 +59,10 @@ struct BoardListRows: View {
         .fixedSize(horizontal: true, vertical: false)
         .onChange(of: selected, initial: true) { _, id in
             if layout.expandableRows { focused = id }
+        }
+        .onChange(of: focused) { _, id in
+            // The window handles Return using the selection, including after Tab.
+            if layout.expandableRows, let id, id != selected { select(id) }
         }
     }
 

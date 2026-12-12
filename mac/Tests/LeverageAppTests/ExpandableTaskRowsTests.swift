@@ -60,6 +60,40 @@ struct ExpandableTaskRowsTests {
         #expect(owner.calls.map(\.operation) == [.getTask])
     }
 
+    @Test func tabThenReturnOpensTheFocusedTaskThroughTheWindowKeyboard() async throws {
+        let rig = ShellRig()
+        let context = rig.context(subscriptionAccount: nil)
+        let first = TaskScreenFixtures.summary(title: "Draft the invoice")
+        let second = TaskScreenFixtures.summary(title: "Review the invoice")
+        rig.owner.script {
+            $0.board = { TaskScreenFixtures.board([BoardTask(task: first), BoardTask(task: second)]) }
+            $0.seats = { TaskScreenFixtures.seats() }
+        }
+        await context.board.load()
+        context.navigator.boardLayout = .list
+        let probe = HostedViewProbe(CommandMenuHost(context: context) {
+            BoardContent(model: context.board, navigator: context.navigator, projects: [],
+                         open: { context.navigator.open(task: $0) })
+                .environment(context)
+                .environment(\.themeLayout, ThemeLayout(expandableRows: true))
+        }, width: 860, height: 560)
+        let monitor = try #require(probe.views(ofType: MainWindowKeyMonitor.self).first)
+        func key(_ character: String, code: UInt16) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: probe.window.windowNumber, context: nil, characters: character,
+                charactersIgnoringModifiers: character, isARepeat: false, keyCode: code))
+        }
+        #expect(monitor.route(try key("\u{F701}", code: 125)))
+        probe.settle()
+        #expect(context.navigator.selectedBoardTaskID == first.id)
+        probe.window.sendEvent(try key("\t", code: 48))
+        probe.settle()
+        #expect(context.navigator.selectedBoardTaskID == second.id)
+        #expect(monitor.route(try key("\r", code: 36)))
+        #expect(context.navigator.openTaskID == second.id)
+    }
+
     @Test func keyboardAndPointerRestoreTheSecondRowWhenReturningFromItsPage() async throws {
         let alpha = WorkspaceLabel(id: UUID(), name: "Alpha", colour: .teal)
         let beta = WorkspaceLabel(id: UUID(), name: "Beta", colour: .purple)
@@ -98,8 +132,29 @@ struct ExpandableTaskRowsTests {
         probe.settle()
         try probe.click(containing: "Open task")
         #expect(navigator.openTaskID == task.id)
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        owner.script {
+            $0.task = { _ in
+                for await _ in release.stream {}
+                return TaskScreenFixtures.page(
+                    TaskScreenFixtures.summary(.done, id: task.id),
+                    events: [TaskScreenFixtures.event(.contentDeleted, seq: 21, taskID: task.id)], asOfSeq: 21)
+            }
+        }
         navigator.closeTask()
+        #expect(await ShellFixtures.eventually(timeout: .seconds(3)) {
+            owner.calls.filter { $0.operation == .getTask }.count == 2
+        })
         probe.settle()
+        let loading = try probe.text()
+        #expect(!loading.contains("count every line"))
+        #expect(!loading.contains("check all totals"))
+        #expect(loading.contains("loading the task"))
+        release.continuation.finish()
+        #expect(await ShellFixtures.eventually(timeout: .seconds(3)) { preview.isContentDeleted })
+        probe.settle()
+        #expect(try probe.text().contains("content was deleted"))
         #expect(navigator.selectedListRowID == second)
         try press(" ", code: 49)
         #expect(model.rowExpansion.preview(for: second) == nil)

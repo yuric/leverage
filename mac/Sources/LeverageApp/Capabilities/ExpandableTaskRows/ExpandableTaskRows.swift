@@ -43,6 +43,9 @@ struct ExpandedTaskDetail: View {
     let model: TaskPageModel
     let card: BoardCard
     let open: () -> Void
+    // A trip to the task page can delete content. The preview model survives,
+    // but its old read must not show on a new visit or a new card revision.
+    @State private var didRead = false
     @Environment(\.themeLayout) private var layout
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -54,7 +57,7 @@ struct ExpandedTaskDetail: View {
                 Spacer()
                 Button(BoardListCopy.openTask.text, action: open)
             }
-            switch model.state {
+            switch didRead ? model.state : .loading {
             case .loading: ProgressView(TaskPageCopy.loading.text).controlSize(.small)
             case .loaded:
                 if model.isContentDeleted {
@@ -78,7 +81,11 @@ struct ExpandedTaskDetail: View {
         .overlay(shape.strokeBorder(Tokens.Palette.line))
         .padding(.leading, 38)
         .padding(.bottom, layout.compactRows ? 6 : 10)
-        .task(id: card.lastChangedAt) { await model.load() }
+        .task {
+            await model.load()
+            if !Task.isCancelled { didRead = true }
+        }
+        .onDisappear { didRead = false }
     }
 
     @ViewBuilder private var contents: some View {
