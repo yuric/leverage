@@ -55,8 +55,11 @@ and the [additional release gates](#additional-release-gates) before the first i
   ([Alarms](../infra/accounts/README.md#alarms)). No test alert was
   sent. Ticked by an overnight
   ruling under the owner's delegation, which the owner confirms.
-  Invitations stay held until the Hosted apps alert emails are confirmed
-  too ([Budget stop](../infra/hosted-apps/README.md#budget-stop)).
+- [x] Confirm the Hosted apps email subscriptions. On 2026-12-12, SNS
+  reported one confirmed email subscription for each of the alarm and
+  spend alert topics. Both matched the addresses configured in the alarms
+  stack. This read-only check did not test delivery or the
+  [SMS forwarder](../infra/hosted-apps/README.md#the-alerts).
 - [x] On 2026-12-04 the release owner accepted the independent-mailbox
   five-minute missing-verification alert without a live test.
 - [x] Complete the same-account website and Mac journeys before inviting a
