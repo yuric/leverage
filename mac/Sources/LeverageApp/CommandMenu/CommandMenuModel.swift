@@ -234,8 +234,8 @@ final class CommandMenuModel {
             if usingShortcuts { navigator.shortcut(.needsYou) }
             navigator.open(inboxItem: id)
         case .screen(let place):
-            if usingShortcuts && (place != .board || navigator.place != .board) { navigator.shortcut(place) }
-            else if place == .board { navigator.selectBoard() }
+            if place == .board { navigator.selectBoard() }
+            else if usingShortcuts { navigator.shortcut(place) }
             else { navigator.show(place) }
         case .task(let id): navigator.open(task: id)
         case .project(let id): navigator.showProjectAlone(id)

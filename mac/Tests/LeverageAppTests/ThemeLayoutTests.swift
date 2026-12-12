@@ -92,4 +92,16 @@ struct ThemeLayoutTests {
         #expect(navigator.openTaskID == task)
         #expect(navigator.savedViewID == view)
     }
+
+    @Test("without a shortcut return, the Task board command leaves the saved view")
+    func standardBoard() async throws {
+        let rig = ShellRig()
+        let context = rig.context(subscriptionAccount: nil)
+        context.navigator.selectSavedView(UUID())
+        context.navigator.show(.agents)
+        let menu = CommandMenuModel(context: context)
+        let command = try #require(menu.entries.first { $0.destination == .screen(.board) })
+        await menu.perform(command, usingShortcuts: true)
+        #expect(context.navigator.savedViewID == nil)
+    }
 }
