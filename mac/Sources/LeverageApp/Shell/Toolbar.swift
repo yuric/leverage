@@ -4,6 +4,7 @@ import SwiftUI
 /// task's page, and the Add task button on every tab.
 struct Toolbar: View {
     let context: ScreenContext
+    @Environment(\.themePalette) private var palette
 
     var body: some View {
         HStack(spacing: 12) {
@@ -17,7 +18,7 @@ struct Toolbar: View {
                 .font(.system(size: Tokens.FontSize.body, weight: .semibold))
             }
             Text(verbatim: Self.titleText(place: context.navigator.place, savedViewName: context.activeSavedView?.view.name))
-                .font(.system(size: Tokens.FontSize.head, weight: .semibold))
+                .font(palette?.titleFont ?? .system(size: Tokens.FontSize.head, weight: .semibold))
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(ShellCopy.addTask.text) {
                 context.navigator.presentAddTask()

@@ -53,7 +53,12 @@ struct AppearanceSettingsTests {
 
     @Test("the Settings panel draws with each appearance selected", arguments: AppAppearance.allCases)
     func render(appearance: AppAppearance) {
-        let settings = AppearanceSettingsView(selection: .constant(appearance))
+        let name = "leverage-render-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let model = ThemeSelection(defaults: defaults)
+        model.choose(appearance)
+        let settings = AppearanceSettingsView(model: model)
             .preferredColorScheme(appearance.colorScheme)
         #expect(AgentFixtures.draws(settings, width: 460, height: 180))
     }

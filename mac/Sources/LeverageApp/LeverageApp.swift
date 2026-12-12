@@ -4,7 +4,7 @@ import SwiftUI
 @main
 struct LeverageApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
+    @State private var themes = ThemeSelection()
     @State private var settingsAreOpen = false
     @State private var model = AppModel(
         runtime: Live.runtime(),
@@ -13,8 +13,10 @@ struct LeverageApp: App {
     var body: some Scene {
         Window(ShellCopy.appName.text, id: Self.windowID) {
             WindowRoot(model: model, delegate: delegate, settingsAreOpen: settingsAreOpen)
-                .preferredColorScheme(appearance.colorScheme)
-                .onChange(of: appearance, initial: true) { _, chosen in chosen.apply() }
+                .leverageTheme(themes.activeTheme)
+                .preferredColorScheme(themes.appearance.colorScheme)
+                .onChange(of: themes.appearance, initial: true) { _, chosen in chosen.apply() }
+                .task { await themes.refresh() }
         }
         .windowResizability(.contentMinSize)
         .defaultSize(width: 1040, height: 700)
@@ -41,7 +43,7 @@ struct LeverageApp: App {
 
         Settings {
             VStack(spacing: 0) {
-                AppearanceSettingsView(selection: $appearance)
+                AppearanceSettingsView(model: themes)
                 if model.canDeleteHostedAccount {
                     AccountSettingsView(makeDeletion: { [model] in
                         AccountDeletionModel(delete: { try await model.deleteHostedAccount(password: $0) },
@@ -53,8 +55,12 @@ struct LeverageApp: App {
                 }
                 AppVersionView()
             }
-                .preferredColorScheme(appearance.colorScheme)
-                .onChange(of: appearance, initial: true) { _, chosen in chosen.apply() }
+                .leverageTheme(themes.activeTheme)
+                .preferredColorScheme(themes.appearance.colorScheme)
+                .onChange(of: themes.appearance, initial: true) { _, chosen in chosen.apply() }
+                .onChange(of: settingsAreOpen) { _, open in
+                    if open { Task { await themes.refresh() } }
+                }
                 .background { SettingsWindowPresence(isOpen: $settingsAreOpen).frame(width: 0, height: 0) }
         }
     }

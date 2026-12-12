@@ -291,7 +291,7 @@ private struct SpotlightNoteView: View {
         .foregroundStyle(Tokens.Spotlight.noteForeground)
         .padding(EdgeInsets(top: 14, leading: 16, bottom: 12, trailing: 16))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Tokens.Palette.primary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Tokens.Spotlight.noteBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Tokens.Spotlight.noteForeground.opacity(0.25), lineWidth: 1))

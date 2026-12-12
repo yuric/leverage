@@ -221,6 +221,11 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 ### In flight
 
+Mac appearance (FR-005, [Phase 1](themes/PRD.md)) is on
+`codex/mac-themes-phase-one`. The owner requested implementation, independent
+review, merge and delivery in the next Mac beta. Layout changes remain
+outside this run.
+
 The owner approved fresh review and approval on the same task after the
 Mac loses an approved deploy image. The workspace and Mac recovery flow is
 on `codex/live-app-image-recovery` (FR-180). The owner confirmed that approval

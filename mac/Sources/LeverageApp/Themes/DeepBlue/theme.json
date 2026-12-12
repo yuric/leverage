@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "deep-blue",
+  "name": "Deep Blue",
+  "base": "dark",
+  "preview": "preview.jpg",
+  "artwork": "tide.png",
+  "focusX": 0.55,
+  "focusY": 0.28,
+  "glass": 0.65,
+  "surface": "08253F",
+  "text": "FFFFFF",
+  "secondary": "D6F3FF",
+  "accent": "7AE6FF"
+}

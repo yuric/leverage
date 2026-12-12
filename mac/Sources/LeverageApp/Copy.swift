@@ -31,6 +31,7 @@ enum CopyCatalogs {
         ImaginariumCopy.self,
         RulesCopy.self,
         AppearanceSettingsCopy.self,
+        ThemeProblem.self,
         AccountSettingsCopy.self,
         AppVersionCopy.self,
         DecidedCopy.self,
