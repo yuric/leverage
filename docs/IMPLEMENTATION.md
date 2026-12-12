@@ -221,10 +221,10 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 ### In flight
 
-[PR #521](https://github.com/yuric/leverage/pull/521) on
-`codex/mac-themes-phase-one` covers [Mac themes, Phase 1](themes/PRD.md)
-(FR-005). The owner requested independent review and delivery in the next
-Mac beta. Layout changes remain outside this run.
+[Mac themes, Phase 1](themes/PRD.md) (FR-005) merged in
+[PR #521](https://github.com/yuric/leverage/pull/521). The owner requested
+delivery in the next signed beta. The [release source check](DEPLOY.md#selecting-a-release-commit)
+on `codex/mac-beta-release-gate` separates Mac beta publication from CI.
 
 The owner approved fresh review and approval on the same task after the
 Mac loses an approved deploy image. The workspace and Mac recovery flow is

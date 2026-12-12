@@ -17,7 +17,7 @@ if [[ $(git rev-parse "$tag^{commit}") != "$source_commit" ]] || ! git merge-bas
   echo 'Build the exact tagged commit on main.' >&2; exit 1
 fi
 [[ -z $(git status --porcelain --untracked-files=all) ]] || { echo 'Use a clean release worktree.' >&2; exit 1; }
-python3 -I scripts/require_main_ci.py "$source_commit"
+python3 -I scripts/require_main_ci.py --mac-tag "$tag" "$source_commit"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 input=Leverage-signed-candidate.dmg

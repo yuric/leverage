@@ -190,8 +190,9 @@ has no approved build, the URL gives a readable availability page.
 
 A single release command on the trusted build Mac must:
 
-1. Select a checked commit on `main`, assign its beta tag, and resume an
-   interrupted release using the same artifact identity.
+1. Select a first-parent commit on `main` without waiting for CI, assign its
+   beta tag, and resume an interrupted release using the same artifact
+   identity. See [Selecting a release commit](DEPLOY.md#selecting-a-release-commit).
 2. Sign with the Mac's authorized Developer ID identity and notarize in
    the protected GitHub release environment with its stored Apple credentials.
    Staple the ticket and record the source, build UUID and final SHA-256.

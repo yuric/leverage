@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage the checked main revision, rehearse its exact DMG on CAIO, then promote it."""
+"""Stage a Mac beta from main, rehearse its exact DMG on CAIO, then promote it."""
 import fcntl
 import hashlib
 import json
@@ -9,7 +9,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 import uuid
 
 REPO = "yuric/leverage"
@@ -86,25 +85,6 @@ def select_revision():
     if not re.fullmatch("[0-9a-f]{40}", commit):
         raise ValueError("Invalid in-flight source commit.")
     return commit
-
-
-class ChecksFailed(ValueError):
-    """The selected main push cannot be released."""
-
-
-def wait_for_checks(commit):
-    end = time.monotonic() + 90 * 60
-    while time.monotonic() < end:
-        require_main(commit)
-        result = subprocess.run([sys.executable, "-I", ROOT / "scripts/require_main_ci.py", commit])
-        if result.returncode == 0:
-            return
-        if result.returncode == 1:
-            raise ChecksFailed(f"Checks failed on {commit}.")
-        if result.returncode != 3:
-            result.check_returncode()
-        time.sleep(30)
-    raise TimeoutError("Checks on the selected main revision did not finish.")
 
 
 def choose_tag(version, commit, refs, revision=None):
@@ -355,9 +335,8 @@ def verify_public_appcast(release_id, tag, base_hashes, signed_assets):
         raise ValueError("Anonymous appcast bytes or published asset identities changed.")
 
 
-def verify_entry_points(commit):
-    # The README link is version-independent. Confirm the live pages and their
-    # button initializer match the tested checkout before declaring completion.
+def verify_entry_points():
+    # A newer marketing change can still be awaiting its own deployment.
     fetch = ["curl", "--disable", "--fail", "--silent", "--show-error", "--proto", "=https",
              "--retry", "2", "--max-time", "30"]
     current = main_revision()
@@ -365,12 +344,17 @@ def verify_entry_points(commit):
     readme = output(*fetch, f"{raw}/README.md")
     if "[Download for Mac (Apple Silicon)](https://ageoflever.com/download/mac)" not in readme:
         raise ValueError("The published README is missing the permanent download link.")
-    for host in ("ageoflever.com", "www.ageoflever.com"):
-        for url_path, name in (("/", "index.html"), ("/beta-download.mjs", "beta-download.mjs")):
-            expected = (Path("marketing-page", name).read_text().strip() if commit == current
-                        else output(*fetch, f"{raw}/marketing-page/{name}"))
+    # deploy_marketing_page.sh records the published marketing tree after its
+    # public probes. Only trust a tree from main and check both hosts against it.
+    tree = output(*fetch, "https://ageoflever.com/.well-known/deployed-marketing-revision")
+    history = output("git", "rev-list", "--objects", "--first-parent", "refs/remotes/origin/main", "--", "marketing-page")
+    if not re.fullmatch("[0-9a-f]{40}", tree) or f"{tree} marketing-page" not in history.splitlines():
+        raise ValueError("The deployed marketing tree is unknown or a site deployment is in progress.")
+    for url_path, name in (("/", "index.html"), ("/beta-download.mjs", "beta-download.mjs")):
+        expected = output("git", "show", f"{tree}:{name}")
+        for host in ("ageoflever.com", "www.ageoflever.com"):
             if output(*fetch, f"https://{host}{url_path}") != expected:
-                raise ValueError(f"The download controls on {host} differ from checked main.")
+                raise ValueError(f"The download controls on {host} differ from the deployed site.")
 
 
 def completion_record(tag, commit, info, state):
@@ -581,14 +565,14 @@ def resume(tag, version, commit, info, channel):
             signed_assets = stage_appcast(tag, version, commit, revision, file, build, digest,
                                           final["databaseId"], base_hashes, assets)
         if final["isDraft"]:
-            run(sys.executable, "-I", "scripts/require_main_ci.py", commit)
+            run(sys.executable, "-I", "scripts/require_main_ci.py", "--mac-tag", tag, commit)
             run("gh", "release", "edit", tag, "-R", REPO, "--draft=false", "--prerelease", "--latest=false",
                 "--verify-tag", "--title", f"Leverage {tag} for Apple Silicon",
                 "--notes", f"Developer ID signed and Apple-notarized installer beta. "
                 f"Tested on {rehearsal['chip']}, macOS {rehearsal['macos']}, without Docker. "
                 f"Hosted signup is pending.\n\nSHA-256: `{digest}`\n\n[Installation help](https://ageoflever.com/help.html)")
         run("scripts/verify_public_mac_download.sh", tag, digest)
-        verify_entry_points(commit)
+        verify_entry_points()
         if revision is not None:
             verify_public_appcast(final["databaseId"], tag, base_hashes, signed_assets)
         # Every published asset, by ID and digest, the SBOM included, for either kind of
@@ -633,22 +617,12 @@ def start():
     with (STATE / "deploy.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         commit = select_revision()
-        while True:
-            try:
-                wait_for_checks(commit)
-                break
-            except ChecksFailed:
-                # A selected revision can fail CI. Move forward only before
-                # allocating a tag or changing an existing in-flight release.
-                newest = main_revision()
-                if (STATE / "in-flight.json").exists() or newest == commit:
-                    raise
-                commit = newest
-        # deploy() saves the first checkpoint, with the tag, only after the migration
-        # history and the SBOM preflight pass: a rejected commit must never pin the next run.
+        # Check a resumed release before running any code from its checkout.
+        run("git", "fetch", "--no-tags", REMOTE, "refs/heads/main:refs/remotes/origin/main")
+        if commit not in output("git", "rev-list", "--first-parent", "refs/remotes/origin/main").splitlines():
+            raise ValueError("The selected source is not a first-parent commit on main.")
         checkout = STATE / commit
         if not checkout.exists():
-            run("git", "fetch", "--no-tags", REMOTE, commit)
             run("git", "worktree", "add", "--detach", str(checkout), commit)
         if output("git", "-C", checkout, "rev-parse", "HEAD") != commit or output("git", "-C", checkout, "status", "--porcelain"):
             raise ValueError(f"Inspect the altered release checkout: {checkout}")

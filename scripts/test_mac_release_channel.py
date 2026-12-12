@@ -145,13 +145,13 @@ class ReleaseTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "interrupted"):
                     self.change("promote", ONE)
             before = copy.deepcopy(self.store.record), self.store.binary
-            self.store.require_checked_build.side_effect = ValueError("CI not green")
-            with self.assertRaisesRegex(ValueError, "CI not green"):
+            self.store.require_checked_build.side_effect = ValueError("source rejected")
+            with self.assertRaisesRegex(ValueError, "source rejected"):
                 self.change("promote", ONE)
             self.assertEqual(before, (self.store.record, self.store.binary))
             self.store.require_checked_build.assert_called_with(ONE, ASSETS[ONE][0], digest(ASSETS[ONE][1]))
 
-    def test_mac_ci_uses_tagged_commit_and_matching_notarization_receipt(self):
+    def test_mac_promotion_uses_tagged_commit_and_matching_notarization_receipt(self):
         commit = "a" * 40
         tag, content = ASSETS[ONE]
         receipt = dict(tag=tag, id=ONE, sha256=digest(content), source_commit=commit)
@@ -167,8 +167,8 @@ class ReleaseTest(unittest.TestCase):
                     store.require_checked_build(ONE, tag, digest(content))
                     self.assertIn(f"repos/yuric/leverage/commits/{tag}", gh.call_args_list[0].args[0])
                     self.assertIn("build.json", gh.call_args_list[1].args[0])
-                    self.assertEqual(check.call_args.args[0][-1], commit)
-                    self.assertEqual(Path(check.call_args.args[0][-2]).name, "require_main_ci.py")
+                    self.assertEqual(check.call_args.args[0][-3:], ["--mac-tag", tag, commit])
+                    self.assertEqual(Path(check.call_args.args[0][-4]).name, "require_main_ci.py")
                     self.assertTrue(check.call_args.kwargs["check"])
 
     def test_init_preserves_catalog_and_candidate_cannot_change_download(self):

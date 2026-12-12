@@ -210,10 +210,10 @@ class MacBetaReleaseTest(unittest.TestCase):
                 assets[:] = [item for item in assets if item["id"] != number]
                 event = "clear-sbom-starter" if number == 97 else "clear-starter"
             elif "scripts/require_main_ci.py" in args:
-                self.assertEqual(args[-1], SHA)
-                if stop != "release-ci":
+                self.assertEqual(args[-3:], ("--mac-tag", TAG, SHA))
+                if stop != "release-source":
                     return
-                event = "release-ci"
+                event = "release-source"
             elif "scripts/make_sbom.py" in args:
                 self.assertEqual(SHA, args[args.index("--from-commit") + 1])
                 if "--distribution" not in args:
@@ -280,7 +280,7 @@ class MacBetaReleaseTest(unittest.TestCase):
 
         with (contextlib.nullcontext(state) if state else tempfile.TemporaryDirectory()) as tmp, \
                 patch.dict(deploy.__globals__, dict(
-                run=run, output=output, publish_sbom=publish_sbom, require_main=Mock(), verify_entry_points=lambda _: events.append("buttons"), STATE=Path(tmp),
+                run=run, output=output, publish_sbom=publish_sbom, require_main=Mock(), verify_entry_points=lambda: events.append("buttons"), STATE=Path(tmp),
                 subprocess=Mock(check_output=check_output, run=Mock(return_value=subprocess.CompletedProcess(
                     [], 1 if missing_release else 0, json.dumps(initial), "release not found" if missing_release else ""))))):
             if receipt:
@@ -549,17 +549,23 @@ class MacBetaReleaseTest(unittest.TestCase):
                                                      main_revision=Mock(return_value=fixed))):
                 self.assertEqual(fixed, select())
 
-    def test_wait_for_checks_retries_pending_and_stops_on_api_error_or_failure(self):
-        wait = release["wait_for_checks"]
-        for codes, expected in (([3, 0], None), ([1], release["ChecksFailed"]),
-                                ([2], subprocess.CalledProcessError)):
-            results = [subprocess.CompletedProcess(["gh"], code) for code in codes]
-            with self.subTest(codes=codes), patch.object(subprocess, "run", side_effect=results) as check, \
-                    patch.dict(wait.__globals__, require_main=Mock(), time=Mock(monotonic=Mock(return_value=0))):
-                with self.assertRaises(expected) if expected else contextlib.nullcontext():
-                    wait(SHA)
-                self.assertEqual(check.call_count, len(codes))
-                self.assertEqual(check.call_args.args[0][-1], SHA)
+    def test_beta_starts_from_main_without_polling_workflows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            child = self.start(tmp, SHA, child_fails=False)
+            child.assert_called_once()
+            self.assertEqual(child.call_args.args[0][-2:], ["--checked", SHA])
+
+    def test_a_resumed_topic_commit_never_runs_its_own_deploy_code(self):
+        start = release["start"]
+        self.addCleanup(os.chdir, os.getcwd())
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ), patch.dict(start.__globals__, dict(
+                STATE=Path(tmp), select_revision=Mock(return_value=SHA), require_main=Mock(),
+                run=Mock(), output=Mock(return_value="b" * 40), subprocess=Mock())):
+            with self.assertRaisesRegex(ValueError, "first-parent"):
+                start()
+            start.__globals__["run"].assert_called_once_with(
+                "git", "fetch", "--no-tags", release["REMOTE"], "refs/heads/main:refs/remotes/origin/main")
+            start.__globals__["subprocess"].run.assert_not_called()
 
     def test_source_on_checked_main_survives_subsequent_merges(self):
         require = release["require_main"]
@@ -573,11 +579,40 @@ class MacBetaReleaseTest(unittest.TestCase):
         self.assertEqual(["migration-history", "sbom-preflight", "init", "status", "download"], self.exercise(wrong_bytes=True))
         self.assertNotIn("publish", self.exercise(stop="CAIO-stage"))
 
-    def test_ci_rechecked_before_publishing_draft(self):
-        events = self.exercise(stop="release-ci")
-        self.assertIn("release-ci", events)
+    def test_tagged_source_rechecked_before_publishing_draft(self):
+        events = self.exercise(stop="release-source")
+        self.assertIn("release-source", events)
         self.assertNotIn("publish", events)
         self.assertNotIn("promote", events)
+
+    def test_live_downloads_use_the_deployed_tree_even_when_main_is_newer(self):
+        verify = release["verify_entry_points"]
+        tree = "e" * 40
+        for marker, mismatch in ((tree, False), ("in-progress", False), ("f" * 40, False), (tree, True)):
+            seen = []
+            def output(*args):
+                if args[0] == "git":
+                    if args[1] == "rev-list":
+                        return f"{tree} marketing-page"
+                    self.assertEqual(args[:2], ("git", "show"))
+                    self.assertIn(args[-1], [f"{tree}:index.html", f"{tree}:beta-download.mjs"])
+                    return "old controls"
+                url = args[-1]
+                if url.endswith("/README.md"):
+                    return "[Download for Mac (Apple Silicon)](https://ageoflever.com/download/mac)"
+                if url.endswith("/.well-known/deployed-marketing-revision"):
+                    return marker
+                seen.append(url)
+                return "wrong controls" if mismatch and url == "https://www.ageoflever.com/beta-download.mjs" else "old controls"
+
+            with self.subTest(marker=marker, mismatch=mismatch), patch.dict(
+                    verify.__globals__, output=output, main_revision=Mock(return_value=SHA)):
+                if marker != tree or mismatch:
+                    with self.assertRaises(ValueError):
+                        verify()
+                else:
+                    verify()
+                    self.assertEqual(len(seen), 4)
 
     def test_anonymous_mismatch_stops_before_promotion(self):
         self.assertNotIn("promote", self.exercise(stop="anonymous"))
@@ -802,6 +837,8 @@ class MacBetaReleaseTest(unittest.TestCase):
         def output(*args):
             if "scripts/mac_release_channel.py" in args and args[-1] == "pending":
                 return "null"
+            if args == ("git", "rev-list", "--first-parent", "refs/remotes/origin/main"):
+                return main
             if args[:2] == ("git", "-C") and args[3:] == ("rev-parse", "HEAD"):
                 return main
             if args[:2] == ("git", "-C") and args[3:] == ("status", "--porcelain"):
@@ -812,7 +849,7 @@ class MacBetaReleaseTest(unittest.TestCase):
         cwd = os.getcwd()
         self.addCleanup(os.chdir, cwd)
         with patch.dict(os.environ), patch.dict(start.__globals__, dict(
-                STATE=Path(tmp), output=output, run=Mock(), wait_for_checks=Mock(),
+                STATE=Path(tmp), output=output, run=Mock(),
                 main_revision=Mock(return_value=main),
                 subprocess=Mock(run=child, CalledProcessError=subprocess.CalledProcessError))):
             if child_fails:
