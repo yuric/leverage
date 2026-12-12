@@ -167,7 +167,8 @@ class Storage:
             text=True))
         if (receipt["source_commit"], receipt["tag"], receipt["id"], receipt["sha256"]) != (commit, tag, key, digest):
             raise ValueError("The public build receipt does not match the tagged commit and installer.")
-        subprocess.run([sys.executable, "-I", Path(__file__).with_name("require_main_ci.py"), commit], check=True)
+        subprocess.run([sys.executable, "-I", Path(__file__).with_name("require_main_ci.py"),
+                        "--mac-tag", tag, commit], check=True)
 
     def artifact(self, row):
         file = self.folder / ASSET

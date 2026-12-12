@@ -91,14 +91,27 @@ environment.
 
 ## Selecting a release commit
 
-Before publishing new code, the release commands require successful
+Except for Mac betas, release commands require successful
 `CI` and `Docs checks` push runs on `yuric/leverage`'s `main` for the
 full source SHA. To check a candidate revision, run
 `python3 -I scripts/require_main_ci.py <commit>`. Each merge keeps its
 own runs, so later merges can proceed while the candidate finishes.
 PR checks and manual CI runs can be used to test work before merge.
 
-The marketing publisher uploads the selected Git tree. The Mac release
+Mac betas run independently of both workflow results. The tag must be
+`v<version>-beta.<positive number>` and resolve to the exact source on
+the first-parent history of `main`. Keep a full checkout with a current
+`origin/main`. To verify a tagged Mac source, run
+`python3 -I scripts/require_main_ci.py --mac-tag <tag> <commit>`.
+Stable Mac releases still require both successful push runs. A beta
+checkpoint from before this change runs its original release scripts,
+including their CI checks. Resume it with those scripts to preserve the
+installer and its verification records.
+
+The marketing publisher uploads the selected Git tree. The beta publisher
+checks the live download controls on both hosts against the deployed
+marketing tree from `main`, even when a later website change is pending.
+The Mac release
 checks the tag, notarization receipt and installer checksum at promotion.
 The [accounts runbook](../infra/accounts/README.md) ties the checked
 commit to its ECR digest at migration and service rollout.
@@ -318,13 +331,14 @@ From the trusted Apple Silicon build Mac, run the full beta release:
 scripts/deploy_mac_beta.py
 ```
 
-The command selects checked `main`, allocates the next
+The command selects the tip of `main` without waiting for CI, allocates the next
 `v<version>-beta.<number>` tag (new beta tags use the build's source revision
 number to match the version shown in Settings, or the next number above any
 higher tag), and stages a single immutable release.
 The operator stores the in-flight source, tag, build UUID and checksum in
 its private release directory. A retry resumes that release even if
-another change has merged. The source must still belong to checked main. Run from a checkout
+another change has merged. The source must still be on the first-parent
+history of `main`. Run from a checkout
 of this repository with GitHub CLI authenticated for releases and AWS
 CLI profile `bot-profile` configured for the production account.
 
@@ -339,7 +353,7 @@ submission and the log lists no issues. It then staples the ticket and
 stores the signed DMG, final checksum and build metadata in a GitHub draft.
 Rotate expired or revoked credentials in the release
 environment. Routine deployments reuse the stored authorization. Use the
-trusted build Mac only for reviewed, checked main code when signing.
+trusted build Mac only for reviewed code on `main` when signing.
 The existing **Deploy Age of Lever** workflow refreshes the two CloudFront
 paths if the local AWS identity lacks invalidation access. Its release
 job assumes the website role with a session restricted to invalidating
