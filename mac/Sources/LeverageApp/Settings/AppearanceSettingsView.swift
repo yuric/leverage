@@ -64,17 +64,17 @@ enum AppearanceSettingsCopy: OwnerFacingCopy {
 /// Use the folder as the tile identity. Even two broken folders with the
 /// same manifest ID each need their own keyboard and VoiceOver stop.
 struct AppearanceChoice: Identifiable {
+    let id: String
     let standard: AppAppearance?
     let theme: ThemeEntry?
     let title: String
     let detail: String?
 
-    var id: String { theme?.folder.absoluteString ?? standard!.rawValue }
     var label: String { [title, detail].compactMap { $0 }.joined(separator: ", ") }
 
     static func choices(_ entries: [ThemeEntry]) -> [Self] {
         let standard = AppAppearance.allCases.map {
-            Self(standard: $0, theme: nil, title: $0.label.text, detail: nil)
+            Self(id: $0.rawValue, standard: $0, theme: nil, title: $0.label.text, detail: nil)
         }
         let names = standard.map(\.title) + entries.compactMap { $0.manifest?.name }
         let counts = Dictionary(grouping: names, by: { $0.lowercased() })
@@ -85,7 +85,7 @@ struct AppearanceChoice: Identifiable {
             if title != folder && (entry.problem != nil || (counts[title.lowercased()]?.count ?? 0) > 1) {
                 detail.append(folder)
             }
-            return Self(standard: nil, theme: entry, title: title,
+            return Self(id: entry.folder.absoluteString, standard: nil, theme: entry, title: title,
                         detail: detail.isEmpty ? nil : detail.joined(separator: " · "))
         }
     }
@@ -102,21 +102,22 @@ struct AppearanceSettingsView: View {
 
     var body: some View {
         let choices = AppearanceChoice.choices(model.entries)
-        let current = choices.firstIndex { $0.id == (spoken ?? cursor ?? selection) } ?? 0
+        let current = choices.firstIndex { $0.id == (cursor ?? selection) } ?? 0
+        let inspected = spoken.flatMap { id in choices.first { $0.id == id } } ?? choices[current]
         VStack(alignment: .leading, spacing: 8) {
             Text(AppearanceSettingsCopy.heading.text)
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             ScrollViewReader { reader in
                 ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 3), spacing: 0) {
                         ForEach(Array(choices.enumerated()), id: \.element.id) { index, choice in
                             tile(choice, index: index, total: choices.count, focused: hasFocus && current == index)
+                                .padding(4)
                         }
                     }
-                    .padding(4)
                 }
-                .frame(height: choices.count <= 3 ? 112 : choices.count <= 6 ? 224 : 260)
+                .frame(height: choices.count <= 3 ? 112 : choices.count <= 6 ? 224 : 256)
                 .scrollBounceBehavior(.basedOnSize)
                 .focusable()
                 .focusEffectDisabled()
@@ -146,10 +147,11 @@ struct AppearanceSettingsView: View {
                     reader.scrollTo(id)
                 }
                 .onChange(of: cursor) { _, id in if let id { reader.scrollTo(id) } }
+                .onChange(of: spoken) { _, id in if let id { cursor = id } }
             }
 
-            if let issue = problem(choices[current]) {
-                warning(choices[current].label + " — " + issue)
+            if let issue = problem(inspected) {
+                warning(inspected.label + " — " + issue)
             } else if let notice = model.notice {
                 warning(notice)
             }
@@ -166,8 +168,9 @@ struct AppearanceSettingsView: View {
 
     private func problem(_ choice: AppearanceChoice) -> String? {
         guard let entry = choice.theme else { return nil }
-        return entry.problem ?? model.problems[entry.id] ?? previewProblems[entry.id]
-            ?? (choice.id == selection ? model.activeTheme?.warning : nil)
+        let warning = choice.id == selection ? model.activeTheme?.warning : nil
+        let issues = [entry.problem, model.problems[entry.id], previewProblems[entry.id], warning].compactMap { $0 }
+        return issues.isEmpty ? nil : issues.joined(separator: " ")
     }
 
     private func select(_ choice: AppearanceChoice) {
@@ -198,15 +201,18 @@ struct AppearanceSettingsView: View {
                     previewProblems[folder] = error
                 }
                 .overlay(alignment: .topTrailing) {
-                    HStack(spacing: 4) {
-                        if loading { ProgressView().controlSize(.mini) }
-                        if issue != nil { Image(systemName: "exclamationmark.triangle.fill") }
-                        if selected { Image(systemName: "checkmark.circle.fill") }
+                    if loading || selected || issue != nil {
+                        HStack(spacing: 4) {
+                            if loading { ProgressView().controlSize(.mini) }
+                            if issue != nil { Image(systemName: "exclamationmark.triangle.fill") }
+                            if selected { Image(systemName: "checkmark.circle.fill") }
+                        }
+                        .font(.system(size: 17))
+                        .foregroundStyle(.white)
+                        .padding(2)
+                        .background(.black.opacity(0.80), in: Capsule())
+                        .padding(5)
                     }
-                    .font(.system(size: 17))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.9), radius: 2)
-                    .padding(5)
                 }
                 .accessibilityHidden(true)
 
@@ -232,7 +238,7 @@ struct AppearanceSettingsView: View {
             }
             .overlay {
                 if focused {
-                    RoundedRectangle(cornerRadius: 13).stroke(Color.primary, lineWidth: 2).padding(-3)
+                    RoundedRectangle(cornerRadius: 13).strokeBorder(Color.primary, lineWidth: 1.5).padding(-4)
                 }
             }
         }

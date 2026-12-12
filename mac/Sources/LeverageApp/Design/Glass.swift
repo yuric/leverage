@@ -15,7 +15,9 @@ struct GlassSurface: ViewModifier {
         content
             .background {
                 if let palette {
-                    shape.fill(role == .shell ? palette.surface : palette.nav)
+                    // The window already provides the contrast-checked
+                    // background. Only the navigation adds another tint.
+                    shape.fill(role == .shell ? Color.clear : palette.nav)
                 } else if reduceTransparency {
                     shape.fill(role == .shell ? Tokens.Palette.flatShell : Tokens.Palette.flatNav)
                 } else {

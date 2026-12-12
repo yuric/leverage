@@ -30,6 +30,21 @@ struct ThemeLoaderTests {
         await ThemeLoader.discover(bundled: bundled, local: local)
     }
 
+    @Test("local names use the Mac’s sort order, with folder names breaking ties across scans")
+    func stableOrder() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try make("z", ["name": "orbit"])
+        try make("a", ["name": "orbit"])
+        try make("b", ["name": "Orbit"])
+        let order = "orbit".localizedStandardCompare("Orbit")
+        let expected = order == .orderedAscending ? ["a", "z", "b"]
+            : order == .orderedDescending ? ["b", "a", "z"] : ["a", "b", "z"]
+        for _ in 0..<2 {
+            let entries = await discover()
+            #expect(entries.map(\.folder.lastPathComponent) == expected)
+        }
+    }
+
     @Test("the signed copy wins, duplicates are blocked together and other local folders follow by name")
     func priority() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
@@ -87,6 +102,25 @@ struct ThemeLoaderTests {
         #expect(entries.count == 9)
         #expect(entries.filter { $0.problem == nil }.map(\.manifest?.id) == ["valid"])
         await #expect(throws: (any Error).self) { try await ThemeLoader.load(entries.first { $0.problem != nil }!) }
+
+        // Start from entries that passed discovery, then swap the file and
+        // its parent directory for links pointing to a different theme.
+        let nested = indirect.appendingPathComponent("link")
+        let direct = link.appendingPathComponent("linked.png")
+        try files.removeItem(at: nested)
+        try files.removeItem(at: direct)
+        try files.createDirectory(at: nested, withIntermediateDirectories: false)
+        try pixel.write(to: nested.appendingPathComponent("art.png"))
+        try pixel.write(to: direct)
+        let snapshot = await discover().filter { ["indirect", "link"].contains($0.manifest?.id ?? "") }
+        try #require(snapshot.count == 2 && snapshot.allSatisfy { $0.problem == nil })
+        try files.removeItem(at: nested)
+        try files.removeItem(at: direct)
+        try files.createSymbolicLink(at: nested, withDestinationURL: valid)
+        try files.createSymbolicLink(at: direct, withDestinationURL: art)
+        for entry in snapshot {
+            await #expect(throws: ThemeProblem.artwork) { try await ThemeLoader.load(entry) }
+        }
     }
 
     @Test("renames preserve the ID, live file changes are detected and a replaced path cannot escape on load")
@@ -171,6 +205,22 @@ struct ThemeLoaderTests {
         #expect(themeResult.warning == ThemeProblem.font.text)
     }
 
+    @Test("selected artwork loads even with every preview worker blocked")
+    func previewBacklog() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try make("selected")
+        let entries = await discover()
+        let entry = try #require(entries.first)
+        let queues = ThemeLoader.Queues()
+        queues.previews.isSuspended = true
+        defer { queues.previews.isSuspended = false }
+        let theme = try await ThemeLoader.load(entry, queues: queues)
+        await #expect(throws: ThemeProblem.timeout) {
+            try await ThemeLoader.preview(entry, queues: queues)
+        }
+        #expect(theme.image.width == 1)
+    }
+
     @Test("a blocked decoder times out without waiting for its result")
     func deadline() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
@@ -180,7 +230,7 @@ struct ThemeLoaderTests {
         let gate = DispatchSemaphore(value: 0)
         defer { gate.signal() }
         await #expect(throws: ThemeProblem.timeout) {
-            try await ThemeLoader.asset(entry) { _, _ in
+            try await ThemeLoader.asset(entry, on: OperationQueue()) { _, _ in
                 _ = gate.wait(timeout: .now() + 5)
                 return 1
             }

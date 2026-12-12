@@ -26,7 +26,8 @@ enum ThemeLoader {
             }.sorted {
                 let lhs = $0.manifest?.name ?? $0.folder.lastPathComponent
                 let rhs = $1.manifest?.name ?? $1.folder.lastPathComponent
-                return lhs == rhs ? $0.folder.path < $1.folder.path : lhs.localizedStandardCompare(rhs) == .orderedAscending
+                let order = lhs.localizedStandardCompare(rhs)
+                return order == .orderedSame ? $0.folder.path < $1.folder.path : order == .orderedAscending
             }
         }.value
     }
@@ -68,14 +69,14 @@ enum ThemeLoader {
         return theme
     }
 
-    static func preview(_ entry: ThemeEntry) async throws -> CGImage {
-        try await asset(entry) { folder, theme in
+    static func preview(_ entry: ThemeEntry, queues: Queues = .shared) async throws -> CGImage {
+        try await asset(entry, on: queues.previews) { folder, theme in
             try image(folder.read(theme.preview, .preview), preview: true)
         }
     }
 
-    static func load(_ entry: ThemeEntry) async throws -> LoadedTheme {
-        try await asset(entry) { folder, theme in
+    static func load(_ entry: ThemeEntry, queues: Queues = .shared) async throws -> LoadedTheme {
+        try await asset(entry, on: queues.artwork) { folder, theme in
             let artwork = try image(folder.read(theme.artwork, .artwork), preview: false)
             let font = theme.font.flatMap { name -> CTFont? in
                 // Keep the face private to this theme. Registering its name
@@ -115,17 +116,26 @@ enum ThemeLoader {
         return result
     }
 
-    // A synchronous decoder cannot be cancelled mid-call. A task group
-    // would wait for it. Finish the stream at the deadline and drop late work.
-    private static let workers: OperationQueue = {
-        let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 3
-        queue.qualityOfService = .userInitiated
-        return queue
-    }()
+    // Previews must never consume a selected theme’s time budget. Allow a
+    // new selection to start even if a cancelled decoder is still running.
+    struct Queues: Sendable {
+        static let shared = Queues()
+        let previews = OperationQueue()
+        let artwork = OperationQueue()
 
+        init() {
+            for queue in [previews, artwork] {
+                queue.maxConcurrentOperationCount = 2
+                queue.qualityOfService = .userInitiated
+            }
+        }
+    }
+
+    // A synchronous decoder cannot be cancelled mid-call. Bound total
+    // wait even when all workers are stuck, and drop late results.
     static func asset<T: Sendable>(
-        _ entry: ThemeEntry, _ read: @escaping @Sendable (ThemeFolder, ThemeManifest) throws -> T
+        _ entry: ThemeEntry, on queue: OperationQueue,
+        _ read: @escaping @Sendable (ThemeFolder, ThemeManifest) throws -> T
     ) async throws -> T {
         guard entry.problem == nil, let theme = entry.manifest else {
             throw ThemeProblem.unavailable
@@ -140,7 +150,7 @@ enum ThemeLoader {
             } catch { continuation.finish(throwing: error) }
         }
         continuation.onTermination = { _ in operation.cancel() }
-        workers.addOperation(operation)
+        queue.addOperation(operation)
         DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
             continuation.finish(throwing: ThemeProblem.timeout)
         }

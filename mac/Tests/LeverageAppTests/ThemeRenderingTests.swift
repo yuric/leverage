@@ -48,6 +48,25 @@ struct ThemeRenderingTests {
             let visible = whale.intersection(window)
             #expect(window.contains(eye))
             #expect(visible.width * visible.height >= whale.width * whale.height * 0.8)
+
+            // Catch an opaque glass layer covering the actual image. The
+            // measured eye region in tide.png must retain texture at both sizes.
+            let content = Backdrop().glass(.shell, radius: 18).leverageTheme(ocean)
+            let probe = HostedViewProbe(content, width: size.width, height: size.height, scheme: .dark)
+            let bitmap = try #require(NSBitmapImageRep(data: probe.picture()))
+            var samples = Set<NSColor>()
+            for dx in stride(from: -16, through: 16, by: 2) {
+                for dy in stride(from: -16, through: 16, by: 2) {
+                    let color = try #require(bitmap.colorAt(x: Int(eye.x) + dx, y: Int(eye.y) + dy))
+                    samples.insert(color)
+                }
+            }
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+                || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+                #expect(samples.count == 1)
+            } else {
+                #expect(samples.count > 10, "The artwork is obscured.")
+            }
         }
     }
 

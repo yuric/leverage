@@ -7,6 +7,7 @@ import Observation
 @Observable
 final class ThemeSelection {
     private static let preferenceKey = "appThemeID"
+    private static let baseKey = "appThemeBase"
 
     private(set) var appearance: AppAppearance
     private(set) var activeTheme: LoadedTheme?
@@ -32,10 +33,25 @@ final class ThemeSelection {
         self.defaults = defaults
         self.discover = discover
         self.load = load
-        let savedID = defaults.string(forKey: Self.preferenceKey)
-        restoreID = savedID
         let base = defaults.string(forKey: AppAppearance.preferenceKey).flatMap(AppAppearance.init(rawValue:))
-        appearance = savedID == nil ? base ?? .system : .system
+        appearance = base ?? .system
+        restoreID = defaults.string(forKey: Self.preferenceKey)
+        // Older builds write only appAppearance. A change since the theme
+        // was saved means the owner picked another appearance in that build.
+        if let base, let saved = defaults.string(forKey: Self.baseKey), saved != base.rawValue {
+            clearSavedTheme()
+        }
+    }
+
+    private func clearSavedTheme() {
+        restoreID = nil
+        defaults.removeObject(forKey: Self.preferenceKey)
+        defaults.removeObject(forKey: Self.baseKey)
+    }
+
+    private func restorationFailed() {
+        appearance = .system
+        notice = AppearanceSettingsCopy.unavailable.text
     }
 
     /// Scan at startup and whenever the native Settings window opens. A
@@ -54,7 +70,7 @@ final class ThemeSelection {
         guard let restoreID else { return }
         self.restoreID = nil
         guard let entry = folders.first(where: { $0.problem == nil && $0.manifest?.id == restoreID }) else {
-            notice = AppearanceSettingsCopy.unavailable.text
+            restorationFailed()
             return
         }
         await choose(entry, restoring: true)?.value
@@ -67,7 +83,6 @@ final class ThemeSelection {
     }
 
     func choose(_ standard: AppAppearance) {
-        restoreID = nil
         loading?.cancel()
         pending = nil
         activeTheme = nil
@@ -75,11 +90,11 @@ final class ThemeSelection {
         appearance = standard
         notice = nil
         defaults.set(standard.rawValue, forKey: AppAppearance.preferenceKey)
-        defaults.removeObject(forKey: Self.preferenceKey)
+        clearSavedTheme()
     }
 
     /// Record the intent synchronously. Only the latest successful load may
-    /// update either preference, even when an earlier decoder ignores cancellation.
+    /// update preferences, even when an earlier decoder ignores cancellation.
     @discardableResult
     func choose(_ entry: ThemeEntry, restoring: Bool = false) -> Task<Void, Never>? {
         guard entry.problem == nil, let manifest = entry.manifest,
@@ -94,7 +109,7 @@ final class ThemeSelection {
                 let theme = try await load(entry)
                 guard !Task.isCancelled else { return }
                 guard isCurrent(entry) else {
-                    notice = AppearanceSettingsCopy.retry.text
+                    if restoring { restorationFailed() } else { notice = AppearanceSettingsCopy.retry.text }
                     return
                 }
                 activeTheme = theme
@@ -102,11 +117,12 @@ final class ThemeSelection {
                 appearance = base
                 notice = theme.warning
                 defaults.set(base.rawValue, forKey: AppAppearance.preferenceKey)
+                defaults.set(base.rawValue, forKey: Self.baseKey)
                 defaults.set(manifest.id, forKey: Self.preferenceKey)
             } catch {
                 guard !Task.isCancelled else { return }
                 problems[entry.id] = error.localizedDescription
-                if restoring { notice = AppearanceSettingsCopy.unavailable.text }
+                if restoring { restorationFailed() }
             }
         }
         return loading

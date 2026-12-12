@@ -12,7 +12,7 @@ struct ThemeSelectionTests {
     private var defaults: UserDefaults { UserDefaults(suiteName: name)! }
 
     @Test("ordinary preferences survive upgrades and an explicit choice clears an unavailable theme")
-    func upgrade() {
+    func upgrade() async {
         defer { defaults.removePersistentDomain(forName: name) }
         #expect(ThemeSelection(defaults: defaults).appearance == .system)
         for appearance in AppAppearance.allCases {
@@ -20,7 +20,9 @@ struct ThemeSelectionTests {
             #expect(ThemeSelection(defaults: defaults).appearance == appearance)
         }
         defaults.set("missing", forKey: "appThemeID")
-        let model = ThemeSelection(defaults: defaults)
+        let model = ThemeSelection(defaults: defaults, discover: { [] })
+        #expect(model.appearance == .dark)
+        await model.refresh()
         #expect(model.appearance == .system)
         #expect(defaults.string(forKey: "appAppearance") == "dark")
         model.choose(.system)
@@ -68,9 +70,49 @@ struct ThemeSelectionTests {
         await model.choose(paper)?.value
         #expect(model.appearance == .light)
         #expect(defaults.string(forKey: "appAppearance") == "light")
+        #expect(defaults.string(forKey: "appThemeBase") == "light")
         model.choose(.dark)
+        #expect(defaults.string(forKey: "appThemeBase") == nil)
         #expect(model.activeTheme == nil)
         #expect(defaults.string(forKey: "appThemeID") == nil)
+    }
+
+    @Test("a later appearance change from an older build replaces the saved theme")
+    func downgrade() async {
+        defer { defaults.removePersistentDomain(forName: name) }
+        let orbit = entry("orbit")
+        let original = ThemeSelection(defaults: defaults, discover: { [orbit] }, load: fixture)
+        await original.refresh()
+        await original.choose(orbit)?.value
+        #expect(defaults.string(forKey: "appThemeBase") == "dark")
+        defaults.set("light", forKey: "appAppearance")
+        let upgraded = ThemeSelection(defaults: defaults, discover: { [orbit] }, load: fixture)
+        #expect(upgraded.appearance == .light)
+        await upgraded.refresh()
+        #expect(upgraded.appearance == .light)
+        #expect(upgraded.activeTheme == nil)
+        #expect(upgraded.notice == nil)
+        #expect(defaults.string(forKey: "appThemeID") == nil)
+        #expect(defaults.string(forKey: "appThemeBase") == nil)
+    }
+
+    @Test("the saved base appears until restoration fails, and a bad image leaves the preferences intact")
+    func failedArtwork() async {
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set("orbit", forKey: "appThemeID")
+        defaults.set("dark", forKey: "appAppearance")
+        defaults.set("dark", forKey: "appThemeBase")
+        let orbit = entry("orbit")
+        let model = ThemeSelection(defaults: defaults, discover: { [orbit] }) { _ in
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        #expect(model.appearance == .dark)
+        await model.refresh()
+        #expect(model.appearance == .system)
+        #expect(model.notice != nil)
+        #expect(defaults.string(forKey: "appThemeID") == "orbit")
+        #expect(defaults.string(forKey: "appAppearance") == "dark")
+        #expect(defaults.string(forKey: "appThemeBase") == "dark")
     }
 
     @Test("a rescan keeps loaded artwork, a failed launch keeps the ID and a later launch finds a renamed folder")
