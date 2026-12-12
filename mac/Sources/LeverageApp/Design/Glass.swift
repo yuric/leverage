@@ -8,12 +8,17 @@ struct GlassSurface: ViewModifier {
     let role: Role
     let radius: CGFloat
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.themePalette) private var palette
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
             .background {
-                if reduceTransparency {
+                if let palette {
+                    // The window already provides the contrast-checked
+                    // background. Only the navigation adds another tint.
+                    shape.fill(role == .shell ? Color.clear : palette.nav)
+                } else if reduceTransparency {
                     shape.fill(role == .shell ? Tokens.Palette.flatShell : Tokens.Palette.flatNav)
                 } else {
                     shape.fill(.ultraThinMaterial)
@@ -29,9 +34,13 @@ struct GlassSurface: ViewModifier {
 /// Reduce Transparency is on.
 struct Backdrop: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.themePalette) private var palette
 
     var body: some View {
-        if reduceTransparency {
+        if palette != nil {
+            // The themed backdrop spans the whole window, including Settings.
+            Color.clear
+        } else if reduceTransparency {
             Tokens.Palette.flatBackdrop
         } else {
             ZStack {

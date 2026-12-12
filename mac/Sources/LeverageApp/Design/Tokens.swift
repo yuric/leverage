@@ -38,29 +38,29 @@ enum Tokens {
         static let tintA = pair(0x76A0FF, 0x3E68EB, lightAlpha: 0.6, darkAlpha: 0.55)
         static let tintB = pair(0xB496FF, 0x885CE0, lightAlpha: 0.55, darkAlpha: 0.5)
         static let shell = pair(0xFFFFFF, 0x1E2234, lightAlpha: 0.5, darkAlpha: 0.56)
-        static let nav = pair(0xFFFFFF, 0x2C3148, lightAlpha: 0.34, darkAlpha: 0.6)
-        static let rim = pair(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.8, darkAlpha: 0.16)
-        static let surface = pair(0xFFFFFF, 0x1B1E2D, lightAlpha: 0.95, darkAlpha: 0.95)
-        static let sheet = pair(0xFFFFFF, 0x1D2032)
-        static let inset = pair(0xEEF2FC, 0x262A3F)
-        static let control = pair(0xF3F5FB, 0x262A3F)
-        static let line = pair(0xD5DAE8, 0x3A405A)
-        static let field = pair(0x7A8298, 0x6B7391)
-        static let text = pair(0x1A1E29, 0xF2F4FA)
-        static let text2 = pair(0x444C60, 0xBAC1D6)
+        static let nav = pair(0xFFFFFF, 0x2C3148, lightAlpha: 0.34, darkAlpha: 0.6, themed: \ThemePalette.nav)
+        static let rim = pair(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.8, darkAlpha: 0.16, themed: \ThemePalette.line)
+        static let surface = pair(0xFFFFFF, 0x1B1E2D, lightAlpha: 0.95, darkAlpha: 0.95, themed: \ThemePalette.card)
+        static let sheet = pair(0xFFFFFF, 0x1D2032, themed: \ThemePalette.surface)
+        static let inset = pair(0xEEF2FC, 0x262A3F, themed: \ThemePalette.inset)
+        static let control = pair(0xF3F5FB, 0x262A3F, themed: \ThemePalette.inset)
+        static let line = pair(0xD5DAE8, 0x3A405A, themed: \ThemePalette.line)
+        static let field = pair(0x7A8298, 0x6B7391, themed: \ThemePalette.secondary)
+        static let text = pair(0x1A1E29, 0xF2F4FA, themed: \ThemePalette.text)
+        static let text2 = pair(0x444C60, 0xBAC1D6, themed: \ThemePalette.secondary)
         static let ok = pair(0x1C8A52, 0x57D08F)
         static let waitBar = pair(0xD98218, 0xF5B95B)
         static let stopBar = pair(0xD9532F, 0xF27D5B)
         static let track = pair(0x1A1E29, 0xFFFFFF, lightAlpha: 0.09, darkAlpha: 0.085)
         static let lineSoft = pair(0x1A1E29, 0xFFFFFF, lightAlpha: 0.07, darkAlpha: 0.07)
-        static let muted = pair(0x6B7280, 0x848DA8)
-        static let placeholder = pair(0x6B7280, 0x9AA3BC)
-        static let primary = pair(0x0A63E0, 0x1F6FEB)
-        static let primaryForeground = pair(0xFFFFFF, 0xFFFFFF)
+        static let muted = pair(0x6B7280, 0x848DA8, themed: \ThemePalette.secondary)
+        static let placeholder = pair(0x6B7280, 0x9AA3BC, themed: \ThemePalette.secondary)
+        static let primary = pair(0x0A63E0, 0x1F6FEB, themed: \ThemePalette.accent)
+        static let primaryForeground = pair(0xFFFFFF, 0xFFFFFF, themed: \ThemePalette.onAccent)
         static let focus = pair(0x0A63E0, 0x8AB4FF)
-        static let tabForeground = pair(0x2F3648, 0xD5DAEA)
-        static let tabOnBackground = pair(0xFFFFFF, 0x3A4160)
-        static let tabOnForeground = pair(0x11141D, 0xFFFFFF)
+        static let tabForeground = pair(0x2F3648, 0xD5DAEA, themed: \ThemePalette.text)
+        static let tabOnBackground = pair(0xFFFFFF, 0x3A4160, themed: \ThemePalette.selected)
+        static let tabOnForeground = pair(0x11141D, 0xFFFFFF, themed: \ThemePalette.accent)
         static let scrim = pair(0x181E3A, 0x05070E, lightAlpha: 0.3, darkAlpha: 0.55)
 
         /// The very faint rainbow behind the Imaginarium project's row in the side pane.
@@ -77,18 +77,19 @@ enum Tokens {
         // The same surfaces when Reduce Transparency is on: solid, no blur.
         static let flatBackdrop = pair(0xE4E9F6, 0x0D111E)
         static let flatShell = pair(0xF4F6FC, 0x171A28)
-        static let flatNav = pair(0xE3E8F4, 0x242838)
-        static let flatRim = pair(0xB9C1D6, 0x4A5170)
-        static let flatSurface = pair(0xFFFFFF, 0x1B1E2D)
+        static let flatNav = pair(0xE3E8F4, 0x242838, themed: \ThemePalette.surface)
+        static let flatRim = pair(0xB9C1D6, 0x4A5170, themed: \ThemePalette.line)
+        static let flatSurface = pair(0xFFFFFF, 0x1B1E2D, themed: \ThemePalette.surface)
     }
 
     /// The setup spotlight's shade, ring and note
     /// (docs/onboarding/checklist-spotlight.html, `--ob-dim`, `--ob-ring`, `--ob-glow`).
-    /// The note itself is the primary colour.
+    /// The note keeps its blue and white controls in every theme.
     enum Spotlight {
         static let shade = Palette.pair(0x0E1228, 0x03040A, lightAlpha: 0.68, darkAlpha: 0.7)
         static let ring = Palette.pair(0xFFFFFF, 0xA9C8FF)
         static let glow = Palette.pair(0x0A63E0, 0x4886FF, lightAlpha: 0.55, darkAlpha: 0.6)
+        static let noteBackground = Palette.pair(0x0A63E0, 0x1F6FEB)
         /// The note's words, its outlined button and the arrow.
         static let noteForeground = Palette.pair(0xFFFFFF, 0xFFFFFF)
         /// The words of the note's white main button.
@@ -157,12 +158,15 @@ enum Tokens {
 extension Tokens.Palette {
     /// A colour that is `light` in the light appearance and `dark` in the dark one.
     static func pair(
-        _ light: UInt32, _ dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1
+        _ light: UInt32, _ dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1,
+        themed: (KeyPath<ThemePalette, Color> & Sendable)? = nil
     ) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
+        let standard = Color(nsColor: NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             return isDark ? NSColor(hex: dark, alpha: darkAlpha) : NSColor(hex: light, alpha: lightAlpha)
         })
+        guard let themed else { return standard }
+        return Color(ThemeColor(standard: standard, key: themed))
     }
 }
 

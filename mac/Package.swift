@@ -81,6 +81,7 @@ if when("app") {
     targets.append(.executableTarget(
         name: "LeverageApp",
         dependencies: appDependencies,
+        resources: [.copy("Themes")],
         linkerSettings: publicRelease ? [
             .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
         ] : []))

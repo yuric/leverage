@@ -14,7 +14,7 @@ struct CopyCatalogListTests {
             "ShellCopy", "CommandMenuCopy", "SignInCopy", "BoardCopy", "BoardListCopy", "WorkspaceLabelCopy", "SavedViewsCopy",
             "AddTaskCopy", "TaskPageCopy", "RunTranscriptCopy", "AgentsCopy",
             "CredentialsCopy", "AddTokenCopy", "NeedsYouCopy", "ChatCopy", "HandoffCopy", "ImaginariumCopy", "RulesCopy",
-            "AppearanceSettingsCopy", "AccountSettingsCopy", "AppVersionCopy", "DecidedCopy",
+            "AppearanceSettingsCopy", "ThemeProblem", "AccountSettingsCopy", "AppVersionCopy", "DecidedCopy",
             "ActivityCopy", "ProjectsCopy", "WorkspaceSettingsCopy", "SetupAssistantCopy", "SetupChecklistCopy",
             "SubscriptionCopy", "ExportCopy", "BetaImportCopy", "LiveAppCopy", "AnalyticsCopy",
         ])

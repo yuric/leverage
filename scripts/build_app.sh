@@ -15,7 +15,7 @@
 #    Mac's Docker and pulls the pinned PostgreSQL image for this Mac.
 # 2. Builds the app, helper, runner and MCP server in release mode.
 # 3. Assembles dist/Leverage.app: the four programs in Contents/MacOS; in
-#    Contents/Resources the icon and the compose file scripts/app_compose.py
+#    Contents/Resources the icon, theme folders and the compose file scripts/app_compose.py
 #    makes from compose.yaml; Info.plist from mac/Packaging/Info.plist with
 #    the marketing version, the API image tag and, for clean complete
 #    mainline history, the first-parent source revision. Each source build
@@ -160,6 +160,7 @@ contents="$app/Contents"
 say "assembling $app"
 rm -rf "$app"
 mkdir -p "$contents/MacOS" "$contents/Resources"
+cp -R "$source/mac/Sources/LeverageApp/Themes" "$contents/Resources/Themes"
 if [ "$public_release" = 1 ]; then mkdir -p "$contents/Frameworks"; fi
 for product in LeverageApp LeverageHelper LeverageRunner LeverageMCP; do
   install -m 0755 "$bin/$product" "$contents/MacOS/$product"

@@ -228,29 +228,22 @@ struct NoSubscriptionServiceTests {
 
     // MARK: the appearance settings
 
-    /// Settings' appearance choice, bound to a preference of the test's own, as the Settings window binds it.
-    private struct BoundAppearance: View {
-        @AppStorage(AppAppearance.preferenceKey, store: BoundAppearance.defaults) private var appearance = AppAppearance.system
-        nonisolated(unsafe) static var defaults = UserDefaults.standard
-
-        var body: some View { AppearanceSettingsView(selection: $appearance) }
-    }
-
     @Test("pressing an appearance choice saves it, and Settings opened again draws it chosen, with no subscription call and no error")
     func appearance() async throws {
         let s = try await signedIn()
         let name = "leverage-no-subscription-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
-        BoundAppearance.defaults = defaults
-        defer { BoundAppearance.defaults = .standard }
         func label(_ appearance: AppAppearance) -> String { appearance == .system ? "same as" : appearance.label.text }
-        func settings() -> HostedViewProbe { HostedViewProbe(BoundAppearance(), width: 480, height: 260) }
+        func settings() -> HostedViewProbe {
+            HostedViewProbe(AppearanceSettingsView(model: ThemeSelection(defaults: defaults)), width: 480, height: 260)
+        }
         // What Settings draws with each choice chosen: three pictures that differ.
         var drawn: [AppAppearance: Data] = [:]
         for appearance in AppAppearance.allCases {
-            drawn[appearance] = try HostedViewProbe(
-                AppearanceSettingsView(selection: .constant(appearance)), width: 480, height: 260).picture()
+            defaults.set(appearance.rawValue, forKey: AppAppearance.preferenceKey)
+            drawn[appearance] = try settings().picture()
+            defaults.removeObject(forKey: AppAppearance.preferenceKey)
         }
         try #require(Set(drawn.values).count == AppAppearance.allCases.count, "the choices are not told apart")
         #expect(defaults.string(forKey: AppAppearance.preferenceKey) == nil)

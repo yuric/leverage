@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "id": "watercolor",
+  "name": "Watercolor",
+  "base": "light",
+  "preview": "preview.jpg",
+  "artwork": "ink.png",
+  "focusX": 0.67,
+  "focusY": 0.27,
+  "glass": 0.65,
+  "surface": "FFF7E9",
+  "text": "222C23",
+  "secondary": "3B4C40",
+  "accent": "194834",
+  "serif": true
+}
