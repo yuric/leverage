@@ -1,4 +1,5 @@
 enum ChatCopy: OwnerFacingCopy {
+    case workspaceChat, openChat
     case notice, loading, empty, writeMessage, send, earlier, searchTasks, noTasks, noAgents
     case remove, deleteMessage, confirmDelete, deleted, newTask, project
     case chooseProject, delegate, delegateTo, delegateName, owner, anyAgent, waitingFor, clearDelegate
@@ -8,6 +9,8 @@ enum ChatCopy: OwnerFacingCopy {
 
     var text: String {
         switch self {
+        case .workspaceChat: "Workspace chat"
+        case .openChat: "Open Chat"
         case .notice: "Every connected agent can read this chat."
         case .loading: "Loading chat…"
         case .empty: "No messages yet."

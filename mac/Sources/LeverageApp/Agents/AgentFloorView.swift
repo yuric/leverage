@@ -14,6 +14,8 @@ struct AgentFloorContent: View {
     /// How many agents there are and the plan's count, while the roster is over it (FR-194).
     var overPlanCount: PlanOverCount?
 
+    @Environment(\.themeLayout) private var layout
+    @State private var globeSelection: UUID?
     @State private var showsDisabled = false
 
     var body: some View {
@@ -73,7 +75,7 @@ struct AgentFloorContent: View {
                 .font(.system(size: Tokens.FontSize.small, weight: .medium))
                 .foregroundStyle(Tokens.Tone.stop.foreground)
         case .loaded:
-            if let summary = floor.teamSummary {
+            if let summary = layout.agentGlobe ? floor.summary : floor.teamSummary {
                 Text(verbatim: summary)
                     .font(.system(size: Tokens.FontSize.small, weight: .medium))
                     .foregroundStyle(Tokens.Palette.text2)
@@ -87,46 +89,67 @@ struct AgentFloorContent: View {
         let scrollTarget = enabledSelection ?? (showsDisabled ? disabledSelection : nil)
 
         return ScrollViewReader { reader in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if snapshot.cards.isEmpty {
-                        if snapshot.disabledSeats.isEmpty {
-                            emptyState
-                        } else {
-                            Text(AgentsCopy.noEnabledAgents.text)
-                                .font(.system(size: Tokens.FontSize.small))
-                                .foregroundStyle(Tokens.Palette.text2)
+            GeometryReader { proxy in
+                let globe = layout.agentGlobe ? AgentGlobeLayout(floor: snapshot, available: proxy.size) : nil
+                HStack(spacing: 12) {
+                    rosterCards(snapshot, showsGlobe: globe != nil)
+                    if let globe {
+                        AgentGlobe(layout: globe, selected: globeSelection) { id in
+                            globeSelection = id
+                            reader.scrollTo(id, anchor: .center)
                         }
-                    }
-                    if !snapshot.cards.isEmpty {
-                        LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: 290), spacing: 12, alignment: .top)],
-                            alignment: .leading, spacing: 12
-                        ) {
-                            ForEach(snapshot.cards) { card in
-                                AgentFloorCardView(
-                                    view: AgentFloorCardPresentation(card: card, asOf: snapshot.asOf),
-                                    roster: roster, needsYou: needsYou,
-                                    connect: connect, openTask: openTask, openItem: openItem)
-                                    .id(card.id)
-                            }
-                        }
-                    }
-                    if !snapshot.disabledSeats.isEmpty {
-                        disabled(snapshot.disabledSeats)
                     }
                 }
-                .padding(.bottom, 8)
+            }
+            .onChange(of: snapshot.cards.map(\.id)) { _, ids in
+                if let globeSelection, !ids.contains(globeSelection) { self.globeSelection = nil }
             }
             .onChange(of: disabledSelection, initial: true) { _, selected in
                 if selected != nil { showsDisabled = true }
             }
             .task(id: scrollTarget) {
                 if let scrollTarget {
+                    globeSelection = enabledSelection
                     reader.scrollTo(scrollTarget, anchor: .center)
                     didRevealAgent(scrollTarget)
                 }
             }
+        }
+    }
+
+    private func rosterCards(_ snapshot: AgentFloor, showsGlobe: Bool) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if snapshot.cards.isEmpty {
+                    if snapshot.disabledSeats.isEmpty {
+                        emptyState
+                    } else {
+                        Text(AgentsCopy.noEnabledAgents.text)
+                            .font(.system(size: Tokens.FontSize.small))
+                            .foregroundStyle(Tokens.Palette.text2)
+                    }
+                }
+                if !snapshot.cards.isEmpty {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 290), spacing: 12, alignment: .top)],
+                        alignment: .leading, spacing: 12
+                    ) {
+                        ForEach(snapshot.cards) { card in
+                            AgentFloorCardView(
+                                view: AgentFloorCardPresentation(card: card, asOf: snapshot.asOf),
+                                roster: roster, needsYou: needsYou,
+                                connect: connect, openTask: openTask, openItem: openItem,
+                                isSelected: showsGlobe && globeSelection == card.id,
+                                select: showsGlobe ? { globeSelection = card.id } : nil)
+                                .id(card.id)
+                        }
+                    }
+                }
+                if !snapshot.disabledSeats.isEmpty {
+                    disabled(snapshot.disabledSeats)
+                }
+            }
+            .padding(.bottom, 8)
         }
     }
 
@@ -177,7 +200,6 @@ struct AgentFloorContent: View {
             Text(AgentsCopy.disabledAgents.text)
                 .font(.system(size: Tokens.FontSize.body, weight: .semibold))
         }
-        .accessibilityLabel(AgentsCopy.disabledAgents.text)
     }
 }
 
@@ -188,6 +210,9 @@ private struct AgentFloorCardView: View {
     let connect: () -> Void
     let openTask: (UUID) -> Void
     let openItem: (UUID) -> Void
+
+    let isSelected: Bool
+    let select: (() -> Void)?
 
     @State private var showsDetails = false
 
@@ -223,24 +248,31 @@ private struct AgentFloorCardView: View {
             in: shape
         )
         .overlay(shape.strokeBorder(borderColor, lineWidth: borderWidth))
-        .opacity(view.isCalmIdle && !showsDetails ? 0.88 : 1)
+        .overlay {
+            if isSelected {
+                shape.inset(by: 3).strokeBorder(Tokens.Palette.primary, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+        }
+        .opacity(view.isCalmIdle && !showsDetails && !isSelected ? 0.88 : 1)
         .accessibilityElement(children: .contain)
     }
 
     private func header(row: RosterRow) -> some View {
         let urgentTone: Tokens.Tone? = (view.statusTone == .wait || view.statusTone == .stop) ? view.statusTone : nil
         return HStack(alignment: .center, spacing: 8) {
-            ProviderMarkView(group: view.providerGroup, size: .compact)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: row.name)
-                    .font(.system(size: Tokens.FontSize.body, weight: .semibold))
-                    .foregroundStyle(Tokens.Palette.text)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .accessibilityAddTraits(.isHeader)
-                roleStatusLine(urgentTone: urgentTone)
+            if let select {
+                Button(action: select) {
+                    identity(row: row, urgentTone: urgentTone)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(AgentsCopy.showOnGlobe.filled(["agent": row.name]))
+                .accessibilityHint(AgentsCopy.showOnGlobe.filled(["agent": row.name]))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            } else {
+                identity(row: row, urgentTone: urgentTone)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             if view.isExternalPrompt {
                 Text(AgentsCopy.externalPromptTag.text)
                     .font(.system(size: 10.5, weight: .medium))
@@ -256,6 +288,27 @@ private struct AgentFloorCardView: View {
                 items: AgentActionsMenu.menuItems(for: row) + [.connect],
                 showsFailureInline: false
             ) { perform($0, row: row) }
+        }
+    }
+
+    private func identity(row: RosterRow, urgentTone: Tokens.Tone?) -> some View {
+        HStack(spacing: 8) {
+            ProviderMarkView(group: view.providerGroup, size: .compact)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: row.name)
+                    .font(.system(size: Tokens.FontSize.body, weight: .semibold))
+                    .foregroundStyle(Tokens.Palette.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityAddTraits(.isHeader)
+                roleStatusLine(urgentTone: urgentTone)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if isSelected {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(Tokens.Palette.primary)
+                    .accessibilityHidden(true)
+            }
         }
     }
 

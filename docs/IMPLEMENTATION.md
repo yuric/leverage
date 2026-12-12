@@ -227,6 +227,8 @@ rule of a token provider, and every opencode reply file, is `invented`
 The owner approved Phase 2. Settings now remembers an opt-in for each
 theme. Deep Blue links the shared shortcut bar. The sidebar and toolbar
 stay visible and the shortcuts yield at minimum size.
+Orbit adds a shortcut rail, selectable live floor markers and a
+workspace composer that shares Chat’s draft and access checks.
 
 The owner approved fresh review and approval on the same task after the
 Mac loses an approved deploy image. The workspace and Mac recovery flow is

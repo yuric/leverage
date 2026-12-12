@@ -7,6 +7,7 @@ import SwiftUI
 /// and the confirmation before Remove.
 struct RosterView: View {
     @Environment(ScreenContext.self) private var context
+    @Environment(\.themeLayout) private var layout
     @State private var rosterBox = ScreenModelBox<RosterModel>()
     @State private var floorBox = ScreenModelBox<AgentFloorModel>()
     @State private var isConnecting = false
@@ -19,16 +20,23 @@ struct RosterView: View {
                 agentManagement: { [management = context.agentManagement] in await management.read() })
         }
         let floor = floorBox.model { AgentFloorModel(api: context.owner) }
-        AgentFloorContent(
-            floor: floor, roster: model, needsYou: context.needsYou, selectedSeatID: context.navigator.selectedSeatID,
-            connect: { isConnecting = true }, openCredentials: { context.navigator.show(.credentials) },
-            openTask: { context.navigator.open(task: $0) }, openItem: { context.navigator.open(inboxItem: $0) },
-            didRevealAgent: { context.navigator.clearSeatSelection($0) },
-            overPlanCount: floor.floor.flatMap {
-                // Every agent not removed, enabled or not (FR-194).
-                context.subscription.entitlements.overCount(.agents, count: $0.cards.count + $0.disabledSeats.count)
+        VStack(spacing: 12) {
+            AgentFloorContent(
+                floor: floor, roster: model, needsYou: context.needsYou, selectedSeatID: context.navigator.selectedSeatID,
+                connect: { isConnecting = true }, openCredentials: { context.navigator.show(.credentials) },
+                openTask: { context.navigator.open(task: $0) }, openItem: { context.navigator.open(inboxItem: $0) },
+                didRevealAgent: { context.navigator.clearSeatSelection($0) },
+                overPlanCount: floor.floor.flatMap {
+                    // Every agent not removed, enabled or not (FR-194).
+                    context.subscription.entitlements.overCount(.agents, count: $0.cards.count + $0.disabledSeats.count)
+                }
+            )
+            .frame(minHeight: layout.floatingChat ? 220 : nil, maxHeight: .infinity, alignment: .topLeading)
+            if layout.floatingChat {
+                FloatingChat(context: context)
+                    .layoutPriority(1)
             }
-        )
+        }
         .needsYouSolutionSheets(model: context.needsYou)
         .task { await floor.keepCurrent() }
         .spotlightSheet(isPresented: changing(model)) {

@@ -7,6 +7,7 @@ struct MentionComposer: View {
     let placeholder: String
     var allowsAttachments = false
     var allowsMentions = true
+    var searchesEnabled = true
     @Binding var askingAnotherThan: UUID?
     @State private var floor: AgentFloor?
     @State private var tasks: [MentionDraft.Selection] = []
@@ -15,6 +16,7 @@ struct MentionComposer: View {
     @FocusState private var focused: Bool
 
     private var query: MentionDraft.Query? {
+        guard searchesEnabled else { return nil }
         if allowsMentions && askingAnotherThan != nil && draft.agents.count < 5 { return .agent("") }
         switch draft.query {
         case .agent where allowsMentions && draft.agents.count < 5: return draft.query
@@ -33,8 +35,11 @@ struct MentionComposer: View {
                 }
             }
             if Self.showsBestEffortNote(for: draft) {
+                // The notice can wrap. A fit check should not reserve a
+                // full line of unwrapped text ahead of the draft actions.
                 Text(ChatCopy.bestEffortReplies.text)
                     .font(.callout).foregroundStyle(Tokens.Palette.text2)
+                    .frame(idealWidth: 340, alignment: .leading)
             }
             TextField(placeholder, text: $draft.text, axis: .vertical)
                 .textFieldStyle(.roundedBorder)

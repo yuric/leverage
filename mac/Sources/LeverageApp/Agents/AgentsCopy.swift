@@ -22,6 +22,7 @@ enum AgentsCopy: OwnerFacingCopy {
     case removeTitle, removeMessage, removeConfirm, removeAddedAgents, removeWithAdded, cancel
 
     // The live floor.
+    case agentGlobe, showAgentCard, showOnGlobe
     case noEnabledAgents, disabledAgents, agentActions, agentAction, effortUnavailable, effortNotReported
     case waitingOnYou, waitingForAnAccount, paused, stopped, notConnectedYet, notConnected
     case startingATask, doingAJob, reviewing, working, replyingInChat, idle
@@ -63,6 +64,9 @@ enum AgentsCopy: OwnerFacingCopy {
 
     var text: String {
         switch self {
+        case .agentGlobe: "Agent globe"
+        case .showAgentCard: "Show the card for {agent}"
+        case .showOnGlobe: "Show {agent} on the globe"
         case .noEnabledAgents: "No agents are turned on."
         case .disabledAgents: "Turned-off agents"
         case .agentActions: "Actions for {agent}"
