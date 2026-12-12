@@ -221,6 +221,7 @@ struct BoardContent: View {
         ScrollViewReader { reader in
             ScrollView([.horizontal, .vertical]) {
                 cards.background { BoardScrollClip(frame: $scrollClip).allowsHitTesting(false) }
+                    .background { ShortcutViewport().allowsHitTesting(false).accessibilityHidden(true) }
             }
             .spotlightAnchor(.boardLanes, bounds: .rect(scrollClip))
             .task(id: litPlace) {

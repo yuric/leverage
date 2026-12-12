@@ -64,6 +64,7 @@ struct TaskPageContent: View {
         ScrollViewReader { reader in
             ScrollView {
                 TaskPageBody(model: model)
+                    .background { ShortcutViewport().allowsHitTesting(false).accessibilityHidden(true) }
                     .frame(maxWidth: 720, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, 6)

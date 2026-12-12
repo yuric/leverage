@@ -3,7 +3,7 @@
 Owners can change how Leverage looks in one click and keep working exactly
 where they left off.
 
-Product requirements · Phase 1 approved, Phase 2 proposed · 12 December 2026
+Product requirements · Phases 1 and 2 approved · 12 December 2026
 
 This document extends [Appearance (FR-005)](../PRD.md#settings-and-the-rules-tab-functional-requirements)
 on Mac. The three images are Phase 2 concepts using the same sample project.
@@ -226,7 +226,7 @@ installed app. No other theme needs to be installed.
 {
   "capabilities": [
     { "id": "floating-navigation", "version": 1, "style": "rail" },
-    { "id": "agent-globe", "version": 1, "markers": "globe/markers.webp" },
+    { "id": "agent-globe", "version": 1 },
     { "id": "floating-chat", "version": 1 }
   ]
 }
@@ -238,12 +238,13 @@ Orbit's rail fully functional in a test build.
 
 | Capability | What the theme chooses | What Leverage provides when unavailable |
 | --- | --- | --- |
-| Floating navigation | Bar or rail, tint and spacing | Current sidebar and toolbar |
-| Agent globe | Artwork, marker style and motion | Standard Agents roster |
-| Floating chat | Glass treatment and placement | Chat with the same draft |
+| Floating navigation | Bar or rail, theme palette | Current sidebar and toolbar |
+| Agent globe | Theme artwork and palette | Standard Agents roster |
+| Floating chat | Theme glass and palette | Chat with the same draft |
 | Expandable task rows | Density and expanded surface | Standard list and task page |
 
-**Resolution.** Phase 1 ignores optional links. In Phase 2 an unknown ID,
+**Resolution.** Version 1 accepts only the options shown for each link.
+An unknown ID,
 unsupported version, duplicate link, invalid option or inadequate space
 restores that feature's standard view alone. Keep other links working.
 Release old animations and listeners before activating the new view.
@@ -343,7 +344,7 @@ List or a saved view. The Watercolor example defines the return path.
 
 **Opus 5.5 reviewed the original draft and all three illustrations.**
 It found no Critical issues. The 15 changes below are reflected in this
-proposal. Their acceptance checks still require an implementation.
+specification. The acceptance checks above guide each release.
 
 | Priority and ID | Risk in the original draft | Change to verify |
 | --- | --- | --- |
@@ -366,6 +367,5 @@ proposal. Their acceptance checks still require an implementation.
 **Scope.** Keep existing shortcuts, search and Connect agent. Omit
 unmapped controls such as “Handoff enabled”, decorative counters and
 an unexplained plus button. Theme stores, cloud sync, an editor and
-executable extensions remain out of scope. Before Phase 2,
-incorporate any approved layout changes into the affected screens in the
-main PRD.
+executable extensions remain out of scope. FR-005 in the main PRD governs layout
+selection.

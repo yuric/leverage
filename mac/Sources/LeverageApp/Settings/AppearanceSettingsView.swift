@@ -43,11 +43,15 @@ enum AppAppearance: String, CaseIterable {
 }
 
 enum AppearanceSettingsCopy: OwnerFacingCopy {
+    case useLayout, noLayout, partialLayout
     case heading, system, light, dark, local, unavailable, changed, retry, position, loading
 
     var text: String {
         switch self {
         case .heading: "Appearance"
+        case .useLayout: "Use theme layout"
+        case .noLayout: "This theme has no supported layout. The standard layout stays in place."
+        case .partialLayout: "Some parts of this layout are unavailable. Those views will stay standard."
         case .system: "Same as this Mac"
         case .light: "Light"
         case .dark: "Dark"
@@ -148,6 +152,19 @@ struct AppearanceSettingsView: View {
                 }
                 .onChange(of: cursor) { _, id in if let id { reader.scrollTo(id) } }
                 .onChange(of: spoken) { _, id in if let id { cursor = id } }
+            }
+
+            if let theme = model.activeTheme {
+                if model.availableLayout != ThemeLayout() {
+                    Toggle(AppearanceSettingsCopy.useLayout.text,
+                           isOn: Binding(get: { model.usesLayout }, set: { model.useLayout($0) }))
+                        .toggleStyle(.switch)
+                    if theme.manifest.capabilities?.skipped == true {
+                        warning(AppearanceSettingsCopy.partialLayout.text)
+                    }
+                } else {
+                    Text(AppearanceSettingsCopy.noLayout.text).font(.callout).foregroundStyle(.secondary)
+                }
             }
 
             if let issue = problem(inspected) {
