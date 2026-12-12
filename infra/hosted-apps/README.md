@@ -1888,10 +1888,10 @@ or remove a customer's static site or app.
 
 1. Check that the alarm and spend alert topics reach someone: no
    subscription is `PendingConfirmation`, and the SMS forwarder's HTTPS
-   subscription is there. The read-only check of 5 December 2026 found
-   each topic's one email subscription pending and no forwarder
-   subscribed; until that is fixed, the emails of steps 3 and 10 do not
-   arrive ([The alerts](#the-alerts), step 13 of
+   subscription is there. The 12 December 2026 check found no HTTPS
+   subscription. The [first public release checklist](../../docs/first-public-release.md#todo-before-inviting-a-first-public-user)
+   records the email confirmations. Recheck both topics before the
+   rehearsal ([The alerts](#the-alerts), step 13 of
    [Provisioning order](#provisioning-order)):
 
    ```bash
