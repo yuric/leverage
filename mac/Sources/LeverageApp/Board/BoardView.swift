@@ -61,6 +61,7 @@ enum LitPlace: Hashable {
 
 /// The board's filters, any read failure, and the lanes side by side.
 struct BoardContent: View {
+    @Environment(\.themeLayout) private var layout
     @State private var scrollClip = CGRect.zero
     @Bindable var model: BoardModel
     @Bindable var navigator: Navigator
@@ -127,7 +128,11 @@ struct BoardContent: View {
         .spotlightSheet(isPresented: $navigator.isManagingLabels, content: labelsManager)
         .spotlightSheet(isPresented: Binding(get: { labelTask != nil }, set: { if !$0 { labelTask = nil } }),
                         content: labelsEditor)
+        .onChange(of: layout.expandableRows, initial: true) { _, enabled in
+            if !enabled { model.rowExpansion.collapse() }
+        }
         .onChange(of: listGroups.flatMap(\.rows).map(\.id), initial: true) { _, ids in
+            model.rowExpansion.reconcile(visible: ids)
             guard navigator.boardLayout == .list else { return }
             if let selected = navigator.selectedListRowID, ids.contains(selected),
                selected.task == navigator.selectedBoardTaskID { return }
@@ -236,8 +241,14 @@ struct BoardContent: View {
             .onChange(of: navigator.selectedBoardTaskID) { _, id in
                 if let id, navigator.boardLayout == .board { reader.scrollTo(id) }
             }
-            .onChange(of: navigator.selectedListRowID) { _, id in
-                if let id, navigator.boardLayout == .list { reader.scrollTo(id) }
+            .onChange(of: navigator.selectedListRowID, initial: true) { previous, id in
+                guard let id, navigator.boardLayout == .list else { return }
+                if previous != id {
+                    reader.scrollTo(id)
+                } else if layout.expandableRows {
+                    // The list is mounted again after closing the task page.
+                    reader.scrollTo(id, anchor: .topLeading)
+                }
             }
         }
     }
@@ -245,7 +256,8 @@ struct BoardContent: View {
     @ViewBuilder private var cards: some View {
         if navigator.boardLayout == .list {
             BoardListRows(groups: listGroups, projects: projects, asOf: context?.activeSavedRead?.asOf ?? model.asOf,
-                          selected: navigator.selectedListRowID, select: navigator.selectListRow, open: open,
+                          expansion: model.rowExpansion, selected: navigator.selectedListRowID,
+                          select: navigator.selectListRow, open: open,
                           setLabels: { id in beginSettingLabels(id) }, litRow: litRow)
         } else {
             BoardLanes(lanes: lanes,

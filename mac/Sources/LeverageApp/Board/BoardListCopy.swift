@@ -4,7 +4,7 @@ import LeverageKit
 enum BoardListCopy: OwnerFacingCopy {
     case layout, board, list, grouping, sorting, noGrouping, state, title, priority, labels, timeInState, lastChange, spend
     case noLabel, noProject, noAgent, unknownTime, noTasks, agentName, openTask, selectTask
-    case low, normal, high
+    case low, normal, high, expand, collapse
 
     var text: String {
         switch self {
@@ -29,6 +29,8 @@ enum BoardListCopy: OwnerFacingCopy {
         case .agentName: "Agent: {name}"
         case .openTask: "Open task"
         case .selectTask: "Select task"
+        case .expand: "Show task details"
+        case .collapse: "Hide task details"
         case .low: "Low"
         case .normal: "Normal"
         case .high: "High"
