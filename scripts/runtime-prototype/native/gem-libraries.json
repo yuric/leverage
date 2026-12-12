@@ -28,7 +28,7 @@
       {"name": "MIT Kerberos", "version": "1.22.2", "purl": "pkg:generic/krb5@1.22.2"}
     ],
     "prism@2.1.0-arm64-darwin": [],
-    "puma@8.1.3": [
+    "puma@8.1.4": [
       {"name": "OpenSSL", "version": "3.6.5", "purl": "pkg:generic/openssl@3.6.5"}
     ],
     "racc@1.8.1": [],
