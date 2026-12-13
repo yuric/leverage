@@ -1751,7 +1751,7 @@ public enum ProjectCommandRules {
     public static let versionSuffixPattern = "[-.]?[0-9]+(?:\\.[0-9]+)*\\z"
     public static let refusedPrograms: Set<String> = ["arch", "ash", "at", "awk", "bash", "batch", "bun", "bundle", "bundler", "bunx", "busybox", "caffeinate", "chroot", "cmd", "command", "coproc", "corepack", "csh", "curl", "cvs", "dash", "deno", "doas", "docker", "docker-compose", "ed", "emacs", "env", "eval", "exec", "expect", "find", "fish", "ftp", "gawk", "gh", "git", "git-shell", "git-upload-pack", "git-receive-pack", "glab", "gtimeout", "hg", "hub", "ipython", "irb", "java", "jexec", "js", "jsc", "julia", "ksh", "launchctl", "lftp", "login", "lua", "luajit", "mawk", "mksh", "nawk", "nc", "ncat", "netcat", "nice", "node", "nodejs", "nohup", "npx", "open", "openssl", "osascript", "parallel", "perl", "php", "pip", "pipx", "pnpm", "pnpx", "podman", "powershell", "pwsh", "pypy", "python", "pythonw", "r", "rscript", "rsync", "ruby", "sandbox-exec", "scp", "screen", "script", "sftp", "sh", "socat", "source", "ssh", "su", "sudo", "svn", "swiftc", "tclsh", "tcsh", "telnet", "time", "timeout", "tmux", "ulimit", "unbuffer", "uv", "uvx", "vi", "vim", "watch", "wget", "xargs", "xcrun", "yarn", "yarnpkg", "zsh"]
     public static let allowedSubcommands: [String: [String]] = ["swift": ["build", "test"], "npm": ["run", "test"]]
-    public static let verifiedVersions: [Harness: String] = [.claudeCode: "2.1.325", .codex: "0.169.0"]
+    public static let verifiedVersions: [Harness: String] = [.claudeCode: "2.1.325 (Claude Code)", .codex: "codex-cli 0.169.0"]
 }
 
 /// api/contract/harnesses/: what carries out the work on a credential (ADR 0022).

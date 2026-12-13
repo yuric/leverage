@@ -1224,7 +1224,9 @@ def build_commands_swift(harnesses):
         if (policy["rendering"] != rendering or not version or not policy["network_blocked"]
                 or descriptor["sources"]["build_commands"]["evidence"] != "probe"):
             raise Problem(f"{key}: build commands require a matching sandbox probe and tool version")
-        versions.append(f".{case_name(key)}: {swift_string(version)}")
+        # Match the whole --version line, including the CLI's identity.
+        line = {"claude_bash": f"{version} (Claude Code)", "workspace_write": f"codex-cli {version}"}[rendering]
+        versions.append(f".{case_name(key)}: {swift_string(line)}")
     return f"""/// api/contract/build_commands.json and the verified harness versions (FR-216, FR-217).
 public enum ProjectCommandRules {{
     public static let maximumEntries = {rules['max_entries']}

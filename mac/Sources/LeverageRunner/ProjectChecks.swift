@@ -19,12 +19,8 @@ struct ProjectChecks: Sendable {
     }
 
     static func verified(_ harness: LeverageKit.Harness, _ version: String?) -> Bool {
-        guard let expected = ProjectCommandRules.verifiedVersions[harness], let version else { return false }
-        switch harness {
-        case .claudeCode: return version == "\(expected) (Claude Code)"
-        case .codex: return version == "codex-cli \(expected)"
-        default: return false
-        }
+        guard let version else { return false }
+        return ProjectCommandRules.verifiedVersions[harness] == version
     }
 
     static func validated(_ entries: [String]) -> [String] {
