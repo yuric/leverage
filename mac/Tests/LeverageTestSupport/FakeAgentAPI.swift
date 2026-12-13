@@ -9,6 +9,9 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
     public typealias TaskCommand = @Sendable (UUID, IdempotencyKey) async throws -> PlainOutcome
 
     public struct Answers: Sendable {
+        public var join: @Sendable (LandingPromptConnection) async throws -> JoinInstructions = { _ in
+            throw FakeAPIError.notScripted(.getJoin)
+        }
         public var next: @Sendable (Int?) async throws -> NextItem = { _ in throw FakeAPIError.notScripted(.getNext) }
         public var command: @Sendable (IdempotencyKey) async throws -> PlainOutcome = { _ in
             throw FakeAPIError.notScripted(.getCommand)
@@ -136,6 +139,11 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
     }
 
     private static func id(_ uuid: UUID) -> [String: String] { ["id": uuid.contractString] }
+
+    public func join(connection: LandingPromptConnection) async throws -> JoinInstructions {
+        let query = connection == .http ? [:] : ["connection": connection.rawValue]
+        return try await state.record(FakeCall(.getJoin, query: query)).join(connection)
+    }
 
     public func next(wait: Int?) async throws -> NextItem {
         try await record(.getNext).next(wait)
@@ -298,6 +306,14 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
     public func startAction(taskID: UUID, actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
         try await record(.startAction, ["id": taskID.contractString, "aid": actionID.contractString], key: key)
             .startAction(taskID, actionID, key)
+    }
+
+    public func startAction(taskID: UUID, actionID: UUID, evidence: OutwardAction.StartEvidence, key: IdempotencyKey)
+        async throws -> PlainOutcome {
+        try await record(
+            .startAction, ["id": taskID.contractString, "aid": actionID.contractString], key: key,
+            body: StartActionRequest(evidence: evidence)
+        ).startAction(taskID, actionID, key)
     }
 
     public func taskRuns(taskID: UUID) async throws -> TaskRunsResponse {

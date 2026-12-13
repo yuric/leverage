@@ -443,14 +443,15 @@ extension FlowContext {
     /// names the earlier runs' transcript files, when the briefing lists
     /// any, and the tool may read their folder (FR-201).
     func runBuilderTool(
-        taskID: UUID, prompt: String, folder: URL, retryInPlace: Bool = true, subagents: Bool = true
+        taskID: UUID, prompt: String, folder: URL, retryInPlace: Bool = true, subagents: Bool = true,
+        purpose: ToolPurpose = .build
     ) async throws -> BuilderRun {
         let toolInterruption = retryInPlace ? interruption : interruption.withoutInPlaceRetries
         let transcript = transcript(for: taskID)
-        let previous = await transcript.previousRunsMaterial(outsideOf: folder)
+        let previous = purpose == .inspect ? nil : await transcript.previousRunsMaterial(outsideOf: folder)
         let permission: SubagentPermission = subagentSwitch.isOn(taskID) ? (subagents ? .allowed : .notAllowed) : .asBefore
         let request = SubagentPolicy.inviting(ToolRunRequest(
-            prompt: prompt + (previous?.section ?? ""), folder: folder, purpose: .build,
+            prompt: prompt + (previous?.section ?? ""), folder: folder, purpose: purpose,
             readableFolders: previous?.readableFolders ?? [], subagents: permission), driver: driver)
         let subagentNote: String?
         if case .turnedOff(let way, let current) = driver.subagentDecision(for: request) {

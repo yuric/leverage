@@ -221,6 +221,25 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 ### In flight
 
+#### Orchestration issue 59
+
+The nine items in [#59](https://github.com/yuric/leverage/issues/59)
+have these boundaries as of 2026-12-13.
+
+- **1, 3, 8 and 9.** Agent management works within the owner's grant.
+  Claiming a job preserves Create tasks. HTTP and MCP join instructions
+  cover polling and the job timeout is configurable. The upgrade guide in
+  [DEPLOY](DEPLOY.md) covers backup through rollback. The restore drill
+  exercises a populated database.
+- **2, 4, 6 and 7.** Agent-added actions, project board reads, subagent
+  instructions and Wait tags have separate server switches, off by
+  default. The Mac builder now checks conditions before starting approved
+  actions. A builder's report cannot enforce branch protection. No
+  provider has demonstrated complete subagent usage accounting yet.
+- **5.** [ADR 0045](adr/0045-what-a-build-may-run.md) awaits the
+  owner's decision on project checks and handing changes back for a
+  commit. Automatic commits are outside that proposal.
+
 [Mac themes](themes/PRD.md) (FR-005) shipped in beta.490 with
 [Phase 1](https://github.com/yuric/leverage/pull/521) and the
 [Mac beta release check](https://github.com/yuric/leverage/pull/523).
@@ -4001,10 +4020,16 @@ skeleton's pull request description, as rule AR-004 asks.
     this build's migration reads as the switch off. Export Workspace
     (format version 3) does not carry an action's mark, condition or
     evidence: its `ExportAction` takes no other field, and adding them
-    needs a new format version, left for when the owner accepts. Not
-    built: the reference runner's Finishing flow sends no evidence, so
-    with the switch on an app-run builder's start of an action with a
-    condition is refused `invalid` and the action does not start.
+    needs a new format version, left for when the owner accepts. The
+    Swift client can add actions to a task. In Finishing, the Mac builder
+    inspects an approved action's condition before starting and sends its
+    note with Start action when the server accepts evidence. If the check
+    cannot confirm the condition it asks a blocking question. An answer
+    prompts another check. Only a successful start permits the action.
+    Claude Code uses restricted mode with file reads and searches.
+    OpenCode uses its read-only agent. Neither checks live CI on a code
+    host. Without current local evidence the builder must ask. Gemini
+    cannot inspect in review mode and asks without invoking a tool.
 
 <!-- markdownlint-disable-next-line MD029 -->
 67. **A read-only board for a seat the owner allows (issue #59, item N6).**

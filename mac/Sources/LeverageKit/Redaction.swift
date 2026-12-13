@@ -124,7 +124,7 @@ public enum Redaction {
         // `#` or `,` ends it: `host:3000?email=a@b` holds no password.
         Rule(#"(:(?:\\?/){2}[^/\s:@\\"'`]{0,256}+:)[^\s/\\"'`?#,]{1,256}(?=@)"#, "$1[removed]", keptBeforeMark: "$1"),
         // Sensitive URL query parameter values (such as `?key=...` or `&token=...`).
-        Rule(#"(?i)([?&](?:api_key|apikey|access_token|client_secret|key|token|secret|password|auth)=)"# + authPlaceholderGuard + #"[^\s&"'`<>#\\]{1,65536}+"#,
+        Rule(#"(?i)([?&](?:api[_-]?key|key|password|pwd|auth|sig|(?:[a-z0-9]+[-_])*(?:signature|credential|token|secret|session))=)"# + authPlaceholderGuard + #"[^\s&"'`<>#\\]{1,65536}+"#,
              "$1[removed]", keptBeforeMark: "$1"),
         // The value of a secret-named key in JSON or dictionary text, double
         // or single quoted (a credentials file, a tool call's input); the

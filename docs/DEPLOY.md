@@ -962,6 +962,13 @@ says that its work reference names no folder a tool may be run in. Other
 folders that hold secrets, such as `~/.ssh` or a tool's own settings
 folder under your home folder, are not refused.
 
+A build uses the tool's own command permissions. Leverage has no
+per-project command list today. Write access to the work folder does
+not imply access to Docker, the network or a worktree's Git directory.
+Run the project's checks and inspect and commit changes yourself if the
+tool cannot do so. See the [proposal for project
+commands](adr/0045-what-a-build-may-run.md).
+
 ## Where things live
 
 | What | Where |

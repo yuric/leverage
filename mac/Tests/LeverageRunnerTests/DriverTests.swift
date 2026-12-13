@@ -96,6 +96,10 @@ struct DriverTests {
         case ("claude", .check):
             return ["-p", prompt, "--output-format", "json", "--no-session-persistence", "--permission-mode",
                     "dontAsk", "--strict-mcp-config", "--setting-sources", "user", "--tools", ""]
+        case ("claude", .inspect):
+            return ["-p", prompt, "--output-format", "json", "--no-session-persistence", "--permission-mode",
+                    "dontAsk", "--strict-mcp-config", "--restricted", "--disable-slash-commands", "--tools", "Read,Glob,Grep",
+                    "--model", "model-x", "--effort", "high"]
         case ("claude", .review):
             return ["-p", prompt, "--output-format", "json", "--no-session-persistence", "--permission-mode",
                     "dontAsk", "--strict-mcp-config", "--setting-sources", "user", "--model", "model-x",
@@ -107,7 +111,7 @@ struct DriverTests {
         case ("codex", .check):
             return ["exec", prompt, "--json", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral",
                     "-C", folder, "-o", "<file>"]
-        case ("codex", .review):
+        case ("codex", .review), ("codex", .inspect):
             return ["exec", prompt, "--json", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral",
                     "-C", folder, "-o", "<file>", "-m", "model-x"]
         case ("codex", .build):
@@ -115,7 +119,7 @@ struct DriverTests {
                     "--ephemeral", "-C", folder, "-o", "<file>", "-m", "model-x"]
         case ("agy", .check):
             return ["-p", prompt, "--output-format", "json", "--print-timeout", "120s"]
-        case ("agy", .review):
+        case ("agy", .review), ("agy", .inspect):
             return ["-p", prompt, "--output-format", "json", "--print-timeout", "120s", "--mode", "plan",
                     "--model", "model-x", "--effort", "high"]
         case ("agy", .build):
@@ -123,7 +127,7 @@ struct DriverTests {
                     "--model", "model-x", "--effort", "high"]
         case ("grok", .check):
             return ["-p", prompt, "--cwd", folder, "--output-format", "json"]
-        case ("grok", .review):
+        case ("grok", .review), ("grok", .inspect):
             return ["-p", prompt, "--cwd", folder, "--output-format", "json", "--permission-mode", "plan",
                     "-m", "model-x"]
         case ("grok", .build):
@@ -161,7 +165,7 @@ struct DriverTests {
     }
 
     @Test("the arguments of a build, a review and the answering check are exactly PV-2's",
-          arguments: cases, [ToolPurpose.build, .review, .check])
+          arguments: cases, [ToolPurpose.build, .review, .check, .inspect])
     func arguments(test: Case, purpose: ToolPurpose) async throws {
         let setup = try Setup()
         try setup.signIn(test)

@@ -19,6 +19,16 @@ struct TranscriptTokenFormTests {
         }
     }
 
+    @Test("a condition check can mention a signed receipt without recording its credentials")
+    func receipt() {
+        for key in ["X-Goog-Credential", "X-Goog-Signature", "X-Amz-Security-Token"] {
+            let link = "https://example.invalid/?\(key)=sample-value&view=full"
+            let cleaned = TranscriptRedaction.none.apply(link)
+            #expect(!cleaned.contains("sample-value"))
+            #expect(cleaned.contains("view=full"))
+        }
+    }
+
     @Test("the named seat token is still replaced")
     func stillReplacesTheSeatToken() {
         let seat = "lvs_made-up-seat-token-for-transcripts"

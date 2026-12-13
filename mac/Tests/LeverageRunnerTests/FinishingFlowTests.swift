@@ -53,7 +53,8 @@ struct FinishingFlowTests {
         }
 
         func briefing(
-            _ actions: [Action], hash: String = "hash-finishing", criterionState: CriterionState = .passed
+            _ actions: [Action], hash: String = "hash-finishing", criterionState: CriterionState = .passed,
+            answers: [AnsweredQuestion] = []
         ) -> BriefingResponse {
             let criterion = Fixture.criterion(taskID, 1, "The proof page is complete.", state: criterionState)
             let briefing = Briefing(
@@ -61,7 +62,7 @@ struct FinishingFlowTests {
                 roleFile: "You build what the contract asks.",
                 contract: BriefingContract(
                     contractVersion: 1, title: "Publish pages", details: "Publish only the approved pages.",
-                    criteria: [criterion], actions: actions))
+                    criteria: [criterion], actions: actions), answers: answers)
             return BriefingResponse(briefing: briefing, workReference: harness.existingWork.path)
         }
 
@@ -94,6 +95,20 @@ struct FinishingFlowTests {
             #expect(releases.map(\.id) == [taskID.contractString])
             #expect(releases.map { $0.body?["reason"]?.stringValue } == ["unable_to_continue"])
         }
+    }
+
+    @Test("A conditional action cannot start when the server's instructions are unavailable")
+    func unavailableConditionCheck() async throws {
+        let setup = try Setup()
+        let action = Action(id: UUID(), taskID: setup.taskID, kind: .publish,
+                            description: "Merge the change.", state: .approved, condition: "All checks passed.")
+        try setup.serve([setup.briefing([action])])
+        let loop = try setup.loop()
+        setup.harness.next([setup.next(.action)], then: loop)
+        #expect(await runToEnd(loop) == 0)
+        #expect(setup.harness.calls(.startAction).isEmpty)
+        #expect(try setup.touches().isEmpty)
+        setup.expectRelease()
     }
 
     @Test("an action item starts only approved actions in contract order and reports each run's cost before done")
@@ -319,5 +334,91 @@ struct FinishingFlowTests {
         setup.expectActions(.reportActionDone, [approved])
         setup.expectCosts(1)
         #expect(try setup.touches() == "1\n")
+    }
+
+    @Test("Only a verified condition can precede an approved action, with one cost per tool run",
+          arguments: ["passed", "failed", "ambiguous", "missing", "sensitive", "off", "refused", "recheck", "stillBlocked", "unsupported", "url", "extra"])
+    func condition(_ scenario: String) async throws {
+        let setup = try Setup()
+        let action = Action(id: UUID(), taskID: setup.taskID, kind: .publish,
+                            description: "Publish notes.", state: .approved, condition: "Checks passed on this change.")
+        let recheck = scenario == "recheck" || scenario == "stillBlocked"
+        let answer = AnsweredQuestion(text: "Check?", answer: "See the signed receipt.", basis: .owner)
+        try setup.serve([setup.briefing([action]), setup.briefing([action], answers: [answer])])
+        let harness = setup.harness
+        let switches = Queue([scenario != "off" && scenario != "recheck"]) { true }
+        harness.api.script {
+            $0.join = { connection in
+                JoinInstructions(text: "", role: .builder, connection: connection,
+                                 agentActionsEnabled: switches.next() ? true : nil)
+            }
+            $0.startAction = { _, _, _ in
+                if scenario == "refused" { return Fixture.refused(.onHold, .startAction) }
+                return Fixture.done(.startAction)
+            }
+            $0.askQuestion = { _, question, key in
+                #expect(question.blocking)
+                #expect(question.solutions == BuilderSolutionCopy.question)
+                #expect(question.text.contains("Checks passed on this change."))
+                if scenario == "unsupported" { #expect(question.text.contains("cannot inspect")) }
+                return .completed(AskQuestionResult(questionID: UUID()), key: key.value, command: .askQuestion)
+            }
+            $0.getQuestion = { taskID, id in
+                Question(id: id, taskID: taskID, askingSeatID: Fixture.seatID, text: "Check?", assumption: "",
+                         blocking: true, outcome: recheck ? .answered : .overturned,
+                         answer: recheck ? answer.answer : nil, basis: recheck ? .owner : nil)
+            }
+        }
+        let driver = ScriptedDriver { prompt, purpose in
+            if purpose == .build {
+                #expect(harness.calls(.startAction).count == 1)
+                #expect(prompt.contains("Checks passed on this change."))
+                #expect(prompt.contains("All checks passed on the reviewed change."))
+                let nonce = prompt.firstMatch(of: /LEVERAGE-DONE-([0-9a-f]{12}):/).map { String($0.output.1) } ?? ""
+                return .answer("LEVERAGE-DONE-\(nonce): Published.", tokens: 3)
+            }
+            #expect(purpose == .inspect)
+            #expect(harness.calls(.startAction).isEmpty)
+            #expect(prompt.contains("Checks passed on this change."))
+            #expect(prompt.contains("Publish only the approved pages."))
+            let nonce = JobFixture.nonce(of: prompt) ?? ""
+            let verdict = JobPrompts.verdictMarker(nonce)
+            let proof = JobPrompts.reasonMarker(nonce)
+            let text = switch scenario {
+            case "recheck" where !prompt.contains(answer.answer), "stillBlocked", "failed": "\(verdict): FAILED\n\(proof): Still running."
+            case "ambiguous": "\(verdict): PASSED\n\(verdict): FAILED\n\(proof): No."
+            case "url": "\(verdict): PASSED\n\(proof): See https://example.test/report?signature=private"
+            case "extra": "Unable to verify.\n\(verdict): PASSED\n\(proof): All good."
+            case "missing": "\(verdict): PASSED"
+            case "sensitive": "\(verdict): PASSED\n\(proof): sensitive-test-value"
+            default: "\(verdict): PASSED\n\(proof): All checks passed on the reviewed change."
+            }
+            return .answer(text, tokens: 7)
+        }
+        let provider: Provider = scenario == "unsupported" ? .gemini : .claude
+        let loop = harness.loop(.builder, driver: driver, interruption: .init(provider: provider, hasCredential: true),
+                                redaction: TranscriptRedaction(seatToken: "sensitive-test-value"))
+        harness.next([setup.next(.action)], then: loop)
+        #expect(await runToEnd(loop) == 0)
+        let starts = harness.calls(.startAction)
+        let allowed = scenario == "passed" || scenario == "off" || scenario == "recheck"
+        let checked = allowed || scenario == "refused"
+        #expect(starts.count == (checked ? 1 : 0))
+        #expect(harness.calls(.reportActionDone).count == (allowed ? 1 : 0))
+        let checks: [ToolPurpose] = scenario == "unsupported" ? [] : (recheck ? [.inspect, .inspect] : [.inspect])
+        #expect(driver.runs.map(\.purpose) == checks + (allowed ? [.build] : []))
+        if recheck { #expect(harness.calls(.askQuestion).count == 1) }
+        #expect(harness.calls(.reportCost).count == driver.runs.count)
+        if checked {
+            let call = try #require(starts.first)
+            if scenario == "off" { #expect(call.body == nil) }
+            else {
+                #expect(call.body?["evidence"]?["kind"]?.stringValue == "note")
+                #expect(call.body?["evidence"]?["value"]?.stringValue == "All checks passed on the reviewed change.")
+            }
+            #expect(try #require(setup.operations.firstIndex(of: .reportCost)) < #require(setup.operations.firstIndex(of: .startAction)))
+        } else {
+            #expect(harness.calls(.askQuestion).count == 1)
+        }
     }
 }

@@ -149,7 +149,7 @@ final class ScriptedDriver: ToolDriver, @unchecked Sendable {
         ScriptedDriver { _, purpose in
             switch purpose {
             case .build: .answer("Done.\nLEVERAGE-EVIDENCE: proof.txt in the work folder", tokens: 10)
-            case .review: .answer("LEVERAGE-CRITERION 1: PASS\nLEVERAGE-NOTES: Fine.", tokens: 10)
+            case .review, .inspect: .answer("LEVERAGE-CRITERION 1: PASS\nLEVERAGE-NOTES: Fine.", tokens: 10)
             case .check: .answer("ready", tokens: 1)
             }
         }

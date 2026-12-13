@@ -1,5 +1,6 @@
 import Foundation
 import LeverageKit
+import LeverageTestSupport
 import Testing
 
 /// The interface fields of agent outward actions (FR-210 to FR-212): every one
@@ -101,5 +102,57 @@ struct AgentOutwardActionsModelsTests {
         #expect(sent[0] == ActionInput(kind: .publish, description: "Existing", id: uuid, condition: "CI is green"))
         #expect(sent[1] == ActionInput(kind: .send, description: "New"))
         #expect(sent[2].condition?.count == 500)
+    }
+}
+
+@Suite("Agent outward actions over HTTP")
+struct AgentOutwardActionsClientTests {
+    private let key = IdempotencyKey("made-up-agent-actions-key")!
+
+    @Test("An agent can add Publish and Send, with an advisory condition on Publish")
+    func createTaskWithActions() async throws {
+        let host = "create-task.agent-actions.test"
+        let session = StubURLProtocol.session(host: host, answer: .init(status: 200, body: Data("""
+            {"key":"\(key.value)","command":"add_task","outcome":"completed",
+             "result":{"task_id":"00000000-0000-4000-8000-000000000301","state":"ready"},"refusal":null}
+            """.utf8)))
+        defer { session.invalidateAndCancel() }
+        let api: any AgentAPI = AgentClient(baseURL: URL(string: "http://\(host)")!, seatToken: "made-up", session: session)
+        let request = CreateTaskRequest(title: "Release", criteria: [CriterionInput(text: "Check the page", kind: .review)], actions: [
+            ActionInput(kind: .publish, description: "Merge the change", condition: "CI passed"),
+            ActionInput(kind: .send, description: "Tell the team")
+        ])
+
+        _ = try await api.createTask(request, key: key)
+        let sent = try #require(StubURLProtocol.requests(host: host).first)
+        #expect(sent.url?.path == "/v1/tasks")
+        let body = try LeverageJSON.decoder().decode([String: JSONValue].self, from: #require(sent.body))
+        #expect(body["actions"] == .array([
+            .object(["kind": .string("publish"), "description": .string("Merge the change"), "condition": .string("CI passed")]),
+            .object(["kind": .string("send"), "description": .string("Tell the team")])
+        ]))
+    }
+
+    @Test("A conditional start sends only the builder's evidence", arguments: [
+        OutwardAction.StartEvidence(kind: .link, value: "https://example.com/checks/1"),
+        OutwardAction.StartEvidence(kind: .note, value: "All checks passed")
+    ])
+    func startActionWithEvidence(_ evidence: OutwardAction.StartEvidence) async throws {
+        let host = "\(evidence.kind.rawValue).agent-actions.test"
+        let session = StubURLProtocol.session(host: host, answer: .init(status: 200, body: Data("""
+            {"key":"\(key.value)","command":"start_action","outcome":"completed","result":null,"refusal":null}
+            """.utf8)))
+        defer { session.invalidateAndCancel() }
+        let api: any AgentAPI = AgentClient(baseURL: URL(string: "http://\(host)")!, seatToken: "made-up", session: session)
+        let task = UUID(), action = UUID()
+
+        _ = try await api.startAction(taskID: task, actionID: action, evidence: evidence, key: key)
+        let sent = try #require(StubURLProtocol.requests(host: host).first)
+        #expect(sent.method == "POST")
+        #expect(sent.url?.path == "/v1/tasks/\(task.contractString)/actions/\(action.contractString)/start")
+        #expect(sent.header("Idempotency-Key") == key.value)
+        #expect(sent.header("Content-Type") == "application/json")
+        let body = try LeverageJSON.decoder().decode([String: JSONValue].self, from: #require(sent.body))
+        #expect(body == ["evidence": .object(["kind": .string(evidence.kind.rawValue), "value": .string(evidence.value)])])
     }
 }

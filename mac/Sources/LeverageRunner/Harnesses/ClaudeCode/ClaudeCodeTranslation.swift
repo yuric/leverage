@@ -45,9 +45,16 @@ struct ClaudeCodeTranslation: IsolatedHarnessTranslation {
         let mode = input.purpose == .build ? "acceptEdits" : "dontAsk"
         var arguments = [
             "-p", input.prompt, "--output-format", "json", "--no-session-persistence", "--permission-mode", mode,
-            "--strict-mcp-config", "--setting-sources", "user",
+            "--strict-mcp-config",
         ]
-        if input.purpose == .check { arguments += ["--tools", ""] }
+        if input.purpose == .inspect {
+            // Only inspect local evidence before Start action (FR-212).
+            // Older versions without restricted mode must fail closed.
+            arguments += ["--restricted", "--disable-slash-commands", "--tools", "Read,Glob,Grep"]
+        } else {
+            arguments += ["--setting-sources", "user"]
+            if input.purpose == .check { arguments += ["--tools", ""] }
+        }
         // Earlier runs' transcripts, in a folder outside the work folder,
         // which a build may read (FR-201); `--add-dir` gives the tool that
         // folder besides its own (help).

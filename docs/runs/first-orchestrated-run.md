@@ -8,6 +8,9 @@ aim is that a second run of the same task set needs no manual step.
 Written 2026-11-30 from `main` at `36e70fb`. Status of every PRD comes from
 the audit of that commit (see [The audit](#the-audit)).
 
+For the current status of the nine gaps found here, see
+[Orchestration issue 59](../IMPLEMENTATION.md#orchestration-issue-59).
+
 ## Change of plan
 
 On 2026-11-30, before go, the owner decided to deliver the tasks directly:
