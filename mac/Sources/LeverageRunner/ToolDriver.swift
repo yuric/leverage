@@ -9,6 +9,8 @@ enum ToolPurpose: String, Sendable, CaseIterable {
     case check
     case build
     case review
+    /// Inspect an approved action’s condition before Start action.
+    case inspect
 }
 
 /// The text a tool answered, the usage its output gives (none where it

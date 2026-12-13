@@ -118,7 +118,7 @@ struct AgentOutwardActionsClientTests {
             """.utf8)))
         defer { session.invalidateAndCancel() }
         let api: any AgentAPI = AgentClient(baseURL: URL(string: "http://\(host)")!, seatToken: "made-up", session: session)
-        let request = CreateTaskRequest(title: "Release", criteria: [CriterionInput(text: "Check the page")], actions: [
+        let request = CreateTaskRequest(title: "Release", criteria: [CriterionInput(text: "Check the page", kind: .review)], actions: [
             ActionInput(kind: .publish, description: "Merge the change", condition: "CI passed"),
             ActionInput(kind: .send, description: "Tell the team")
         ])

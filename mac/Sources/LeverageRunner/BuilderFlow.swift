@@ -448,7 +448,7 @@ extension FlowContext {
     ) async throws -> BuilderRun {
         let toolInterruption = retryInPlace ? interruption : interruption.withoutInPlaceRetries
         let transcript = transcript(for: taskID)
-        let previous = await transcript.previousRunsMaterial(outsideOf: folder)
+        let previous = purpose == .inspect ? nil : await transcript.previousRunsMaterial(outsideOf: folder)
         let permission: SubagentPermission = subagentSwitch.isOn(taskID) ? (subagents ? .allowed : .notAllowed) : .asBefore
         let request = SubagentPolicy.inviting(ToolRunRequest(
             prompt: prompt + (previous?.section ?? ""), folder: folder, purpose: purpose,

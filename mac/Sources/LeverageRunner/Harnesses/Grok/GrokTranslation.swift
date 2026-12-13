@@ -56,7 +56,7 @@ struct GrokTranslation: IsolatedHarnessTranslation {
         var arguments = ["-p", input.prompt, "--cwd", input.folder, "--output-format", "json"]
         switch input.purpose {
         case .check: break
-        case .review: arguments += ["--permission-mode", "plan"]
+        case .review, .inspect: arguments += ["--permission-mode", "plan"]
         case .build: arguments += ["--permission-mode", "acceptEdits"]
         }
         return arguments + HarnessTranslations.flags(model: ("-m", input.model), effort: nil)

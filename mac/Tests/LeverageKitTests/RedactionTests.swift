@@ -319,6 +319,12 @@ struct LogTests {
             #expect(Redaction.redact(clean) == clean)
         }
 
+        for key in ["X-Amz-Signature", "signature", "sig", "credential", "session"] {
+            let link = "https://example.invalid/?\(key)=private-value&view=full"
+            let cleaned = Redaction.redactingTokens(in: link, with: "[omitted]")
+            #expect(!cleaned.contains("private-value"))
+            #expect(cleaned.contains("view=full"))
+        }
         // URL query parameter secrets across sensitive keys, while preserving benign params.
         let urlInput = "GET https://api.example.invalid/v1?key=AIzaUrlKey1&api_key=val2&apikey=val3"
             + "&token=val4&access_token=val5&client_secret=val6&secret=val7&password=val8&auth=val9&model=gpt-5"

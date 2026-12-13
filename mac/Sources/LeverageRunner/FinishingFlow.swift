@@ -49,14 +49,18 @@ struct FinishingFlow: Sendable {
         let api = context.api
         try Task.checkCancellation()
         let evidence: OutwardAction.StartEvidence?
+        let observation: String?
         if let condition = action.condition {
             guard action.taskID == taskID else { return .end(try await context.releaseBuilderTask(taskID)) }
             switch try await check(condition, for: action, in: briefing, folder: folder) {
             case .step(let step): return step
-            case .ready(let proof): evidence = proof
+            case .ready(let proof, let sendEvidence):
+                observation = proof
+                evidence = sendEvidence ? .init(kind: .note, value: proof) : nil
             }
         } else {
             evidence = nil
+            observation = nil
         }
         try Task.checkCancellation()
         if let step = try await context.builderStep(context.command("start_action", {
@@ -67,7 +71,7 @@ struct FinishingFlow: Sendable {
         }), taskID: taskID) { return step }
 
         let nonce = JobPrompts.makeNonce()
-        let prompt = Prompts.action(contract: briefing.contract, action: action, nonce: nonce)
+        let prompt = Prompts.action(contract: briefing.contract, action: action, nonce: nonce, observation: observation)
         // A possibly completed outward action must never be attempted
         // again, including on the build flow's short rate-limit path.
         // An outward action is no build run: subagents are not allowed in it (FR-219).
@@ -102,7 +106,7 @@ struct FinishingFlow: Sendable {
     /// The server controls whether start_action takes evidence. An existing
     /// condition still deserves a check after the setting is turned off.
     private enum ConditionResult {
-        case ready(OutwardAction.StartEvidence?)
+        case ready(String, sendEvidence: Bool)
         case step(BuilderFlow.Step)
     }
 
@@ -110,13 +114,6 @@ struct FinishingFlow: Sendable {
         -> ConditionResult {
         let taskID = action.taskID
         let api = context.api
-        let sendEvidence: Bool
-        switch try await context.read("get_join", { try await api.join() }) {
-        case .value(let join): sendEvidence = join.agentActionsEnabled == true
-        case .refused(let code): return .step(try await context.builderStep(refused: code, taskID: taskID))
-        case .gone, .failed: return .step(.end(try await context.releaseBuilderTask(taskID)))
-        }
-
         let target = action.id.contractString
         let questions = BuilderQuestions(context: context, taskID: taskID)
         var questionID = briefing.builderQuestions[target]
@@ -128,30 +125,43 @@ struct FinishingFlow: Sendable {
                 case .ready(let read): current = read.briefing
                 }
             }
-            let nonce = JobPrompts.makeNonce()
-            let prompt = Prompts.actionCheck(action, condition: condition, briefing: current, nonce: nonce)
-            switch try await context.runBuilderTool(
-                taskID: taskID, prompt: prompt, folder: folder, retryInPlace: false, subagents: false, purpose: .review) {
-            case .step(let step): return .step(step)
-            case .tool(.accountStopped(let report)): return .step(.end(.accountStopped(report)))
-            case .tool(.failed): context.state.toolFailed()
-            case .tool(.answered(let answer)):
-                let output = FramedOutput(answer.text, nonce: nonce)
-                let verdicts = output.fields(JobPrompts.verdictMarker(nonce))
-                if verdicts.count == 1, verdicts[0].value == "PASSED",
-                   let proof = output.recommendationReason(nonce: nonce), !proof.hasPrefix("<"),
-                   context.redaction.redactOutbound(proof, maxScalars: 500) == proof {
-                    context.state.toolAnswered()
-                    return .ready(sendEvidence ? .init(kind: .note, value: proof) : nil)
+            let canInspect = ProviderTables.generated.canReview(context.interruption.provider)
+            if canInspect {
+                let sendEvidence: Bool
+                switch try await context.read("get_join", { try await api.join() }) {
+                case .value(let join): sendEvidence = join.agentActionsEnabled == true
+                case .refused(let code): return .step(try await context.builderStep(refused: code, taskID: taskID))
+                case .gone, .failed: return .step(.end(try await context.releaseBuilderTask(taskID)))
                 }
-                context.state.toolAnswered()
+                let nonce = JobPrompts.makeNonce()
+                let prompt = Prompts.actionCheck(action, condition: condition, briefing: current, nonce: nonce)
+                switch try await context.runBuilderTool(
+                    taskID: taskID, prompt: prompt, folder: folder, retryInPlace: false, subagents: false, purpose: .inspect) {
+                case .step(let step): return .step(step)
+                case .tool(.accountStopped(let report)): return .step(.end(.accountStopped(report)))
+                case .tool(.failed): context.state.toolFailed()
+                case .tool(.answered(let answer)):
+                    let output = FramedOutput(answer.text, nonce: nonce)
+                    let verdicts = output.fields(JobPrompts.verdictMarker(nonce))
+                    context.state.toolAnswered()
+                    if output.lines.filter({ !$0.trimmingCharacters(in: .whitespaces).isEmpty }).count == 2,
+                       verdicts.count == 1, verdicts[0].value == "PASSED",
+                       let reason = output.fields(JobPrompts.reasonMarker(nonce)).first,
+                       reason.line > verdicts[0].line,
+                       let proof = output.recommendationReason(nonce: nonce), !proof.hasPrefix("<"),
+                       !proof.contains("://"),
+                       context.redaction.redactOutbound(proof, maxScalars: 500) == proof {
+                        return .ready(proof, sendEvidence: sendEvidence)
+                    }
+                }
             }
             // One blocking question per action in this lease. An answer
             // supplies context for another check, never permission to skip it.
             guard questionID == nil else { return .step(.end(try await context.releaseBuilderTask(taskID))) }
+            let problem = canInspect ? "I could not verify this action’s condition" : "This tool cannot inspect the condition in review mode"
             let reason = context.redaction.redactOutbound(
-                "I could not verify this action’s condition: \(condition) What should I check?", maxScalars: 4000)
-            if let step = try await questions.ask(reason, solutions: [], about: target, questionID: &questionID) {
+                "\(problem): \(condition) What should I check?", maxScalars: 4000)
+            if let step = try await questions.ask(reason, solutions: BuilderSolutionCopy.question, about: target, questionID: &questionID) {
                 return .step(step)
             }
         }

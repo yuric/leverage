@@ -44,7 +44,7 @@ struct AgyTranslation: IsolatedHarnessTranslation {
         var arguments = ["-p", input.prompt, "--output-format", "json", "--print-timeout", "\(input.timeoutSeconds)s"]
         switch input.purpose {
         case .check: break
-        case .review: arguments += ["--mode", "plan"]
+        case .review, .inspect: arguments += ["--mode", "plan"]
         case .build: arguments += ["--mode", "accept-edits"]
         }
         return arguments

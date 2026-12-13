@@ -4022,10 +4022,14 @@ skeleton's pull request description, as rule AR-004 asks.
     evidence: its `ExportAction` takes no other field, and adding them
     needs a new format version, left for when the owner accepts. The
     Swift client can add actions to a task. In Finishing, the Mac builder
-    checks an approved action's condition in review mode and sends its
+    inspects an approved action's condition before starting and sends its
     note with Start action when the server accepts evidence. If the check
     cannot confirm the condition it asks a blocking question. An answer
     prompts another check. Only a successful start permits the action.
+    Claude Code uses restricted mode with file reads and searches.
+    OpenCode uses its read-only agent. Neither checks live CI on a code
+    host. Without current local evidence the builder must ask. Gemini
+    cannot inspect in review mode and asks without invoking a tool.
 
 <!-- markdownlint-disable-next-line MD029 -->
 67. **A read-only board for a seat the owner allows (issue #59, item N6).**

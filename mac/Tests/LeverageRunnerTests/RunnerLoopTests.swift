@@ -550,7 +550,7 @@ struct RunnerLoopTests {
             case .check:
                 let nonce = JobFixture.nonce(of: prompt) ?? ""
                 return .answer("LEVERAGE-VERDICT-\(nonce): PASSED\nLEVERAGE-REASON-\(nonce): It names the page.", tokens: 7)
-            case .review:
+            case .review, .inspect:
                 return .answer("LEVERAGE-CRITERION 1: PASS", tokens: 3)
             case .build:
                 return .answer("LEVERAGE-EVIDENCE: proof.txt in the work folder", tokens: 5)

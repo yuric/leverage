@@ -119,6 +119,12 @@ public protocol AgentAPI: Sendable {
 }
 
 extension AgentAPI {
+    /// Clients without evidence support must never start the action without it.
+    public func startAction(taskID: UUID, actionID: UUID, evidence: OutwardAction.StartEvidence, key: IdempotencyKey)
+        async throws -> PlainOutcome {
+        throw LeverageClientError.unsupportedOperation(.startAction)
+    }
+
     public func chat(before: UUID?) async throws -> ChatPage {
         throw LeverageClientError.unsupportedOperation(.getChat)
     }
