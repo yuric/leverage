@@ -240,6 +240,17 @@ have these boundaries as of 2026-12-13.
   owner's decision on project checks and handing changes back for a
   commit. Automatic commits are outside that proposal.
 
+[Mac beta.495](https://github.com/yuric/leverage/releases/tag/v0.1.0-beta.495)
+shipped [#528](https://github.com/yuric/leverage/pull/528) from `8912b42d`.
+CAIO verified the release and all three public downloads. The signed
+installer matched the published SHA-256 digest
+`549a43c71144ae21638f2dc77f895f09c22e6eb1d13f5147ab68b2b75628cf52`.
+The three outward action scenarios passed with stand-ins. The populated
+upgrade and restore drill preserved all 128 events. The server switches
+remained off by default.
+
+#### Mac themes
+
 [Mac themes](themes/PRD.md) (FR-005) shipped in beta.490 with
 [Phase 1](https://github.com/yuric/leverage/pull/521) and the
 [Mac beta release check](https://github.com/yuric/leverage/pull/523).
