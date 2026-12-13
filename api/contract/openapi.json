@@ -6382,6 +6382,90 @@
         }
       }
     },
+    "/v1/owner/projects/{id}/build-commands": {
+      "post": {
+        "operationId": "set_project_build_commands",
+        "summary": "Sets the project's ordered build commands (FR-216).",
+        "description": "Owner only. Refused invalid_state unless LEVERAGE_BUILD_COMMANDS_ENABLED is true and the project still has content. Refused invalid_build_commands for any list or entry outside build_commands.json. An empty list clears the commands.",
+        "tags": [
+          "owner"
+        ],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": [
+          "set_project_build_commands"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetProjectBuildCommandsRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ownerSession": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletedOutcome"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusedOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
     "/v1/owner/projects/{id}/budget": {
       "post": {
         "operationId": "change_budget",
@@ -15043,6 +15127,7 @@
           "change_task_priority",
           "change_task_project",
           "change_task_cap",
+          "set_project_build_commands",
           "change_budget",
           "pause_project",
           "resume_project",
@@ -15184,6 +15269,7 @@
               "agent_limit",
               "dependency_cycle",
               "mention_limit",
+              "invalid_build_commands",
               "workspace_locked",
               "not_eligible"
             ]
@@ -16253,6 +16339,15 @@
         "additionalProperties": false,
         "description": "What a seat reads before it works. Question answers and comments are outside the briefing hash.",
         "properties": {
+          "build_commands": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "In order, covered by the briefing hash when enabled. Empty while off or without a project (FR-216)."
+          },
+          "build_commands_enabled": {
+            "type": "boolean",
+            "description": "Whether builds make the walks and write a ready to commit summary (FR-218)."
+          },
           "previous_runs": {
             "type": "array",
             "items": {
@@ -16335,6 +16430,8 @@
         },
         "required": [
           "hash",
+          "build_commands",
+          "build_commands_enabled",
           "versions",
           "rules",
           "brief",
@@ -16345,6 +16442,8 @@
         ],
         "examples": [
           {
+            "build_commands": [],
+            "build_commands_enabled": false,
             "hash": "example",
             "versions": {
               "rule_version_ids": [
@@ -16448,6 +16547,8 @@
         "examples": [
           {
             "briefing": {
+              "build_commands": [],
+              "build_commands_enabled": false,
               "hash": "example",
               "versions": {
                 "rule_version_ids": [
@@ -16525,6 +16626,8 @@
           },
           {
             "briefing": {
+              "build_commands": [],
+              "build_commands_enabled": false,
               "hash": "example",
               "versions": {
                 "rule_version_ids": [
@@ -16686,6 +16789,8 @@
               "lease_due_at": "2026-01-01T00:00:00Z"
             },
             "briefing": {
+              "build_commands": [],
+              "build_commands_enabled": false,
               "hash": "example",
               "versions": {
                 "rule_version_ids": [
@@ -16914,6 +17019,8 @@
               "lease_due_at": "2026-01-01T00:00:00Z"
             },
             "briefing": {
+              "build_commands": [],
+              "build_commands_enabled": false,
               "hash": "example",
               "versions": {
                 "rule_version_ids": [
@@ -19374,6 +19481,11 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "build_commands": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Omitted when the list is not offered. Empty until set by the owner (FR-216)."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -19552,6 +19664,19 @@
             ]
           }
         ]
+      },
+      "SetProjectBuildCommandsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "build_commands": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Order is significant. The command checks the limits and syntax in build_commands.json so invalid entries receive a specific refusal."
+          }
+        },
+        "required": ["build_commands"],
+        "examples": [{"build_commands": ["swift test", "npm run lint"]}]
       },
       "ChangeBudgetRequest": {
         "type": "object",
@@ -21718,6 +21843,7 @@
               "job.withdrawn",
               "cost.reported",
               "project.budget_changed",
+              "project.build_commands_changed",
               "project.created",
               "project.paused",
               "project.resumed",
@@ -24167,6 +24293,11 @@
         "additionalProperties": false,
         "description": "A project whose content is present, with its current brief.",
         "properties": {
+          "build_commands": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "The saved list when nonempty, including while the switch is off."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -24249,6 +24380,11 @@
         "additionalProperties": false,
         "description": "A task whose content is present, with its contract, conversation, results and log.",
         "properties": {
+          "commit_summaries": {
+            "type": "array",
+            "items": {"type": "string", "maxLength": 8000},
+            "description": "Ready to commit notes in run and transcript order, oldest first. Untrusted transcript text (FR-218)."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -24910,6 +25046,7 @@
               "job.withdrawn",
               "cost.reported",
               "project.budget_changed",
+              "project.build_commands_changed",
               "project.created",
               "project.paused",
               "project.resumed",
@@ -25439,6 +25576,8 @@
                 "lease_due_at": "2026-01-01T00:00:00Z"
               },
               "briefing": {
+                "build_commands": [],
+                "build_commands_enabled": false,
                 "hash": "example",
                 "versions": {
                   "rule_version_ids": [
@@ -25656,6 +25795,8 @@
                 "lease_due_at": "2026-01-01T00:00:00Z"
               },
               "briefing": {
+                "build_commands": [],
+                "build_commands_enabled": false,
                 "hash": "example",
                 "versions": {
                   "rule_version_ids": [
@@ -28571,6 +28712,11 @@
         "additionalProperties": false,
         "description": "One run of a seat on a task: the seat's work on one credential from its claim, fresh lease or start until its run ends (PRD Run transcripts). It is recorded by the server, never by a model, and is listed oldest first by position.",
         "properties": {
+          "commit_summaries": {
+            "type": "array",
+            "items": {"type": "string", "maxLength": 8000},
+            "description": "Complete ready to commit notes in transcript order, each including the Ready to commit line and following JSON object. Untrusted transcript text, erased with the transcript (FR-218)."
+          },
           "id": {
             "type": "string",
             "format": "uuid"

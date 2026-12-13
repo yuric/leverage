@@ -26,6 +26,7 @@ struct TranslationInput: Sendable {
     /// (FR-221), nil to leave them as the tool has them. An isolated
     /// invocation never gets one: its arguments do not change.
     var subagentsOff: SubagentOffWay? = nil
+    var buildCommands: [String] = []
 }
 
 /// What one line of a tool's standard output says while the tool runs
@@ -108,6 +109,12 @@ struct HarnessTranscript: Equatable, Sendable {
     var threadID: String?
     var entries: [Entry]
 
+    struct Command: Equatable, Sendable {
+        let line: String
+        let exitStatus: Int?
+    }
+    var commands: [Command] = []
+
     init(threadID: String? = nil, entries: [Entry] = []) {
         self.threadID = threadID
         self.entries = entries
@@ -119,7 +126,9 @@ struct HarnessTranscript: Equatable, Sendable {
     /// This transcript with `note` as a last note entry, when there is one.
     func noting(_ note: String?) -> HarnessTranscript {
         guard let note else { return self }
-        return HarnessTranscript(threadID: threadID, entries: entries + [.init(.note, note)])
+        var copy = self
+        copy.entries.append(.init(.note, note))
+        return copy
     }
 }
 

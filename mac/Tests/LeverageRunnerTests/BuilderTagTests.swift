@@ -17,6 +17,38 @@ extension BuilderFlowTests {
             """.utf8))
     }
 
+    @Test("A verbose blocker leaves room for both later criterion summaries")
+    func verboseBlocker() async throws {
+        struct Verbose: ToolDriver {
+            func execute(_ request: ToolRunRequest) async throws -> ToolRun {
+                .answered(ToolAnswer(text: "LEVERAGE-EVIDENCE: proof.txt", usage: RunUsage(outputTokens: 1),
+                    transcript: HarnessTranscript(entries: Array(repeating: .init(.agent, "progress"), count: 501))))
+            }
+        }
+        let harness = try Harness()
+        let tag = try blocker(UUID())
+        let done = Counter()
+        let loop = harness.loop(.builder, driver: Verbose(), continuing: .task(taskID))
+        let base = Fixture.briefing(hash: "held", criteria: criteria())
+        let path = harness.existingWork.path
+        scriptCommands(harness)
+        harness.api.script {
+            $0.taskBriefing = { _ in
+                let next = Briefing(hash: "step-\(done.value)", versions: base.versions, roleFile: base.roleFile,
+                                    contract: base.contract, tags: done.value == 0 ? [tag] : [], buildCommandsEnabled: true)
+                return BriefingResponse(briefing: next, workReference: path)
+            }
+            $0.updateTag = { _, _, _, _ in
+                done.increment()
+                return Fixture.done(.resolveTag)
+            }
+        }
+        harness.next([], then: loop)
+        #expect(await runToEnd(loop) == 0)
+        #expect(harness.calls(.submitTask).count == 1)
+        #expect(try harness.transcriptEntries().compactMap { ReadyToCommit.parse($0.text) }.count == 3)
+    }
+
     @Test("a builder resolves four blockers before the first criterion and keeps related material quoted")
     func resolvesEachTagThenWorks() async throws {
         let harness = try Harness()

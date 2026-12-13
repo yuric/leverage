@@ -110,6 +110,8 @@ public struct Project: Codable, Equatable, Sendable {
     public let imaginarium: Bool
     public let goal: String
     public let latestWorkReference: String?
+    /// Nil when the server does not offer build commands (FR-216).
+    public let buildCommands: [String]?
     public let budget: Decimal?
     public let spent: Decimal
     public let paused: Bool
@@ -123,13 +125,14 @@ public struct Project: Codable, Equatable, Sendable {
         id: UUID, name: String, imaginarium: Bool = false, goal: String, budget: Decimal? = nil,
         spent: Decimal = 0, paused: Bool = false, briefVersion: Int, brief: [BriefEntry] = [],
         pausedBy: ProjectPauseReason? = nil, openTasks: Int = 0, contentDeletedAt: Date? = nil,
-        latestWorkReference: String? = nil
+        latestWorkReference: String? = nil, buildCommands: [String]? = nil
     ) {
         self.id = id
         self.name = name
         self.imaginarium = imaginarium
         self.goal = goal
         self.latestWorkReference = latestWorkReference
+        self.buildCommands = buildCommands
         self.budget = budget
         self.spent = spent
         self.paused = paused
@@ -143,6 +146,7 @@ public struct Project: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, name, imaginarium, goal, budget, spent, paused, brief
         case latestWorkReference = "latest_work_reference"
+        case buildCommands = "build_commands"
         case briefVersion = "brief_version"
         case pausedBy = "paused_by"
         case openTasks = "open_tasks"

@@ -25,6 +25,7 @@ and leaves its meaning to the PRD.
 | `timers.json` | Each timer: scope, due-time source, events. |
 | `needs_you.json` | The Needs you items, their choices and the facts each stores. |
 | `readers.json` | The credential readers per provider, and which are provisional. |
+| `build_commands.json` | The entry grammar, limits, refused programs and restricted subcommands shared by the API and runner (FR-216). |
 | `goal_fold.json` | How a task's goal was folded into its details, with examples (decisions.md, UI-1). |
 | `app_names.json` | The word lists of a hosted app name's check and the cases the API's, the hosting service's and the Mac app's copies of it are tested against (HA-28). |
 | `models.json` | The model catalog: each login provider's models, the efforts each accepts and its default model, and each token provider's priced model snapshot, each with how it is known (decisions.md, UX-4; FR-070). |
@@ -1473,3 +1474,37 @@ API's `LEVERAGE_BOARD_READ_ENABLED`, off unless `true`.
 - No payload changes: `seat.connected` and `seat.changed` keep their
   empty version 1, so the log does not record the permission or its
   projects (question 67 records why).
+
+## Project build commands and ready to commit notes
+
+[ADR 0045](../../docs/adr/0045-what-a-build-may-run.md) covers FR-216 to
+FR-218. The API reads `LEVERAGE_BUILD_COMMANDS_ENABLED` from its own
+environment. Only the literal `true` enables it.
+
+- The owner calls `set_project_build_commands` with the entire ordered
+  list, including an empty array to clear it. The command writes
+  `project.build_commands_changed`. Only the project row holds the list.
+  A disabled switch or deleted project yields `invalid_state`. A list
+  that fails `build_commands.json` yields `invalid_build_commands`.
+- Both validators match `entry_pattern` against the whole entry. They
+  lowercase the program, strip `version_suffix_pattern`, then check
+  `refused_programs`. A program in `allowed_subcommands` requires a
+  second word that matches one of its subcommands exactly.
+- `Project.build_commands` is absent when unavailable. `Briefing` always
+  includes `build_commands_enabled` and `build_commands`. The ordered
+  list joins the briefing hash only when enabled. A claim receipt keeps
+  a digest and replays the list only while it still matches the current
+  project. Revocation leaves the original hash for the acknowledgement
+  check.
+- `record_transcript` carries the ready to commit note. Its first line
+  is `Ready to commit`, followed by a newline and a JSON object with
+  `added`, `changed`, `removed`, `incomplete` and `evidence` string arrays,
+  a `message`, and `checks` with a `command`, optional `line` and optional
+  integer `exit_status`. The optional `TaskRun.commit_summaries` lists
+  every complete note in transcript order. The notes follow transcript
+  access and deletion, including erasure from stored command answers.
+  Previous runs in briefings and claims omit the notes.
+- Export Workspace includes `ExportProject.build_commands` when saved
+  and `ExportTask.commit_summaries` when available, in run and
+  transcript order.
+  These are optional additions to version 3.

@@ -35,6 +35,7 @@ module Leverage
       def shape(project, brief, open_tasks, pause_actor, latest_work_reference, imaginarium:)
         { id: project.id, name: project.name.to_s, imaginarium: imaginarium, goal: project.goal.to_s,
           budget: Shapes.number(project.budget), spent: Shapes.number(project.spent), paused: project.paused,
+          **(BuildCommands.enabled? && !project.content_deleted_at ? { build_commands: project.build_commands } : {}),
           brief_version: project.brief_version, brief: brief.map { |entry| brief_entry(entry) },
           paused_by: { "owner" => "owner", "app" => "budget" }[pause_actor],
           open_tasks: open_tasks, content_deleted_at: Shapes.time(project.content_deleted_at),

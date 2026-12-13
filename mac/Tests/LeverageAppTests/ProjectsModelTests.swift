@@ -12,12 +12,14 @@ struct ProjectsModelTests {
 
     nonisolated private static func project(
         budget: Decimal? = 20, spent: Decimal = 2.5, paused: Bool = false,
-        openTasks: Int = 0, deleted: Bool = false, brief: [BriefEntry] = [], imaginarium: Bool = false
+        openTasks: Int = 0, deleted: Bool = false, brief: [BriefEntry] = [], imaginarium: Bool = false,
+        buildCommands: [String]? = nil
     ) -> Project {
         Project(
             id: projectID, name: deleted ? "" : "Sample project", imaginarium: imaginarium, goal: "Collect examples",
             budget: budget, spent: spent, paused: paused, briefVersion: 1, brief: brief,
-            pausedBy: paused ? .owner : nil, openTasks: openTasks, contentDeletedAt: deleted ? Date() : nil)
+            pausedBy: paused ? .owner : nil, openTasks: openTasks, contentDeletedAt: deleted ? Date() : nil,
+            buildCommands: buildCommands)
     }
 
     private static func briefEntry(_ text: String, kind: BriefEntryKind) -> BriefEntry {
@@ -79,6 +81,63 @@ struct ProjectsModelTests {
         editor.entries.removeAll()
         #expect(await detail.saveBrief(editor))
         #expect(owner.calls.last { $0.operation == .editBrief }?.body == FakeCall.json(EditBriefRequest(entries: [])))
+    }
+
+    @Test("The build commands editor appears only when the project offers it")
+    func commandsOff() async {
+        let (owner, rows, projects) = model(startingWith: [Self.project()])
+        let detail = ProjectDetailModel(projectID: Self.projectID, projects: projects)
+        for available in [false, true, false] {
+            rows.value = [Self.project(buildCommands: available ? [] : nil)]
+            await projects.load()
+            let (window, host) = ProbeWindow.host(ProjectDetailView(model: detail, back: {}))
+            defer { window.close() }
+            #expect(AXProbe.contains("Edit build commands", in: host) == available)
+            if !available { #expect(!(await detail.saveBuildCommands("make test"))) }
+        }
+        #expect(owner.calls.allSatisfy { $0.operation == .listProjects })
+    }
+
+    @Test("One command per line preserves order and clearing the editor clears the list")
+    func commandsOn() async throws {
+        let (owner, rows, projects) = model(startingWith: [Self.project(buildCommands: [])])
+        owner.script {
+            $0.setProjectBuildCommands = { _, request, key in
+                rows.value = [Self.project(buildCommands: request.buildCommands)]
+                return .completed(nil, key: key.value, command: .setProjectBuildCommands)
+            }
+        }
+        await projects.load()
+        let detail = ProjectDetailModel(projectID: Self.projectID, projects: projects)
+        #expect(await detail.saveBuildCommands("swift test\r\nnpm run lint\n"))
+        #expect(detail.project?.buildCommands == ["swift test", "npm run lint"])
+        #expect(await detail.saveBuildCommands(""))
+        #expect(detail.project?.buildCommands == [])
+        let calls = owner.calls.filter { $0.operation == .setProjectBuildCommands }
+        try #require(calls.count == 2)
+        #expect(calls[0].path["id"] == Self.projectID.uuidString.lowercased())
+        #expect(calls[0].body == .object(["build_commands": .array([.string("swift test"), .string("npm run lint")])]))
+        #expect(calls[1].body == .object(["build_commands": .array([])]))
+        #expect(ProjectsCopy.buildCommandsWarning.text.contains("credentials"))
+        #expect(ProjectsCopy.buildCommandsWarning.text.contains("network"))
+    }
+
+    @Test("Turning commands off during an edit refreshes the project after a refused save")
+    func commandsTurnedOff() async {
+        let (owner, rows, projects) = model(startingWith: [Self.project(buildCommands: ["make test"])])
+        owner.script {
+            $0.setProjectBuildCommands = { _, _, key in
+                rows.value = [Self.project()]
+                return .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil),
+                                key: key.value, command: .setProjectBuildCommands)
+            }
+        }
+        await projects.load()
+        let detail = ProjectDetailModel(projectID: Self.projectID, projects: projects)
+        #expect(!(await detail.saveBuildCommands("pytest")))
+        #expect(detail.project?.buildCommands == nil)
+        #expect(!(await detail.saveBuildCommands("pytest")))
+        #expect(owner.calls.filter { $0.operation == .setProjectBuildCommands }.count == 1)
     }
 
     @Test("budget and reported spend are in US dollars, and an empty budget clears the limit")

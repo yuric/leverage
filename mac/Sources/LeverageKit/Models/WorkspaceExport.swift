@@ -99,9 +99,11 @@ public struct ExportProject: Codable, Equatable, Sendable {
     public let imaginarium: Bool
     public let createdAt: String
     public let brief: [ExportBriefEntry]
+    public let buildCommands: [String]?
 
     public init(
-        id: String, name: String, goal: String, imaginarium: Bool, createdAt: String, brief: [ExportBriefEntry]
+        id: String, name: String, goal: String, imaginarium: Bool, createdAt: String, brief: [ExportBriefEntry],
+        buildCommands: [String]? = nil
     ) {
         self.id = id
         self.name = name
@@ -109,12 +111,14 @@ public struct ExportProject: Codable, Equatable, Sendable {
         self.imaginarium = imaginarium
         self.createdAt = createdAt
         self.brief = brief
+        self.buildCommands = buildCommands
     }
 
     enum CodingKeys: String, CodingKey {
         case id, name, goal, imaginarium
         case createdAt = "created_at"
         case brief
+        case buildCommands = "build_commands"
     }
 }
 
@@ -148,6 +152,7 @@ public struct ExportTask: Codable, Equatable, Sendable {
     public let comments: [ExportComment]
     public let reviews: [ExportReview]
     public let timeline: [ExportEvent]
+    public let commitSummaries: [String]?
     public let delegateSeatID: String?
     public let delegateName: String?
     public let tags: [ExportTaskTag]?
@@ -158,7 +163,8 @@ public struct ExportTask: Codable, Equatable, Sendable {
         priority: String, round: Int, imaginariumEntryID: String?, createdAt: String, updatedAt: String,
         criteria: [ExportCriterion], actions: [ExportAction], questions: [ExportQuestion],
         comments: [ExportComment], reviews: [ExportReview], timeline: [ExportEvent],
-        delegateSeatID: String? = nil, delegateName: String? = nil, tags: [ExportTaskTag] = [], labelIDs: [String] = []
+        delegateSeatID: String? = nil, delegateName: String? = nil, tags: [ExportTaskTag] = [], labelIDs: [String] = [],
+        commitSummaries: [String]? = nil
     ) {
         self.id = id
         self.projectID = projectID
@@ -177,6 +183,7 @@ public struct ExportTask: Codable, Equatable, Sendable {
         self.comments = comments
         self.reviews = reviews
         self.timeline = timeline
+        self.commitSummaries = commitSummaries
         self.delegateSeatID = delegateSeatID
         self.delegateName = delegateName
         self.tags = tags
@@ -193,6 +200,7 @@ public struct ExportTask: Codable, Equatable, Sendable {
         case createdAt = "created_at"
         case updatedAt = "updated_at"
         case criteria, actions, questions, comments, reviews, timeline, tags
+        case commitSummaries = "commit_summaries"
         case delegateSeatID = "delegate_seat_id", delegateName = "delegate_name", labelIDs = "label_ids"
     }
 
@@ -215,6 +223,7 @@ public struct ExportTask: Codable, Equatable, Sendable {
         try c.encode(comments, forKey: .comments)
         try c.encode(reviews, forKey: .reviews)
         try c.encode(timeline, forKey: .timeline)
+        try c.encodeIfPresent(commitSummaries, forKey: .commitSummaries)
         if tags != nil || labelIDs != nil || delegateSeatID != nil || delegateName != nil {
             try c.encode(delegateSeatID, forKey: .delegateSeatID)
             try c.encode(delegateName ?? delegateSeatID, forKey: .delegateName)

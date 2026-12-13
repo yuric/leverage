@@ -66,6 +66,10 @@ module Leverage
       briefing = result.fetch("briefing")
       saved = briefing.merge("comments" => briefing.fetch("comments").pluck("id"))
       saved["tags"] = briefing.fetch("tags").map { |entry| entry.dig("tag", "id") } if briefing.key?("tags")
+      # An earlier claim is no source of permission to run commands.
+      if briefing["build_commands_enabled"]
+        saved["build_commands"] = Digest::SHA256.hexdigest(JSON.generate(briefing.fetch("build_commands")))
+      end
       result.merge("briefing" => saved)
     end
 
@@ -150,6 +154,7 @@ module Leverage
       when "claim_job"
         result.merge("input" => JobInputs.current_task_text(result.fetch("kind"), result.fetch("input")))
       when "claim", "claim_review"
+        result = with_build_commands(result, row.workspace_id)
         result = with_comment_snapshot(result, row.workspace_id)
         result = with_tag_material(result, row) if result.dig("briefing", "tags")
         contract = result.dig("briefing", "contract")
@@ -195,6 +200,23 @@ module Leverage
       result.merge("briefing" => briefing.merge("tags" => entries))
     end
 
+    # Resolve the digest against the task's current project. Never restore
+    # commands after revocation. Keep the original briefing hash so a stale
+    # acknowledgement still requires a fresh briefing. Old receipts are off.
+    def with_build_commands(result, workspace_id)
+      briefing = result["briefing"]
+      return result unless briefing
+
+      if briefing["build_commands_enabled"] && BuildCommands.enabled?
+        project_id = Task.where(workspace_id: workspace_id, id: work_claim_task_id(result)).pick(:project_id)
+        commands = Project.where(workspace_id: workspace_id, id: project_id).pick(:build_commands) || []
+        if Digest::SHA256.hexdigest(JSON.generate(commands)) == briefing["build_commands"]
+          return result.merge("briefing" => briefing.merge("build_commands" => commands))
+        end
+      end
+      result.merge("briefing" => briefing.merge("build_commands_enabled" => false, "build_commands" => []))
+    end
+
     def with_comment_snapshot(result, workspace_id)
       briefing = result["briefing"]
       return result unless briefing
@@ -232,7 +254,7 @@ module Leverage
       Command.where(workspace_id: workspace_id, caller_kind: "seat", outcome: "completed")
     end
 
-    private_class_method :unavailable_claim, :claim_snapshot, :with_tag_material, :with_comment_snapshot, :claim_material_available?,
+    private_class_method :unavailable_claim, :claim_snapshot, :with_build_commands, :with_tag_material, :with_comment_snapshot, :claim_material_available?,
       :work_claim_deleted?, :work_claim_task_id, :completed_claims
   end
 end

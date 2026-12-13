@@ -13,6 +13,7 @@ final class ProjectsModel {
     enum Change: Equatable {
         case create(CreateProjectRequest)
         case editBrief(UUID, EditBriefRequest)
+        case buildCommands(UUID, SetProjectBuildCommandsRequest)
         case changeBudget(UUID, ChangeBudgetRequest)
         case pause(UUID)
         case resume(UUID)
@@ -72,7 +73,7 @@ final class ProjectsModel {
 
     private static func affectsProjects(_ event: EventRecord) -> Bool {
         switch event.type {
-        case .projectCreated, .projectBudgetChanged, .projectPaused, .projectResumed, .briefChanged,
+        case .projectCreated, .projectBudgetChanged, .projectBuildCommandsChanged, .projectPaused, .projectResumed, .briefChanged,
             .costReported, .taskCreated, .taskChanged, .taskDone, .taskCancelled, .contentDeleted:
             return true
         default:
@@ -124,6 +125,8 @@ final class ProjectsModel {
                 try await api.createProject(request, key: key)
             case .editBrief(let id, let request):
                 try await api.editBrief(projectID: id, request, key: key)
+            case .buildCommands(let id, let request):
+                try await api.setProjectBuildCommands(projectID: id, request, key: key)
             case .changeBudget(let id, let request):
                 try await api.changeBudget(projectID: id, request, key: key)
             case .pause(let id):
@@ -134,6 +137,12 @@ final class ProjectsModel {
                 try await api.deleteProjectContent(projectID: id, key: key)
             }
             if outcome.outcome != .pending { retry = nil }
+            if case .buildCommands = change, outcome.refusal?.code == .invalidState {
+                // The server switch can change while the sheet is open.
+                await load()
+                failure = .buildCommandsUnavailable
+                return false
+            }
             _ = try outcome.completedResult()
             await load()
             return true

@@ -3,7 +3,7 @@ import SwiftUI
 
 struct ProjectDetailView: View {
     private enum Editor: String, Identifiable {
-        case brief, budget
+        case brief, budget, buildCommands
         var id: String { rawValue }
     }
 
@@ -26,6 +26,7 @@ struct ProjectDetailView: View {
                         } else {
                             budget
                             brief(project.brief)
+                            if let commands = project.buildCommands { buildCommands(commands) }
                             if model.canDeleteContent {
                                 Button(ProjectsCopy.deleteContent.text, role: .destructive) {
                                     confirmingDeletion = true
@@ -41,12 +42,19 @@ struct ProjectDetailView: View {
                 }
                 .spotlightSheet(item: $editor) { shown in
                     switch shown {
+                    case .buildCommands:
+                        if let commands = project.buildCommands {
+                            BuildCommandsSheet(detail: model, input: commands.joined(separator: "\n"), dismiss: { editor = nil })
+                        }
                     case .brief:
                         ProjectBriefSheet(
                             detail: model, brief: BriefEditorModel(brief: project.brief), dismiss: { editor = nil })
                     case .budget:
                         ProjectBudgetSheet(detail: model, dismiss: { editor = nil })
                     }
+                }
+                .onChange(of: project.buildCommands != nil && project.contentDeletedAt == nil) { _, available in
+                    if !available, editor == .buildCommands { editor = nil }
                 }
                 .spotlightConfirmationDialog(
                     ProjectsCopy.confirmDelete.text, isPresented: $confirmingDeletion, titleVisibility: .visible
@@ -99,6 +107,22 @@ struct ProjectDetailView: View {
         }
     }
 
+    private func buildCommands(_ commands: [String]) -> some View {
+        GroupBox(ProjectsCopy.buildCommands.text) {
+            VStack(alignment: .leading, spacing: 8) {
+                Button(ProjectsCopy.editBuildCommands.text) { present(.buildCommands) }
+                    .buttonStyle(.link)
+                    .disabled(model.isSaving)
+                if commands.isEmpty {
+                    Text(ProjectsCopy.noBuildCommands.text).foregroundStyle(Tokens.Palette.text2)
+                } else {
+                    Text(verbatim: commands.joined(separator: "\n")).monospaced().textSelection(.enabled)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     private func brief(_ entries: [BriefEntry]) -> some View {
         GroupBox(ProjectsCopy.brief.text) {
             VStack(alignment: .leading, spacing: 8) {
@@ -122,6 +146,32 @@ struct ProjectDetailView: View {
     private func present(_ editor: Editor) {
         model.clearFailure()
         self.editor = editor
+    }
+}
+
+private struct BuildCommandsSheet: View {
+    let detail: ProjectDetailModel
+    @State var input: String
+    let dismiss: () -> Void
+
+    var body: some View {
+        ProjectEditorSheet(
+            title: .editBuildCommands, save: .save,
+            canSave: !detail.isSaving && input != detail.project?.buildCommands?.joined(separator: "\n"),
+            isSaving: detail.isSaving, failure: detail.failure, dismiss: dismiss,
+            submit: {
+                if await detail.saveBuildCommands(input) { dismiss() }
+            }
+        ) {
+            Text(ProjectsCopy.buildCommandsHint.text)
+            TextEditor(text: $input)
+                .font(.body.monospaced())
+                .autocorrectionDisabled()
+                .accessibilityLabel(ProjectsCopy.buildCommands.text)
+                .frame(height: 160)
+            Text(ProjectsCopy.supportedTools.text).foregroundStyle(Tokens.Palette.text2)
+            Text(ProjectsCopy.buildCommandsWarning.text).foregroundStyle(Tokens.Tone.wait.foreground)
+        }
     }
 }
 

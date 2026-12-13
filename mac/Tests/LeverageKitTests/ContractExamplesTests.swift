@@ -64,7 +64,7 @@ enum ContractDocument {
         "add_comment", "add_task_comment",
         "ask_question", "get_question", "request_access", "report_cost",
         "start_action", "report_action_done", "list_decisions", "list_projects",
-        "create_project", "edit_brief", "pause_project", "resume_project",
+        "create_project", "edit_brief", "set_project_build_commands", "pause_project", "resume_project",
         "change_budget", "delete_project_content", "change_task_priority", "change_task_project",
         "change_task_cap", "return_for_rework", "offer_task_again", "remove_wait", "grant_access",
         "delete_task_content", "answer_question", "overturn_answer", "approve_action",
@@ -259,7 +259,7 @@ struct ContractExamplesTests {
 
     @Test("every served operation is in the registry and the interface schema")
     func servedOperationsExist() {
-        #expect(ContractDocument.served.count == 174)
+        #expect(ContractDocument.served.count == 175)
         #expect(ContractDocument.handoff.first == "report_limit")
         #expect(ContractDocument.handoff.last == "change_seat")
         #expect(ContractDocument.ruleChecks.first == "claim_next_job")
@@ -303,7 +303,7 @@ struct ContractExamplesTests {
                 }
             }
         }
-        #expect(decoded == 1230)
+        #expect(decoded == 1238)
     }
 
     @Test("every reader's contract example decodes and keeps its required fields")

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import LeverageKit
 import LeverageTestSupport
@@ -13,14 +14,14 @@ struct RunTranscriptTests {
     private func run(
         _ position: Int, provider: String? = "claude", model: String? = "opus", interruption: RunInterruption? = nil,
         event: UUID? = nil, ended: Bool = true, state: TranscriptState = .complete,
-        reason: TranscriptUnavailableReason? = nil, thread: String? = nil
+        reason: TranscriptUnavailableReason? = nil, thread: String? = nil, summaries: [String]? = nil
     ) -> TaskRun {
         TaskRun(
             id: UUID(), taskID: taskID, position: position, seatID: UUID(), credentialID: nil, provider: provider,
             model: model, startedAt: Date(timeIntervalSince1970: 1_780_000_000), interruption: interruption,
             interruptionEventID: event, endedAt: ended ? Date(timeIntervalSince1970: 1_780_000_100) : nil,
             providerThreadID: thread, transcriptState: state, unavailableReason: reason, entryCount: 1,
-            transcriptPath: "/v1/owner/tasks/\(taskID)/runs/x/transcript")
+            transcriptPath: "/v1/owner/tasks/\(taskID)/runs/x/transcript", commitSummaries: summaries)
     }
 
     private func event(_ type: EventType, seq: Int) -> EventRecord {
@@ -61,6 +62,52 @@ struct RunTranscriptTests {
     }
 
     // MARK: the Runs list
+
+    @Test("The run shows untrusted paths escaped and copies only the plain suggested message")
+    func commitSummary() throws {
+        let summary = ReadyToCommit(
+            added: ["bad\nname\u{202E}"], changed: ["README"], removed: ["old"], incomplete: ["Path limit"],
+            checks: [.init(command: "swift test", line: "swift test --filter NoMatch", exitStatus: 0),
+                     .init(command: "pytest", line: nil, exitStatus: nil)],
+            evidence: ["Example evidence"], message: "Fix *example* $(sample)\n\nTask 7")
+        let row = RunRow(run(1, summaries: [try #require(summary.note())]))
+        let (window, host) = ProbeWindow.host(TaskRunsSection(rows: [row], open: { _ in }))
+        defer { window.close() }
+        #expect(AXProbe.contains("Ready to commit", in: host))
+        let display = try #require(row.commitSummaries.first)
+        #expect(display.incomplete == "Path limit")
+        #expect(display.evidence == "Example evidence")
+        #expect(display.files.contains(#"bad\u000Aname\u202E"#))
+        #expect(display.files.contains("README"))
+        #expect(display.files.contains("old"))
+        #expect(display.checks.contains("swift test --filter NoMatch"))
+        #expect(display.checks.contains("exit 0"))
+        #expect(display.checks.contains("pytest"))
+        #expect(display.checks.contains("not shown"))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        #expect(display.copyMessage(to: board))
+        #expect(board.string(forType: .string) == summary.message)
+        #expect(RunRow(run(2)).commitSummaries.isEmpty)
+        #expect(RunRow(run(3, summaries: ["Ready to commit\n{"])).commitSummaries.isEmpty)
+    }
+
+    @Test("One run shows each valid note in transcript order even when another note is malformed")
+    func multipleSummaries() throws {
+        func note(_ message: String) throws -> String {
+            let summary = ReadyToCommit(added: [], changed: [], removed: [], incomplete: [], checks: [],
+                                        evidence: [message], message: message)
+            return try #require(summary.note())
+        }
+        let notes = try [note("Z first"), "Ready to commit\n{", note("A next"), note("A next")]
+        let row = RunRow(run(1, summaries: notes))
+        #expect(row.commitSummaries.map(\.message) == ["Z first", "A next", "A next"])
+        let (window, host) = ProbeWindow.host(TaskRunsSection(rows: [row], open: { _ in }))
+        defer { window.close() }
+        for position in 1...3 {
+            #expect(AXProbe.contains("Ready to commit · \(position) of 3", in: host))
+        }
+    }
 
     @Test("a row names the run, its provider and model, how it ended and its transcript")
     func rowText() {

@@ -200,6 +200,10 @@ public protocol OwnerAPI: Sendable {
     func resumeProject(projectID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
     /// `delete_project_content`.
     func deleteProjectContent(projectID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    /// `set_project_build_commands`.
+    func setProjectBuildCommands(
+        projectID: UUID, _ request: SetProjectBuildCommandsRequest, key: IdempotencyKey
+    ) async throws -> PlainOutcome
     /// `change_budget`.
     func changeBudget(projectID: UUID, _ request: ChangeBudgetRequest, key: IdempotencyKey) async throws
         -> PlainOutcome

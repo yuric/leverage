@@ -77,8 +77,8 @@ class ColumnsTest < Minitest::Test
     "TaskStep" => %w[seconds ideas_seconds],
     # A run's count of task_run_entries rows, and the path that reads its
     # transcript for the caller, made from the task's and the run's ids
-    # (FR-201, FR-202).
-    "TaskRun" => %w[entry_count transcript_path]
+    # (FR-201, FR-202), and the ready to commit notes in its entries (FR-218).
+    "TaskRun" => %w[entry_count transcript_path commit_summaries]
   }.freeze
 
   # A trace's rules rows carry the rule's columns, its current version's

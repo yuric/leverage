@@ -565,6 +565,7 @@ enum TaskLog {
         case .ruleReverted: return TaskPageCopy.logRuleReverted.text
         case .ruleRemoved: return TaskPageCopy.logRuleRemoved.text
         case .costReported: return TaskPageCopy.logCostReported.filled(agent)
+        case .projectBuildCommandsChanged: return TaskPageCopy.logProjectBuildCommandsChanged.text
         case .projectBudgetChanged: return TaskPageCopy.logProjectBudgetChanged.text
         case .projectCreated: return TaskPageCopy.logProjectCreated.text
         case .projectPaused: return TaskPageCopy.logProjectPaused.text

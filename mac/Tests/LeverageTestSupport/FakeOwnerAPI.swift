@@ -246,6 +246,11 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
         public var deleteProjectContent: @Sendable (UUID, IdempotencyKey) async throws -> PlainOutcome = {
             _, _ in throw FakeAPIError.notScripted(.deleteProjectContent)
         }
+        public var setProjectBuildCommands: @Sendable (
+            UUID, SetProjectBuildCommandsRequest, IdempotencyKey
+        ) async throws -> PlainOutcome = {
+            _, _, _ in throw FakeAPIError.notScripted(.setProjectBuildCommands)
+        }
         public var changeBudget: @Sendable (UUID, ChangeBudgetRequest, IdempotencyKey) async throws -> PlainOutcome = {
             _, _, _ in throw FakeAPIError.notScripted(.changeBudget)
         }
@@ -740,6 +745,13 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
 
     public func deleteProjectContent(projectID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
         try await record(.deleteProjectContent, Self.id(projectID), key: key).deleteProjectContent(projectID, key)
+    }
+
+    public func setProjectBuildCommands(
+        projectID: UUID, _ request: SetProjectBuildCommandsRequest, key: IdempotencyKey
+    ) async throws -> PlainOutcome {
+        try await record(.setProjectBuildCommands, Self.id(projectID), key: key, body: request)
+            .setProjectBuildCommands(projectID, request, key)
     }
 
     public func changeBudget(projectID: UUID, _ request: ChangeBudgetRequest, key: IdempotencyKey) async throws

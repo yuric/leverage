@@ -1,0 +1,26 @@
+{
+  "max_entries": 20,
+  "max_length": 200,
+  "entry_pattern": "\\A[A-Za-z0-9_][A-Za-z0-9_.+-]*(?: [A-Za-z0-9_.:=/+-]+)*\\z",
+  "version_suffix_pattern": "[-.]?[0-9]+(?:\\.[0-9]+)*\\z",
+  "allowed_subcommands": {
+    "swift": ["build", "test"],
+    "npm": ["run", "test"]
+  },
+  "refused_programs": [
+    "arch", "ash", "at", "awk", "bash", "batch", "bun", "bundle", "bundler", "bunx",
+    "busybox", "caffeinate", "chroot", "cmd", "command", "coproc", "corepack", "csh",
+    "curl", "cvs", "dash", "deno", "doas", "docker", "docker-compose", "ed", "emacs",
+    "env", "eval", "exec", "expect", "find", "fish", "ftp", "gawk", "gh", "git",
+    "git-shell", "git-upload-pack", "git-receive-pack", "glab", "gtimeout", "hg",
+    "hub", "ipython", "irb", "java", "jexec", "js", "jsc", "julia", "ksh", "launchctl",
+    "lftp", "login", "lua", "luajit", "mawk", "mksh", "nawk", "nc", "ncat", "netcat",
+    "nice", "node", "nodejs", "nohup", "npx", "open", "openssl", "osascript", "parallel",
+    "perl", "php", "pip", "pipx", "pnpm", "pnpx", "podman", "powershell", "pwsh",
+    "pypy", "python", "pythonw", "r", "rscript", "rsync", "ruby", "sandbox-exec",
+    "scp", "screen", "script", "sftp", "sh", "socat", "source", "ssh", "su", "sudo",
+    "svn", "swiftc", "tclsh", "tcsh", "telnet", "time", "timeout", "tmux", "ulimit",
+    "unbuffer", "uv", "uvx", "vi", "vim", "watch", "wget", "xargs", "xcrun", "yarn",
+    "yarnpkg", "zsh"
+  ]
+}

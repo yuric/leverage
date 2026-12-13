@@ -16,6 +16,12 @@
   "best_effort_isolation": true,
   "reply_restricts_tools": true,
   "has_image_tool": false,
+  "build_commands": {
+    "rendering": "none",
+    "limited_to_list": false,
+    "network_blocked": false,
+    "tool_version": null
+  },
   "key_hidden_from_commands": false,
   "subagent_usage_read": {
     "value": "unknown",
@@ -168,6 +174,11 @@
       "source": "https://github.com/yuric/leverage/blob/14bd5254ff27792259338b0a86a08645eda2cff1/docs/IMPLEMENTATION.md?plain=1#L2526-L2538",
       "evidence": "unverified",
       "note": "Not installed on the test Mac on 2026-12-03 and never run; false until a run shows otherwise (IMPLEMENTATION.md question 36)."
+    },
+    "build_commands": {
+      "source": "https://github.com/yuric/leverage/blob/8f61c4e5802ccd2586aa069f7184ab611491a4dc/docs/adr/0045-what-a-build-may-run.md?plain=1#L108-L144",
+      "evidence": "unverified",
+      "note": "No verified project command grant. The runner passes no list and assumes no network isolation."
     },
     "subagent_usage_read": {
       "source": "https://github.com/yuric/leverage/blob/03a44b9842c612d0cdec274416d70b33faf6a2f5/mac/Sources/LeverageRunner/Harnesses/OpenCode/OpenCodeTranslation.swift#L192-L198",

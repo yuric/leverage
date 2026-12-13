@@ -1,6 +1,6 @@
 # 0045. What a build may run
 
-Status: Proposed
+Status: Accepted
 
 Proposed on 7 December 2026 by the orchestrator under the owner's
 delegation, for item 5 of
@@ -9,16 +9,16 @@ pull request [#424](https://github.com/yuric/leverage/pull/424). Rounds 1
 to 5 of its adversarial review examined a design in which the runner
 committed a build's work; that design was withdrawn on 2026-12-07 by the
 orchestrator's ruling under the owner's delegation, for the reasons under
-[Open](#open). It waits for the owner.
-It changes what a build's tool may do on the owner's Mac, so it needs the
-owner's acceptance and a security review before any code follows it. Its
+[Owner decision](#owner-decision). The owner accepted the checks and manual commit
+option on 2026-12-13. Security review retained owner-only grants, a
+warning about unchecked Git metadata and version-specific probes. Its
 requirements are FR-216 to FR-218 in the
 [PRD](../PRD.md#what-a-build-may-run-functional-requirements). It does not
 change [ADR 0033](0033-best-effort-isolation-for-app-run-replies.md):
 mention replies and recommendations keep their flags and get no build
 commands.
 
-## Context
+## Context before the decision
 
 The runner starts every build's tool in its work folder in a mode that
 edits files, and passes nothing about commands. The flags are in
@@ -93,9 +93,7 @@ of refused characters let `env git push`, `sh -c` and
    refused entry is refused too, because a build may add the rest:
    `bundle`, `uv`, `pnpm`, `yarn` and `xcrun`. A project that needs one
    of those wrappers lists the program it runs directly, such as
-   `rspec`, `pytest` or `xcodebuild`. Whether `swift` runs code given on
-   its command line (`swift -e`) is unverified; phase 2
-   checks it. Refusing these
+   `rspec`, `pytest` or `xcodebuild`. Swift entries must name the test or build subcommand. Refusing these
    limits only what an entry names directly: a listed program can still
    run anything, as [What this does not protect](#what-this-does-not-protect)
    says. The contract keeps that list, so the server
@@ -111,35 +109,20 @@ of refused characters let `env git push`, `sh -c` and
    whether the tool then runs only the listed commands, and whether its
    sandbox stops the network. Each fact has a source and evidence like
    the others. A test renders every admitted entry for each harness and
-   shows that the rule admits that entry and nothing wider. The candidates
-   below are from each tool's help or documentation and none has been run
-   for this purpose:
+   shows that the rule admits that entry and nothing wider where the tool can enforce it.
    - Claude Code: one `--allowedTools "Bash(<entry>:*)"` per entry.
-     Limits commands to the list if the rule does what its documentation
-     says, including for a compound command. Claude Code has a Bash
-     sandbox setting that the runner does not turn on today and that has
-     not been tried. By its documentation
-     (code.claude.com/docs/en/sandboxing, read 2026-12-07), a command
-     that fails under the sandbox may be retried outside it with
-     `dangerouslyDisableSandbox`, and an allow rule that matches the
-     command, such as the runner's `Bash(<entry>:*)`, approves that
-     retry with no prompt; it can also allow sandboxed commands without
-     a prompt. So the runner's `--settings` would set `sandbox.enabled: true`, `sandbox.network.allowedDomains: []`, `sandbox.allowUnsandboxedCommands: false` and `sandbox.autoAllowBashIfSandboxed: false`, with no `excludedCommands`.
-     Phase 2's harness facts check tries those settings and must show
-     three things: a listed command that fails on the network is not
-     retried outside the sandbox; an unlisted command is still refused;
-     and the network refusal holds under the runner's permission mode.
-     Only if all three are shown does the runner pass the settings and
-     the descriptor record that its sandbox stops the network. Until
-     then, Claude Code counts as able to push.
-   - Codex: commands already run in its sandbox, which by its
-     documentation has no network in `workspace-write`. Not limited to the
-     list.
-   - opencode: `bash` permission rules on `leverage-build` that allow each
-     entry and deny the rest. Limits commands if the rules work as its
-     source reads. No network sandbox.
-   - Grok Build and Antigravity: no mechanism is known. Their descriptors
-     say so, and the list is passed to neither until one is shown.
+     On the verified version the runner enables the sandbox, requires
+     it to start, allows no network domains or excluded commands,
+     and disables automatic Bash approval and unsandboxed retries.
+     The local model fixture exercises the installed CLI. A listed
+     command ran, an unlisted target was refused, and a loopback request
+     failed without retry. The runner grants read access only to earlier
+     transcripts outside the work folder.
+   - Codex: commands already run in its workspace-write sandbox. The
+     local probe confirmed the listed check ran and loopback was blocked.
+     Its command permissions extend beyond the list.
+   - opencode, Grok Build and Antigravity receive no grants. Existing
+     permissions still apply. No network isolation is assumed.
 5. **Nobody but the owner commits; the runner writes a ready to commit
    summary** (FR-218). A build gets no git entry, and the runner runs no
    git program at any point. After a build's run on a criterion or a blocker that ends
@@ -233,17 +216,12 @@ An allow-list of commands is not a sandbox. A build can edit files, and a
 listed command such as `npm test`, `make test` or `swift test` runs code
 the project defines: the build can change that code and then run it, with
 the owner's own rights on the Mac. Refusing programs by name closes only
-the direct routes: an entry such as `npm` or `make`, with the arguments a
-build may add (`npm exec`, `make --eval`), or a test script the build
-rewrote, reaches any command. No entry names a push, but on a tool
-whose sandbox does not stop the network, opencode among them, and Claude
-Code until the three checks of decision 4 pass, that
-code can reach the network and push with the owner's git
-credentials, an SSH agent or the Keychain. The guarantee that a build
-cannot push holds only where the tool's sandbox stops the network, which
-for Codex is its documentation's claim and not verified. The owner
-accepts this when adding an entry, and the place where the owner sets the
-list says so in plain words.
+the direct routes. For instance, a build can change a test script or
+add arguments to a listed program. Where the sandbox permits network
+access, such code could push using the owner's credentials. The local
+checks cover the probed CLI versions and settings. They do not establish
+isolation for every installation. The owner sees a warning when setting
+the list.
 
 A build can already write a repository's `.git` folder when it lies inside
 the work folder, as it does for an ordinary clone; that is true today and
@@ -252,11 +230,9 @@ the owner's own later git commands, including the commit the summary
 prepares, and the walk does not look inside `.git`. Whether the runner
 should report or refuse a run that changed `.git` is left open.
 
-Claude Code's `Bash(<prefix>:*)` rule is said by its documentation to
-check each part of a compound command such as `npm test && git push`
-separately. That is not verified, and the harness facts check of phase 2
-must try it before the Claude Code descriptor records that its tool runs
-only the listed commands.
+Neither verified CLI is described as limited to the list. The grants
+add no version control command, and existing tool permissions can still
+allow other commands.
 
 ## Alternatives
 
@@ -264,7 +240,7 @@ only the listed commands.
   after review: git runs hooks, monitors, filters and diff programs the
   build can write, and the git folder grant allowed rewriting branches.
 - **The runner commits through git plumbing of its own** (the design
-  rounds 1 to 5 reviewed). Withdrawn; see [Open](#open).
+  rounds 1 to 5 reviewed). Withdrawn; see [Owner decision](#owner-decision).
 - **Find the changed files with git** (`git status` or `git diff`).
   Rejected: a git command run in the repository reads its configuration,
   which a build can write, and can run a filter or monitor it names.
@@ -288,11 +264,10 @@ only the listed commands.
 
 ## Consequences
 
-- Builds on Claude Code and opencode can run only the listed programs
-  directly, if their rules behave as their documentation or source says;
-  what those programs run is not limited, and can reach the network unless
-  the tool's sandbox stops it. Claude Code counts as able to push until
-  phase 2's three checks of its sandbox settings pass.
+- Only the probed versions of Claude Code and Codex receive project
+  commands. The three Claude Code sandbox checks passed in the local
+  model fixture. Existing permissions can extend beyond the list.
+  Other harnesses receive no grants until verified.
 - Projects that run their tests through `bundle exec`, `uv run`,
   `xcrun`, `pnpm` or `yarn` list the program those wrappers run instead,
   which may not find the project's dependencies the way the wrapper
@@ -311,22 +286,17 @@ only the listed commands.
   while the switch is on.
 - Reviews stay read-only. Whether a reviewer may run the same list on a
   work snapshot is left open (#424 lists it).
-- Phase 2 adds the switch, the events, the owner command, the refusal and
+- The implementation adds the switch, the events, the owner command, the refusal and
   its program list, the briefing fields, the descriptor fields, the
-  runner's per-harness rendering (with Claude Code's sandbox settings if
-  their three checks pass), its walks and summary, the run record's summary
+  runner's per-harness rendering and sandbox settings, its walks and
+  summary, the run record's ordered summaries
   field, and the harness facts check's cases. It also updates
   [DEPLOY.md](../DEPLOY.md#folders-a-tool-may-change).
 
-### Open
+### Owner decision
 
-- **"And commit" from #59 item 5.** Item 5 asks that builders run the
-  checks and commit. This ADR covers the checks and leaves the commit
-  open, recorded as
-  [question 64](../IMPLEMENTATION.md#questions-for-the-owner). For
-  whoever picks it up: if commits come back, they go through the owner's
-  own git, behind an explicit owner approval for each run, not through a
-  raw-plumbing commit. The reason is the withdrawn design's record. Five
+- **Item 5 of #59.** The owner stages and commits. The runner prepares
+  a summary for review. Five
   adversarial rounds each found a new way the runner's raw commit
   diverged from what the owner's git would make: filters and line
   endings, sparse checkout, a partial clone's lazy fetch, a work folder
@@ -336,5 +306,5 @@ only the listed commands.
   `* text=auto`, any uncommitted change), and the risk that remained was
   exposure of data and secrets, such as a file a filter would have
   encrypted committed in plain text.
-- Whether a reviewer may run the same list.
-- Whether the runner should report or refuse a run that changed `.git`.
+- Reviewers receive no new grants. The summary warns that Git metadata
+  was not examined.

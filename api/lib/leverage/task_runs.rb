@@ -18,6 +18,7 @@ module Leverage
   module TaskRuns
     # A run stores at most this many entries (FR-200).
     MAX_ENTRIES = 500
+    SUMMARY_PREFIX = "Ready to commit\n".freeze
     # The events that end a run for a limit or a sign-out.
     INTERRUPTIONS = { "credential.limit_reached" => "limit", "credential.signed_out" => "signed_out" }.freeze
     # The work a credential event may name besides a task: such a run is a
@@ -164,7 +165,7 @@ module Leverage
     # content. The runs stay, since they hold no content; their provider
     # thread ids are cleared, and a run that had entries says truncated:
     # what it recorded is no longer stored. The stored answers of earlier
-    # Record transcript calls lose the thread id too.
+    # Record transcript calls lose the thread id and ready to commit notes too.
     def delete_content(ctx, task)
       return unless recording?
 
@@ -175,7 +176,7 @@ module Leverage
       runs.where.not(provider_thread_id: nil).update_all(provider_thread_id: nil, updated_at: ctx.at)
       Command.where(workspace_id: task.workspace_id, command: "record_transcript", outcome: "completed")
         .where("result -> 'run' ->> 'task_id' = ?", task.id)
-        .update_all("result = jsonb_set(result, '{run,provider_thread_id}', 'null'::jsonb)")
+        .update_all("result = jsonb_set(result #- '{run,commit_summaries}', '{run,provider_thread_id}', 'null'::jsonb)")
     end
 
     # --- reads ------------------------------------------------------------
@@ -183,23 +184,27 @@ module Leverage
     # The task's runs in the contract's TaskRun shape, oldest first.
     #
     # audience - :seat or :owner, which transcript path each run carries.
-    def for_task(task, audience)
+    def for_task(task, audience, include_summaries: true)
       return [] unless recording?
 
       runs = TaskRun.where(workspace_id: task.workspace_id, task_id: task.id).order(:position).to_a
       counts = TaskRunEntry.where(task_run_id: runs.map(&:id)).group(:task_run_id).count
       last = runs.last&.position
-      runs.map { |run| shape(run, audience, entry_count: counts.fetch(run.id, 0), later: run.position != last) }
+      summaries = include_summaries ? commit_summaries(runs.map(&:id)) : {}
+      runs.map do |run|
+        shape(run, audience, entry_count: counts.fetch(run.id, 0), later: run.position != last, summaries: summaries[run.id])
+      end
     end
 
     # A builder's Previous runs (FR-201): every run of the task but the
-    # seat's current one, oldest first.
+    # seat's current one, oldest first. The briefing and claim receipt carry
+    # only transcript metadata. The holder reads the notes separately.
     def previous_for(task, seat, audience)
       return [] unless recording?
 
       key = current_key(task, seat)
       current = key && under_key(TaskRun.where(workspace_id: task.workspace_id, task_id: task.id), seat, key)
-      for_task(task, audience).reject { |run| run.fetch("id") == current&.id }
+      for_task(task, audience, include_summaries: false).reject { |run| run.fetch("id") == current&.id }
     end
 
     # The contract's TaskRunTranscript for one run of the task, or nil when
@@ -216,7 +221,7 @@ module Leverage
     # an end time, or a later run of the task exists) with no entry while
     # it still says recording is answered unavailable, not_recorded
     # (FR-203).
-    def shape(run, audience, entry_count: nil, later: nil)
+    def shape(run, audience, entry_count: nil, later: nil, summaries: commit_summaries([ run.id ])[run.id])
       count = entry_count || TaskRunEntry.where(task_run_id: run.id).count
       later = TaskRun.where(task_id: run.task_id).where("position > ?", run.position).exists? if later.nil?
       state = run.transcript_state
@@ -227,8 +232,53 @@ module Leverage
         "started_at" => time(run.started_at), "interruption" => run.interruption,
         "interruption_event_id" => run.interruption_event_id, "ended_at" => time(run.ended_at),
         "provider_thread_id" => run.provider_thread_id, "transcript_state" => state, "unavailable_reason" => reason,
+        **(summaries ? { "commit_summaries" => summaries } : {}),
         "entry_count" => count, "transcript_path" => path(run, audience) }
     end
+
+    # Export only the ready to commit notes, in run order, without any
+    # credential, provider thread or other transcript material.
+    def export_summaries(workspace_id, task_ids)
+      return {} unless recording? && BuildCommands.enabled?
+
+      runs = TaskRun.where(workspace_id: workspace_id, task_id: task_ids).order(:position).pluck(:id, :task_id)
+      notes = commit_summaries(runs.map(&:first))
+      runs.each_with_object({}) do |(id, task_id), grouped|
+        (grouped[task_id] ||= []).concat(notes[id]) if notes.key?(id)
+      end
+    end
+
+    # FR-218. A run can give evidence on more than one criterion or blocker.
+    # Read only candidate notes for the already authorized runs in one query.
+    def commit_summaries(ids)
+      return {} if ids.empty? || !BuildCommands.enabled?
+
+      notes = TaskRunEntry.where(task_run_id: ids, kind: "note", truncated: false)
+        .where("text LIKE ?", "#{SUMMARY_PREFIX}%").order(:position).pluck(:task_run_id, :text)
+      notes.each_with_object({}) do |(id, text), summaries|
+        (summaries[id] ||= []) << text if text.length <= 8000 && valid_summary?(text)
+      end
+    end
+
+    # A malformed note stays ordinary transcript text.
+    def valid_summary?(text)
+      data = JSON.parse(text.delete_prefix(SUMMARY_PREFIX))
+      return false unless data.is_a?(Hash) && data["message"].is_a?(String)
+      return false unless %w[added changed removed incomplete evidence].all? { |key| strings?(data[key]) }
+      return false unless data["notices"].nil? || strings?(data["notices"])
+
+      data["checks"].is_a?(Array) && data["checks"].all? do |check|
+        check.is_a?(Hash) && check["command"].is_a?(String) &&
+          (check["line"].nil? || check["line"].is_a?(String)) &&
+          (check["exit_status"].nil? || check["exit_status"].is_a?(Integer))
+      end
+    rescue JSON::ParserError
+      false
+    end
+
+    def strings?(values) = values.is_a?(Array) && values.all?(String)
+
+    private_class_method :commit_summaries, :valid_summary?, :strings?
 
     def path(run, audience)
       prefix = audience == :owner ? "/v1/owner/tasks" : "/v1/tasks"

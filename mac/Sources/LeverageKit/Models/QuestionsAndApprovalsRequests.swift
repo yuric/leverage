@@ -112,6 +112,18 @@ public struct EditBriefRequest: Encodable, Equatable, Sendable {
     }
 }
 
+public struct SetProjectBuildCommandsRequest: Encodable, Equatable, Sendable {
+    public let buildCommands: [String]
+
+    public init(buildCommands: [String]) {
+        self.buildCommands = buildCommands
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case buildCommands = "build_commands"
+    }
+}
+
 public struct ChangeBudgetRequest: Encodable, Equatable, Sendable {
     public let budget: Decimal?
 

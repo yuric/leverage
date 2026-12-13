@@ -210,11 +210,16 @@ struct BuilderFlow: Sendable {
             try await api.acknowledgeTaskBriefing(taskID: taskID, briefingHash: hash, key: $0)
         }), taskID: taskID) { return step }
 
-        if let tag = response.briefing.tags.first(where: { $0.tag.blocksWork }) {
+        let numbered = Prompts.builderCriteria(of: response.briefing.contract.criteria)
+        let blockers = response.briefing.tags.filter { $0.tag.blocksWork }
+        if response.briefing.buildCommandsEnabled {
+            let remaining = numbered.filter { $0.criterion.state != .passed }.count
+            await context.transcript(for: taskID).reserveSummaries(blockers.count + remaining)
+        }
+        if let tag = blockers.first {
             return try await unblock(tag, taskID: taskID, response: response, folder: folder)
         }
 
-        let numbered = Prompts.builderCriteria(of: response.briefing.contract.criteria)
         var handoffNote = Self.handoffNote
         if numbered.isEmpty {
             var questionID = briefing.briefing.builderQuestions["task"]
@@ -336,7 +341,9 @@ struct BuilderFlow: Sendable {
                 }), taskID: taskID) { return .step(step) }
                 announce = false
             }
-            switch try await context.runBuilderTool(taskID: taskID, prompt: prompt(response), folder: folder) {
+            switch try await context.runBuilderTool(
+                taskID: taskID, prompt: prompt(response), folder: folder,
+                checks: ProjectChecks(response.briefing, subject: criterion?.criterion.text)) {
             case .step(let step): return .step(step)
             case .tool(.answered(let answer)):
                 switch AnswerParser.builder(answer.text) {
@@ -417,6 +424,16 @@ extension FlowContext {
         case step(BuilderFlow.Step)
     }
 
+    private struct ChangedChecks: Error {}
+
+    private func currentChecks(_ checks: ProjectChecks, taskID: UUID) async throws -> Bool {
+        guard case .value(let current) = try await read("get_task_briefing", {
+            try await api.taskBriefing(taskID: taskID)
+        }) else { return false }
+        return current.briefing.buildCommandsEnabled && current.briefing.hash == checks.hash
+            && ProjectChecks.validated(current.briefing.buildCommands) == checks.commands
+    }
+
     private struct CostReportFailure: Error {
         let code: RefusalCode?
         let toolRecord: RunEvidence?
@@ -444,15 +461,17 @@ extension FlowContext {
     /// any, and the tool may read their folder (FR-201).
     func runBuilderTool(
         taskID: UUID, prompt: String, folder: URL, retryInPlace: Bool = true, subagents: Bool = true,
-        purpose: ToolPurpose = .build
+        purpose: ToolPurpose = .build, checks: ProjectChecks? = nil
     ) async throws -> BuilderRun {
         let toolInterruption = retryInPlace ? interruption : interruption.withoutInPlaceRetries
         let transcript = transcript(for: taskID)
         let previous = purpose == .inspect ? nil : await transcript.previousRunsMaterial(outsideOf: folder)
         let permission: SubagentPermission = subagentSwitch.isOn(taskID) ? (subagents ? .allowed : .notAllowed) : .asBefore
+        let grants = driver.supportsProjectChecks ? checks?.commands ?? [] : []
+        let instructions = checks == nil ? "" : ProjectChecks.instructions(grants)
         let request = SubagentPolicy.inviting(ToolRunRequest(
-            prompt: prompt + (previous?.section ?? ""), folder: folder, purpose: purpose,
-            readableFolders: previous?.readableFolders ?? [], subagents: permission), driver: driver)
+            prompt: instructions + prompt + (previous?.section ?? ""), folder: folder, purpose: purpose,
+            readableFolders: previous?.readableFolders ?? [], subagents: permission, buildCommands: grants), driver: driver)
         let subagentNote: String?
         if case .turnedOff(let way, let current) = driver.subagentDecision(for: request) {
             subagentNote = SubagentPolicy.note(way, current: current)
@@ -465,8 +484,28 @@ extension FlowContext {
                 await transcript.record(.prompt, request.prompt)
                 if let subagentNote { await transcript.record(.note, subagentNote) }
                 await transcript.flush()
+                if let checks, try await !currentChecks(checks, taskID: taskID) { throw ChangedChecks() }
+                let before = checks == nil ? nil : await BuildSnapshot.capture(folder)
+                if !request.buildCommands.isEmpty, !(await driver.verifyProjectTool()) {
+                    try Task.checkCancellation()
+                    return .failed(.couldNotStart("The tool version changed. Restart the seat."), nil)
+                }
+                // Refresh after all preparation, including a potentially slow CLI version probe.
+                try Task.checkCancellation()
+                if let checks, try await !currentChecks(checks, taskID: taskID) { throw ChangedChecks() }
                 let run = try await driver.execute(request)
-                await transcript.record(run: run, showing: driver.transcript(of: run))
+                let trace = driver.transcript(of: run)
+                await transcript.record(run: run, showing: trace)
+                if let checks, let before, case .answered(let answer) = run,
+                   case .evidence(let value) = AnswerParser.builder(answer.text, unblocking: checks.blocker),
+                   (try? await currentChecks(checks, taskID: taskID)) == true {
+                    let after = await BuildSnapshot.capture(folder)
+                    if let note = checks.note(taskID: taskID, changes: before.changes(to: after),
+                                              evidence: value, trace: trace, redaction: redaction),
+                       (try? await currentChecks(checks, taskID: taskID)) == true {
+                        await transcript.record(.note, note, closing: true)
+                    }
+                }
                 await transcript.flush()
                 try Task.checkCancellation()
                 // A token run that failed part way still reports what it paid
@@ -491,6 +530,8 @@ extension FlowContext {
                 return .step(.end(.paused))
             }
             return .tool(result)
+        } catch is ChangedChecks {
+            return .step(.restart(acknowledge: true))
         } catch let failure as CostReportFailure {
             // The cost command can race with the end of the task. A limit
             // or sign-out still stops the account even if cost was refused.

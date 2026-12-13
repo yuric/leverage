@@ -962,12 +962,43 @@ says that its work reference names no folder a tool may be run in. Other
 folders that hold secrets, such as `~/.ssh` or a tool's own settings
 folder under your home folder, are not refused.
 
-A build uses the tool's own command permissions. Leverage has no
-per-project command list today. Write access to the work folder does
-not imply access to Docker, the network or a worktree's Git directory.
-Run the project's checks and inspect and commit changes yourself if the
-tool cannot do so. See the [proposal for project
-commands](adr/0045-what-a-build-may-run.md).
+#### Project checks and commits
+
+The feature is off by default. To offer it, set
+`LEVERAGE_BUILD_COMMANDS_ENABLED=true` in the API server environment
+and restart the API. For a Compose install set it in `.env` and recreate
+the API container. The owner opens a project and enters one build
+command per line. Start with a trusted project and a command such as
+`make check` or `swift test`. Clearing the list removes the grants.
+Turning off the server setting hides the controls and retains the list.
+
+The project can change what its checks do. Only approve code you
+trust. The list grants commands to criterion and blocker builds. It
+does not revoke permissions the tool already has. A build can add
+arguments to a command. Check the reported invocation before relying
+on a result.
+
+- Claude Code 2.1.325 receives scoped Bash rules and sandbox settings.
+  The local probe refused an unlisted target and blocked a loopback
+  connection without retrying outside the sandbox.
+- Codex 0.169.0 runs in its workspace-write sandbox. It can run other
+  commands too. Its local probe also blocked the network request.
+- Other versions, Antigravity, Grok and opencode receive no project
+  grants. Assume they can run other commands and reach the network
+  with locally available credentials.
+
+A build that submits evidence leaves its changes in the work folder.
+Open the task's run to review the file list, tool-reported checks,
+evidence and suggested message. Missing exit codes are unknown. Review
+your own diff and Git configuration before staging. Ignored files and
+changes by other people can appear, and the walk skips Git metadata.
+An incomplete walk lists its limits. The runner never stages or
+commits. Copy the suggested message as plain text, review it and use
+your own Git client.
+
+Run `scripts/real_harness_facts.sh --project-checks` on the Mac to
+recheck both installed CLIs using temporary Git folders and local
+model replies. It needs no provider account.
 
 ## Where things live
 

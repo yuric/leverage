@@ -89,6 +89,11 @@ struct CodexTranslation: IsolatedHarnessTranslation {
                 }
             case "item.completed":
                 guard let item = event["item"] as? [String: Any] else { continue }
+                if item["type"] as? String == "command_execution", let raw = item["command"] as? String {
+                    // Codex reports the shell wrapper too. Strip only the exact simple form.
+                    let line = raw.wholeMatch(of: #/.*?/(?:zsh|bash|sh) -lc '([^']+)'/#).map { String($0.1) } ?? raw
+                    transcript.commands.append(.init(line: line, exitStatus: item["exit_code"] as? Int))
+                }
                 let entries = Self.entries(of: item)
                 answered = answered || entries.contains { $0.kind == .agent }
                 transcript.entries += entries

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import LeverageKit
 import Observation
@@ -10,6 +11,7 @@ struct RunRow: Identifiable, Equatable, Sendable {
     let ending: String
     /// The transcript's state in plain words; for an unavailable one, its reason.
     let transcriptText: String
+    let commitSummaries: [CommitSummaryDisplay]
 
     init(_ run: TaskRun) {
         self.run = run
@@ -19,6 +21,9 @@ struct RunRow: Identifiable, Equatable, Sendable {
         ])
         ending = Self.ending(run).text
         transcriptText = Self.transcriptWords(run)
+        commitSummaries = (run.commitSummaries ?? []).compactMap { note in
+            ReadyToCommit.parse(note).map(CommitSummaryDisplay.init)
+        }
     }
 
     static func providerName(_ id: String?) -> String {
@@ -45,6 +50,47 @@ struct RunRow: Identifiable, Equatable, Sendable {
             case .notRecorded, nil: RunTranscriptCopy.unavailableNotRecorded.text
             }
         }
+    }
+}
+
+/// Render the run record as plain text. Escape a literal backslash before
+/// escaping controls so two different path names do not look the same.
+struct CommitSummaryDisplay: Equatable, Sendable {
+    let files: String
+    let incomplete: String
+    let checks: String
+    let evidence: String
+    let message: String
+
+    init(_ summary: ReadyToCommit) {
+        let groups: [(RunTranscriptCopy, [String])] = [
+            (.added, summary.added), (.changed, summary.changed), (.removed, summary.removed),
+        ]
+        let paths = groups.flatMap { label, paths in
+            paths.map { label.text + "  " + Self.oneLine($0) }
+        }
+        files = paths.isEmpty ? RunTranscriptCopy.noFiles.text : paths.joined(separator: "\n")
+        incomplete = summary.incomplete.map(Self.oneLine).joined(separator: "\n")
+        checks = summary.checks.map { check in
+            let command = Self.oneLine(check.command)
+            guard let line = check.line else { return command + " · " + RunTranscriptCopy.notShown.text }
+            let result = check.exitStatus.map { RunTranscriptCopy.exitStatus.filled(["status": String($0)]) }
+                ?? RunTranscriptCopy.notShown.text
+            let actual = line == check.command ? command : command + " → " + Self.oneLine(line)
+            return actual + " · " + result
+        }.joined(separator: "\n")
+        evidence = summary.evidence.joined(separator: "\n")
+        message = summary.message.components(separatedBy: "\n").map(ReadyToCommit.escapingControls).joined(separator: "\n")
+    }
+
+    private static func oneLine(_ text: String) -> String {
+        ReadyToCommit.escapingControls(text.replacingOccurrences(of: "\\", with: "\\\\"))
+    }
+
+    @MainActor
+    @discardableResult
+    func copyMessage(to board: NSPasteboard = .general) -> Bool {
+        Pasteboard.copy(message, to: board)
     }
 }
 

@@ -671,7 +671,8 @@ CREATE TABLE public.projects (
     brief_version integer DEFAULT 0 NOT NULL,
     content_deleted_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    build_commands text[] DEFAULT '{}'::text[] NOT NULL
 );
 
 
@@ -3933,6 +3934,7 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261213120000'),
 ('20261210160000'),
 ('20261207150000'),
 ('20261207140000'),

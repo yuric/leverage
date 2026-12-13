@@ -371,6 +371,22 @@ struct TranscriptFlowTests {
         #expect(try harness.transcriptBatches().contains { $0.request.state == .truncated })
     }
 
+    @Test("Large tool output preserves room for both criteria's summaries")
+    func summaryLimit() async throws {
+        let api = FakeAgentAPI()
+        let recorder = TranscriptRecorder(taskID: taskID, api: api)
+        await recorder.reserveSummaries(2)
+        for index in 0..<600 { await recorder.record(.agent, "entry \(index)") }
+        await recorder.record(.note, "First", closing: true)
+        await recorder.record(.prompt, "Another")
+        await recorder.record(.note, "Second", closing: true)
+        await recorder.flush(state: .complete)
+        let requests = try api.calls.map { call in
+            try LeverageJSON.decoder().decode(RecordTranscriptRequest.self, from: JSONEncoder().encode(#require(call.body)))
+        }
+        #expect(requests.flatMap(\.entries).suffix(2).map(\.text) == ["First", "Second"])
+    }
+
     @Test("a run stores at most 500 entries, in batches of at most 50, and keeps the last place for its closing note")
     func entryLimit() async throws {
         let api = FakeAgentAPI()

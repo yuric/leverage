@@ -123,9 +123,9 @@ def doctored_prd_cases(prd, registry):
                       " Pass review, Fail review and Submit job result.", ""),
          ["refusals", "not_eligible", "command scopes"]),
         ("the owner-refusal sentence lost",
-         replace_once(prd, " `credential_in_use` and `duplicate_name` are owner refusals"
+         replace_once(prd, " `credential_in_use`, `duplicate_name` and `invalid_build_commands` are owner refusals"
                       " and apply to owner commands only.", ""),
-         ["refusals", "`credential_in_use`", "owner"]),
+         ["refusals", "`credential_in_use`", "`duplicate_name`", "`invalid_build_commands`", "owner"]),
         ("a check result removed",
          replace_once(prd, "`applied` (policy rules, with the effect), `error` or",
                       "`applied` (policy rules, with the effect) or"),

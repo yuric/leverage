@@ -19,7 +19,9 @@ extension BuilderFlow {
             else { return .restart(acknowledge: true) }
             let prompt = Prompts.unblock(live, briefing: current.briefing)
             let action: HolderTagAction
-            switch try await context.runBuilderTool(taskID: taskID, prompt: prompt, folder: folder) {
+            switch try await context.runBuilderTool(
+                taskID: taskID, prompt: prompt, folder: folder,
+                checks: ProjectChecks(current.briefing, subject: live.tag.statement ?? "Resolve blocker", blocker: true)) {
             case .step(let step): return step
             case .tool(.accountStopped(let report)): return .end(.accountStopped(report))
             case .tool(.failed):

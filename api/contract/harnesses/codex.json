@@ -16,6 +16,12 @@
   "best_effort_isolation": true,
   "reply_restricts_tools": true,
   "has_image_tool": true,
+  "build_commands": {
+    "rendering": "workspace_write",
+    "limited_to_list": false,
+    "network_blocked": true,
+    "tool_version": "0.169.0"
+  },
   "subagent_usage_read": {
     "value": "unknown",
     "tool_version": null
@@ -88,9 +94,9 @@
       "note": "Nothing gates it today: every login's tool is given builds and approved actions."
     },
     "can_run_commands": {
-      "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/mac/Sources/LeverageRunner/ToolDriver.swift#L4-L12",
-      "evidence": "unverified",
-      "note": "Nothing gates it today: every login's tool is given builds, whose briefing asks for checks to be run."
+      "source": "https://developers.openai.com/codex/security/",
+      "evidence": "probe",
+      "note": "2026-12-13, version 0.169.0. scripts/real_harness_facts.sh --project-checks exercised make check against a local model fixture in a linked worktree. The sandbox blocked a loopback connection. The workspace-write sandbox runs commands beyond the project list."
     },
     "tool.name": {
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L302",
@@ -147,6 +153,11 @@
       "source": "https://github.com/yuric/leverage/blob/14bd5254ff27792259338b0a86a08645eda2cff1/docs/IMPLEMENTATION.md?plain=1#L2526-L2538",
       "evidence": "probe",
       "note": "One real run on 2026-12-03, with the runner's flags, wrote a PNG in the work folder (one prompt; IMPLEMENTATION.md question 36)."
+    },
+    "build_commands": {
+      "source": "https://developers.openai.com/codex/security/",
+      "evidence": "probe",
+      "note": "2026-12-13, version 0.169.0. scripts/real_harness_facts.sh --project-checks exercised make check against a local model fixture in a linked worktree. The sandbox blocked a loopback connection. The workspace-write sandbox runs commands beyond the project list."
     },
     "subagent_usage_read": {
       "source": "https://github.com/yuric/leverage/blob/03a44b9842c612d0cdec274416d70b33faf6a2f5/mac/Sources/LeverageRunner/Harnesses/Codex/CodexTranslation.swift#L56-L57",
