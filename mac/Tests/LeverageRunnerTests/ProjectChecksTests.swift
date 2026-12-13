@@ -75,7 +75,7 @@ struct ProjectChecksTests {
     }
 
     private func run(_ harness: Harness, driver: any ToolDriver, folder: URL,
-                     enabled: Bool, commands: [String], revoke: Bool = false, two: Bool = false, attempts: Counter? = nil) async throws -> [TranscriptEntry] {
+                     enabled: Bool, commands: [String], revoke: Bool = false, two: Bool = false, attempts: Counter? = nil, revokeMarker: URL? = nil) async throws -> [TranscriptEntry] {
         let id = UUID()
         let criterion = Fixture.criterion(id, 1, "Check the page.")
         let briefing = Briefing(
@@ -91,7 +91,8 @@ struct ProjectChecksTests {
         harness.api.script { $0.claimNextTask = { _ in .completed(claim, key: "k", command: .claim) } }
         harness.api.script {
             $0.taskBriefing = { _ in
-                let current = (revoke || (attempts?.value ?? 0) > 0) ? Briefing(hash: "disabled", versions: briefing.versions,
+                let probed = revokeMarker.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+                let current = (revoke || probed || (attempts?.value ?? 0) > 0) ? Briefing(hash: "disabled", versions: briefing.versions,
                     roleFile: "Builder", contract: briefing.contract) : briefing
                 return BriefingResponse(briefing: current, workReference: folder.path)
             }
@@ -136,6 +137,37 @@ struct ProjectChecksTests {
         let entries = try await run(harness, driver: driver, folder: harness.existingWork,
                                     enabled: true, commands: ["make check"], revoke: true)
         #expect(entries.allSatisfy { ReadyToCommit.parse($0.text) == nil })
+        #expect(harness.calls(.submitTask).count == 1)
+    }
+
+    @Test func revokeDuringVersionProbe() async throws {
+        let harness = try Harness()
+        let setup = try DriverTests.Setup()
+        let work = harness.existingWork
+        let path = setup.folder.path("probe")
+        let marker = work.appendingPathComponent("probed")
+        let script = """
+        #!/bin/sh
+        if [ "$1" = "--version" ]; then
+            touch "\(marker.path)"
+            echo '2.1.325 (Claude Code)'
+        else
+            for arg in "$@"; do
+                if [ "$arg" = "--allowedTools" ]; then touch stale; fi
+            done
+            echo '{"type":"result","is_error":false,"result":"LEVERAGE-EVIDENCE: page.txt"}'
+        fi
+        """
+        try Data(script.utf8).write(to: path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path.path)
+        var env = setup.environment(DriverTests.cases[0])
+        env[EnvironmentKeys.toolPath] = path.path
+        env[EnvironmentKeys.toolVersion] = "2.1.325 (Claude Code)"
+        let driver = try RunDrivers.driver(for: RunConfiguration(environment: env))
+        _ = try await run(harness, driver: driver, folder: work, enabled: true, commands: ["make check"],
+                          revokeMarker: marker)
+        #expect(FileManager.default.fileExists(atPath: marker.path))
+        #expect(!FileManager.default.fileExists(atPath: work.appendingPathComponent("stale").path))
         #expect(harness.calls(.submitTask).count == 1)
     }
 

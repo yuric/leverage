@@ -131,7 +131,7 @@ actor TranscriptRecorder {
     private var closingSlots = 1
 
     func reserveSummaries(_ count: Int) {
-        closingSlots = max(1, count)
+        closingSlots = max(1, count + 1) // plus the final interruption, if any
     }
     private var pending: [TranscriptEntry] = []
     private var unsent: [(key: IdempotencyKey, request: RecordTranscriptRequest)] = []

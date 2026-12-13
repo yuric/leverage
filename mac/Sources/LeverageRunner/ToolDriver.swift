@@ -125,6 +125,7 @@ struct ToolRunRequest: Equatable, Sendable {
 /// throws.
 protocol ToolDriver: Sendable {
     var supportsProjectChecks: Bool { get }
+    func verifyProjectTool() async -> Bool
     func execute(_ request: ToolRunRequest) async throws -> ToolRun
     /// What `run`, one of this driver's runs, paid for (FR-077): an answer's
     /// tokens and spend, a run stopped at its ceiling's, and for a run on an
@@ -165,6 +166,7 @@ extension ToolRun {
 
 extension ToolDriver {
     var supportsProjectChecks: Bool { false }
+    func verifyProjectTool() async -> Bool { false }
     func spent(by run: ToolRun) -> RunSpent { run.reported }
 
     func subagentDecision(for request: ToolRunRequest) -> SubagentDecision { .asTheToolHasThem }
@@ -218,6 +220,15 @@ struct ProcessToolDriver: ToolDriver {
         ProjectChecks.verified(run.harness, run.toolVersion)
     }
 
+    // A long-lived seat can outlast an update of the CLI at its configured path.
+    func verifyProjectTool() async -> Bool {
+        guard supportsProjectChecks, let probe = try? await Subprocess.run(SubprocessRequest(
+            executable: tool.toolPath, arguments: ["--version"], environment: tool.toolEnvironment,
+            timeLimit: .seconds(5), gracePeriod: .seconds(1))), probe.succeeded else { return false }
+        return ProjectChecks.verified(run.harness, String(decoding: probe.standardOutput, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     /// The most bytes of prompt a tool run is started with, whatever it is
     /// for. A tool gets the prompt as one argument, and the Mac refuses to
     /// start a program whose arguments and environment pass `ARG_MAX`
@@ -241,17 +252,6 @@ struct ProcessToolDriver: ToolDriver {
     fileprivate func execute(_ request: ToolRunRequest, isolated: (any IsolatedHarnessTranslation)?) async throws
         -> ToolRun {
         try Task.checkCancellation()
-        if !request.buildCommands.isEmpty {
-            // A long-lived seat can outlast an update of the CLI at its configured path.
-            guard supportsProjectChecks, let probe = try? await Subprocess.run(SubprocessRequest(
-                executable: tool.toolPath, arguments: ["--version"], environment: tool.toolEnvironment,
-                timeLimit: .seconds(5), gracePeriod: .seconds(1))), probe.succeeded,
-                ProjectChecks.verified(run.harness, String(decoding: probe.standardOutput, as: UTF8.self)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)) else {
-                return .failed(.couldNotStart("The tool version changed. Restart the seat."), nil)
-            }
-            try Task.checkCancellation()
-        }
         let prompt = request.prompt
         // Refused here, with a reason that names the sizes, where the Mac
         // would only answer `E2BIG`. A build, a review and an outward
@@ -483,6 +483,7 @@ struct IsolatedProcessToolDriver: IsolatedToolDriver {
     }
 
     var supportsProjectChecks: Bool { process.supportsProjectChecks }
+    func verifyProjectTool() async -> Bool { await process.verifyProjectTool() }
     func spent(by run: ToolRun) -> RunSpent { process.spent(by: run) }
     func transcript(of run: ToolRun) -> HarnessTranscript? { process.transcript(of: run) }
     func subagentDecision(for request: ToolRunRequest) -> SubagentDecision { process.subagentDecision(for: request) }

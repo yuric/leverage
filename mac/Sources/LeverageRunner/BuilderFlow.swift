@@ -210,14 +210,16 @@ struct BuilderFlow: Sendable {
             try await api.acknowledgeTaskBriefing(taskID: taskID, briefingHash: hash, key: $0)
         }), taskID: taskID) { return step }
 
-        if let tag = response.briefing.tags.first(where: { $0.tag.blocksWork }) {
+        let numbered = Prompts.builderCriteria(of: response.briefing.contract.criteria)
+        let blockers = response.briefing.tags.filter { $0.tag.blocksWork }
+        if response.briefing.buildCommandsEnabled {
+            let remaining = numbered.filter { $0.criterion.state != .passed }.count
+            await context.transcript(for: taskID).reserveSummaries(blockers.count + remaining)
+        }
+        if let tag = blockers.first {
             return try await unblock(tag, taskID: taskID, response: response, folder: folder)
         }
 
-        let numbered = Prompts.builderCriteria(of: response.briefing.contract.criteria)
-        if response.briefing.buildCommandsEnabled {
-            await context.transcript(for: taskID).reserveSummaries(numbered.filter { $0.criterion.state != .passed }.count)
-        }
         var handoffNote = Self.handoffNote
         if numbered.isEmpty {
             var questionID = briefing.briefing.builderQuestions["task"]
@@ -484,6 +486,11 @@ extension FlowContext {
                 await transcript.flush()
                 if let checks, try await !currentChecks(checks, taskID: taskID) { throw ChangedChecks() }
                 let before = checks == nil ? nil : await BuildSnapshot.capture(folder)
+                if !request.buildCommands.isEmpty, !(await driver.verifyProjectTool()) {
+                    try Task.checkCancellation()
+                    return .failed(.couldNotStart("The tool version changed. Restart the seat."), nil)
+                }
+                // Refresh after all preparation, including a potentially slow CLI version probe.
                 try Task.checkCancellation()
                 if let checks, try await !currentChecks(checks, taskID: taskID) { throw ChangedChecks() }
                 let run = try await driver.execute(request)
