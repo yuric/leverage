@@ -8,10 +8,15 @@ class StateTableProjectsTest < ActiveSupport::TestCase
   include JobsSupport
 
   COMMANDS = %w[report_cost change_task_priority change_task_project change_task_cap
-                change_budget pause_project resume_project create_project edit_brief
+                set_project_build_commands change_budget pause_project resume_project create_project edit_brief
                 install_imaginarium_project].freeze
 
-  setup { use_scenario }
+  setup do
+    use_scenario
+    @saved = ENV[Leverage::BuildCommands::SWITCH]
+  end
+
+  teardown { ENV[Leverage::BuildCommands::SWITCH] = @saved }
 
   StateTableCases.define(self, COMMANDS) do |kase|
     task, caller, params = prepare(kase)
@@ -50,6 +55,9 @@ class StateTableProjectsTest < ActiveSupport::TestCase
       [ nil, nil, { "id" => scenario.task.id, "project_id" => scenario.project.id } ]
     when "change_task_cap"
       [ nil, nil, { "id" => scenario.task.id, "budget_cap" => 12 } ]
+    when "set_project_build_commands"
+      ENV[Leverage::BuildCommands::SWITCH] = "true"
+      [ nil, nil, { "id" => scenario.project.id, "build_commands" => [ "swift test" ] } ]
     when "change_budget"
       [ nil, nil, { "id" => scenario.project(budget: 5).id, "budget" => 12 } ]
     when "pause_project"

@@ -31,6 +31,22 @@ struct TaskPageRunsTests {
         #expect(decoded.runs.map(\.position) == [1, 2])
     }
 
+    @Test("Run summaries round-trip in transcript order and are absent when empty")
+    func runNotes() throws {
+        let notes = ["Ready to commit\n{\"message\":\"Z\"}", "Ready to commit\n{\"message\":\"A\"}"]
+        let data = try LeverageJSON.encoder().encode(run())
+        var fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(fields["commit_summaries"] == nil)
+        for values in [notes, []] {
+            fields["commit_summaries"] = values
+            let decoded = try LeverageJSON.decoder().decode(TaskRun.self, from: JSONSerialization.data(withJSONObject: fields))
+            #expect(decoded.commitSummaries == values)
+            let encoded = try LeverageJSON.encoder().encode(decoded)
+            let object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+            #expect(object["commit_summaries"] as? [String] == (values.isEmpty ? nil : values))
+        }
+    }
+
     @Test("a page from a server without the runs key has none")
     func withoutRuns() throws {
         let page = TaskPage(

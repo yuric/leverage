@@ -45,6 +45,38 @@ class WorkspaceExportTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "the owner alone sets the build commands that are retained in the export" do
+    saved = ENV[Leverage::BuildCommands::SWITCH]
+    ENV[Leverage::BuildCommands::SWITCH] = nil
+    ids = { "id" => @project.id }
+    operation = "set_project_build_commands"
+    body = { "build_commands" => [ "swift test", "make check" ] }
+    call(operation, token: @owner_token, ids: ids, key: new_key, body: body)
+    assert_response :conflict
+    assert_response_matches_contract
+    assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
+    ENV[Leverage::BuildCommands::SWITCH] = "true"
+    call(operation, token: @scenario.token_for(@builder), ids: ids, key: new_key, body: body)
+    assert_response :unauthorized
+    call(operation, token: @owner_token, ids: ids, key: new_key, body: { "build_commands" => [ "make", "git push" ] })
+    assert_response :conflict
+    assert_response_matches_contract
+    assert_equal "invalid_build_commands", response.parsed_body.dig("refusal", "code")
+    call(operation, token: @owner_token, ids: ids, key: new_key, body: body)
+    assert_response :ok
+    assert_response_matches_contract
+    call("list_projects", token: @owner_token)
+    assert_response_matches_contract
+    assert_equal body.fetch("build_commands"), response.parsed_body.fetch("projects").sole.fetch("build_commands")
+    ENV[Leverage::BuildCommands::SWITCH] = nil
+    call("list_projects", token: @owner_token)
+    assert_response_matches_contract
+    refute response.parsed_body.fetch("projects").sole.key?("build_commands")
+    assert_equal body.fetch("build_commands"), read_export.fetch("projects").sole.fetch("build_commands")
+  ensure
+    ENV[Leverage::BuildCommands::SWITCH] = saved
+  end
+
   test "the export holds the readable projects, task descriptions and results" do
     export = read_export
 

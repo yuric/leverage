@@ -154,6 +154,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     "edit_brief" => :edit_brief,
     "pause_project" => :pause_project,
     "resume_project" => :resume_project,
+    "set_project_build_commands" => :set_project_build_commands,
     "change_budget" => :change_budget,
     "delete_project_content" => :delete_project_content,
     "change_task_priority" => :change_task_priority,
@@ -211,9 +212,11 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
 
   setup do
     @scenario = Scenario.new
+    @build_switch = ENV[Leverage::BuildCommands::SWITCH]
   end
 
   teardown do
+    ENV[Leverage::BuildCommands::SWITCH] = @build_switch
     Leverage::DeployReceipts.keys = nil
     ENV["LEVERAGE_RENAMES_ENABLED"] = nil
     ENV.delete(Leverage::AgentManagement::SWITCH)
@@ -324,6 +327,36 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     assert_equal "unauthenticated", response.parsed_body.dig("error", "code")
     assert_response_matches_contract
     assert_equal before, counts
+  end
+
+  test "an earlier claim never grants commands that are now disabled or removed" do
+    ENV[Leverage::BuildCommands::SWITCH] = "true"
+    project = @scenario.project
+    project.update!(build_commands: [ "make test" ])
+    @scenario.task(state: "ready", project: project)
+    seat = token(builder_seat)
+    key = new_key("build-commands")
+    claim = lambda do
+      call("claim_next_task", token: seat, key: key)
+      assert_response :ok
+      assert_response_matches_contract
+      response.parsed_body.dig("result", "briefing")
+    end
+    saved = claim.call
+    assert_equal [ "make test" ], saved.fetch("build_commands")
+    assert_equal saved, claim.call
+    refute_includes Command.find_by!(key: key).result.to_json, "make test"
+    ENV[Leverage::BuildCommands::SWITCH] = nil
+    assert_equal [ false, [] ], claim.call.values_at("build_commands_enabled", "build_commands")
+    ENV[Leverage::BuildCommands::SWITCH] = "true"
+    project.update!(build_commands: [ "swift test" ])
+    assert_empty claim.call.fetch("build_commands")
+
+    # A receipt stored before FR-216 still decodes and grants nothing.
+    row = Command.find_by!(key: key)
+    old = row.result.fetch("briefing").except("build_commands", "build_commands_enabled")
+    row.update!(result: row.result.merge("briefing" => old))
+    assert_equal [ false, [] ], claim.call.values_at("build_commands_enabled", "build_commands")
   end
 
   test "a refused command stores its outcome: a repeat answers the same refusal and writes nothing" do
@@ -1170,6 +1203,11 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     project = @scenario.project
     engine("pause_project", @scenario.owner, { "id" => project.id }, caller_kind: "owner")
     owner_call(ids: { "id" => project.id })
+  end
+
+  def set_project_build_commands
+    ENV[Leverage::BuildCommands::SWITCH] = "true"
+    owner_call(ids: { "id" => @scenario.project.id }, body: { "build_commands" => [ "swift test" ] })
   end
 
   def change_budget = owner_call(ids: { "id" => @scenario.project.id }, body: { "budget" => 50 })

@@ -325,6 +325,46 @@ class RunTranscriptsTest < ActionDispatch::IntegrationTest
     assert_equal [ "truncated", 500 ], [ run.reload.transcript_state, TaskRunEntry.where(task_run_id: run.id).count ]
   end
 
+  test "ready to commit keeps every valid note in transcript order and follows transcript access and deletion" do
+    previous = ENV["LEVERAGE_BUILD_COMMANDS_ENABLED"]
+    ENV["LEVERAGE_BUILD_COMMANDS_ENABLED"] = "true"
+    login = add_account("Main login", "claude")
+    _seat, token = connect_builder(login)
+    task = claim_task(token, login, "Review the transcript")
+    summary = "Ready to commit\n" + JSON.generate(added: [ "a\nfile" ], changed: [], removed: [],
+      incomplete: [], message: "Review the transcript", checks: [], evidence: [ "Passed" ])
+    record(token, task, [ entry("agent", 0).merge("text" => summary),
+      entry("note", 1).merge("text" => "Ready to commit\n[]"),
+      entry("note", 2).merge("text" => summary, "truncated" => true) ])
+    refute runs(token, task).sole.key?("commit_summaries")
+    key = new_key("summary")
+    earlier = summary.sub("Passed", "Earlier")
+    expected = [ earlier, summary ]
+    body = { "entries" => [ entry("note", 4).merge("text" => summary),
+      entry("note", 3).merge("text" => earlier), entry("note", 5).merge("text" => "Ready to commit\n{"),
+      entry("note", 6).merge("text" => "Ready to commit\n{}"),
+      entry("note", 7).merge("text" => summary.sub('"checks":[]', '"checks":[{"command":"make","exit_status":"zero"}]')) ] }
+    saved = complete("record_transcript", token: token, key: key, ids: id_path(task), body: body).fetch("run")
+    assert_equal expected, saved.fetch("commit_summaries")
+    assert_equal expected, task_page(task).fetch("runs").sole.fetch("commit_summaries")
+    assert_equal expected, transcript(token, task, saved.fetch("id")).dig("run", "commit_summaries")
+    assert_equal expected, owner_transcript(task, saved.fetch("id")).dig("run", "commit_summaries")
+    assert_equal expected, runs(token, task).sole.fetch("commit_summaries")
+    next_builder = @scenario.seat(role: "builder")
+    previous_run = Leverage::Briefing.for(Task.find(task), next_builder).fetch("previous_runs").sole
+    refute previous_run.key?("commit_summaries"), "Previous runs only links to the transcript"
+    export = read("get_workspace_export", @owner, {})
+    assert_equal expected, export.fetch("tasks").sole.fetch("commit_summaries")
+    complete("cancel_task", ids: id_path(task))
+    complete("delete_task_content", ids: id_path(task))
+    refute task_page(task).fetch("runs").sole.key?("commit_summaries")
+    replay = complete("record_transcript", token: token, key: key, ids: id_path(task), body: body)
+    refute replay.fetch("run").key?("commit_summaries")
+    assert_empty read("get_workspace_export", @owner, {}).fetch("tasks")
+  ensure
+    ENV["LEVERAGE_BUILD_COMMANDS_ENABLED"] = previous
+  end
+
   test "deleting a task's content removes its transcripts and keeps its runs" do
     login = add_account("Main login", "claude")
     _seat, token = connect_builder(login)

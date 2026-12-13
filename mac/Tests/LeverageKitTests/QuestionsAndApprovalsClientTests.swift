@@ -68,6 +68,10 @@ struct QuestionsAndApprovalsClientTests {
             _ = try await $0.editBrief(projectID: taskID, EditBriefRequest(entries: [BriefEntryInput(kind: .rule, text: "example")]),
                 key: key)
         },
+        .owner("set_project_build_commands") {
+            _ = try await $0.setProjectBuildCommands(
+                projectID: taskID, SetProjectBuildCommandsRequest(buildCommands: ["swift test", "npm run lint"]), key: key)
+        },
         .owner("pause_project") { _ = try await $0.pauseProject(projectID: taskID, key: key) },
         .owner("resume_project") { _ = try await $0.resumeProject(projectID: taskID, key: key) },
         .owner("delete_project_content") { _ = try await $0.deleteProjectContent(projectID: taskID, key: key) },

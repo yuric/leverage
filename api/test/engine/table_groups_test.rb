@@ -57,7 +57,7 @@ class TableGroupsTest < ActiveSupport::TestCase
     "FINISHING" => %w[request_action grant_action_lease approve_action stop_action start_action report_action_done
                       waive_action mark_action_done offer_task_again return_for_rework overturn_approval],
     "QUESTIONS" => %w[ask_question request_access answer_question overturn_answer grant_access save_access_response mark_access_response_read],
-    "PROJECTS" => %w[report_cost create_project edit_brief pause_project resume_project change_budget
+    "PROJECTS" => %w[report_cost create_project edit_brief pause_project resume_project set_project_build_commands change_budget
                      change_task_priority change_task_project change_task_cap install_imaginarium_project],
     "WORKSPACE" => %w[add_inbox_note delete_content change_workspace_settings]
   }.freeze
@@ -77,7 +77,7 @@ class TableGroupsTest < ActiveSupport::TestCase
   VIEW_COMMANDS = %w[create_label change_label remove_label set_task_labels save_view remove_view install_default_views].freeze
 
   test "the Questions and approvals commands are served in their groups" do
-    assert_equal 157, Table::COMMANDS.size
+    assert_equal 158, Table::COMMANDS.size
     assert_equal registry.fetch("commands").sort, Table::COMMANDS.sort
     assert_equal MILESTONE_5_TIMERS, Table::TIMERS.drop(11).first(2)
     MILESTONE_5.each do |group, commands|
@@ -147,11 +147,11 @@ class TableGroupsTest < ActiveSupport::TestCase
     end
   end
 
-  test "the table names 157 distinct served commands with registry rows" do
+  test "the table names 158 distinct served commands with registry rows" do
     with_rows = Leverage::Contract.state_machine.fetch("groups").flat_map { |group| group.fetch("rows") }
       .map { |row| row.fetch("command") }
 
-    assert_equal 157, Table::COMMANDS.size
+    assert_equal 158, Table::COMMANDS.size
     assert_equal Table::COMMANDS.uniq, Table::COMMANDS
     Table::COMMANDS.each do |command|
       assert_includes registry.fetch("commands"), command

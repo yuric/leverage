@@ -87,6 +87,8 @@ class OwnerCallsTest < ActionDispatch::IntegrationTest
         body: { "entries" => [ { "kind" => "decision", "text" => "Use the sample." } ] } },
       { op: "pause_project", path: "#{project}/pause", ids: project_ids },
       { op: "resume_project", path: "#{project}/resume", ids: project_ids },
+      { op: "set_project_build_commands", path: "#{project}/build-commands", ids: project_ids,
+        body: { "build_commands" => [ "swift test", "npm run lint" ] } },
       { op: "change_budget", path: "#{project}/budget", ids: project_ids, body: { "budget" => nil } },
       { op: "delete_project_content", command: "delete_content", path: "#{project}/delete-content",
         ids: { "project_id" => @project_id } },

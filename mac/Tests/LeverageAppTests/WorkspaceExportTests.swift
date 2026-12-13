@@ -15,7 +15,8 @@ struct WorkspaceExportTests {
             ExportProject(
                 id: "00000000-0000-4000-8000-000000000901", name: "Made-up garden project", goal: "Grow made-up beans.",
                 imaginarium: false, createdAt: "2026-01-01T00:00:00Z",
-                brief: [ExportBriefEntry(kind: "rule", text: "Keep the made-up pages plain.")])
+                brief: [ExportBriefEntry(kind: "rule", text: "Keep the made-up pages plain.")],
+                buildCommands: ["swift test", "npm run lint"])
         ],
         tasks: [
             ExportTask(
@@ -98,6 +99,34 @@ struct WorkspaceExportTests {
         #expect(tasks[1]["work_reference"] is NSNull)
         let text = try #require(String(data: data, encoding: .utf8))
         #expect(text.contains("\"work_reference\" : \"~/work/made-up\""))
+    }
+
+    @Test("Run summaries survive JSON export and cannot add Markdown through file names or evidence")
+    func commitSummaries() throws {
+        let summary = ReadyToCommit(
+            added: ["bad\n# heading", "![untrusted](file)"], changed: [], removed: [], incomplete: ["Stopped early"],
+            checks: [.init(command: "pytest", line: nil, exitStatus: nil)],
+            evidence: ["A claim\n```\n# injected"], message: "Suggested\n\nTask")
+        let note = try #require(summary.note())
+        var fields = try #require(JSONSerialization.jsonObject(with: WorkspaceExportWriter.jsonData(Self.sample))
+            as? [String: Any])
+        var tasks = try #require(fields["tasks"] as? [[String: Any]])
+        tasks[0]["commit_summaries"] = [note]
+        fields["tasks"] = tasks
+        let export = try LeverageJSON.decoder().decode(WorkspaceExport.self, from: JSONSerialization.data(withJSONObject: fields))
+        let data = try WorkspaceExportWriter.jsonData(export)
+        let encoded = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let written = try #require(encoded["tasks"] as? [[String: Any]])
+        #expect(written[0]["commit_summaries"] as? [String] == [note])
+        #expect(written[1]["commit_summaries"] == nil)
+        let markdown = WorkspaceExportMarkdown.render(export)
+        #expect(markdown.contains(#"bad\u000A# heading"#))
+        #expect(markdown.contains("\n    Added  ![untrusted](file)"))
+        #expect(markdown.contains("\n    # injected"))
+        #expect(markdown.contains("Stopped early"))
+        #expect(markdown.contains("pytest · not shown"))
+        #expect(markdown.contains("Suggested"))
+        #expect(!markdown.contains("\n# injected"))
     }
 
     @Test func aLegacyVersionOneExportKeepsItsOriginalShape() throws {
@@ -281,6 +310,7 @@ struct WorkspaceExportTests {
             "Dig a made-up trench.", "State: In review", "- [x] The made-up trench is dug.", "Trench measured.",
             "Post a made-up photo.", "Which made-up bean?", "Runner beans.", "Mind the made-up frost.",
             "Trench is ready for the made-up review.", "Looks right.", "Task created", "Loose made-up errand",
+            "Build commands", "swift test", "npm run lint",
             "Tasks with no project", ExportCopy.keepPrivate.text, ExportCopy.leftOutProjects.text + ": 1",
             ExportCopy.leftOutTasks.text + ": 2", "2026-11-30T14:05:00Z",
         ] {

@@ -225,6 +225,7 @@ module ExpectedSchema
         "spent" => money(null: false, default: "0.0"),
         "paused" => bool("false"),
         "brief_version" => int(default: "0"),
+        "build_commands" => col("text[]", default: "'{}'::text[]"),
         "content_deleted_at" => time
       ).merge(STAMPS),
       indexes: [ idx("workspace_id") ],
