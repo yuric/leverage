@@ -79,8 +79,8 @@ reference or an evidence link, and it has no hook at the start of an action.
    switch off, neither the origin nor the exclusion applies.
 6. **Conditions are advisory.** A condition is text the server stores and
    shows but never evaluates. The builder checks it just before Start
-   action and sends evidence, which Start action requires and
-   `action.started` records; the owner sees it, marked as the builder's
+   action and sends evidence. Start action stores it on the action as
+   `start_evidence`. The owner sees it, marked as the builder's
    own report. A merge that must wait for CI relies on the code host's
    branch protection. The approval item says, in fixed words, that
    Leverage does not check the condition and that the builder's evidence
@@ -116,8 +116,8 @@ reference or an evidence link, and it has no hook at the start of an action.
   action of the task in Complete or Edit contract; an agent's Add task
   that sends an `id` is refused `invalid`), `CreateTaskRequest` (an
   `actions` field), the
-  `start_action` request (evidence) and the `action.started` payload
-  change, with the generated Swift copy. The planner's draft result
+  `start_action` request (evidence) and the action read change.
+  The `action.started` event carries no evidence text. The planner's draft result
   sends each action's id and condition, and the recommendation job skips
   agent-added approvals as it skips deploy approvals.
 - The owner approves each agent-added action, one click per action; the

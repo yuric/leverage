@@ -44,11 +44,13 @@ public struct CreateTaskRequest: Encodable, Equatable, Sendable {
     /// request only while that attempt is open (FR-128).
     public let attemptID: UUID?
     public let labelNames: [String]?
+    /// Publish or Send actions when the seat may add them (FR-211).
+    public let actions: [ActionInput]?
 
     public init(
         title: String, details: String? = nil, criteria: [CriterionInput],
         projectID: UUID? = nil, priority: Priority? = nil, workReference: String? = nil, mentionID: UUID? = nil,
-        attemptID: UUID? = nil, labelNames: [String]? = nil
+        attemptID: UUID? = nil, labelNames: [String]? = nil, actions: [ActionInput]? = nil
     ) {
         self.title = title
         self.details = details
@@ -59,11 +61,12 @@ public struct CreateTaskRequest: Encodable, Equatable, Sendable {
         self.mentionID = mentionID
         self.attemptID = attemptID
         self.labelNames = labelNames
+        self.actions = actions
     }
 
     enum CodingKeys: String, CodingKey {
         case labelNames = "label_names"
-        case tags, title, details, criteria, priority
+        case tags, title, details, criteria, priority, actions
         case projectID = "project_id"
         case workReference = "work_reference"
         case mentionID = "mention_id"
@@ -82,6 +85,16 @@ public struct CreateTaskRequest: Encodable, Equatable, Sendable {
         try container.encodeIfPresent(mentionID?.contractString, forKey: .mentionID)
         try container.encodeIfPresent(attemptID?.contractString, forKey: .attemptID)
         try container.encodeIfPresent(labelNames, forKey: .labelNames)
+        try container.encodeIfPresent(actions, forKey: .actions)
+    }
+}
+
+/// `StartActionRequest` for an action with a condition (FR-212).
+public struct StartActionRequest: Encodable, Equatable, Sendable {
+    public let evidence: OutwardAction.StartEvidence
+
+    public init(evidence: OutwardAction.StartEvidence) {
+        self.evidence = evidence
     }
 }
 

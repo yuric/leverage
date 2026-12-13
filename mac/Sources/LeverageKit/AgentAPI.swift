@@ -111,6 +111,9 @@ public protocol AgentAPI: Sendable {
     func reportCost(taskID: UUID, _ request: ReportCostRequest, key: IdempotencyKey) async throws -> PlainOutcome
     /// `start_action`.
     func startAction(taskID: UUID, actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    /// `start_action` with the builder's evidence of a condition (FR-212).
+    func startAction(taskID: UUID, actionID: UUID, evidence: OutwardAction.StartEvidence, key: IdempotencyKey)
+        async throws -> PlainOutcome
     /// `report_action_done`.
     func reportActionDone(taskID: UUID, actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
 }

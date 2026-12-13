@@ -39,6 +39,11 @@ extension EvalRun.NoServer {
         throw NotCalled()
     }
 
+    func startAction(taskID: UUID, actionID: UUID, evidence: OutwardAction.StartEvidence,
+                     key: IdempotencyKey) async throws -> PlainOutcome {
+        throw NotCalled()
+    }
+
     func reportActionDone(taskID: UUID, actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
         throw NotCalled()
     }
