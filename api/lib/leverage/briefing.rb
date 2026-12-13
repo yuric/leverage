@@ -8,6 +8,8 @@ module Leverage
   # while a task has no project), the seat's role file if it has one
   # (RoleFiles, version the release; GA-2) and the task's contract
   # (contract_version), then the rules Gating.briefing_rules returns.
+  # While enabled, the ordered list of build commands is a final part,
+  # even when empty. Switching off restores the earlier hash (FR-216).
   # Each rule has kind "rule", the rule id and its current version number
   # (milestone 4, L470, L476). The hash is SHA-256 in lower-case hex over
   # Gating::CanonicalJson.dump of the parts as {kind, id, version}, in that
@@ -46,7 +48,8 @@ module Leverage
     # review: - the Review, when subject is its Task.
     def hash_for(subject, positional_seat = nil, seat: positional_seat, review: nil)
       task, review = task_and_review(subject, review)
-      parts_hash(task, seat, review, project_for(task)&.brief_version || 0)
+      project = project_for(task)
+      parts_hash(task, seat, review, project&.brief_version || 0, build_commands(project))
     end
 
     # The briefing in the contract's Briefing shape (string keys).
@@ -55,10 +58,13 @@ module Leverage
       rules = briefing_rules(task, seat, review)
       project = project_for(task)
       brief_version = project&.brief_version || 0
+      commands = build_commands(project)
       role_file = RoleFiles.text(seat.role) if Roles.role_file?(seat.role)
       work_rules = Roles.work_rules(seat.role, review ? "reviewer" : "builder")
       {
-        "hash" => parts_hash(task, seat, review, brief_version),
+        "hash" => parts_hash(task, seat, review, brief_version, commands),
+        "build_commands_enabled" => !commands.nil?,
+        "build_commands" => commands || [],
         **(review&.snapshot_hash ? { "review_snapshot_hash" => review.snapshot_hash } : {}),
         **(review ? {} : builder_requests(task, seat)),
         "versions" => {
@@ -142,8 +148,14 @@ module Leverage
       hashes.include?(hash_for(task, seat: seat, review: review)) ? :current : :changed
     end
 
-    def parts_hash(task, seat, review, brief_version)
-      Digest::SHA256.hexdigest(Gating::CanonicalJson.dump(parts(task, seat, review, brief_version)))
+    def build_commands(project)
+      project&.build_commands || [] if BuildCommands.enabled?
+    end
+
+    def parts_hash(task, seat, review, brief_version, commands)
+      inputs = parts(task, seat, review, brief_version)
+      inputs << { "kind" => "build_commands", "commands" => commands } if commands
+      Digest::SHA256.hexdigest(Gating::CanonicalJson.dump(inputs))
     end
 
     # The parts the hash covers, in order.
@@ -285,7 +297,7 @@ module Leverage
       [ subject, review ]
     end
 
-    private_class_method :parts, :parts_hash, :rule_parts, :briefing_rules, :failed_rule_notes, :criterion_json,
+    private_class_method :parts, :parts_hash, :build_commands, :rule_parts, :briefing_rules, :failed_rule_notes, :criterion_json,
       :task_and_review, :project_for, :action_json
   end
 end

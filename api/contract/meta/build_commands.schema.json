@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "build_commands.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["max_entries", "max_length", "entry_pattern", "version_suffix_pattern", "allowed_subcommands", "refused_programs"],
+  "$defs": {
+    "words": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$"}}
+  },
+  "properties": {
+    "max_entries": {"type": "integer", "minimum": 1},
+    "max_length": {"type": "integer", "minimum": 1},
+    "entry_pattern": {"type": "string", "minLength": 1},
+    "version_suffix_pattern": {"type": "string", "minLength": 1},
+    "allowed_subcommands": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[a-z][a-z0-9_-]*$"},
+      "additionalProperties": {"$ref": "#/$defs/words"}
+    },
+    "refused_programs": {"$ref": "#/$defs/words"}
+  }
+}

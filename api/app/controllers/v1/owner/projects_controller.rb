@@ -12,6 +12,7 @@ module V1
       def brief = control("edit_brief")
       def pause = control("pause_project")
       def resume = control("resume_project")
+      def build_commands = control("set_project_build_commands")
       def budget = control("change_budget")
 
       def delete_content

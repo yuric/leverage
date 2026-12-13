@@ -57,6 +57,13 @@ final class ProjectDetailModel {
         return await projects.save(.changeBudget(projectID, request))
     }
 
+    func saveBuildCommands(_ input: String) async -> Bool {
+        guard let project, project.contentDeletedAt == nil, project.buildCommands != nil else { return false }
+        // Preserve each entry verbatim for server validation, including spaces and tabs.
+        let commands = input.split { $0 == "\n" || $0 == "\r\n" }.map(String.init)
+        return await projects.save(.buildCommands(projectID, SetProjectBuildCommandsRequest(buildCommands: commands)))
+    }
+
     func saveBrief(_ editor: BriefEditorModel) async -> Bool {
         guard let project, project.contentDeletedAt == nil, let request = editor.request else { return false }
         return await projects.save(.editBrief(projectID, request))

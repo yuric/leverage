@@ -61,6 +61,7 @@ enum TaskPageCopy: OwnerFacingCopy {
     case logSeatConnected, logSeatRemoved
     case logSeatRestartQueued, logSeatRestartExhausted, logSeatRestartReset, logChoseStart
     case logRuleCreated, logRuleChanged, logRuleEnabled, logRuleDisabled, logRuleReverted, logRuleRemoved
+    case logProjectBuildCommandsChanged
     case logCostReported, logProjectBudgetChanged, logProjectCreated, logProjectPaused, logProjectResumed, logBriefChanged
     case logWorkspaceSettingsChanged, logWorkspaceAccountBound, logTaskContentDeleted, logProjectContentDeleted
 
@@ -305,6 +306,7 @@ enum TaskPageCopy: OwnerFacingCopy {
         case .logRuleReverted: "A rule was restored to its default settings."
         case .logRuleRemoved: "A rule was removed."
         case .logCostReported: "{agent} reported usage and spending."
+        case .logProjectBuildCommandsChanged: "The project’s build commands changed."
         case .logProjectBudgetChanged: "The project’s budget changed."
         case .logProjectCreated: "A project was created."
         case .logProjectPaused: "The project was paused."

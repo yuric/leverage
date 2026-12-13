@@ -41,6 +41,7 @@ module Leverage
         projects.map do |project|
           { id: project.id, name: project.name.to_s, goal: project.goal.to_s, imaginarium: project.id == imaginarium_id,
             created_at: Shapes.time(project.created_at),
+            **(project.has_attribute?(:build_commands) && project.build_commands.present? ? { build_commands: project.build_commands } : {}),
             brief: briefs.fetch(project.id, []).map { |entry| { kind: entry.kind, text: entry.text.to_s } } }
         end
       end
@@ -76,12 +77,14 @@ module Leverage
         events = Event.where(scope).order(:seq).group_by(&:task_id)
         labels = Labels.by_task(workspace_id, ids)
         tags = TaskTags.new(workspace_id, tasks)
+        summaries = TaskRuns.export_summaries(workspace_id, ids)
 
         tasks.map do |task|
           { id: task.id, project_id: task.project_id, title: task.title.to_s, details: task.details.to_s,
             work_reference: task.work_reference.presence, state: task.state, priority: task.priority, round: task.round,
             imaginarium_entry_id: task.imaginarium_entry_id, delegate_seat_id: task.delegate_seat_id,
             delegate_name: names.fetch(task.delegate_seat_id, task.delegate_seat_id),
+            **(summaries[task.id] ? { commit_summaries: summaries[task.id] } : {}),
             tags: tags.export(task.id), label_ids: labels.fetch(task.id, []).map(&:id),
             created_at: Shapes.time(task.created_at), updated_at: Shapes.time(task.updated_at),
             criteria: criteria.fetch(task.id, []).map { |row| criterion(row, evidence.fetch(row.id, [])) },

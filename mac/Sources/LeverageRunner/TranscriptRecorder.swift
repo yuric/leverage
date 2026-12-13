@@ -128,6 +128,11 @@ actor TranscriptRecorder {
     private let mark = String(UUID().uuidString.lowercased().prefix(8))
 
     private var nextPosition = 0
+    private var closingSlots = 1
+
+    func reserveSummaries(_ count: Int) {
+        closingSlots = max(1, count)
+    }
     private var pending: [TranscriptEntry] = []
     private var unsent: [(key: IdempotencyKey, request: RecordTranscriptRequest)] = []
     private var threadID: String?
@@ -165,11 +170,12 @@ actor TranscriptRecorder {
     /// the last place is kept for a `closing` note, such as the one naming
     /// an interruption.
     func record(_ kind: TranscriptEntryKind, _ text: String, closing: Bool = false) {
-        let room = TranscriptEntry.maximumEntries - (closing ? 0 : 1)
+        let room = TranscriptEntry.maximumEntries - (closing ? 0 : closingSlots)
         guard nextPosition < room else {
             lostUnreported = true
             return
         }
+        if closing { closingSlots = max(1, closingSlots - 1) }
         let (fitted, cut) = redaction.fitted(text, maximum: TranscriptEntry.maximumTextLength)
         if cut { lostUnreported = true }
         pending.append(TranscriptEntry(

@@ -4,6 +4,7 @@ enum ProjectsCopy: OwnerFacingCopy {
     case title, loading, empty, deletedProject, deletedContent, back
     case newProject, name, goal, budget, budgetInUSD, noLimit, reported, spent
     case pause, resume, paused, pausedForBudget, changeBudget
+    case buildCommands, editBuildCommands, noBuildCommands, buildCommandsHint, buildCommandsWarning, supportedTools
     case brief, emptyBrief, editBrief, addEntry, entryKind, entryText, moveUp, moveDown, removeEntry
     case rule, decision, lesson, save, create, cancel
     case deleteContent, confirmDelete, deleteExplanation
@@ -29,6 +30,12 @@ enum ProjectsCopy: OwnerFacingCopy {
         case .paused: "Paused"
         case .pausedForBudget: "Paused at its budget"
         case .changeBudget: "Change budget"
+        case .buildCommands: "Build commands"
+        case .editBuildCommands: "Edit build commands"
+        case .noBuildCommands: "No build commands set."
+        case .buildCommandsHint: "Enter one command per line, up to \(ProjectCommandRules.maximumEntries) commands of \(ProjectCommandRules.maximumLength) characters each. Leave this blank to clear the list."
+        case .buildCommandsWarning: "A command runs project code that the build can change. The build can add arguments. Unless the tool’s sandbox blocks network access, this code can push with your credentials."
+        case .supportedTools: "Only verified versions of Claude Code and Codex get automatic permission. Other tools keep their existing permissions. Some tools can already run commands outside this list."
         case .brief: "Brief"
         case .emptyBrief: "No rules, decisions or lessons yet."
         case .editBrief: "Edit brief"

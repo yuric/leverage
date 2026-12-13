@@ -6,6 +6,7 @@
 # other real checks pass the check's `--tools ""`, so they cannot show these.
 # It never runs in CI, and only the managing agent or the maintainer runs it.
 #
+#   scripts/real_harness_facts.sh --project-checks  # offline model, installed tools
 #   LEVERAGE_REAL_PROVIDER=<p> scripts/real_harness_facts.sh <p> [options]
 #
 #   <p>               claude (the harness claude_code); the others are
@@ -132,6 +133,9 @@ usage="$usage [--out <folder>] [--timeout <seconds>], where <p> is claude"
 
 if [ -n "${CI+set}" ]; then
   refuse "CI is set; this check never runs in CI"
+fi
+if [ "$#" -eq 1 ] && [ "$1" = "--project-checks" ]; then
+  exec python3 -I "$(dirname "$0")/check_project_commands.py"
 fi
 if [ $# -lt 1 ]; then
   refuse "$usage"

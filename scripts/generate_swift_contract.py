@@ -1209,6 +1209,34 @@ def key_hidden_swift(descriptor):
                                                      "key_hidden_from_commands"))
 
 
+def build_commands_swift(harnesses):
+    """One command grammar on both sides of the wire (FR-216, FR-217)."""
+    rules = json.loads((ROOT / "api/contract/build_commands.json").read_text(encoding="utf-8"))
+    subs = ", ".join(f"{swift_string(key)}: {swift_strings(values)}"
+                     for key, values in rules["allowed_subcommands"].items())
+    versions = []
+    for key, descriptor in harnesses.items():
+        policy = descriptor["build_commands"]
+        version = policy["tool_version"]
+        rendering = {"claude_code": "claude_bash", "codex": "workspace_write"}.get(key)
+        if policy["rendering"] == "none":
+            continue
+        if (policy["rendering"] != rendering or not version or not policy["network_blocked"]
+                or descriptor["sources"]["build_commands"]["evidence"] != "probe"):
+            raise Problem(f"{key}: build commands require a matching sandbox probe and tool version")
+        versions.append(f".{case_name(key)}: {swift_string(version)}")
+    return f"""/// api/contract/build_commands.json and the verified harness versions (FR-216, FR-217).
+public enum ProjectCommandRules {{
+    public static let maximumEntries = {rules['max_entries']}
+    public static let maximumLength = {rules['max_length']}
+    public static let entryPattern = {swift_string(rules['entry_pattern'])}
+    public static let versionSuffixPattern = {swift_string(rules['version_suffix_pattern'])}
+    public static let refusedPrograms: Set<String> = {swift_strings(rules['refused_programs'])}
+    public static let allowedSubcommands: [String: [String]] = [{subs}]
+    public static let verifiedVersions: [Harness: String] = [{", ".join(versions) or ":"}]
+}}"""
+
+
 def descriptor_blocks(descriptors):
     """The descriptors as Swift: the closed Harness, HarnessRuntime, WireFamily
     and TokenReaderKind enums, and `descriptor` on Provider and Harness."""
@@ -1217,6 +1245,7 @@ def descriptor_blocks(descriptors):
     provider_rows = [(name, provider_swift(providers[name])) for name in descriptors["registry_order"]]
     harness_rows = [(name, harness_swift(harnesses[name])) for name in harness_names]
     return [
+        build_commands_swift(harnesses),
         enum_block("Harness", harness_names,
                    "api/contract/harnesses/: what carries out the work on a credential (ADR 0022).",
                    extra=switch_property("descriptor: HarnessDescriptor",

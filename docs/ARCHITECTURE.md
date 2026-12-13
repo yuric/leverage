@@ -1419,6 +1419,16 @@ uses a payload-free diagnostic.
 
 ## Providers' tools
 
+[ADR 0045](adr/0045-what-a-build-may-run.md) governs project checks.
+The owner writes `projects.build_commands` through
+`POST /v1/owner/projects/{id}/build-commands`. The API and generated Swift
+rules share `api/contract/build_commands.json`. The runner grants commands
+only on a matching harness version. It records each summary through
+`record_transcript` as a bounded note prefixed with `Ready to commit` and
+a newline, followed by JSON. The run's `commit_summary` projects the
+latest matching note under the existing transcript access and deletion
+rules. No separate copy of the summary or file hashes is persisted.
+
 The runner and the helper drive four login providers' tools, and opencode
 for an API token, from the harness descriptors in
 `api/contract/harnesses/`, read through `ProviderCatalog` in LeverageKit,
@@ -1921,7 +1931,7 @@ missing from this list):
 - [0042. Agents manage agents inside the owner's grant](adr/0042-agents-manage-agents-inside-the-owners-grant.md)
 - [0043. Outward actions an agent adds](adr/0043-outward-actions-an-agent-adds.md) (Proposed)
 - [0044. A project-scoped board read for seats](adr/0044-a-project-scoped-board-read-for-seats.md) (Proposed)
-- [0045. What a build may run](adr/0045-what-a-build-may-run.md) (Proposed)
+- [0045. What a build may run](adr/0045-what-a-build-may-run.md) (Accepted)
 - [0046. Subagents run inside the seat's run and report through it](adr/0046-subagents-run-inside-the-seats-run.md) (Proposed)
 - [0047. Waiting for other tasks as a third tag kind](adr/0047-waiting-for-other-tasks-as-a-tag-kind.md) (Proposed)
 - [0048. Named writes beside the transition function](adr/0048-named-writes-beside-the-transition-function.md) (Proposed)

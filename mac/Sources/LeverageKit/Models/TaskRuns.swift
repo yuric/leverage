@@ -47,11 +47,14 @@ public struct TaskRun: Codable, Equatable, Identifiable, Sendable {
     /// The path that reads this run's transcript for the caller: under
     /// `/v1/tasks` for a seat, under `/v1/owner/tasks` for the owner.
     public let transcriptPath: String
+    /// Each completed criterion or blocker can leave a note, in transcript order (FR-218).
+    public let commitSummaries: [String]?
 
     public init(id: UUID, taskID: UUID, position: Int, seatID: UUID, credentialID: UUID?, provider: String?,
                 model: String?, startedAt: Date, interruption: RunInterruption?, interruptionEventID: UUID?,
                 endedAt: Date?, providerThreadID: String?, transcriptState: TranscriptState,
-                unavailableReason: TranscriptUnavailableReason?, entryCount: Int, transcriptPath: String) {
+                unavailableReason: TranscriptUnavailableReason?, entryCount: Int, transcriptPath: String,
+                commitSummaries: [String]? = nil) {
         self.id = id
         self.taskID = taskID
         self.position = position
@@ -68,6 +71,7 @@ public struct TaskRun: Codable, Equatable, Identifiable, Sendable {
         self.unavailableReason = unavailableReason
         self.entryCount = entryCount
         self.transcriptPath = transcriptPath
+        self.commitSummaries = commitSummaries
     }
 
     enum CodingKeys: String, CodingKey {
@@ -83,6 +87,7 @@ public struct TaskRun: Codable, Equatable, Identifiable, Sendable {
         case unavailableReason = "unavailable_reason"
         case entryCount = "entry_count"
         case transcriptPath = "transcript_path"
+        case commitSummaries = "commit_summaries"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -103,6 +108,9 @@ public struct TaskRun: Codable, Equatable, Identifiable, Sendable {
         try container.encode(unavailableReason, forKey: .unavailableReason)
         try container.encode(entryCount, forKey: .entryCount)
         try container.encode(transcriptPath, forKey: .transcriptPath)
+        if let commitSummaries, !commitSummaries.isEmpty {
+            try container.encode(commitSummaries, forKey: .commitSummaries)
+        }
     }
 }
 

@@ -35,6 +35,7 @@ enum ShellCopy: OwnerFacingCopy {
     case cannotReachTitle, cannotReachBody
 
     // One sentence for each refusal code (MA-19, MA-28).
+    case refusalInvalidBuildCommands, buildCommandsUnavailable
     case refusalLeaseExpired, refusalTaskCancelled, refusalNotHolder, refusalForbidden, refusalInvalidState
     case refusalPending, refusalOnHold, refusalBriefingNotAcknowledged, refusalBriefingChanged
     case refusalCriteriaIncomplete, refusalBlockedByRule, refusalCredentialInUse, refusalDuplicateName
@@ -174,6 +175,8 @@ enum ShellCopy: OwnerFacingCopy {
         case .refusalTaskCancelled: "That task was cancelled."
         case .refusalNotHolder: "That task is with another agent."
         case .refusalForbidden: "That is not allowed."
+        case .buildCommandsUnavailable: "Build commands are no longer available for this project. Your changes were not saved."
+        case .refusalInvalidBuildCommands: "Check the build commands. Use a program name and single spaces between arguments. Some programs and special characters are blocked."
         case .refusalInvalidState: "That can't be done to the task as it is now."
         case .refusalPending: "That is still being worked on. Check again in a moment."
         case .refusalOnHold: "That task is paused."
@@ -215,6 +218,7 @@ enum ShellCopy: OwnerFacingCopy {
         case .taskCancelled: .refusalTaskCancelled
         case .notHolder: .refusalNotHolder
         case .forbidden: .refusalForbidden
+        case .invalidBuildCommands: .refusalInvalidBuildCommands
         case .invalidState: .refusalInvalidState
         case .pending: .refusalPending
         case .onHold: .refusalOnHold

@@ -331,6 +331,12 @@ struct SessionGuard: OwnerAPI {
         try await guarded { try await base.deleteProjectContent(projectID: projectID, key: key) }
     }
 
+    func setProjectBuildCommands(
+        projectID: UUID, _ request: SetProjectBuildCommandsRequest, key: IdempotencyKey
+    ) async throws -> PlainOutcome {
+        try await guarded { try await base.setProjectBuildCommands(projectID: projectID, request, key: key) }
+    }
+
     func changeBudget(projectID: UUID, _ request: ChangeBudgetRequest, key: IdempotencyKey) async throws
         -> PlainOutcome {
         try await guarded { try await base.changeBudget(projectID: projectID, request, key: key) }

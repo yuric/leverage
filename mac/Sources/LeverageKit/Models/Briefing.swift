@@ -122,6 +122,8 @@ public struct Briefing: Codable, Equatable, Sendable {
     public let brief: [BriefEntry]
     public let roleFile: String?
     public let workRules: [String]?
+    public let buildCommands: [String]
+    public let buildCommandsEnabled: Bool
     public let contract: BriefingContract
     /// The task's answers. They do not change the briefing hash.
     public let answers: [AnsweredQuestion]
@@ -142,7 +144,7 @@ public struct Briefing: Codable, Equatable, Sendable {
         roleFile: String?, contract: BriefingContract, answers: [AnsweredQuestion] = [], workRules: [String]? = nil,
         builderQuestions: [String: UUID] = [:], builderTagAccess: [String] = [],
         comments: [TaskComment] = [], tags: [BriefingTag] = [], reviewSnapshotHash: String? = nil,
-        previousRuns: [TaskRun] = []
+        previousRuns: [TaskRun] = [], buildCommands: [String] = [], buildCommandsEnabled: Bool = false
     ) {
         self.reviewSnapshotHash = reviewSnapshotHash
         self.hash = hash
@@ -158,11 +160,15 @@ public struct Briefing: Codable, Equatable, Sendable {
         self.builderTagAccess = builderTagAccess
         self.comments = comments
         self.previousRuns = previousRuns
+        self.buildCommands = buildCommands
+        self.buildCommandsEnabled = buildCommandsEnabled
     }
 
     enum CodingKeys: String, CodingKey {
         case hash, versions, rules, brief, contract, answers, comments, tags
         case previousRuns = "previous_runs"
+        case buildCommands = "build_commands"
+        case buildCommandsEnabled = "build_commands_enabled"
         case roleFile = "role_file"
         case workRules = "work_rules"
         case reviewSnapshotHash = "review_snapshot_hash"
@@ -185,6 +191,8 @@ public struct Briefing: Codable, Equatable, Sendable {
         builderQuestions = try container.decodeIfPresent([String: UUID].self, forKey: .builderQuestions) ?? [:]
         tags = try container.decodeIfPresent([BriefingTag].self, forKey: .tags) ?? []
         comments = try container.decodeIfPresent([TaskComment].self, forKey: .comments) ?? []
+        buildCommands = try container.decodeIfPresent([String].self, forKey: .buildCommands) ?? []
+        buildCommandsEnabled = try container.decodeIfPresent(Bool.self, forKey: .buildCommandsEnabled) ?? false
         previousRuns = try container.decodeIfPresent([TaskRun].self, forKey: .previousRuns) ?? []
     }
 
@@ -205,6 +213,8 @@ public struct Briefing: Codable, Equatable, Sendable {
         }
         try container.encode(tags, forKey: .tags)
         try container.encode(comments, forKey: .comments)
+        try container.encode(buildCommands, forKey: .buildCommands)
+        try container.encode(buildCommandsEnabled, forKey: .buildCommandsEnabled)
         if !previousRuns.isEmpty { try container.encode(previousRuns, forKey: .previousRuns) }
     }
 }

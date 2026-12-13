@@ -329,6 +329,13 @@ extension OwnerClient {
         try await transport.command(.deleteProjectContent, path: ["id": projectID.contractString], key: key)
     }
 
+    public func setProjectBuildCommands(
+        projectID: UUID, _ request: SetProjectBuildCommandsRequest, key: IdempotencyKey
+    ) async throws -> PlainOutcome {
+        try await transport.command(
+            .setProjectBuildCommands, path: ["id": projectID.contractString], body: request, key: key)
+    }
+
     public func changeBudget(projectID: UUID, _ request: ChangeBudgetRequest, key: IdempotencyKey) async throws
         -> PlainOutcome {
         try await transport.command(.changeBudget, path: ["id": projectID.contractString], body: request, key: key)

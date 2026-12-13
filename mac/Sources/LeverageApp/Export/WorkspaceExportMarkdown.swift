@@ -23,6 +23,10 @@ enum WorkspaceExportMarkdown {
             if !project.brief.isEmpty {
                 out.append(project.brief.map { "- \(words($0.kind)): \($0.text)" }.joined(separator: "\n"))
             }
+            if let commands = project.buildCommands, !commands.isEmpty {
+                out.append("### " + ProjectsCopy.buildCommands.text)
+                out.append(commands.map { "- `\($0)`" }.joined(separator: "\n"))
+            }
             for task in export.tasks where task.projectID == project.id {
                 out.append(contentsOf: render(task, level: 3, directing: directing))
             }
@@ -97,11 +101,34 @@ enum WorkspaceExportMarkdown {
                 return lines.joined(separator: "\n")
             }.joined(separator: "\n"))
         }
+        for note in task.commitSummaries ?? [] {
+            guard let summary = ReadyToCommit.parse(note) else { continue }
+            out.append("\(sub) \(RunTranscriptCopy.readyToCommit.text)")
+            out.append(render(CommitSummaryDisplay(summary)))
+        }
         if !task.timeline.isEmpty {
             out.append("\(sub) Timeline")
             out.append(task.timeline.map { "- \($0.at): \(words($0.type)) (\($0.actor))" }.joined(separator: "\n"))
         }
         return out
+    }
+
+    /// Keep untrusted names and text inside an indented code block, even
+    /// if a build supplied Markdown fences or embedded line breaks.
+    private static func render(_ summary: CommitSummaryDisplay) -> String {
+        var lines = [RunTranscriptCopy.filesNotice.text]
+        if !summary.incomplete.isEmpty {
+            lines += [RunTranscriptCopy.incomplete.text, summary.incomplete]
+        }
+        lines.append(summary.files)
+        if !summary.checks.isEmpty {
+            lines += ["", RunTranscriptCopy.checksNotice.text, summary.checks]
+        }
+        lines += ["", RunTranscriptCopy.evidence.text, summary.evidence,
+                  "", RunTranscriptCopy.suggestedMessage.text, summary.message]
+        return lines.joined(separator: "\n").components(separatedBy: "\n")
+            .map { "    " + ReadyToCommit.escapingControls($0) }
+            .joined(separator: "\n")
     }
 
     /// `in_review` as "In review", `task.created` as "Task created".

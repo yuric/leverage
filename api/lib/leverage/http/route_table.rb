@@ -134,6 +134,7 @@ module Leverage
         "edit_brief" => "v1/owner/projects#brief",
         "pause_project" => "v1/owner/projects#pause",
         "resume_project" => "v1/owner/projects#resume",
+        "set_project_build_commands" => "v1/owner/projects#build_commands",
         "change_budget" => "v1/owner/projects#budget",
         "delete_project_content" => "v1/owner/projects#delete_content",
         "change_task_priority" => "v1/owner/tasks#priority",

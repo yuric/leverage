@@ -53,6 +53,7 @@ public enum CommandName: String, Codable, CaseIterable, Sendable {
     case changeTaskPriority = "change_task_priority"
     case changeTaskProject = "change_task_project"
     case changeTaskCap = "change_task_cap"
+    case setProjectBuildCommands = "set_project_build_commands"
     case changeBudget = "change_budget"
     case pauseProject = "pause_project"
     case resumeProject = "resume_project"
@@ -235,6 +236,7 @@ public enum EventType: String, Codable, CaseIterable, Sendable {
     case jobWithdrawn = "job.withdrawn"
     case costReported = "cost.reported"
     case projectBudgetChanged = "project.budget_changed"
+    case projectBuildCommandsChanged = "project.build_commands_changed"
     case projectCreated = "project.created"
     case projectPaused = "project.paused"
     case projectResumed = "project.resumed"
@@ -359,6 +361,7 @@ public enum RefusalCode: String, Codable, CaseIterable, Sendable {
     case agentLimit = "agent_limit"
     case dependencyCycle = "dependency_cycle"
     case mentionLimit = "mention_limit"
+    case invalidBuildCommands = "invalid_build_commands"
     case workspaceLocked = "workspace_locked"
     case notEligible = "not_eligible"
 }
@@ -1241,6 +1244,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case editBrief = "edit_brief"
     case pauseProject = "pause_project"
     case resumeProject = "resume_project"
+    case setProjectBuildCommands = "set_project_build_commands"
     case changeBudget = "change_budget"
     case deleteProjectContent = "delete_project_content"
     case changeWorkspaceSettings = "change_workspace_settings"
@@ -1430,6 +1434,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .editBrief: return (.post, "/v1/owner/projects/{id}/brief", .owner, .owner)
         case .pauseProject: return (.post, "/v1/owner/projects/{id}/pause", .owner, .owner)
         case .resumeProject: return (.post, "/v1/owner/projects/{id}/resume", .owner, .owner)
+        case .setProjectBuildCommands: return (.post, "/v1/owner/projects/{id}/build-commands", .owner, .owner)
         case .changeBudget: return (.post, "/v1/owner/projects/{id}/budget", .owner, .owner)
         case .deleteProjectContent: return (.post, "/v1/owner/projects/{id}/delete-content", .owner, .owner)
         case .changeWorkspaceSettings: return (.post, "/v1/owner/settings", .owner, .owner)
@@ -1736,6 +1741,17 @@ extension Provider {
         case .openrouter: return ["Spending limit", "Left, in US dollars", "Use today, in US dollars", "Use this week, in US dollars", "Use this month, in US dollars"]
         }
     }
+}
+
+/// api/contract/build_commands.json and the verified harness versions (FR-216, FR-217).
+public enum ProjectCommandRules {
+    public static let maximumEntries = 20
+    public static let maximumLength = 200
+    public static let entryPattern = "\\A[A-Za-z0-9_][A-Za-z0-9_.+-]*(?: [A-Za-z0-9_.:=/+-]+)*\\z"
+    public static let versionSuffixPattern = "[-.]?[0-9]+(?:\\.[0-9]+)*\\z"
+    public static let refusedPrograms: Set<String> = ["arch", "ash", "at", "awk", "bash", "batch", "bun", "bundle", "bundler", "bunx", "busybox", "caffeinate", "chroot", "cmd", "command", "coproc", "corepack", "csh", "curl", "cvs", "dash", "deno", "doas", "docker", "docker-compose", "ed", "emacs", "env", "eval", "exec", "expect", "find", "fish", "ftp", "gawk", "gh", "git", "git-shell", "git-upload-pack", "git-receive-pack", "glab", "gtimeout", "hg", "hub", "ipython", "irb", "java", "jexec", "js", "jsc", "julia", "ksh", "launchctl", "lftp", "login", "lua", "luajit", "mawk", "mksh", "nawk", "nc", "ncat", "netcat", "nice", "node", "nodejs", "nohup", "npx", "open", "openssl", "osascript", "parallel", "perl", "php", "pip", "pipx", "pnpm", "pnpx", "podman", "powershell", "pwsh", "pypy", "python", "pythonw", "r", "rscript", "rsync", "ruby", "sandbox-exec", "scp", "screen", "script", "sftp", "sh", "socat", "source", "ssh", "su", "sudo", "svn", "swiftc", "tclsh", "tcsh", "telnet", "time", "timeout", "tmux", "ulimit", "unbuffer", "uv", "uvx", "vi", "vim", "watch", "wget", "xargs", "xcrun", "yarn", "yarnpkg", "zsh"]
+    public static let allowedSubcommands: [String: [String]] = ["swift": ["build", "test"], "npm": ["run", "test"]]
+    public static let verifiedVersions: [Harness: String] = [.claudeCode: "2.1.325", .codex: "0.169.0"]
 }
 
 /// api/contract/harnesses/: what carries out the work on a credential (ADR 0022).

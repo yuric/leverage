@@ -43,8 +43,9 @@ struct ClaudeCodeTranslation: IsolatedHarnessTranslation {
 
     func arguments(_ input: TranslationInput) -> [String] {
         let mode = input.purpose == .build ? "acceptEdits" : "dontAsk"
+        let checks = input.purpose == .build ? ProjectChecks.validated(input.buildCommands) : []
         var arguments = [
-            "-p", input.prompt, "--output-format", "json", "--no-session-persistence", "--permission-mode", mode,
+            "-p", input.prompt, "--output-format", checks.isEmpty ? "json" : "stream-json", "--no-session-persistence", "--permission-mode", mode,
             "--strict-mcp-config",
         ]
         if input.purpose == .inspect {
@@ -55,10 +56,24 @@ struct ClaudeCodeTranslation: IsolatedHarnessTranslation {
             arguments += ["--setting-sources", "user"]
             if input.purpose == .check { arguments += ["--tools", ""] }
         }
+        if !checks.isEmpty {
+            // FR-217. No sandbox fallback and no automatic approval of arbitrary shell commands.
+            let settings = #"{"sandbox":{"enabled":true,"failIfUnavailable":true,"network":{"allowedDomains":[]},"allowUnsandboxedCommands":false,"autoAllowBashIfSandboxed":false,"excludedCommands":[]}}"#
+            arguments += ["--verbose", "--settings", settings]
+            // --add-dir would also grant writes. Restrict the rule grammar to literal paths.
+            for folder in input.readableFolders {
+                let path = URL(fileURLWithPath: folder).resolvingSymlinksInPath().path
+                if path.range(of: #"\A/(?:[A-Za-z0-9_ .-]+/)*[A-Za-z0-9_ .-]+\z"#,
+                              options: .regularExpression) != nil {
+                    arguments += ["--allowedTools", "Read(/\(path)/**)"]
+                }
+            }
+            for command in checks { arguments += ["--allowedTools", "Bash(\(command):*)"] }
+        }
         // Earlier runs' transcripts, in a folder outside the work folder,
         // which a build may read (FR-201); `--add-dir` gives the tool that
         // folder besides its own (help).
-        if input.purpose == .build {
+        if input.purpose == .build && checks.isEmpty {
             for folder in input.readableFolders { arguments += ["--add-dir", folder] }
         }
         return arguments
@@ -66,7 +81,10 @@ struct ClaudeCodeTranslation: IsolatedHarnessTranslation {
     }
 
     func read(standardOutput: Data, outputFile: Data?) throws -> ToolAnswer {
-        guard let result = HarnessTranslations.object(standardOutput) else { throw ToolFailure.unreadableOutput }
+        let objects = ReplyReading.jsonObjects(in: String(decoding: standardOutput, as: UTF8.self))
+        guard let result = objects.last, objects.count == 1 || result["type"] as? String == "result" else {
+            throw ToolFailure.unreadableOutput
+        }
         if HarnessTranslations.flag(result["is_error"]) != false { throw ToolFailure.reportedError }
         guard let text = result["result"] as? String else { throw ToolFailure.unreadableOutput }
         return ToolAnswer(text: text, usage: HarnessTranslations.usage(result["usage"]))
@@ -75,14 +93,35 @@ struct ClaudeCodeTranslation: IsolatedHarnessTranslation {
     /// The transcript of a run (FR-200): `--output-format json` prints one
     /// result object, whose `session_id` is the thread id and whose `result`
     /// is the agent's final answer, or, with `is_error`, the tool's own
-    /// error text, kept as a note. The tool calls and their results are not
-    /// in that output, so they are not in the transcript.
+    /// error text, kept as a note. Project checks use stream-json so the
+    /// matching Bash requests and results are also observable.
     func transcript(standardOutput: Data, outputFile: Data?) -> HarnessTranscript {
         let objects = ReplyReading.jsonObjects(in: String(decoding: standardOutput, as: UTF8.self))
         guard let result = objects.last(where: { $0["type"] as? String == "result" }) ?? objects.last else {
             return .unreadable
         }
         var transcript = HarnessTranscript(threadID: HarnessTranslations.string(result["session_id"]))
+        var pending: [String: String] = [:]
+        for object in objects {
+            guard let message = object["message"] as? [String: Any],
+                  let blocks = message["content"] as? [[String: Any]] else { continue }
+            for block in blocks {
+                if object["type"] as? String == "assistant", block["type"] as? String == "tool_use",
+                   block["name"] as? String == "Bash", let id = block["id"] as? String,
+                   let input = block["input"] as? [String: Any], let line = input["command"] as? String {
+                    pending[id] = line
+                    transcript.entries.append(.init(.toolCall, "Command: \(line)"))
+                } else if object["type"] as? String == "user", block["type"] as? String == "tool_result",
+                          let id = block["tool_use_id"] as? String, let line = pending.removeValue(forKey: id) {
+                    let result = object["tool_use_result"] as? [String: Any]
+                    let code = result?["exitCode"] as? Int
+                    if result != nil || (block["content"] as? String)?.hasPrefix("Exit code ") == true {
+                        transcript.commands.append(.init(line: line, exitStatus: code))
+                    }
+                    transcript.entries.append(.init(.toolResult, (block["content"] as? String) ?? "Result not shown"))
+                }
+            }
+        }
         if let text = HarnessTranslations.string(result["result"]) {
             transcript.entries.append(HarnessTranslations.flag(result["is_error"]) == true
                 ? .init(.note, "The tool reported an error: \(text)") : .init(.agent, text))

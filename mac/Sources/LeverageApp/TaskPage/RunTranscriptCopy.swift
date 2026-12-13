@@ -10,9 +10,30 @@ enum RunTranscriptCopy: OwnerFacingCopy {
     case providerThread, cut
     case kindPrompt, kindAgent, kindToolCall, kindToolResult, kindNote
     case transcriptButtonLabel
+    case readyToCommit, numberedSummary, files, added, changed, removed, noFiles, incomplete, filesNotice
+    case checks, checksNotice, exitStatus, notShown, evidence
+    case suggestedMessage, copyMessage, copied, messageHint
 
     var text: String {
         switch self {
+        case .readyToCommit: "Ready to commit"
+        case .numberedSummary: "Ready to commit · {number} of {count}"
+        case .files: "Files in the work folder"
+        case .added: "Added"
+        case .changed: "Changed"
+        case .removed: "Removed"
+        case .noFiles: "No changes recorded."
+        case .incomplete: "Incomplete file list"
+        case .filesNotice: ReadyToCommit.filesNotice
+        case .checks: "Check results"
+        case .checksNotice: ReadyToCommit.checksNotice
+        case .exitStatus: "exit {status}"
+        case .notShown: "not shown"
+        case .evidence: "Evidence submitted by the build"
+        case .suggestedMessage: "Suggested commit message"
+        case .copyMessage: "Copy message"
+        case .copied: "Copied"
+        case .messageHint: "Review the changes yourself. To use this message, save it in a plain text file for git commit -F. Never paste it into a shell."
         case .runs: "Runs"
         case .runTitle: "Run {number} · {provider} · {model}"
         case .defaultModel: "Default model"

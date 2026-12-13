@@ -35,7 +35,7 @@ module Leverage
       ].freeze
       QUESTIONS = %w[ask_question request_access answer_question overturn_answer grant_access save_access_response mark_access_response_read].freeze
       PROJECTS = %w[
-        report_cost create_project edit_brief pause_project resume_project change_budget change_task_priority
+        report_cost create_project edit_brief pause_project resume_project set_project_build_commands change_budget change_task_priority
         change_task_project change_task_cap install_imaginarium_project
       ].freeze
       WORKSPACE = %w[add_inbox_note delete_content change_workspace_settings].freeze
