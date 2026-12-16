@@ -11,21 +11,25 @@ public struct HostedInteractionClient: Sendable {
         case discard
     }
 
-    private static let endpoint = HostedSessionClient.origin.appending(path: "mac/interactions")
     private static let maximumBodyBytes = 128 * 1024
 
     private let sessions: any SessionStoring
     private let gate: SessionGate
     private let session: URLSession
+    let endpoint: URL
 
     public init(sessions: any SessionStoring, gate: SessionGate) {
         self.init(sessions: sessions, gate: gate, session: HTTPTransport.uncachedSession)
     }
 
-    init(sessions: any SessionStoring, gate: SessionGate, session: URLSession) {
+    init(
+        sessions: any SessionStoring, gate: SessionGate, session: URLSession,
+        origin: URL = HostedSessionClient.origin
+    ) {
         self.sessions = sessions
         self.gate = gate
         self.session = session
+        endpoint = origin.appending(path: "mac/interactions")
     }
 
     /// The caller supplies an encoded batch and decides when to retry.
@@ -36,7 +40,7 @@ public struct HostedInteractionClient: Sendable {
             return .discard
         }
 
-        var request = URLRequest(url: Self.endpoint, timeoutInterval: HTTPTransport.requestTimeout)
+        var request = URLRequest(url: endpoint, timeoutInterval: HTTPTransport.requestTimeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

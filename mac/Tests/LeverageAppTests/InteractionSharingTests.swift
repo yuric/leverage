@@ -52,6 +52,23 @@ struct InteractionSharingTests {
                             "handoff", "imaginarium", "rules", "projects"])
     }
 
+    @Test func inlineSignInPausesBothPlacesThatDisplayCodes() {
+        let runtime = FakeAppRuntime()
+        let owner = FakeOwnerAPI()
+        let context = ScreenContext(
+            owner: owner, feed: EventFeed(owner: owner),
+            health: HealthLineModel(owner: owner, helper: runtime.helper), runtime: runtime)
+        let waiting = UUID()
+        for place in [Navigator.Place.needsYou, .agents] {
+            context.navigator.show(place)
+            #expect(context.allowsInteractionSharing)
+            context.needsYou.signInCodeWaiting.insert(waiting)
+            #expect(!context.allowsInteractionSharing)
+            context.needsYou.signInCodeWaiting.remove(waiting)
+            #expect(context.allowsInteractionSharing)
+        }
+    }
+
     @Test func approvedWindowFlushesOnlyTheConsentedRecording() async throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))

@@ -208,6 +208,7 @@ class MacInteractionsTest < ActionDispatch::IntegrationTest
     assert_response :no_content
     assert_equal events.map { |value| value.merge(recording: RECORDING.downcase).stringify_keys },
       MacInteraction.trace(RECORDING)
+    assert_equal [2, 3], MacInteraction.trace(RECORDING, start_sequence: 1).pluck("sequence")
     stub_const(MacInteraction, :MAX_TRACE_EVENTS, 1) do
       assert_raises(MacInteraction::TraceTooLarge) { MacInteraction.trace(RECORDING) }
     end
@@ -218,6 +219,28 @@ class MacInteractionsTest < ActionDispatch::IntegrationTest
     assert_empty MacInteraction.trace(RECORDING)
     assert_empty MacInteraction.trace(SecureRandom.uuid)
     assert_raises(ArgumentError) { MacInteraction.trace("not a UUID") }
+  end
+
+  test "pages a retained trace by positive sequence without hiding another account's events" do
+    upload([event(sequence: 5), event(sequence: 2), event(sequence: 3)])
+    assert_response :no_content
+
+    stub_const(MacInteraction, :MAX_TRACE_EVENTS, 2) do
+      assert_raises(MacInteraction::TraceTooLarge) { MacInteraction.trace(RECORDING) }
+      assert_equal [2, 3], MacInteraction.trace(RECORDING, start_sequence: 1).pluck("sequence")
+      assert_equal [3, 5], MacInteraction.trace(RECORDING, start_sequence: 3).pluck("sequence")
+      assert_equal [5], MacInteraction.trace(RECORDING, start_sequence: "4").pluck("sequence")
+      assert_empty MacInteraction.trace(RECORDING, start_sequence: 6)
+
+      other = User.create!(email_address: "other-interactions@example.test", password: PASSWORD, verified_at: Time.current)
+      upload([event(sequence: 1)], token: UserSession.issue(other, "native"))
+      assert_response :no_content
+      assert_empty MacInteraction.trace(RECORDING, start_sequence: 4)
+    end
+
+    [0, -1, false, "01", "+1", " 1", "1.0", "1e1", "1frog", "", "9223372036854775808"].each do |invalid|
+      assert_raises(ArgumentError) { MacInteraction.trace(RECORDING, start_sequence: invalid) }
+    end
   end
 
   test "never reports valid, malformed, or refused request bodies in the Rails debug log" do

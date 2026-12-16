@@ -22,7 +22,7 @@ struct Toolbar: View {
                 .font(palette?.titleFont ?? .system(size: Tokens.FontSize.head, weight: .semibold))
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let sharing = context.interactions, sharing.enabled {
-                let active = context.navigator.place.allowsInteractionSharing
+                let active = context.allowsInteractionSharing
                 Button {
                     sharing.setEnabled(false)
                 } label: {

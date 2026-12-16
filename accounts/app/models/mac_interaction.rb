@@ -43,15 +43,31 @@ class MacInteraction < ApplicationRecord
       end
   end
 
-  def self.trace(recording)
+  def self.trace(recording, start_sequence: nil)
     unless recording.is_a?(String) && MacInteractionBatch::UUID.match?(recording)
       raise ArgumentError, "Supply one recording UUID."
     end
 
+    if start_sequence.is_a?(String) && /\A[1-9][0-9]{0,18}\z/.match?(start_sequence)
+      start_sequence = start_sequence.to_i
+    end
+    unless start_sequence.nil? ||
+      (start_sequence.is_a?(Integer) && start_sequence.between?(1, MacInteractionBatch::MAX_INTEGER))
+      raise ArgumentError, "The starting sequence must be a positive 64-bit integer."
+    end
+
     recording_events = retained.where(recording: recording)
+    # Check ownership across the entire retained recording before applying any page range.
     single_owner = recording_events.select(:recording).group(:recording).having("COUNT(DISTINCT user_id) = 1")
-    events = recording_events.where(recording: single_owner).order(:sequence).limit(MAX_TRACE_EVENTS + 1).to_a
-    raise TraceTooLarge, "The recording exceeds the #{MAX_TRACE_EVENTS}-event export limit." if events.size > MAX_TRACE_EVENTS
+    trace = recording_events.where(recording: single_owner).order(:sequence)
+    events = if start_sequence
+      trace.where(sequence: start_sequence..).limit(MAX_TRACE_EVENTS).to_a
+    else
+      trace.limit(MAX_TRACE_EVENTS + 1).to_a
+    end
+    if events.size > MAX_TRACE_EVENTS
+      raise TraceTooLarge, "The recording exceeds #{MAX_TRACE_EVENTS} events. Supply a starting sequence to export a page."
+    end
 
     events.map do |event|
       event.details.merge(

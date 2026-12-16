@@ -72,7 +72,7 @@ struct AppShell: View {
                             context.interactions?.recorder, section: navigator.place,
                             enabled: context.interactions?.enabled == true,
                             movement: context.interactions?.movement == true,
-                            paused: !navigator.place.allowsInteractionSharing)
+                            paused: !context.allowsInteractionSharing)
                 }
             }
         }

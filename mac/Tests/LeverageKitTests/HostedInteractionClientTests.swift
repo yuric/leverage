@@ -6,11 +6,10 @@ import Testing
 
 @Suite("Hosted interaction uploads (FR-225)")
 struct HostedInteractionClientTests {
-    private static let host = "accounts.ageoflever.com"
     private static let body = Data(#"{"events":[]}"#.utf8)
 
     private struct Fixture {
-        let scope = UUID()
+        let host = "interactions-\(UUID().uuidString.lowercased()).test"
         let store = FakeSessionStore()
         let gate: SessionGate
         let client: HostedInteractionClient
@@ -18,23 +17,29 @@ struct HostedInteractionClientTests {
         init(_ answers: [StubURLProtocol.Answer], gate: SessionGate = SessionGate()) {
             self.gate = gate
             store.token.value = "made-up-native-session"
-            let session = StubURLProtocol.session(
-                host: HostedInteractionClientTests.host, scope: scope, answers: answers)
-            client = HostedInteractionClient(sessions: store, gate: gate, session: session)
+            let origin = URL(string: "https://\(host)")!
+            let session = StubURLProtocol.session(host: host, answers: answers)
+            client = HostedInteractionClient(sessions: store, gate: gate, session: session, origin: origin)
         }
 
         var requests: [StubURLProtocol.Recorded] {
-            StubURLProtocol.requests(host: HostedInteractionClientTests.host, scope: scope)
+            StubURLProtocol.requests(host: host)
         }
     }
 
-    @Test("sends the encoded batch with the native bearer to the fixed HTTPS endpoint")
+    @Test("production uploads target the fixed HTTPS endpoint")
+    func productionEndpoint() {
+        let client = HostedInteractionClient(sessions: FakeSessionStore(), gate: SessionGate())
+        #expect(client.endpoint.absoluteString == "https://accounts.ageoflever.com/mac/interactions")
+    }
+
+    @Test("sends the encoded batch with the native bearer to the interactions endpoint")
     func upload() async throws {
         let fixture = Fixture([.init(status: 204, json: "")])
         #expect(await fixture.client.upload(Self.body) == .accepted)
         #expect(fixture.requests.count == 1)
         let request = try #require(fixture.requests.first)
-        #expect(request.url?.absoluteString == "https://accounts.ageoflever.com/mac/interactions")
+        #expect(request.url?.absoluteString == "https://\(fixture.host)/mac/interactions")
         #expect(request.method == "POST")
         #expect(request.header("Content-Type") == "application/json")
         #expect(request.header("Authorization") == "Bearer made-up-native-session")
@@ -141,7 +146,7 @@ struct HostedInteractionClientTests {
     @Test("discards a redirect without following it")
     func redirect() async {
         let fixture = Fixture([
-            .init(status: 302, json: "", headers: ["Location": "https://accounts.ageoflever.com/unexpected"]),
+            .init(status: 302, json: "", headers: ["Location": "/unexpected"]),
             .init(status: 204, json: ""),
         ])
         #expect(await fixture.client.upload(Self.body) == .discard)

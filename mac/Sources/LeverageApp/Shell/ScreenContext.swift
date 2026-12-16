@@ -254,8 +254,20 @@ final class ScreenContext {
     let health: HealthLineModel
     let navigator: Navigator
     let runtime: any AppRuntime
-    /// The signed-in session's gate, which the clients below are bound to.
     let interactions: InteractionSharing?
+
+    /// Both screens can show a sign-in field inline, outside a sheet.
+    /// The toolbar and the recorder must agree whenever that state changes.
+    var allowsInteractionSharing: Bool {
+        switch navigator.place {
+        case .needsYou, .agents:
+            return needsYou.signInCodeWaiting.isEmpty
+        default:
+            return navigator.place.allowsInteractionSharing
+        }
+    }
+
+    /// The signed-in session's gate, which the clients below are bound to.
     let gate: SessionGate?
     let subscriptionService: any SubscriptionServiceClient
     let hosting: (any HostingAPI)?
