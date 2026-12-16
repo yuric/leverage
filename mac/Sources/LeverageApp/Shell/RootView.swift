@@ -1,4 +1,5 @@
 import LeverageKit
+import MacInteractionKit
 import SwiftUI
 
 /// The window's whole content: the start-up screens, the sign-in screen, or
@@ -67,6 +68,11 @@ struct AppShell: View {
                 GeometryReader { bounds in
                     let style = layout.navigation.flatMap { FloatingNavigation.fits($0, in: bounds.size) ? $0 : nil }
                     app(style)
+                        .recordInteractions(
+                            context.interactions?.recorder, section: navigator.place,
+                            enabled: context.interactions?.enabled == true,
+                            movement: context.interactions?.movement == true,
+                            paused: !navigator.place.allowsInteractionSharing)
                 }
             }
         }

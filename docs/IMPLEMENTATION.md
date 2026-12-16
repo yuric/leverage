@@ -4326,6 +4326,9 @@ skeleton's pull request description, as rule AR-004 asks.
 
 ## Waiting for the owner
 
+- Review [ADR 0054](adr/0054-optional-mac-interaction-analytics.md) for FR-225
+  and the accompanying privacy copy before releasing the Mac build.
+
 The maintainer’s AI-assistance attestations remain open for the merged
 [native signup](https://github.com/yuric/leverage/pull/167),
 [unfinished login recovery](https://github.com/yuric/leverage/pull/169) and

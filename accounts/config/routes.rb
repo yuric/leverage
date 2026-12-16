@@ -7,6 +7,7 @@ Rails.application.routes.draw do
   get "/signup", to: "registrations#new"
   resource :session, only: %i[new create show destroy]
   post "/logout", to: "sessions#destroy"
+  post "/mac/interactions", to: "mac_interactions#create", format: false
 
   get "/verification/new", to: "verifications#new"
   post "/verification/resend", to: "verifications#resend_email"

@@ -69,7 +69,7 @@ class MacInteractionsTest < ActionDispatch::IntegrationTest
         point: [160, 30], viewport: [320.5, 180], button: 0),
       event(sequence: 3, kind: "sectionLeft", keyWindowMS: 300, activeMS: 299),
       event(sequence: 4, kind: "outcome", control: "task.saved"),
-      event(sequence: 5, kind: "movement", point: [160, 30], viewport: [320, 180]),
+      event(sequence: 5, kind: "movement", point: [320, 0], viewport: [319.5, 180]),
       event(sequence: 6, kind: "controlsChanged", controls: [])
     ]
 
@@ -79,6 +79,7 @@ class MacInteractionsTest < ActionDispatch::IntegrationTest
     end
     assert_equal [@user.id], MacInteraction.distinct.pluck(:user_id)
     assert_equal [RECORDING.downcase], MacInteraction.distinct.pluck(:recording)
+    assert_equal [160, 30], MacInteraction.find_by!(sequence: 2).details.fetch("point")
     assert_equal 299, MacInteraction.find_by!(sequence: 3).active_ms
     assert_no_difference "MacInteraction.count" do
       upload([event(build: "dev"), event(recording: RECORDING.downcase)])
@@ -93,17 +94,22 @@ class MacInteractionsTest < ActionDispatch::IntegrationTest
   end
 
   test "rejects a full batch if any event contains disallowed values or fields" do
+    press = event(kind: "pointerDown", point: [160, 30], viewport: [320, 180], button: 0)
+    movement = event(kind: "movement", point: [160, 30], viewport: [320, 180])
     invalid = [
       event(section: "credentials"), event(section: "subscription"), event(section: "free text"),
       event(schema: 1.0), event(app: "sample"), event(build: "private draft"),
       event(recording: "shortcut"), event(elapsedMS: -1),
       event(kind: "keyDown"), event(catalog: ["privateProject"]), event(controls: ["privateTask"]),
-      event(kind: "pointerDown", control: "userContent"),
-      event(kind: "pointerDown", role: "AXTextArea"),
-      event(kind: "pointerDown", point: [1, 2, 3]),
-      event(kind: "movement", viewport: ["320", 180]),
-      event(kind: "pointerDown", button: "0"),
-      event(kind: "sectionLeft", activeMS: 1.5),
+      press.merge(control: "userContent"), press.merge(control: "task.saved"), press.merge(role: "AXTextArea"),
+      press.merge(point: [1, 2, 3]), movement.merge(viewport: ["320", 180]), press.merge(button: "0"),
+      movement.merge(viewport: [320, 0]), movement.merge(point: [320.6, 180]), movement.merge(point: [-1, 180]),
+      press.except(:point), press.except(:viewport), press.except(:button),
+      movement.except(:point), movement.except(:viewport),
+      event(kind: "controlsChanged"), event(kind: "outcome"),
+      event(kind: "outcome", control: "board"), event(kind: "outcome", control: "task.cancel"),
+      event(kind: "sectionLeft"), event(kind: "sectionLeft", keyWindowMS: 1, activeMS: 1.5),
+      event(kind: "sectionLeft", keyWindowMS: 1, activeMS: 2),
       event(activeMS: 100), event(text: "A made-up secret"), event(section: nil)
     ]
     assert_no_difference "MacInteraction.count" do
@@ -120,8 +126,10 @@ class MacInteractionsTest < ActionDispatch::IntegrationTest
     post PATH, params: { events: [event] }, headers: { "Authorization" => "Bearer #{@token}" }
     assert_response :unsupported_media_type
     [
-      "not valid JSON", [event].to_json, { events: [event], note: "free text" }.to_json,
+      "", "not valid JSON", [event].to_json, { events: [event], note: "free text" }.to_json,
       { events: {} }.to_json, { events: [] }.to_json,
+      %({"events": [], "events": [#{event.to_json}]}),
+      { events: [event] }.to_json.b.sub("0.1.511", "\xFF".b),
       { events: [event(kind: "movement", point: [42.2, 4], viewport: [8, 8])] }.to_json.sub("42.2", "1e400")
     ].each do |input|
       upload_raw(input)
@@ -150,50 +158,79 @@ class MacInteractionsTest < ActionDispatch::IntegrationTest
   end
 
   test "summarizes the retained window without exposing any account or recording" do
-    travel_to Time.utc(2026, 12, 16, 12) do
-      travel(-14.days) { upload([event(kind: "sectionLeft", activeMS: 1_000)]) }
-      upload([
-        event(sequence: 2, kind: "sectionLeft", activeMS: 300, keyWindowMS: 299),
-        event(sequence: 3, kind: "sectionLeft", keyWindowMS: 40),
-        event(sequence: 4, kind: "outcome", control: "task.saved")
-      ])
-      assert_response :no_content
-      assert_equal [
-        { section: "board", kind: "outcome", control: "task.saved", events: 1, active_ms: 0 },
-        { section: "board", kind: "sectionLeft", control: nil, events: 2, active_ms: 340 }
-      ], MacInteraction.summary
-      assert_equal 4, MacInteraction.count
-    end
+    start = Time.current.change(usec: 0)
+    travel_to start - 14.days
+    upload([event(kind: "sectionLeft", keyWindowMS: 1_000, activeMS: 1_000)])
+    assert_response :no_content
+    travel_to start
+    upload([
+      event(sequence: 2, kind: "sectionLeft", activeMS: 300, keyWindowMS: 350),
+      event(sequence: 3, kind: "sectionLeft", keyWindowMS: 40),
+      event(sequence: 4, kind: "outcome", control: "task.saved")
+    ])
+    assert_response :no_content
+    assert_equal [
+      { section: "board", kind: "outcome", control: "task.saved", events: 1, active_ms: 0 },
+      { section: "board", kind: "sectionLeft", control: nil, events: 2, active_ms: 340 }
+    ], MacInteraction.summary
+    assert_equal 4, MacInteraction.count
   end
 
   test "expires received events at 14 days and removes events when their account is deleted" do
-    travel_to Time.utc(2026, 12, 16, 12) do
-      upload
-      assert_response :no_content
-      travel 14.days - 1.second do
-        MacInteraction.prune
-        assert_equal [1], MacInteraction.where(user: @user).pluck(:sequence)
-        upload([event(sequence: 2)])
-        assert_response :no_content
-      end
-      travel 14.days do
-        MacInteraction.prune
-        assert_equal [2], MacInteraction.where(user: @user).pluck(:sequence)
-        User.where(id: @user.id).delete_all
-        assert_empty MacInteraction.where(user_id: @user.id)
-      end
+    start = Time.current.change(usec: 0)
+    travel_to start
+    upload
+    assert_response :no_content
+    travel_to start + 14.days - 1.second
+    MacInteraction.prune
+    assert_equal [1], MacInteraction.where(user: @user).pluck(:sequence)
+    upload([event(sequence: 2)])
+    assert_response :no_content
+    travel_to start + 14.days
+    MacInteraction.prune
+    assert_equal [2], MacInteraction.where(user: @user).pluck(:sequence)
+    User.where(id: @user.id).delete_all
+    assert_empty MacInteraction.where(user_id: @user.id)
+  end
+
+  test "exports one unambiguous trace in SDK format and sequence order within the retention window" do
+    start = Time.current.change(usec: 0)
+    travel_to start - 14.days
+    upload
+    assert_response :no_content
+    travel_to start
+    events = [
+      event(sequence: 2, kind: "pointerDown", role: "AXButton", control: "task.add",
+        point: [160, 30], viewport: [320, 180], button: 0),
+      event(sequence: 3, kind: "sectionLeft", keyWindowMS: 280, activeMS: 279)
+    ]
+    upload(events.reverse + [event(recording: SecureRandom.uuid)])
+    assert_response :no_content
+    assert_equal events.map { |value| value.merge(recording: RECORDING.downcase).stringify_keys },
+      MacInteraction.trace(RECORDING)
+    stub_const(MacInteraction, :MAX_TRACE_EVENTS, 1) do
+      assert_raises(MacInteraction::TraceTooLarge) { MacInteraction.trace(RECORDING) }
     end
+
+    other = User.create!(email_address: "other-interactions@example.test", password: PASSWORD, verified_at: Time.current)
+    upload([event], token: UserSession.issue(other, "native"))
+    assert_response :no_content
+    assert_empty MacInteraction.trace(RECORDING)
+    assert_empty MacInteraction.trace(SecureRandom.uuid)
+    assert_raises(ArgumentError) { MacInteraction.trace("not a UUID") }
   end
 
   test "never reports valid, malformed, or refused request bodies in the Rails debug log" do
-    Rails.logger.broadcast_to(ActiveSupport::Logger.new(output = StringIO.new))
-    logger = Rails.logger.broadcasts.last
+    output = StringIO.new
+    logger = ActiveSupport::Logger.new(output, level: Logger::DEBUG)
+    Rails.logger.broadcast_to(logger)
     upload
     assert_response :no_content
     upload_raw(%({"events": "malformed-payload-marker"))
     assert_response :bad_request
     upload([event(screenshot: "refused-payload-marker")])
     assert_response :bad_request
+    assert_includes output.string, "Store Mac interactions"
     refute_includes output.string.downcase, RECORDING.downcase
     refute_includes output.string, "malformed-payload-marker"
     refute_includes output.string, "refused-payload-marker"

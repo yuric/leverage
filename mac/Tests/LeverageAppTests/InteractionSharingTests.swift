@@ -1,5 +1,9 @@
+import AppKit
 import Foundation
 import LeverageKit
+import LeverageTestSupport
+import MacInteractionKit
+import SwiftUI
 import Testing
 
 @testable import LeverageApp
@@ -46,5 +50,50 @@ struct InteractionSharingTests {
         let allowed = Navigator.Place.allCases.filter(\.allowsInteractionSharing).map(\.rawValue)
         #expect(allowed == ["board", "needsYou", "chat", "decided", "activity", "agents",
                             "handoff", "imaginarium", "rules", "projects"])
+    }
+
+    @Test func approvedWindowFlushesOnlyTheConsentedRecording() async throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let sent = Locked<[Data]>([])
+        let sharing = InteractionSharing(account: UUID(), parent: SessionGate(), defaults: defaults) { body, _ in
+            sent.update { $0.append(body) }
+            return .accepted
+        }
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: 300, height: 180),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        func mount() {
+            let host = NSHostingView(rootView: Button("Private task subject") {}
+                .interactionID("task.add")
+                .recordInteractions(sharing.recorder, section: Navigator.Place.board, enabled: sharing.enabled))
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+        }
+        sharing.setEnabled(true)
+        mount()
+        sharing.recorder?.outcome("task.failed")
+        sharing.setEnabled(false)
+        sharing.setEnabled(true)
+        mount()
+        sharing.recorder?.outcome("task.saved")
+        sharing.finish()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while sent.value.isEmpty && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        let data = try #require(sent.value.first)
+        #expect(sent.value.count == 1)
+        #expect(!String(decoding: data, as: UTF8.self).contains("Private task subject"))
+        let envelope = try JSONDecoder().decode([String: [Interaction]].self, from: data)
+        #expect(Array(envelope.keys) == ["events"])
+        let events = try #require(envelope["events"])
+        #expect(events.allSatisfy { $0.app == "leverage" && $0.section == "board" && $0.schema == 1 })
+        #expect(events.first?.catalog == Navigator.Place.allCases.map(\.rawValue).sorted())
+        #expect(events.filter { $0.kind == .outcome }.compactMap(\.control) == ["task.saved"])
+        #expect(events.last?.kind == .sectionLeft)
+        #expect(events.last?.activeMS != nil)
+        #expect(Set(events.map(\.recording)).count == 1)
     }
 }

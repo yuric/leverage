@@ -1,3 +1,4 @@
+import MacInteractionKit
 import SwiftUI
 
 /// The strip above the content: the tab's title, Back to the board on a
@@ -20,10 +21,22 @@ struct Toolbar: View {
             Text(verbatim: Self.titleText(place: context.navigator.place, savedViewName: context.activeSavedView?.view.name))
                 .font(palette?.titleFont ?? .system(size: Tokens.FontSize.head, weight: .semibold))
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if let sharing = context.interactions, sharing.enabled {
+                let active = context.navigator.place.allowsInteractionSharing
+                Button {
+                    sharing.setEnabled(false)
+                } label: {
+                    Label(active ? AccountSettingsCopy.sharing.text : AccountSettingsCopy.paused.text,
+                          systemImage: active ? "record.circle" : "pause.circle")
+                }
+                .help(AccountSettingsCopy.stopSharing.text)
+                .accessibilityHint(AccountSettingsCopy.stopSharing.text)
+            }
             Button(ShellCopy.addTask.text) {
                 context.navigator.presentAddTask()
             }
             .buttonStyle(PrimaryButtonStyle())
+            .interactionID("task.add")
             .spotlightAnchor(.addTask)
         }
         .frame(minHeight: 52)

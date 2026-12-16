@@ -25,6 +25,7 @@ until stopping
     SubscriptionReview.prune
     GateCode.prune
     HostingCallNonce.prune
+    MacInteraction.prune
     next_cleanup = 1.hour.from_now
   end
   delivered = Rails.application.executor.wrap do

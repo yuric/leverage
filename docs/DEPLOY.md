@@ -124,6 +124,14 @@ commit.
 The [hosted Rails account service](../accounts/README.md) owns the Leverage account database.
 Its [production runbook](../infra/accounts/README.md) covers credentials,
 rollout, mail, billing, backups and recovery.
+For FR-225, publish the privacy notice and roll out the accounts migration,
+web process and cleanup worker before distributing the Mac build. Deploy
+receiver vocabulary changes before new Mac identifiers. Check the
+[aggregate report](../accounts/README.md#mac-interaction-analytics) with a
+consenting test account. Confirm replay locally with synthetic data and
+check that the hourly cleanup worker is running. Keep trace files private,
+delete them after use and never paste them in tickets or CI logs. Roll back
+the Mac first and keep cleanup running for retained events.
 The service stack's [alarms](../infra/accounts/README.md#alarms) email the
 operator's `AlarmEmail` when the site answers 5xx, has no healthy web task,
 runs fewer tasks than desired, the mail worker stops reporting or account

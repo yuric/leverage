@@ -20,21 +20,32 @@ import FoundationNetworking
 /// gate never holds them back.
 public final class SessionGate: @unchecked Sendable {
     private let lock = NSLock()
+    private let parent: SessionGate?
     private var open = true
     /// Tests only: runs as a request is about to start, before the gate's
     /// lock is taken, the latest moment a sign-out can land before it.
     var beforeStart: (@Sendable (URLRequest?) -> Void)?
 
-    public init() {}
+    public init() { parent = nil }
+
+    /// Makes a gate for sending that can also end independently of the session.
+    public init(parent: SessionGate) { self.parent = parent }
 
     /// Ends the session's sending. Waits for a request being started.
     public func close() { lock.withLock { open = false } }
 
-    public var isOpen: Bool { lock.withLock { open } }
+    public var isOpen: Bool { whileOpen {} }
 
-    /// Runs `start` while the gate is open, under its lock, and answers
-    /// whether it ran.
+    /// Runs `start` only if the gate and its parent are open. Holds the
+    /// parent lock before the child lock so either gate can stop the send.
     func whileOpen(_ start: () -> Void) -> Bool {
+        guard let parent else { return whileLocallyOpen(start) }
+        var started = false
+        _ = parent.whileOpen { started = whileLocallyOpen(start) }
+        return started
+    }
+
+    private func whileLocallyOpen(_ start: () -> Void) -> Bool {
         lock.withLock {
             guard open else { return false }
             start()

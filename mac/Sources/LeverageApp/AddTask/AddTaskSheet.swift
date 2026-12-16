@@ -1,5 +1,6 @@
 import Foundation
 import LeverageKit
+import MacInteractionKit
 import SwiftUI
 
 /// The Add task sheet (MA-13). Built with no arguments; the shell presents it
@@ -12,7 +13,9 @@ struct AddTaskSheet: View {
     var body: some View {
         let navigator = context.navigator
         let model = box.model {
-            AddTaskModel(api: context.owner, boardFilter: navigator.boardFilter, onSaved: { navigator.finishAddTask() })
+            AddTaskModel(api: context.owner, boardFilter: navigator.boardFilter,
+                         outcome: { [weak recorder = context.interactions?.recorder] name in recorder?.outcome(name) },
+                         onSaved: { navigator.finishAddTask() })
         }
         AddTaskForm(model: model, projects: context.paneProjects, labels: context.workspaceLabels,
                     cancel: { navigator.isAddTaskPresented = false })

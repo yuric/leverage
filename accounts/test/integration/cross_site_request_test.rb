@@ -35,6 +35,8 @@ class CrossSiteRequestTest < ActionDispatch::IntegrationTest
     "POST /subscription/plan", "POST /subscription/cancel",
     "POST /subscription/review", "POST /subscription/confirm", "POST /hosting_tokens"
   ].freeze
+  # A Mac native bearer with a bounded raw body reader for interaction uploads.
+  RAW_BEARER = ["POST /mac/interactions"].freeze
   # Stripe's events: the Stripe-Signature over the raw body.
   WEBHOOK = ["POST /stripe/webhook"].freeze
   # The hosting service's calls: a signed AWS identity header.
@@ -80,7 +82,7 @@ class CrossSiteRequestTest < ActionDispatch::IntegrationTest
   end
 
   test "every route that can change state is classified" do
-    classified = BROWSER_FORMS + ADMIN + BEARER + WEBHOOK + HOSTING_IDENTITY
+    classified = BROWSER_FORMS + ADMIN + BEARER + RAW_BEARER + WEBHOOK + HOSTING_IDENTITY
     assert_equal classified.sort, state_changing_routes.sort
 
     (BROWSER_FORMS + ADMIN).each do |entry|
@@ -91,6 +93,9 @@ class CrossSiteRequestTest < ActionDispatch::IntegrationTest
     # The others never load the cookie session or Rails' forgery protection.
     (BEARER + WEBHOOK + HOSTING_IDENTITY).each do |entry|
       assert_operator controller_of(entry), :<, ActionController::API, entry
+    end
+    RAW_BEARER.each do |entry|
+      assert_equal ActionController::Metal, controller_of(entry).superclass, entry
     end
   end
 
@@ -117,7 +122,7 @@ class CrossSiteRequestTest < ActionDispatch::IntegrationTest
   end
 
   test "a JSON or bearer call carrying only the browser cookie is not signed in" do
-    BEARER.each do |entry|
+    (BEARER + RAW_BEARER).each do |entry|
       method, path = request_path(entry)
       process method, path, params: { plan: "standard" }, as: :json
       assert_response :unauthorized, entry

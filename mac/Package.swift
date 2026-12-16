@@ -74,6 +74,8 @@ if when("app") {
     // In the `app` lane the services are not built: Live.swift checks
     // canImport(LeverageAppServices).
     var appDependencies: [Target.Dependency] = lane == "all" ? [kit, "LeverageAppServices"] : [kit]
+    let interactions = Target.Dependency.product(name: "MacInteractionKit", package: "MacInteractionKit")
+    appDependencies.append(interactions)
     if publicRelease {
         appDependencies.append(.product(name: "Sparkle", package: "Sparkle"))
     }
@@ -86,7 +88,7 @@ if when("app") {
             .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
         ] : []))
     targets.append(.testTarget(
-        name: "LeverageAppTests", dependencies: [kit, "LeverageApp", support]))
+        name: "LeverageAppTests", dependencies: [kit, "LeverageApp", support, interactions]))
 }
 if when("mcp", "e2e") {
     products.append(.executable(name: "LeverageMCP", targets: ["LeverageMCP"]))
@@ -105,11 +107,14 @@ let package = Package(
         .macOS(.v14)
     ],
     products: products,
-    dependencies: publicRelease ? [
+    dependencies: (when("app") ? [
+        .package(url: "https://github.com/yuric/MacInteractionKit.git",
+                 revision: "4ec407d74e2e20ee3156303bb33a3a21252dadbf") // 1.0.0
+    ] : []) + (publicRelease ? [
         // Pin the audited Sparkle release by immutable source revision. SwiftPM's resolved file
         // is conditional on this environment flag, so it is intentionally ignored per-package.
         .package(url: "https://github.com/sparkle-project/Sparkle",
                  revision: "79bc9e872948e47877e76f194cb0c8e0412b0b90") // 2.9.5
-    ] : [],
+    ] : []),
     targets: targets
 )

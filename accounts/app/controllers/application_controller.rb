@@ -40,8 +40,7 @@ class ApplicationController < ActionController::Base
 
   def current_session
     @current_session ||= if native_request?
-      match = /\ABearer ([A-Za-z0-9_-]{43})\z/i.match(request.authorization.to_s)
-      UserSession.lookup(match && match[1], "native")
+      UserSession.lookup_native_authorization(request.authorization)
     else
       UserSession.lookup(session[:credential], "browser")
     end

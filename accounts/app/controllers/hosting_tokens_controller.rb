@@ -8,8 +8,7 @@ class HostingTokensController < ActionController::API
   before_action { response.set_header("Cache-Control", "no-store") }
 
   def create
-    match = /\ABearer ([A-Za-z0-9_-]{43})\z/i.match(request.authorization.to_s)
-    user_session = match && UserSession.lookup(match[1], "native", require_usable: false)
+    user_session = UserSession.lookup_native_authorization(request.authorization, require_usable: false)
     return render(json: { error: "A valid Leverage credential is required." }, status: :unauthorized) unless user_session
 
     minted = HostingToken.mint(user_session)
