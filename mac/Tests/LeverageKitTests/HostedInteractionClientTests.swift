@@ -1,0 +1,150 @@
+import Foundation
+import LeverageTestSupport
+import Testing
+
+@testable import LeverageKit
+
+@Suite("Hosted interaction uploads (FR-225)")
+struct HostedInteractionClientTests {
+    private static let host = "accounts.ageoflever.com"
+    private static let body = Data(#"{"events":[]}"#.utf8)
+
+    private struct Fixture {
+        let scope = UUID()
+        let store = FakeSessionStore()
+        let gate: SessionGate
+        let client: HostedInteractionClient
+
+        init(_ answers: [StubURLProtocol.Answer], gate: SessionGate = SessionGate()) {
+            self.gate = gate
+            store.token.value = "made-up-native-session"
+            let session = StubURLProtocol.session(
+                host: HostedInteractionClientTests.host, scope: scope, answers: answers)
+            client = HostedInteractionClient(sessions: store, gate: gate, session: session)
+        }
+
+        var requests: [StubURLProtocol.Recorded] {
+            StubURLProtocol.requests(host: HostedInteractionClientTests.host, scope: scope)
+        }
+    }
+
+    @Test("sends the encoded batch with the native bearer to the fixed HTTPS endpoint")
+    func upload() async throws {
+        let fixture = Fixture([.init(status: 204, json: "")])
+        #expect(await fixture.client.upload(Self.body) == .accepted)
+        #expect(fixture.requests.count == 1)
+        let request = try #require(fixture.requests.first)
+        #expect(request.url?.absoluteString == "https://accounts.ageoflever.com/mac/interactions")
+        #expect(request.method == "POST")
+        #expect(request.header("Content-Type") == "application/json")
+        #expect(request.header("Authorization") == "Bearer made-up-native-session")
+        #expect(request.body == Self.body)
+    }
+
+    @Test("rejects an oversized body without sending, and permits the exact limit")
+    func bodyLimit() async {
+        let fixture = Fixture([.init(status: 204, json: "")])
+        let limit = 128 * 1024
+        let bodyAtLimit = Self.body + Data(repeating: 0x20, count: limit - Self.body.count)
+        #expect(await fixture.client.upload(bodyAtLimit + Data([0x20])) == .discard)
+        #expect(fixture.requests.isEmpty)
+        #expect(await fixture.client.upload(bodyAtLimit) == .accepted)
+        #expect(fixture.requests.count == 1)
+    }
+
+    @Test("sends nothing for missing, empty or unreadable hosted sessions")
+    func noSession() async {
+        let fixture = Fixture([.init(status: 204, json: "")])
+        fixture.store.token.value = nil
+        #expect(await fixture.client.upload(Self.body) == .discard)
+        fixture.store.token.value = ""
+        #expect(await fixture.client.upload(Self.body) == .discard)
+        fixture.store.token.value = "made-up-native-session"
+        fixture.store.failure.value = CocoaError(.fileReadUnknown)
+        #expect(await fixture.client.upload(Self.body) == .discard)
+        #expect(fixture.requests.isEmpty)
+    }
+
+    @Test("closing the gate immediately before the task starts prevents the upload")
+    func gateClosesBeforeStart() async {
+        let fixture = Fixture([.init(status: 204, json: "")])
+        fixture.gate.beforeStart = { [weak gate = fixture.gate] _ in gate?.close() }
+        #expect(await fixture.client.upload(Self.body) == .discard)
+        #expect(!fixture.gate.isOpen)
+        #expect(await fixture.client.upload(Self.body) == .discard)
+        #expect(fixture.requests.isEmpty)
+    }
+
+    @Test("ending the hosted session prevents the child gate from starting an upload")
+    func parentClosesBeforeStart() async {
+        let parent = SessionGate()
+        let gate = SessionGate(parent: parent)
+        let fixture = Fixture([.init(status: 204, json: "")], gate: gate)
+        gate.beforeStart = { [weak parent] _ in parent?.close() }
+        #expect(gate.isOpen)
+        #expect(await fixture.client.upload(Self.body) == .discard)
+        #expect(!gate.isOpen)
+        #expect(fixture.requests.isEmpty)
+    }
+
+    @Test("withdrawing consent leaves the parent session and other children open")
+    func closeOnlyChild() {
+        let parent = SessionGate()
+        let gate = SessionGate(parent: parent)
+        let sibling = SessionGate(parent: parent)
+        gate.close()
+        #expect(!gate.isOpen)
+        #expect(!gate.whileOpen { Issue.record("Closed child started a request") })
+        #expect(parent.isOpen)
+        #expect(parent.whileOpen {})
+        #expect(sibling.isOpen)
+        #expect(sibling.whileOpen {})
+    }
+
+    @Test(
+        "returns the HTTP outcome without a second attempt",
+        arguments: [
+            (200, HostedInteractionClient.Result.discard), (400, .discard), (401, .discard),
+            (403, .discard), (413, .discard), (422, .discard), (408, .retry), (429, .retry),
+            (500, .retry), (503, .retry), (599, .retry),
+        ])
+    func responses(status: Int, expected: HostedInteractionClient.Result) async {
+        let fixture = Fixture([.init(status: status, json: ""), .init(status: 204, json: "")])
+        #expect(await fixture.client.upload(Self.body) == expected)
+        #expect(fixture.requests.count == 1)
+    }
+
+    @Test(
+        "returns the transport outcome without a second attempt",
+        arguments: [
+            (URLError.Code.notConnectedToInternet, HostedInteractionClient.Result.retry),
+            (.networkConnectionLost, .retry), (.timedOut, .retry), (.cancelled, .discard),
+            (.serverCertificateUntrusted, .discard),
+        ])
+    func failures(code: URLError.Code, expected: HostedInteractionClient.Result) async {
+        let fixture = Fixture([.failure(code), .init(status: 204, json: "")])
+        #expect(await fixture.client.upload(Self.body) == expected)
+        #expect(fixture.requests.count == 1)
+    }
+
+    @Test("discards an upload cancelled before it starts")
+    func cancelledBeforeStart() async {
+        let fixture = Fixture([.init(status: 204, json: "")])
+        let result = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await fixture.client.upload(Self.body)
+        }.value
+        #expect(result == .discard)
+        #expect(fixture.requests.isEmpty)
+    }
+
+    @Test("discards a redirect without following it")
+    func redirect() async {
+        let fixture = Fixture([
+            .init(status: 302, json: "", headers: ["Location": "https://accounts.ageoflever.com/unexpected"]),
+            .init(status: 204, json: ""),
+        ])
+        #expect(await fixture.client.upload(Self.body) == .discard)
+        #expect(fixture.requests.count == 1)
+    }
+}
