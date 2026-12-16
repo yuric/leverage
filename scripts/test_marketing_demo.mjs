@@ -137,6 +137,14 @@ for (const [filename, heading] of [['privacy.html', /Privacy/], ['terms.html', /
   })
 }
 
+test('privacy.html explains optional Mac interaction sharing and deletion', () => {
+  const visible = marketingPage('privacy.html').replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, '')
+  assert.match(visible, /starts off for each account on each Mac/)
+  assert.match(visible, /Pointer movement has a separate switch that also starts off/)
+  assert.match(visible, /never record screen images, typed keys, task text or payment details/)
+  assert.match(visible, /remove them after 14 days during hourly cleanup or when you delete your account/)
+})
+
 test('privacy.html is accurate about Hosted apps', () => {
   const visible = marketingPage('privacy.html').replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, '')
   assert.doesNotMatch(visible, /workspace files, and AI-provider credentials out of the hosted/)
