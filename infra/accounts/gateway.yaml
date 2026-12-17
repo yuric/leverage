@@ -1,0 +1,294 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Parallel HTTPS ingress for Leverage Accounts in us-east-1.
+Resources:
+  Namespace:
+    Type: AWS::ServiceDiscovery::PrivateDnsNamespace
+    Properties:
+      Name: accounts.leverage.internal
+      Vpc: vpc-08f3894fd2ed09418
+      Tags: [{Key: CostApp, Value: leverage}]
+  Registry:
+    Type: AWS::ServiceDiscovery::Service
+    Properties:
+      Name: web
+      NamespaceId: !Ref Namespace
+      DnsConfig:
+        DnsRecords: [{Type: SRV, TTL: 10}]
+        RoutingPolicy: MULTIVALUE
+      HealthCheckCustomConfig: {}
+      Tags: [{Key: CostApp, Value: leverage}]
+  LinkGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Accounts API Gateway VPC link to the ingress adapter
+      VpcId: vpc-08f3894fd2ed09418
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          DestinationSecurityGroupId: !ImportValue LeverageAccountsTasksGroup
+      Tags: [{Key: CostApp, Value: leverage}]
+  LinkIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !ImportValue LeverageAccountsTasksGroup
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8080
+      SourceSecurityGroupId: !Ref LinkGroup
+  Link:
+    Type: AWS::ApiGatewayV2::VpcLink
+    Properties:
+      Name: leverage-accounts
+      SecurityGroupIds: [!Ref LinkGroup]
+      SubnetIds: [subnet-02c915cda2678f80c, subnet-0d798df4179d633f7]
+      Tags: {CostApp: leverage}
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: leverage-accounts
+      ProtocolType: HTTP
+      DisableExecuteApiEndpoint: true
+      Tags: {CostApp: leverage}
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      ConnectionId: !Ref Link
+      ConnectionType: VPC_LINK
+      IntegrationMethod: ANY
+      IntegrationType: HTTP_PROXY
+      IntegrationUri: !GetAtt Registry.Arn
+      PayloadFormatVersion: '1.0'
+      RequestParameters:
+        overwrite:path: $request.path
+      TimeoutInMillis: 30000
+  Route:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: $default
+      Target: !Sub integrations/${Integration}
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /leverage/accounts/gateway
+      RetentionInDays: 14
+      Tags: [{Key: CostApp, Value: leverage}]
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: Route
+    Properties:
+      ApiId: !Ref Api
+      AutoDeploy: true
+      StageName: $default
+      AccessLogSettings:
+        DestinationArn: !GetAtt Logs.Arn
+        Format: '{"request":"$context.requestId","status":"$context.status","integration":"$context.integration.status"}'
+      Tags: {CostApp: leverage}
+  OriginCertificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: accounts-origin.ageoflever.com
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - {DomainName: accounts-origin.ageoflever.com, HostedZoneId: Z05370861RWOS1TNTSYYZ}
+      Tags: [{Key: CostApp, Value: leverage}]
+  OriginDomain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Properties:
+      DomainName: accounts-origin.ageoflever.com
+      DomainNameConfigurations:
+        - CertificateArn: !Ref OriginCertificate
+          EndpointType: REGIONAL
+          SecurityPolicy: TLS_1_2
+      Tags: {CostApp: leverage}
+  Mapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    Properties:
+      DomainName: !Ref OriginDomain
+      ApiId: !Ref Api
+      Stage: !Ref Stage
+  OriginAlias:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      Type: A
+      Name: accounts-origin.ageoflever.com
+      HostedZoneId: Z05370861RWOS1TNTSYYZ
+      AliasTarget:
+        DNSName: !GetAtt OriginDomain.RegionalDomainName
+        HostedZoneId: !GetAtt OriginDomain.RegionalHostedZoneId
+        EvaluateTargetHealth: false
+  OriginKey:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Leverage Accounts CloudFront origin authentication
+      GenerateSecretString: {PasswordLength: 64, ExcludePunctuation: true}
+      Tags: [{Key: CostApp, Value: leverage}]
+  OriginKeyPolicy:
+    Type: AWS::SecretsManager::ResourcePolicy
+    Properties:
+      BlockPublicPolicy: true
+      SecretId: !Ref OriginKey
+      ResourcePolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-accounts-production-exec
+            Action: secretsmanager:GetSecretValue
+            Resource: !Ref OriginKey
+  Viewer:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: leverage-accounts-viewer
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Validate the public host and replace the client address.
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var request = event.request;
+          if (request.headers.host.value.toLowerCase() !== 'accounts.ageoflever.com') {
+            return {statusCode: 404};
+          }
+          request.headers['x-leverage-viewer-ip'] = {value: event.viewer.ip};
+          return request;
+        }
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      Tags: [{Key: CostApp, Value: leverage}]
+      DistributionConfig:
+        Enabled: true
+        Aliases: [accounts.ageoflever.com]
+        ViewerCertificate:
+          AcmCertificateArn: !ImportValue LeverageAccountsCertificate
+          SslSupportMethod: sni-only
+          MinimumProtocolVersion: TLSv1.2_2021
+        Origins:
+          - Id: gateway
+            DomainName: !Ref OriginDomain
+            ConnectionAttempts: 1
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+              OriginReadTimeout: 35
+            OriginCustomHeaders:
+              - HeaderName: X-Leverage-Origin
+                HeaderValue: !Sub '{{resolve:secretsmanager:${OriginKey}:SecretString}}'
+        DefaultCacheBehavior:
+          TargetOriginId: gateway
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+          FunctionAssociations:
+            - {EventType: viewer-request, FunctionARN: !GetAtt Viewer.FunctionARN}
+        CustomErrorResponses:
+          - {ErrorCode: 400, ErrorCachingMinTTL: 0}
+          - {ErrorCode: 403, ErrorCachingMinTTL: 0}
+          - {ErrorCode: 404, ErrorCachingMinTTL: 0}
+          - {ErrorCode: 405, ErrorCachingMinTTL: 0}
+          - {ErrorCode: 414, ErrorCachingMinTTL: 0}
+          - {ErrorCode: 416, ErrorCachingMinTTL: 0}
+          - {ErrorCode: 500, ErrorCachingMinTTL: 0}
+          - {ErrorCode: 501, ErrorCachingMinTTL: 0}
+          - {ErrorCode: 502, ErrorCachingMinTTL: 0}
+          - {ErrorCode: 503, ErrorCachingMinTTL: 0}
+          - {ErrorCode: 504, ErrorCachingMinTTL: 0}
+  IntegrationErrors:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref Logs
+      FilterPattern: '{ $.integration = "5*" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Accounts, MetricName: GatewayIntegrationErrors, MetricValue: '1', Unit: Count}
+  Health:
+    Type: AWS::Route53::HealthCheck
+    Properties:
+      HealthCheckConfig:
+        Type: HTTPS
+        Port: 443
+        EnableSNI: true
+        FullyQualifiedDomainName: accounts.ageoflever.com
+        ResourcePath: /subscription/plans
+        RequestInterval: 30
+        FailureThreshold: 3
+        Regions: [us-east-1, us-west-1, eu-west-1]
+      HealthCheckTags: [{Key: CostApp, Value: leverage}]
+  IntegrationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-accounts-integration-errors
+      Namespace: Leverage/Accounts
+      MetricName: GatewayIntegrationErrors
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Threshold: 5
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:leverage-accounts-alarms
+      OKActions:
+        - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:leverage-accounts-alarms
+      Tags: [{Key: CostApp, Value: leverage}]
+  GatewayAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-accounts-gateway-errors
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions: [{Name: ApiId, Value: !Ref Api}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Threshold: 5
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:leverage-accounts-alarms
+      OKActions:
+        - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:leverage-accounts-alarms
+      Tags: [{Key: CostApp, Value: leverage}]
+  EdgeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-accounts-cloudfront-errors
+      Namespace: AWS/CloudFront
+      MetricName: 5xxErrorRate
+      Dimensions: [{Name: DistributionId, Value: !Ref Distribution}, {Name: Region, Value: Global}]
+      Statistic: Average
+      Period: 60
+      EvaluationPeriods: 1
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 0
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:leverage-accounts-alarms
+      OKActions:
+        - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:leverage-accounts-alarms
+      Tags: [{Key: CostApp, Value: leverage}]
+  HealthAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-accounts-gateway-health
+      Namespace: AWS/Route53
+      MetricName: HealthCheckStatus
+      Dimensions: [{Name: HealthCheckId, Value: !Ref Health}]
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 3
+      ComparisonOperator: LessThanThreshold
+      Threshold: 1
+      TreatMissingData: breaching
+      AlarmActions:
+        - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:leverage-accounts-alarms
+      OKActions:
+        - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:leverage-accounts-alarms
+      Tags: [{Key: CostApp, Value: leverage}]
+Outputs:
+  RegistryArn: {Value: !GetAtt Registry.Arn, Export: {Name: LeverageAccountsGatewayRegistryArn}}
+  DistributionDomain: {Value: !GetAtt Distribution.DomainName, Export: {Name: LeverageAccountsGatewayDistribution}}
+  OriginKeyArn: {Value: !Ref OriginKey, Export: {Name: LeverageAccountsGatewayOriginKey}}

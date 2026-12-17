@@ -1,6 +1,11 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: Production Leverage accounts web, mail worker, database bootstrap, TLS listener and DNS.
 Parameters:
+  IngressPhase:
+    Type: String
+    Default: alb
+    AllowedValues: [alb, dual, gateway, detached, retired]
+    Description: Keep the previous route until both the trial and the public cutover have passed.
   ImageDigest:
     Type: String
     AllowedPattern: 'sha256:[a-f0-9]{64}'
@@ -126,6 +131,12 @@ Rules:
       - Assert: !Not [!Equals [!Ref StripePricePro, '']]
         AssertDescription: Set StripePricePro to the Pro plan's Price id.
 Conditions:
+  WithGateway: !Not [!Equals [!Ref IngressPhase, alb]]
+  UseEdge: !Or [!Equals [!Ref IngressPhase, alb], !Equals [!Ref IngressPhase, dual]]
+  KeepEdge: !Not [!Equals [!Ref IngressPhase, retired]]
+  AttachEdge: !And [!Condition KeepEdge, !Not [!Equals [!Ref IngressPhase, detached]]]
+  ServingTargets: !And [!Condition Serving, !Condition AttachEdge]
+  ServingEdge: !And [!Condition Serving, !Condition KeepEdge]
   PublishDNS: !Equals [!Ref Publish, 'true']
   # The availability alarms exist only while the services are meant to
   # run; at DesiredCount=0 (first create, a deliberate pause) they would
@@ -144,6 +155,7 @@ Resources:
     UpdateReplacePolicy: Retain
     Properties: {LogGroupName: /leverage/accounts/production, RetentionInDays: 30}
   EdgeGroup:
+    Condition: KeepEdge
     Type: AWS::EC2::SecurityGroup
     Properties:
       GroupDescription: HTTPS for accounts.ageoflever.com
@@ -155,9 +167,11 @@ Resources:
       SecurityGroupEgress:
         - {IpProtocol: tcp, FromPort: 3000, ToPort: 3000, DestinationSecurityGroupId: !ImportValue LeverageAccountsTasksGroup}
   EdgeToTasks:
+    Condition: KeepEdge
     Type: AWS::EC2::SecurityGroupIngress
     Properties: {GroupId: !ImportValue LeverageAccountsTasksGroup, IpProtocol: tcp, FromPort: 3000, ToPort: 3000, SourceSecurityGroupId: !Ref EdgeGroup}
   Edge:
+    Condition: KeepEdge
     Type: AWS::ElasticLoadBalancingV2::LoadBalancer
     Properties:
       Type: application
@@ -168,6 +182,7 @@ Resources:
         - {Key: routing.http.drop_invalid_header_fields.enabled, Value: 'true'}
         - {Key: routing.http.desync_mitigation_mode, Value: strictest}
   Target:
+    Condition: KeepEdge
     Type: AWS::ElasticLoadBalancingV2::TargetGroup
     Properties:
       VpcId: vpc-08f3894fd2ed09418
@@ -181,6 +196,7 @@ Resources:
       TargetGroupAttributes:
         - {Key: deregistration_delay.timeout_seconds, Value: '20'}
   Https:
+    Condition: KeepEdge
     Type: AWS::ElasticLoadBalancingV2::Listener
     Properties:
       LoadBalancerArn: !Ref Edge
@@ -194,6 +210,7 @@ Resources:
   # Plain HTTP answers every request with a 301 to the same host, path and
   # query over HTTPS, and serves nothing: no rule forwards from it.
   Http:
+    Condition: KeepEdge
     Type: AWS::ElasticLoadBalancingV2::Listener
     Properties:
       LoadBalancerArn: !Ref Edge
@@ -209,6 +226,7 @@ Resources:
             Query: '#{query}'
             StatusCode: HTTP_301
   HostRule:
+    Condition: KeepEdge
     Type: AWS::ElasticLoadBalancingV2::ListenerRule
     Properties:
       ListenerArn: !Ref Https
@@ -224,7 +242,10 @@ Resources:
       HostedZoneId: Z05370861RWOS1TNTSYYZ
       Name: accounts.ageoflever.com.
       Type: A
-      AliasTarget: {DNSName: !GetAtt Edge.DNSName, HostedZoneId: !GetAtt Edge.CanonicalHostedZoneID, EvaluateTargetHealth: true}
+      AliasTarget: !If
+        - UseEdge
+        - {DNSName: !GetAtt Edge.DNSName, HostedZoneId: !GetAtt Edge.CanonicalHostedZoneID, EvaluateTargetHealth: true}
+        - {DNSName: !ImportValue LeverageAccountsGatewayDistribution, HostedZoneId: Z2FDTNDATAQYW2, EvaluateTargetHealth: false}
   WebTask:
     Type: AWS::ECS::TaskDefinition
     Properties:
@@ -242,6 +263,14 @@ Resources:
           Essential: true
           LinuxParameters: {InitProcessEnabled: true}
           PortMappings: [{ContainerPort: 3000, Protocol: tcp}]
+          HealthCheck: !If
+            - WithGateway
+            - Command: [CMD, ruby, -rnet/http, -e, "exit(Net::HTTP.get_response(URI(%q(http://127.0.0.1:3000/up))).is_a?(Net::HTTPOK))"]
+              Interval: 15
+              Timeout: 5
+              Retries: 3
+              StartPeriod: 60
+            - !Ref AWS::NoValue
           Environment:
             - {Name: PGHOST, Value: !ImportValue LeverageAccountsDBHost}
             - {Name: PGDATABASE, Value: leverage_accounts}
@@ -287,6 +316,82 @@ Resources:
               awslogs-group: !Ref Logs
               awslogs-region: !Ref 'AWS::Region'
               awslogs-stream-prefix: web
+        # Only the VPC link can reach this port. Keep Rails on its original
+        # listener until the separate load balancer drain has completed.
+        - !If
+          - WithGateway
+          - Name: adapter
+            Image: nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+            Essential: true
+            User: "101:101"
+            LinuxParameters:
+              Capabilities: {Drop: [ALL]}
+              InitProcessEnabled: true
+            PortMappings: [{ContainerPort: 8080, Protocol: tcp}]
+            Secrets:
+              - {Name: ORIGIN_KEY, ValueFrom: !ImportValue LeverageAccountsGatewayOriginKey}
+            EntryPoint: [/bin/sh, -ec]
+            Command:
+              - |
+                umask 077
+                test "${#ORIGIN_KEY}" = 64
+                case "$ORIGIN_KEY" in *[!a-zA-Z0-9]*) exit 1;; esac
+                envsubst '$ORIGIN_KEY' > /tmp/adapter.conf <<'NGINX'
+                worker_processes 1;
+                pid /tmp/adapter.pid;
+                error_log /dev/null emerg;
+                events { worker_connections 256; }
+                http {
+                  access_log off;
+                  server_tokens off;
+                  client_body_temp_path /tmp/body;
+                  proxy_temp_path /tmp/proxy;
+                  fastcgi_temp_path /tmp/fastcgi;
+                  scgi_temp_path /tmp/scgi;
+                  uwsgi_temp_path /tmp/uwsgi;
+                  client_max_body_size 10m;
+                  server {
+                    listen 127.0.0.1:8081;
+                    location = /up { return 200; }
+                    location / { return 404; }
+                  }
+                  server {
+                    listen 8080;
+                    if ($http_x_leverage_origin != "$ORIGIN_KEY") { return 403; }
+                    if ($http_x_leverage_viewer_ip !~ "^[0-9a-fA-F:.]+$") { return 400; }
+                    location / {
+                      proxy_pass http://127.0.0.1:3000;
+                      proxy_http_version 1.1;
+                      proxy_next_upstream off;
+                      proxy_read_timeout 30s;
+                      proxy_set_header Connection "";
+                      proxy_set_header Host accounts.ageoflever.com;
+                      proxy_set_header X-Leverage-Origin "";
+                      proxy_set_header X-Leverage-Viewer-IP "";
+                      proxy_set_header Client-IP "";
+                      proxy_set_header Forwarded "";
+                      proxy_set_header X-Forwarded-Host "";
+                      proxy_set_header X-Forwarded-Server "";
+                      proxy_set_header X-Forwarded-Scheme "";
+                      proxy_set_header X-Forwarded-Ssl "";
+                      proxy_set_header X-Forwarded-Port 443;
+                      proxy_set_header X-Forwarded-Proto https;
+                      proxy_set_header X-Forwarded-For $http_x_leverage_viewer_ip;
+                      proxy_set_header X-Real-IP $http_x_leverage_viewer_ip;
+                      proxy_redirect off;
+                    }
+                  }
+                }
+                NGINX
+                unset ORIGIN_KEY
+                exec nginx -c /tmp/adapter.conf -g 'daemon off;'
+            HealthCheck:
+              Command: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8081/up]
+              Interval: 15
+              Timeout: 5
+              Retries: 3
+              StartPeriod: 30
+          - !Ref AWS::NoValue
   WorkerTask:
     Type: AWS::ECS::TaskDefinition
     Properties:
@@ -362,9 +467,17 @@ Resources:
               awslogs-stream-prefix: bootstrap
   WebService:
     Type: AWS::ECS::Service
-    DependsOn: [HostRule, EdgeToTasks]
     Properties:
       ServiceName: leverage-accounts-web
+      # Conditional dependencies keep the listener and ingress rule ahead
+      # of ECS without making the service itself conditional on their lifetime.
+      Tags:
+        - {Key: CostApp, Value: leverage}
+        - {Key: CostEnvironment, Value: production}
+        - {Key: CostAllocation, Value: dedicated}
+        - {Key: CostComponent, Value: api}
+        - !If [KeepEdge, {Key: ListenerRule, Value: !Ref HostRule}, !Ref AWS::NoValue]
+        - !If [KeepEdge, {Key: ListenerIngress, Value: !Ref EdgeToTasks}, !Ref AWS::NoValue]
       Cluster: !Ref Cluster
       TaskDefinition: !Ref WebTask
       DesiredCount: !Ref DesiredCount
@@ -380,7 +493,14 @@ Resources:
           SecurityGroups: [!ImportValue LeverageAccountsTasksGroup]
           Subnets: [subnet-02c915cda2678f80c, subnet-0d798df4179d633f7]
       HealthCheckGracePeriodSeconds: 60
-      LoadBalancers: [{ContainerName: web, ContainerPort: 3000, TargetGroupArn: !Ref Target}]
+      ServiceRegistries: !If
+        - WithGateway
+        - [{RegistryArn: !ImportValue LeverageAccountsGatewayRegistryArn, ContainerName: adapter, ContainerPort: 8080}]
+        - []
+      LoadBalancers: !If
+        - AttachEdge
+        - [{ContainerName: web, ContainerPort: 3000, TargetGroupArn: !Ref Target}]
+        - []
   WorkerService:
     Type: AWS::ECS::Service
     Properties:
@@ -437,7 +557,7 @@ Resources:
   # one, so no data is no errors: notBreaching.
   TargetErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
-    Condition: Serving
+    Condition: ServingEdge
     Properties:
       AlarmName: leverage-accounts-web-5xx
       AlarmDescription: >-
@@ -461,7 +581,7 @@ Resources:
   # one, so no data is no errors: notBreaching.
   EdgeErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
-    Condition: Serving
+    Condition: ServingEdge
     Properties:
       AlarmName: leverage-accounts-load-balancer-5xx
       AlarmDescription: >-
@@ -485,7 +605,7 @@ Resources:
   # data means it reports nothing it can serve: breaching.
   NoHealthyTargetAlarm:
     Type: AWS::CloudWatch::Alarm
-    Condition: Serving
+    Condition: ServingTargets
     Properties:
       AlarmName: leverage-accounts-no-healthy-target
       AlarmDescription: >-
@@ -744,5 +864,5 @@ Outputs:
   Cluster: {Value: !Ref Cluster}
   WebTask: {Value: !Ref WebTask}
   BootstrapTask: {Value: !Ref BootstrapTask}
-  LoadBalancerHost: {Value: !GetAtt Edge.DNSName}
-  TargetGroup: {Value: !Ref Target}
+  LoadBalancerHost: {Condition: KeepEdge, Value: !GetAtt Edge.DNSName}
+  TargetGroup: {Condition: KeepEdge, Value: !Ref Target}

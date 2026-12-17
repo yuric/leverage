@@ -148,7 +148,11 @@ rollout, mail, billing, backups and recovery.
 The service stack's [alarms](../infra/accounts/README.md#alarms) email the
 operator's `AlarmEmail` when the site answers 5xx, has no healthy web task,
 runs fewer tasks than desired, the mail worker stops reporting or account
-mail keeps failing. Plain `http://` answers only with a 301 to `https://`.
+mail keeps failing. The [gateway rollout](../infra/accounts/README.md#gateway-rollout)
+moves the account hostname to CloudFront. Both routes redirect HTTP GET
+and HEAD to HTTPS with 301. CloudFront returns 307 for HTTP/1.1 writes
+and rejects their older HTTP equivalents. Clients must send credentials
+and Stripe deliveries directly over HTTPS.
 The web and refund worker tasks receive the Stripe API key from Secrets
 Manager. Only the web task receives the webhook signing secret
 (see [Billing](../infra/accounts/README.md#billing)). Billing stays off until

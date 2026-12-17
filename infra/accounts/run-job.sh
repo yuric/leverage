@@ -8,6 +8,22 @@ case "${1:-}/$#" in
   reapply-deletions/2|reapply-deletions-batch/1) ;;
   *) echo 'Use bootstrap or migrate with SHA DIGEST, check [SHA DIGEST], make-admin, sync-stripe-emails, close-checkout-requests, backfill-billing-history or reapply-deletions RESTORE_POINT.' >&2; exit 2 ;;
 esac
+override_file=''
+temporary_definition=''
+cleanup() {
+  local job_status=$? cleanup_status=0
+  if [[ -n "$override_file" ]]; then
+    rm -f "$override_file" || cleanup_status=1
+  fi
+  if [[ -n "$temporary_definition" ]]; then
+    "${aws_cmd[@]}" ecs deregister-task-definition --task-definition "$temporary_definition" >/dev/null || cleanup_status=1
+  fi
+  if (( job_status == 0 )); then
+    job_status=$cleanup_status
+  fi
+  exit "$job_status"
+}
+trap cleanup EXIT
 # The restore point, and one account deletion line as AccountDeletionLog
 # writes it. DELETIONS stays well under ECS's 8 KiB override limit.
 restore_format='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
@@ -34,7 +50,6 @@ case "${1:-}" in
     : "${EMAIL:?Set EMAIL to the first admin email address}"
     task=WebTask
     override_file=$(mktemp)
-    trap 'rm -f "$override_file"' EXIT
     export EMAIL
     jq -nce '{containerOverrides:[{name:"web",command:["bin/rails","accounts:make_admin"],environment:[{name:"EMAIL",value:$ENV.EMAIL}]}]}' > "$override_file"
     overrides="file://$override_file"
@@ -79,7 +94,6 @@ case "${1:-}" in
     done <<<"$DELETIONS"
     task=WebTask
     override_file=$(mktemp)
-    trap 'rm -f "$override_file"' EXIT
     export RESTORE_POINT DELETIONS
     jq -nce '{containerOverrides:[{name:"web",command:["bin/rails","accounts:reapply_deletions"],environment:[
       {name:"RESTORE_POINT",value:$ENV.RESTORE_POINT},{name:"DELETIONS",value:$ENV.DELETIONS}]}]}' > "$override_file"
@@ -94,23 +108,34 @@ stack_output() {
     --query "Stacks[0].Outputs[?OutputKey=='$2'].OutputValue | [0]" --output text
 }
 definition=$(stack_output leverage-accounts-production "$task")
+image=''
 if (( $# == 3 )); then
   image=$("$(dirname "$0")/release.sh" verify "$2" "$3")
-  deployed=$("${aws_cmd[@]}" ecs describe-task-definition --task-definition "$definition" --output json)
 fi
+deployed=$("${aws_cmd[@]}" ecs describe-task-definition --task-definition "$definition" --output json)
 if [[ "$1" == bootstrap ]]; then
   jq -e --arg image "$image" '[.taskDefinition.containerDefinitions[].image] == [$image]' \
     <<<"$deployed" >/dev/null || { echo 'Bootstrap task differs from the verified image.' >&2; exit 1; }
-elif (( $# == 3 )); then
-  # Run the candidate with the serving web task's network and credentials.
-  candidate=$(jq -ce --arg image "$image" '.taskDefinition
-      | select((.containerDefinitions | length) == 1 and .containerDefinitions[0].name == "web")
-      | del(.taskDefinitionArn,.revision,.status,.requiresAttributes,.compatibilities,.registeredAt,.registeredBy,.deregisteredAt)
-      | .family = "leverage-accounts-production-migrate"
-      | .containerDefinitions[0].image = $image' <<<"$deployed")
-  definition=$("${aws_cmd[@]}" ecs register-task-definition --cli-input-json "$candidate" \
-    --query taskDefinition.taskDefinitionArn --output text)
-  trap '"${aws_cmd[@]}" ecs deregister-task-definition --task-definition "$definition" >/dev/null' EXIT
+else
+  # Keep the serving web task's network and credentials. Only the web
+  # container runs the job, and its command does not start the health endpoint.
+  job_definition=$(jq -c --arg image "$image" '.taskDefinition
+      | (.containerDefinitions | map(.name) | sort) as $names
+      | if $names != ["web"] and $names != ["adapter", "web"] then
+          error("The deployed WebTask has unexpected containers.")
+        elif $image == "" and $names == ["web"] and .containerDefinitions[0].healthCheck == null then
+          null
+        else
+          del(.taskDefinitionArn,.revision,.status,.requiresAttributes,.compatibilities,.registeredAt,.registeredBy,.deregisteredAt)
+          | .family = "leverage-accounts-production-migrate"
+          | .containerDefinitions |= [.[] | select(.name == "web") | del(.healthCheck)
+              | if $image == "" then . else .image = $image end]
+        end' <<<"$deployed")
+  if [[ "$job_definition" != null ]]; then
+    temporary_definition=$("${aws_cmd[@]}" ecs register-task-definition --cli-input-json "$job_definition" \
+      --query taskDefinition.taskDefinitionArn --output text)
+    definition=$temporary_definition
+  fi
 fi
 tasks_group=$(stack_output leverage-accounts-data TasksSecurityGroup)
 network="awsvpcConfiguration={subnets=[subnet-02c915cda2678f80c,subnet-0d798df4179d633f7],securityGroups=[$tasks_group],assignPublicIp=ENABLED}"
