@@ -554,12 +554,12 @@ def check_descriptors(cases):
     cases.check("evidence levels other than the kit's Evidence fail", code == 1 and "evidence levels" in out, out)
 
     cases.check(
-        "agy generates ACP sign-in arguments and auth methods without terminal paste",
+        "agy generates direct sign-in arguments with an ACP fallback",
         'acpAuthMethods: ["oauth-personal", "oauth-business"]' in swift
         and re.search(
-            r'harness: \.agy,(?:\n.*?)*?signIn: Evidenced\(SignIn\(arguments: \["acp"\], '
-            r'opensBrowserItself: \.yes, readsFromTerminal: \.no, '
-            r'acpAuthMethods: \["oauth-personal", "oauth-business"\]\), \.probe\)',
+            r'harness: \.agy,(?:\n.*?)*?signIn: Evidenced\(SignIn\(arguments: \["login", "--no-browser"\], '
+            r'opensBrowserItself: \.no, readsFromTerminal: \.yes, urlHosts: \["accounts.google.com"\], '
+            r'acpAuthMethods: \["oauth-personal", "oauth-business"\], acpFallbackArguments: \["acp"\]\), \.probe\)',
             swift,
         ) is not None,
     )
@@ -569,6 +569,12 @@ def check_descriptors(cases):
     code, out, _, _ = run_descriptors(empty_acp_args)
     cases.check("acp_auth_methods without non-empty arguments fails",
                 code == 1 and "acp_auth_methods" in out and "arguments" in out, out)
+
+    def missing_acp_fallback(providers, harnesses, schemas):
+        edit(harnesses / "agy.json", lambda d: d["tool"]["sign_in"].pop("acp_fallback_arguments"))
+    code, out, _, _ = run_descriptors(missing_acp_fallback)
+    cases.check("direct sign-in with ACP methods requires fallback arguments",
+                code == 1 and "invalid ACP fallback" in out, out)
 
     check_token_descriptors(cases, swift)
 

@@ -1,10 +1,14 @@
+#if os(macOS)
+import AppKit
+#endif
 import Foundation
 import LeverageKit
 
 /// Opens the provider's own sign-in and goes on by itself once the account
 /// is signed in, with no Retry (L604, L716, PV-4, CL-19).
 ///
-/// For providers using ACP stdio sign-in (Antigravity, `usesACP`), the helper
+/// Antigravity uses direct login when its help lists the required flag.
+/// For older versions using ACP stdio sign-in, the helper
 /// speaks JSON-RPC 2.0 `initialize` and `authenticate` over standard I/O so
 /// the tool runs its own localhost OAuth callback server and opens the
 /// browser itself, automatically trying `"oauth-business"` when
@@ -61,13 +65,32 @@ struct SignInWindow: Sendable {
         credentialID: UUID? = nil,
         probe: @Sendable () async -> SignInProbeResult
     ) async -> Bool {
-        if entry.signIn.value.usesACP {
-            return await runACPAuthLoop(entry, tool: tool, accountFolder: accountFolder, probe: probe)
+        let signIn = entry.signIn.value
+        let deadline = ContinuousClock.now + timings.waitAtMost
+        var useACP = signIn.usesACP
+        if signIn.acpFallbackArguments != nil {
+            guard let supported = await supportsDirectLogin(entry, tool: tool, accountFolder: accountFolder),
+                  !Task.isCancelled else {
+                if let credentialID { await pendingCodes.discard(credentialID: credentialID) }
+                return false
+            }
+            useACP = !supported
         }
-        if entry.signIn.value.readsFromTerminal == .yes {
-            return await waitForTerminalCode(
+        if useACP {
+            let result = await runACPAuthLoop(
+                entry, tool: tool, accountFolder: accountFolder, deadline: deadline, probe: probe)
+            // Both modes share the app's waiting state. Never carry a code
+            // pasted during browser-only sign-in into a subsequent login.
+            if let credentialID { await pendingCodes.discard(credentialID: credentialID) }
+            return result
+        }
+        if signIn.readsFromTerminal == .yes {
+            guard let credentialID else { return false }
+            let result = await runTerminalCodeLoop(
                 entry, tool: tool, accountFolder: accountFolder, credentialID: credentialID,
-                look: { await probe().signedIn })
+                deadline: deadline, look: { await probe().signedIn })
+            await pendingCodes.discard(credentialID: credentialID)
+            return result
         }
         var window: RunningSubprocess?
         if let arguments = entry.signIn.value.arguments {
@@ -89,6 +112,27 @@ struct SignInWindow: Sendable {
             _ = await window.wait()
         }
         return signedIn
+    }
+
+    /// Probe only the installed command, in the same account environment.
+    /// Older tools can reject the unknown subcommand. A cancelled or timed-out
+    /// probe must never start a second process.
+    private func supportsDirectLogin(
+        _ entry: ProviderEntry, tool: LocatedTool, accountFolder: URL?
+    ) async -> Bool? {
+        guard !Task.isCancelled, let arguments = entry.signIn.value.arguments,
+              let flag = arguments.last, flag.hasPrefix("--") else { return nil }
+        let request = SubprocessRequest(
+            executable: tool.path, arguments: arguments.dropLast() + ["--help"],
+            environment: locator.signInEnvironment(entry, toolPath: tool.path, accountFolder: accountFolder),
+            timeLimit: min(timings.commandLimit, timings.waitAtMost), gracePeriod: .seconds(2),
+            maximumOutputBytes: 64 << 10)
+        guard let result = try? await Subprocess.run(request), result.endedBy == nil,
+              case .exited = result.termination, !result.outputTruncated else { return nil }
+        return result.succeeded && [result.standardOutput, result.standardError].contains { output in
+            Self.stripANSI(String(decoding: output, as: UTF8.self))
+                .split(whereSeparator: \.isWhitespace).contains(Substring(flag))
+        }
     }
 
     // MARK: ACP JSON-RPC 2.0 loopback sign-in
@@ -116,14 +160,14 @@ struct SignInWindow: Sendable {
 
     private func runACPAuthLoop(
         _ entry: ProviderEntry, tool: LocatedTool, accountFolder: URL?,
-        probe: @Sendable () async -> SignInProbeResult
+        deadline: ContinuousClock.Instant, probe: @Sendable () async -> SignInProbeResult
     ) async -> Bool {
-        guard let arguments = entry.signIn.value.arguments, !arguments.isEmpty else { return false }
-        let methods = entry.signIn.value.acpAuthMethods
+        let signIn = entry.signIn.value
+        guard let arguments = signIn.acpFallbackArguments ?? signIn.arguments, !arguments.isEmpty else { return false }
+        let methods = signIn.acpAuthMethods
         guard !methods.isEmpty else { return false }
 
         let clock = ContinuousClock()
-        let deadline = clock.now + timings.waitAtMost
 
         for (index, methodId) in methods.enumerated() {
             let remaining = deadline - clock.now
@@ -285,24 +329,12 @@ struct SignInWindow: Sendable {
             || message.contains("business auth")
     }
 
-    private func waitForTerminalCode(
-        _ entry: ProviderEntry, tool: LocatedTool, accountFolder: URL?, credentialID: UUID?,
-        look: @Sendable () async -> Bool
-    ) async -> Bool {
-        guard let credentialID else { return false }
-        let result = await runTerminalCodeLoop(
-            entry, tool: tool, accountFolder: accountFolder, credentialID: credentialID, look: look)
-        await pendingCodes.discard(credentialID: credentialID)
-        return result
-    }
-
     private func runTerminalCodeLoop(
         _ entry: ProviderEntry, tool: LocatedTool, accountFolder: URL?, credentialID: UUID,
-        look: @Sendable () async -> Bool
+        deadline: ContinuousClock.Instant, look: @Sendable () async -> Bool
     ) async -> Bool {
         guard let arguments = entry.signIn.value.arguments else { return false }
         let clock = ContinuousClock()
-        let deadline = clock.now + timings.waitAtMost
         let maxAttempts = 5
 
         for _ in 0..<maxAttempts {
@@ -358,8 +390,8 @@ struct SignInWindow: Sendable {
                 child.stop()
             }
             guard !Task.isCancelled else { return false }
-            if exitResult.succeeded, await look() {
-                return true
+            if exitResult.succeeded {
+                return await look()
             }
         }
         return false
@@ -387,6 +419,9 @@ struct SignInWindow: Sendable {
             if let url = extractSignInURL(from: line, allowing: signIn) {
                 return url
             }
+            // The tool can already be waiting for a code after printing a
+            // link. Reject an untrusted link without waiting for another line.
+            if line.contains("://") { return nil }
         }
         return nil
     }
@@ -471,7 +506,7 @@ struct SignInWindow: Sendable {
                 }
                 let result = try? await Subprocess.run(SubprocessRequest(
                     executable: standInOpen,
-                    arguments: [url.absoluteString],
+                    arguments: [],
                     environment: Subprocess.environment(
                         allowing: [EnvironmentKeys.home, EnvironmentKeys.tmpdir, EnvironmentKeys.lang,
                                    EnvironmentKeys.user],
@@ -483,18 +518,8 @@ struct SignInWindow: Sendable {
                 return result?.succeeded == true
             }
             #if os(macOS)
-            let result = try? await Subprocess.run(SubprocessRequest(
-                executable: "/usr/bin/open",
-                arguments: [url.absoluteString],
-                environment: Subprocess.environment(
-                    allowing: [EnvironmentKeys.home, EnvironmentKeys.tmpdir, EnvironmentKeys.lang,
-                               EnvironmentKeys.user],
-                    from: environment,
-                    setting: [EnvironmentKeys.path: "/usr/bin:/bin"]),
-                timeLimit: .seconds(10),
-                gracePeriod: .seconds(2),
-                maximumOutputBytes: 16 << 10))
-            return result?.succeeded == true
+            // Keep the OAuth URL out of process arguments.
+            return await MainActor.run { NSWorkspace.shared.open(url) }
             #else
             return false
             #endif

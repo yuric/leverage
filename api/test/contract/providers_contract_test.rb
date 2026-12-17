@@ -497,12 +497,18 @@ class ProvidersContractTest < Minitest::Test
 
   def test_sign_in_acp_and_schema_guards
     agy = harnesses.fetch("agy")
-    assert_equal [ "acp" ], agy.dig("tool", "sign_in", "arguments")
-    assert_equal "yes", agy.dig("tool", "sign_in", "opens_browser_itself")
-    assert_equal "no", agy.dig("tool", "sign_in", "reads_from_terminal")
+    assert_equal %w[login --no-browser], agy.dig("tool", "sign_in", "arguments")
+    assert_equal [ "acp" ], agy.dig("tool", "sign_in", "acp_fallback_arguments")
+    assert_equal "no", agy.dig("tool", "sign_in", "opens_browser_itself")
+    assert_equal "yes", agy.dig("tool", "sign_in", "reads_from_terminal")
     assert_equal %w[oauth-personal oauth-business], agy.dig("tool", "sign_in", "acp_auth_methods")
     assert_nil agy.dig("tool", "sign_in", "set_environment")
-    assert_nil agy.dig("tool", "sign_in", "url_hosts")
+    assert_equal [ "accounts.google.com" ], agy.dig("tool", "sign_in", "url_hosts")
+
+    %w[acp_fallback_arguments acp_auth_methods url_hosts].each do |name|
+      incomplete = agy["tool"]["sign_in"].except(name)
+      refute_empty meta_errors("harnesses", agy.merge("tool" => agy["tool"].merge("sign_in" => incomplete))), name
+    end
 
     %w[PATH HOME TMPDIR LANG USER LEVERAGE_HELPER_TOKEN DYLD_INSERT_LIBRARIES LD_PRELOAD].each do |name|
       bad_sign_in = agy["tool"]["sign_in"].merge("set_environment" => { name => "1" })

@@ -70,6 +70,77 @@ struct SignInAgainTests {
         #expect(!captured.text.contains(StandIns.statusOrganisation))
     }
 
+    @Test("Gemini uses direct Google sign-in when supported and verifies the same isolated login")
+    func geminiDirectSignIn() async throws {
+        let rig = try HelperRig()
+        var scenario = StandInScenario()
+        let link = "https://accounts.google.com/o/oauth2/auth?state=made-up-state"
+        scenario.agyLoginURL = link
+        try rig.tools.write(scenario: scenario)
+        let credential = UUID()
+        let folder = try rig.folders.createFresh(for: credential)
+        let codes = PendingSignInCodes()
+        let captured = CapturedLog()
+        let openedURLs = Locked<[URL]>([])
+        let result = await SignInAgain(
+            api: rig.api, settings: rig.settings, timings: fastTimings, prober: StandInPrompt(), log: captured.log,
+            pendingSignInCodes: codes, openSignInURL: { url in
+                openedURLs.update { $0.append(url) }
+                await codes.insert("4/made-up-code", credentialID: credential)
+                return true
+            }
+        ).run(request(.gemini, credential: credential))
+
+        #expect(result.outcome == .finished)
+        #expect(result.checks == allPassed)
+        #expect(openedURLs.value.map(\.absoluteString) == [link])
+        let calls = try rig.tools.calls().filter { $0.tool == "agy" }
+        #expect(calls.filter { $0.argv == ["login", "--help"] }.count == 1)
+        #expect(calls.filter { $0.argv == ["login", "--no-browser"] }.count == 1)
+        #expect(!calls.contains { $0.argv == ["acp"] })
+        #expect(calls.filter { $0.argv.first == "-p" }.count == 2)
+        #expect(calls.filter { $0.argv != ["--version"] }.allSatisfy {
+            $0.env["HOME"] == folder.path && $0.env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1"
+        })
+        #expect(rig.tools.isSignedIn("agy", accountFolder: folder))
+        #expect(!rig.tools.isSignedIn("agy"))
+        for secret in ["made-up-code", "made-up-state"] {
+            #expect(!rig.everythingSent().contains(secret))
+            #expect(!captured.text.contains(secret))
+            #expect(!calls.contains { $0.argv.joined().contains(secret) })
+        }
+    }
+
+    @Test("The local channel delivers a Gemini code to its login and a failed readiness check ends the attempt")
+    func geminiDirectReadinessFailure() async throws {
+        let rig = try HelperRig()
+        var scenario = StandInScenario()
+        scenario.agyLoginURL = "https://accounts.google.com/o/oauth2/auth?state=made-up-state"
+        try rig.tools.write(scenario: scenario)
+        let credential = UUID()
+        let folder = try rig.folders.createFresh(for: credential)
+        let runtime = HelperRuntime(
+            api: rig.api, settings: rig.settings, timings: fastTimings, log: quietLog,
+            prober: FixedPrompt(answer: false))
+        let login = request(.gemini, credential: credential)
+        let task = Task { await runtime.handle(login) }
+        defer { task.cancel() }
+        try #require(await eventually {
+            (try? rig.tools.calls().contains { $0.argv == ["login", "--no-browser"] }) == true
+        })
+        let pipe = Pipe()
+        var bytes = try LocalHelperMessage.signInCode(credentialID: credential, code: "4/made-up-code").encodeLine()
+        bytes.append(0x0a)
+        try pipe.fileHandleForWriting.write(contentsOf: bytes)
+        try pipe.fileHandleForWriting.close()
+        await LocalChannel(cleanup: runtime.cleanup, log: quietLog).run(input: pipe.fileHandleForReading)
+        let result = await task.value
+        #expect(result?.outcome == .failed)
+        #expect(result?.checks.last == HelperCheckResult(check: .signedIn, passed: false, failure: .notSignedIn))
+        #expect(rig.tools.isSignedIn("agy", accountFolder: folder))
+        #expect(try rig.tools.calls().filter { $0.argv == ["login", "--no-browser"] }.count == 1)
+    }
+
     @Test("Gemini runs agy acp loopback login without local browser opening or code paste, and verifies")
     func geminiACPSignIn() async throws {
         let rig = try HelperRig()

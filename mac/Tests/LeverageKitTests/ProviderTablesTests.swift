@@ -66,10 +66,10 @@ struct ProviderTablesTests {
         #expect(Provider.allCases.filter(tables.canReview) == [.claude, .codex, .grok] + tokens)
     }
 
-    @Test("every login has a sign-in command and none reads a pasted sign-in code from standard input")
+    @Test("every login has a sign-in command and Gemini reads a pasted sign-in code from standard input")
     func signInCommand() {
         #expect(logins.filter { !tables.hasSignInCommand($0) }.isEmpty)
-        #expect(logins.filter(tables.readsSignInCodeFromTerminal).isEmpty)
+        #expect(logins.filter(tables.readsSignInCodeFromTerminal) == [.gemini])
 
         let terminal = HarnessDescriptor(
             harness: .agy, displayName: "Made-up", runtime: .cliTool, acceptedLogins: [.gemini],

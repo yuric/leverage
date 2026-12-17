@@ -32,8 +32,8 @@ struct SignInProbeResult: Equatable, Sendable {
 /// Is this account signed in (PV-3). The status command is LeverageKit's
 /// `SignInStatus`, the one copy the runner uses too (plan §2.2, AR-002);
 /// its output is never stored, logged or sent (IN-25). Where the provider
-/// has no status command (Antigravity), the answering check, a test
-/// prompt, is the sign-in check.
+/// has no status command common to all supported versions (Antigravity),
+/// a test prompt checks readiness.
 struct ToolStatus: Sendable {
     let locator: ToolLocator
     let prober: any TestPrompting

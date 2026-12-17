@@ -70,6 +70,74 @@ struct AddChecksTests {
         }
     }
 
+    @Test("Add Gemini retries an incorrect code with a new login and keeps the other account signed out")
+    func geminiDirectAdd() async throws {
+        let rig = try HelperRig()
+        var scenario = StandInScenario()
+        scenario.agyLoginURL = "https://accounts.google.com/o/oauth2/auth?state=made-up-state"
+        try rig.tools.write(scenario: scenario)
+        let request = addRequest(.gemini)
+        let credential = try #require(request.credentialID)
+        let other = try rig.folders.createFresh(for: UUID())
+        let codes = PendingSignInCodes()
+        let attempts = Locked(0)
+        var checks = rig.checks()
+        checks.pendingSignInCodes = codes
+        checks.openSignInURL = { _ in
+            let attempt = attempts.update { $0 += 1; return $0 }
+            await codes.insert(attempt == 1 ? "bad-code" : "4/made-up-code", credentialID: credential)
+            return true
+        }
+
+        let result = await checks.add(request)
+        #expect(allPassed(result))
+        #expect(attempts.value == 2)
+        #expect(!rig.tools.isSignedIn("agy", accountFolder: other))
+        #expect(rig.tools.isSignedIn("agy", accountFolder: rig.folders.existing(for: credential)))
+        #expect(try !rig.tools.calls().contains { $0.argv == ["acp"] })
+    }
+
+    @Test("Cancelling direct Gemini sign-in stops the wait and cleans up the new login")
+    func geminiCancelDirectAdd() async throws {
+        let rig = try HelperRig()
+        var scenario = StandInScenario()
+        scenario.agyLoginURL = "https://accounts.google.com/o/oauth2/auth?state=made-up-state"
+        try rig.tools.write(scenario: scenario)
+        let request = addRequest(.gemini)
+        let credential = try #require(request.credentialID)
+        let opened = Locked(false)
+        var checks = rig.checks()
+        checks.openSignInURL = { _ in opened.value = true; return true }
+        let task = Task { await checks.add(request) }
+        #expect(await eventually { opened.value })
+        let start = ContinuousClock.now
+        task.cancel()
+        let result = await task.value
+        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(result.outcome == .failed)
+        #expect(rig.folders.existing(for: credential) == nil)
+        #expect(try !rig.tools.calls().contains { $0.argv == ["acp"] })
+    }
+
+    @Test("A rejected login link never opens or falls back to the onboarding page")
+    func geminiRejectsUntrustedURL() async throws {
+        let rig = try HelperRig()
+        var scenario = StandInScenario()
+        scenario.agyLoginURL = "https://accounts.google.com.example.invalid/o/oauth2/auth?state=made-up-state"
+        try rig.tools.write(scenario: scenario)
+        let captured = CapturedLog()
+        var checks = AddChecks(api: rig.api, settings: rig.settings, timings: fastTimings,
+                               prober: StandInPrompt(), log: captured.log)
+        checks.openSignInURL = { _ in Issue.record("unexpected link"); return false }
+        let start = ContinuousClock.now
+        let result = await checks.add(addRequest(.gemini))
+        #expect(ContinuousClock.now - start < Patience.scaled(.seconds(5)))
+        #expect(result.outcome == .failed)
+        #expect(try !rig.tools.calls().contains { $0.argv == ["acp"] })
+        #expect(!captured.text.contains("made-up-state"))
+        #expect(!rig.everythingSent().contains("made-up-state"))
+    }
+
     @Test("Gemini launches agy acp oauth-personal, skips local open/paste, verifies readiness, and logs nothing sensitive")
     func geminiACPOAuthPersonalHappyPath() async throws {
         let rig = try HelperRig()

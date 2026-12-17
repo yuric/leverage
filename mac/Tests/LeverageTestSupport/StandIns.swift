@@ -412,6 +412,8 @@ public struct StandInScenario: Encodable, Sendable {
     public var directives: [Directive]
     public var usage: [UsageDirective]
     public var agyAcp: AgyACP?
+    /// A CLI advertising direct login, with a made-up authorization URL.
+    public var agyLoginURL: String?
     /// opencode: the tool-call steps before its answer (1 when nil), each
     /// step's tokens, and a pause after each in seconds.
     public var opencodeToolSteps: Int?

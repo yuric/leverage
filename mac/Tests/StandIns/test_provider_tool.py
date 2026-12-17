@@ -262,6 +262,24 @@ class VersionsAndStatus(StandInTestCase):
         other = self.run_tool("grok", "models", env=self.env(GROK_HOME=two))
         self.assertIn("You are not authenticated.", other.stdout, "a Grok sign-in is per GROK_HOME folder")
 
+    def test_agy_direct_login(self):
+        one, two = self.agy_env(self.account("agy-one")), self.agy_env(self.account("agy-two"))
+        self.assertNotEqual(self.run_tool("agy", "login", "--help", env=one).returncode, 0)
+        url = "https://accounts.google.com/o/oauth2/auth?state=made-up-state"
+        self.write_scenario({"agy_login_url": url})
+        help_text = self.run_tool("agy", "login", "--help", env=one)
+        self.assertEqual(help_text.returncode, 0)
+        self.assertIn("--no-browser", help_text.stderr.split())
+        for code in ["bad", "4/made-up-code\nextra"]:
+            result = self.run_tool("agy", "login", "--no-browser", env=one, input_text=code + "\n")
+            self.assertNotEqual(result.returncode, 0)
+        result = self.run_tool("agy", "login", "--no-browser", env=one, input_text="4/made-up-code\n")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.strip(), url)
+        prompt = ["-p", "Reply with the single word ready.", "--output-format", "json"]
+        self.assertEqual(self.run_tool("agy", *prompt, env=one).returncode, 0)
+        self.assertNotEqual(self.run_tool("agy", *prompt, env=two).returncode, 0)
+
     def test_agy_acp_personal_and_business_signin_flows(self):
         one, two = self.account("agy-one"), self.account("agy-two")
         env_one = self.agy_env(one)

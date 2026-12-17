@@ -85,11 +85,16 @@ public struct SignIn: Equatable, Sendable {
     /// JSON-RPC session (e.g., `["oauth-personal", "oauth-business"]`).
     public let acpAuthMethods: [String]
 
+    /// Older CLI versions without the direct login flag use these arguments
+    /// for ACP instead. The sign-in command's last argument is the flag to check.
+    public let acpFallbackArguments: [String]?
+
     public var usesACP: Bool { !acpAuthMethods.isEmpty }
 
     public init(
         arguments: [String]?, opensBrowserItself: Knowledge, readsFromTerminal: Knowledge,
-        setEnvironment: [String: String] = [:], urlHosts: [String] = [], acpAuthMethods: [String] = []
+        setEnvironment: [String: String] = [:], urlHosts: [String] = [], acpAuthMethods: [String] = [],
+        acpFallbackArguments: [String]? = nil
     ) {
         self.arguments = arguments
         self.opensBrowserItself = opensBrowserItself
@@ -97,6 +102,7 @@ public struct SignIn: Equatable, Sendable {
         self.setEnvironment = setEnvironment
         self.urlHosts = urlHosts
         self.acpAuthMethods = acpAuthMethods
+        self.acpFallbackArguments = acpFallbackArguments
     }
 
     /// True for an HTTPS address on a listed host, with no user, password,

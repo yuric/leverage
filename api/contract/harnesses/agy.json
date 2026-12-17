@@ -42,13 +42,20 @@
     },
     "sign_in": {
       "arguments": [
-        "acp"
+        "login",
+        "--no-browser"
       ],
-      "opens_browser_itself": "yes",
-      "reads_from_terminal": "no",
+      "opens_browser_itself": "no",
+      "reads_from_terminal": "yes",
       "acp_auth_methods": [
         "oauth-personal",
         "oauth-business"
+      ],
+      "url_hosts": [
+        "accounts.google.com"
+      ],
+      "acp_fallback_arguments": [
+        "acp"
       ]
     },
     "installer": {
@@ -126,12 +133,12 @@
     "tool.status": {
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L330-L331",
       "evidence": "help",
-      "note": "`agy --help` lists no status and no sign-in command."
+      "note": "The test prompt checks readiness on all supported versions, including older tools without login --status."
     },
     "tool.sign_in": {
-      "source": "https://github.com/yuric/leverage/blob/d018f9e74bb0f2d954abdadc9e129dc75475450c/mac/Sources/LeverageHelper/SignInWindow.swift#L4-L14",
+      "source": "https://antigravity.google/docs/cli/reference/",
       "evidence": "probe",
-      "note": "Probed agy 1.5.27 initialize over `agy acp` stdio JSON-RPC on 2026-12-09 (isolated HOME): returns authMethods including oauth-personal and oauth-business; SignInWindow drives ACP initialize/authenticate so agy opens the browser to its localhost OAuth callback itself without terminal code paste, falling back to oauth-business when personal plans are disallowed."
+      "note": "Offline probe with agy 1.5.32 and an isolated HOME on 2026-12-16. The help lists --no-browser on stderr. Direct login prints a Google OAuth URL on stdout and waits for a code on stdin. Older tools use ACP with the methods advertised by 1.5.27, including oauth-business when personal plans are disallowed. Signed-in round trip unverified."
     },
     "tool.installer": {
       "source": "https://antigravity.google/docs/getting-started?tab=cli",

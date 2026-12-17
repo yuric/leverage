@@ -193,9 +193,11 @@ struct AddAndReadEndToEndTests {
 
         let calls = try rig.tools.calls()
         let signIns = calls.filter { call in
-            call.argv == ["auth", "login"] || call.argv.first == "login" && call.argv != ["login", "status"]
+            call.argv == ["auth", "login"] || call.argv.first == "login"
+                && call.argv != ["login", "status"] && call.argv != ["login", "--help"]
         }
         #expect(signIns.map(\.tool).sorted() == ["claude", "claude", "claude", "codex", "codex", "grok", "grok", "grok"])
+        #expect(calls.filter { $0.tool == "agy" && $0.argv == ["login", "--help"] }.count == 3)
         let agyLogins = calls.filter { $0.tool == "agy" && $0.argv == ["acp"] }
         #expect(agyLogins.count == 3)
         let acpServer = rig.tools.state.appendingPathComponent("acp-server.jsonl")

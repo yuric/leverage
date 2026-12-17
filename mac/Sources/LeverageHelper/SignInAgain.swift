@@ -10,8 +10,8 @@ import LeverageKit
 /// it is waiting for the owner's sign-in (MA-17).
 ///
 /// For Gemini and Grok this is milestone 2's path and as unverified as it
-/// is there (HM-25). Antigravity signs in via an `agy acp` JSON-RPC stdio
-/// session on this Mac and a test prompt verifies readiness. Grok Build has
+/// is there (HM-25). Antigravity uses direct login when supported or ACP
+/// on older versions. A test prompt verifies readiness. Grok Build has
 /// one, `grok login --oauth`, and its status command, `grok models`, notices.
 struct SignInAgain: Sendable {
     let api: any HelperAPI

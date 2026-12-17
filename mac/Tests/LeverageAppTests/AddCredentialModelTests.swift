@@ -385,7 +385,7 @@ struct AddCredentialModelTests {
         #expect(model.signInNote == nil)
     }
 
-    @Test("Gemini waits for browser sign-in via ACP loopback without showing the paste-code input")
+    @Test("Gemini shows an optional code field only while waiting for browser sign-in")
     func geminiGeneratedBrowserWaiting() async throws {
         let owner = owner(answers: [
             Fixtures.request(requestID, progress: [Fixtures.progress(.signedIn, .waitingForSignIn)], updated: 1),
@@ -405,8 +405,8 @@ struct AddCredentialModelTests {
             }
         }
         await model.signIn()
-        #expect(notes.value == [nil, "Waiting for you to sign in in the window that opened"])
-        #expect(codeInputShown.value == [false, false])
+        #expect(notes.value == [nil, "Finish signing in to Antigravity in your browser. If you get an authorization code, paste it here."])
+        #expect(codeInputShown.value == [false, true])
         #expect(!model.showsSignInCodeInput)
         #expect(model.signInNote == nil)
     }
@@ -422,7 +422,7 @@ struct AddCredentialModelTests {
         await start(model, .gemini)
         let task = Task { await model.signIn() }
         #expect(await ShellFixtures.eventually { model.signInNote != nil })
-        #expect(model.signInNote == "Finish signing in to Antigravity in your browser, then paste the authorization code here.")
+        #expect(model.signInNote == "Finish signing in to Antigravity in your browser. If you get an authorization code, paste it here.")
         #expect(model.showsSignInCodeInput)
         #expect(!model.canSubmitSignInCode)
 
@@ -2104,8 +2104,8 @@ struct AddCredentialModelTests {
         ]))
         await start(gemini, .gemini)
         let browserTask = Task { await gemini.signIn() }
-        #expect(await ShellFixtures.eventually { gemini.signInNote == CredentialsCopy.waitingSignIn.text })
-        #expect(!gemini.showsSignInCodeInput)
+        #expect(await ShellFixtures.eventually { gemini.signInNote == CredentialsCopy.waitingSignInCode.filled(["tool": "Antigravity"]) })
+        #expect(gemini.showsSignInCodeInput)
         #expect(draw(gemini, false))
         gemini.cancel()
         await browserTask.value

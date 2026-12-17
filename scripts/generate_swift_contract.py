@@ -769,6 +769,12 @@ def load_descriptors(registry, providers_folder, harnesses_folder, schemas_folde
                 raise Problem(f"harnesses/{name}.json: tool.sign_in.acp_auth_methods requires non-empty arguments")
             if not (isinstance(methods, list) and len(methods) > 0):
                 raise Problem(f"harnesses/{name}.json: tool.sign_in.acp_auth_methods must be a non-empty list")
+        if "acp_fallback_arguments" in sign_in or ("acp_auth_methods" in sign_in and sign_in.get("reads_from_terminal") == "yes"):
+            fallback = sign_in.get("acp_fallback_arguments")
+            if not (isinstance(fallback, list) and fallback and sign_in.get("acp_auth_methods")
+                    and sign_in.get("url_hosts") and sign_in.get("reads_from_terminal") == "yes"
+                    and sign_in.get("opens_browser_itself") == "no" and sign_in["arguments"][-1].startswith("--")):
+                raise Problem(f"harnesses/{name}.json: invalid ACP fallback for direct sign-in")
         check_key_facts(name, harness)
         check_subagent_facts(name, harness)
     for name, descriptor in providers.items():
@@ -1133,6 +1139,8 @@ def harness_swift(descriptor):
         sign_in_fields.append(("urlHosts", swift_strings(sign_in["url_hosts"])))
     if "acp_auth_methods" in sign_in:
         sign_in_fields.append(("acpAuthMethods", swift_strings(sign_in["acp_auth_methods"])))
+    if "acp_fallback_arguments" in sign_in:
+        sign_in_fields.append(("acpFallbackArguments", swift_strings(sign_in["acp_fallback_arguments"])))
     sign_in_text = "SignIn(" + ", ".join(f"{label}: {value}" for label, value in sign_in_fields) + ")"
     installer = tool["installer"]
     if installer is None:
