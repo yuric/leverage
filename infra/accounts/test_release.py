@@ -232,6 +232,21 @@ class ReleaseTest(unittest.TestCase):
                 self.assertNotEqual(0, result.returncode)
                 self.assertNotIn('execute-change-set', str(self.history()))
 
+    def test_ingress_requires_awake_network_and_preserves_its_mode(self):
+        template, current, candidate = self.ingress_fixture()
+        mode = {'ParameterKey': 'YcNetworkMode', 'ParameterValue': 'asleep'}
+        current['Parameters'].append(mode)
+        candidate['Parameters'].append({'ParameterKey': 'YcNetworkMode', 'UsePreviousValue': True})
+        current['Parameters'][1]['ParameterValue'] = '0'
+        candidate['Parameters'][1] = {'ParameterKey': 'DesiredCount', 'UsePreviousValue': True}
+        self.assertNotEqual(0, self.ingress(template, current, candidate).returncode)
+        self.assertNotIn('execute-change-set', str(self.history()))
+        mode['ParameterValue'] = 'awake'
+        self.assertNotEqual(0, self.ingress(template, current, candidate).returncode)
+        self.assertNotIn('execute-change-set', str(self.history()))
+        current['Parameters'][1]['ParameterValue'] = '1'
+        self.assertEqual(0, self.ingress(template, current, candidate).returncode)
+
     def test_ingress_refuses_unrelated_parameters_resources_and_phase_jumps(self):
         template, current, candidate = self.ingress_fixture()
         for field, value in [('ImageDigest', OTHER), ('DesiredCount', '0'), ('IngressPhase', 'gateway')]:

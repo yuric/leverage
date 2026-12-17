@@ -126,6 +126,8 @@ def validate():
     require(old != "retired" and abs(phases.index(old) - phases.index(new)) == 1,
             "IngressPhase must move one step from a recoverable phase.")
     require(before == after and before["ImageDigest"] == digest, "Non-ingress parameters or live digest differ.")
+    require(before.get("YcNetworkMode", "awake") == "awake" and before["DesiredCount"] == "1",
+            "Ingress rollout needs the network awake and the service running.")
 
     edge = {
         "EdgeGroup": "AWS::EC2::SecurityGroup", "EdgeToTasks": "AWS::EC2::SecurityGroupIngress",
