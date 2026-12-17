@@ -163,7 +163,7 @@ struct ProviderCatalogTests {
             .documented))
     }
 
-    @Test("Gemini: isolated HOME with file-backed token storage, ACP loopback login without terminal code paste")
+    @Test("Gemini: isolated HOME with file-backed token storage, direct login with ACP fallback")
     func gemini() throws {
         let gemini = try entry("gemini")
         #expect(gemini.accountFolderVariable == Evidenced("HOME", .probe))
@@ -174,8 +174,9 @@ struct ProviderCatalogTests {
         #expect(gemini.status == Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help))
         #expect(gemini.signIn == Evidenced(
             SignIn(
-                arguments: ["acp"], opensBrowserItself: .yes, readsFromTerminal: .no,
-                acpAuthMethods: ["oauth-personal", "oauth-business"]),
+                arguments: ["login", "--no-browser"], opensBrowserItself: .no, readsFromTerminal: .yes,
+                urlHosts: ["accounts.google.com"], acpAuthMethods: ["oauth-personal", "oauth-business"],
+                acpFallbackArguments: ["acp"]),
             .probe))
         #expect(gemini.signIn.value.usesACP)
         #expect(gemini.installer.value?.url.absoluteString == "https://antigravity.google/cli/install.sh")

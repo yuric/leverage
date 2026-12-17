@@ -962,6 +962,17 @@ def agy(argv):
     if argv == ["--version"]:
         print(VERSIONS["agy"])
         return 0
+    login_url = scenario().get("agy_login_url")
+    if login_url and argv == ["login", "--help"]:
+        print("  --no-browser    Print the login URL", file=sys.stderr)
+        return 0
+    if login_url and argv == ["login", "--no-browser"]:
+        print(login_url, flush=True)
+        if sys.stdin.readline() != "4/made-up-code\n" or sys.stdin.read():
+            return 1
+        set_agy_mode("ok")
+        write_sign_in_mark("agy")
+        return 0
     acp = scenario().get("agy_acp") or {}
     if argv == ["acp"]:
         return agy_acp(acp)

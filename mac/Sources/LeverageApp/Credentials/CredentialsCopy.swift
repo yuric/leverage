@@ -147,7 +147,7 @@ enum CredentialsCopy: OwnerFacingCopy {
         case .statePassed: "Done"
         case .stateFailed: "Failed"
         case .waitingSignIn: "Waiting for you to sign in in the window that opened"
-        case .waitingSignInCode: "Finish signing in to {tool} in your browser, then paste the authorization code here."
+        case .waitingSignInCode: "Finish signing in to {tool} in your browser. If you get an authorization code, paste it here."
         case .signInCodeLabel: "Authorization code"
         case .submitSignInCode: "Submit"
         case .signInCodeHelperDown: "Agents are not running on this Mac, so Leverage cannot send the authorization code."

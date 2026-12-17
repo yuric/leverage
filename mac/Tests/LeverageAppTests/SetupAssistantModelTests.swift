@@ -667,7 +667,7 @@ struct SetupAssistantModelTests {
         #expect(rig.model.screen == .welcome)
     }
 
-    @Test("Gemini waits in browser without showing paste-code input during setup and Cancel sends cancel_request")
+    @Test("Gemini offers an optional code during setup and Cancel sends cancel_request")
     func geminiBrowserSignInAndCancelDuringSetup() async throws {
         let rig = await AssistantRig.make()
         let checkID = helperRequestID
@@ -688,8 +688,8 @@ struct SetupAssistantModelTests {
         attempt.name = "Personal"
         let task = Task { await rig.model.signIn() }
         #expect(await ShellFixtures.eventually { attempt.signInNote != nil })
-        #expect(!attempt.showsSignInCodeInput)
-        #expect(attempt.signInNote == CredentialsCopy.waitingSignIn.text)
+        #expect(attempt.showsSignInCodeInput)
+        #expect(attempt.signInNote == "Finish signing in to Antigravity in your browser. If you get an authorization code, paste it here.")
         #expect(Fixtures.draws(SetupLoginScreen(model: rig.model), width: 620, height: 520))
 
         rig.model.cancelSignIn()
@@ -724,7 +724,7 @@ struct SetupAssistantModelTests {
         attempt.name = "Personal"
         let task = Task { await rig.model.signIn() }
         #expect(await ShellFixtures.eventually { attempt.showsSignInCodeInput })
-        #expect(attempt.signInNote == "Finish signing in to Antigravity in your browser, then paste the authorization code here.")
+        #expect(attempt.signInNote == "Finish signing in to Antigravity in your browser. If you get an authorization code, paste it here.")
         #expect(Fixtures.draws(SetupLoginScreen(model: rig.model), width: 620, height: 520))
 
         attempt.signInCodeInput = "4/0AeanS0setupCode"

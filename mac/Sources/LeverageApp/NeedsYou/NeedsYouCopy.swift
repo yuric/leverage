@@ -100,7 +100,7 @@ enum NeedsYouCopy: OwnerFacingCopy {
             "{task} stopped because {account} is signed out and no other account can take over. Sign in again to continue."
         case .signInAgain: "Sign in again"
         case .signInWaiting: "Waiting for you to sign in in the window that opened"
-        case .signInWaitingCode: "Finish signing in to {tool} in your browser, then paste the authorization code here."
+        case .signInWaitingCode: CredentialsCopy.waitingSignInCode.text
 
         case .tokenStoppedHeading: "{account} stopped working"
         case .tokenStoppedBody:

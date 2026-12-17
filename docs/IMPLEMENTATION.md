@@ -230,6 +230,10 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 ### In flight
 
+- Gemini sign-in (FR-062) on `codex/gemini-direct-login`. An offline
+  check with Antigravity CLI 1.5.32 reached the Google authorization link.
+  A signed-in round trip remains unverified.
+
 - Optional interaction sharing (FR-225) merged in
   [#534](https://github.com/yuric/leverage/pull/534). The owner requested
   moving uploads to [hosted MacInteractionKit](adr/0055-hosted-macinteractionkit.md).

@@ -869,7 +869,7 @@ struct NeedsYouModelTests {
         #expect(NeedsYouCopy.signInWaiting.text == "Waiting for you to sign in in the window that opened")
     }
 
-    @Test("Sign in again on a Gemini inbox item waits in browser without prompting for a pasted code")
+    @Test("Sign in again on a Gemini inbox item offers an optional authorization code field")
     func signInAgainGeminiBrowser() async throws {
         let gemini = CredentialsList(credentials: [
             CredentialWithReading(credential: Credential(
@@ -907,8 +907,8 @@ struct NeedsYouModelTests {
         let id = try #require(model.rows.first?.id)
         await model.perform(.signInAgain, on: id)
         #expect(seen.value.count == 1)
-        #expect(seen.value[0].0 == NeedsYouCopy.signInWaiting.text)
-        #expect(seen.value[0].1 == false)
+        #expect(seen.value[0].0 == "Finish signing in to Antigravity in your browser. If you get an authorization code, paste it here.")
+        #expect(seen.value[0].1 == true)
     }
 
     @Test("Sign in again on a readsFromTerminal inbox item prompts for the pasted authorization code and sends it locally")
@@ -964,7 +964,7 @@ struct NeedsYouModelTests {
         let task = Task { await model.perform(.signInAgain, on: id) }
         #expect(await ShellFixtures.eventually { model.isWaitingForSignInCode(id) })
         #expect(model.signInWaitingLine(id)
-            == "Finish signing in to Antigravity in your browser, then paste the authorization code here.")
+            == "Finish signing in to Antigravity in your browser. If you get an authorization code, paste it here.")
         #expect(!model.canSubmitSignInCode(id))
 
         model.setSignInCodeInput("4/0AeanS0needsYouCode", for: id)
@@ -1035,7 +1035,7 @@ struct NeedsYouModelTests {
         #expect(await ShellFixtures.eventually { model.isWaitingForSignInCode(row.id) })
         #expect(sentOperation.value == .signInAgain)
         #expect(model.signInWaitingLine(row.id)
-            == "Finish signing in to Antigravity in your browser, then paste the authorization code here.")
+            == "Finish signing in to Antigravity in your browser. If you get an authorization code, paste it here.")
         model.setSignInCodeInput("4/0AeanS0numberedCode", for: row.id)
         await model.submitSignInCode(for: row.id)
         #expect(model.signInCodeInput(for: row.id).isEmpty)

@@ -811,7 +811,7 @@ struct CredentialsModelTests {
         #expect(CredentialsCopy.waitingSignIn.text == "Waiting for you to sign in in the window that opened")
     }
 
-    @Test("Sign in again on Gemini shows browser waiting without terminal code input")
+    @Test("Sign in again on Gemini offers an optional authorization code field")
     func signInAgainWaitsGeminiBrowser() async throws {
         let request = requestID
         let owner = owner([Fixtures.credential(Fixtures.geminiLoginID, name: "Work", provider: .gemini, state: .signedOut)])
@@ -844,8 +844,8 @@ struct CredentialsModelTests {
         await model.load()
         await model.signInAgain(Fixtures.geminiLoginID)
         #expect(seen.value.count == 1)
-        #expect(seen.value[0].0 == CredentialsCopy.waitingSignIn.text)
-        #expect(seen.value[0].1 == false)
+        #expect(seen.value[0].0 == "Finish signing in to Antigravity in your browser. If you get an authorization code, paste it here.")
+        #expect(seen.value[0].1 == true)
     }
 
     @Test("Sign in again shows browser account-switch reminder when multiple logins exist for the provider, and duplicate emails are warned (M2)")
@@ -943,7 +943,7 @@ struct CredentialsModelTests {
         let task = Task { await model.signInAgain(Fixtures.geminiLoginID) }
         #expect(await ShellFixtures.eventually { model.isWaitingForSignInCode(Fixtures.geminiLoginID) })
         #expect(model.signInWaitingLine(Fixtures.geminiLoginID)
-            == "Finish signing in to Antigravity in your browser, then paste the authorization code here.")
+            == "Finish signing in to Antigravity in your browser. If you get an authorization code, paste it here.")
         #expect(!model.canSubmitSignInCode(Fixtures.geminiLoginID))
 
         model.setSignInCodeInput("4/0AeanS0credRowCode", for: Fixtures.geminiLoginID)
