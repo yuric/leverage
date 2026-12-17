@@ -46,6 +46,9 @@ else:
     elif action == 'ecr describe-images':
         assert after('--image-ids') == 'imageTag=' + env['SHA']
         print(env['TAG_DIGEST'])
+    elif action == 'cloudformation describe-change-set' and '--include-property-values' in args:
+        assert after('--change-set-name') == env['ARN']
+        emit(json.loads(env['DETAILED']))
     elif action == 'cloudformation describe-change-set' and 'CANDIDATE' in env: emit(json.loads(env['CANDIDATE']))
     elif action == 'cloudformation describe-change-set':
         emit({'ChangeSetId': env['ARN'], 'StackName': env['STACK'], 'Parameters':
@@ -236,6 +239,39 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual([template, self.sha], [call[1] for call in self.history() if call[0] == 'ci'])
         self.assertIn('execute-change-set', self.history()[-1])
+
+    def test_ingress_accepts_only_a_web_alarm_dependency_without_a_property_change(self):
+        template, current, candidate = self.ingress_fixture()
+        detail = {'Target': {'Attribute': 'Properties', 'Name': 'Dimensions', 'RequiresRecreation': 'Never'},
+                  'Evaluation': 'Dynamic', 'ChangeSource': 'ResourceAttribute', 'CausingEntity': 'WebService.Name'}
+        alarm = {'Action': 'Modify', 'LogicalResourceId': 'WebTasksAlarm', 'ResourceType': 'AWS::CloudWatch::Alarm',
+                 'PhysicalResourceId': 'leverage-accounts-web-not-running', 'Replacement': 'False',
+                 'Scope': ['Properties'], 'Details': [detail]}
+        alarm_item = {'Type': 'Resource', 'ResourceChange': alarm}
+        candidate['Changes'].append(alarm_item)
+        detailed = dict(candidate, Changes=candidate['Changes'][:1])
+        result = self.ingress(template, current, candidate, DETAILED=json.dumps(detailed))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn('execute-change-set', self.history()[-1])
+
+        for name, change, proof, web in [
+                ('edited alarm', alarm, candidate, True),
+                ('missing service evidence', alarm, dict(detailed, Changes=[]), True),
+                ('different plan', alarm, dict(detailed, ChangeSetId='other'), True),
+                ('other alarm', dict(alarm, PhysicalResourceId='other'), detailed, True),
+                ('replacement', dict(alarm, Replacement='True'), detailed, True),
+                ('threshold', dict(alarm, Details=[dict(detail, Target=dict(detail['Target'], Name='Threshold'))]),
+                 detailed, True),
+                ('static edit', dict(alarm, Details=[dict(detail, Evaluation='Static')]), detailed, True),
+                ('other dependency', dict(alarm, Details=[dict(detail, CausingEntity='WorkerService.Name')]),
+                 detailed, True),
+                ('extra edit', dict(alarm, Details=[detail, detail]), detailed, True),
+                ('no web change', alarm, detailed, False)]:
+            with self.subTest(name=name):
+                items = [*candidate['Changes'][:int(web)], dict(alarm_item, ResourceChange=change)]
+                result = self.ingress(template, current, dict(candidate, Changes=items), DETAILED=json.dumps(proof))
+                self.assertNotEqual(0, result.returncode)
+                self.assertNotIn('execute-change-set', str(self.history()))
 
     def test_ingress_rejects_incomplete_proof_before_execution(self):
         template, current, candidate = self.ingress_fixture()
