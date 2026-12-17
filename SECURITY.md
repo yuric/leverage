@@ -8,16 +8,30 @@ to it with **Update App** or the download on the
 
 | Version | Status | Security fixes |
 | --- | --- | --- |
-| v0.1.0-beta.11 | Approved, newest | Yes |
+| v0.1.0-beta.505 | Approved, newest | Yes |
+| v0.1.0-beta.504 | Withdrawn, never approved | No |
+| v0.1.0-beta.499 | Approved, superseded | No |
+| v0.1.0-beta.495 | Approved, superseded | No |
+| v0.1.0-beta.494 | Approved, superseded | No |
+| v0.1.0-beta.490 | Approved, superseded | No |
+| v0.1.0-beta.485 | Approved, superseded | No |
+| v0.1.0-beta.483 | Approved, superseded | No |
+| v0.1.0-beta.482 | Approved, superseded | No |
+| v0.1.0-beta.16 | Approved, superseded | No |
+| v0.1.0-beta.15 | Approved, superseded | No |
+| v0.1.0-beta.14 | Approved, superseded | No |
+| v0.1.0-beta.13 | Approved, superseded | No |
+| v0.1.0-beta.11 | Approved, superseded | No |
 | v0.1.0-beta.10 | Withdrawn, never approved | No |
-| v0.1.0-beta.9 | Approved, superseded | No: update to the newest beta |
-| v0.1.0-beta.8 | Approved, superseded | No: update to the newest beta |
-| v0.1.0-beta.7 | Approved, superseded | No: update to the newest beta |
-| v0.1.0-beta.6 | Approved, superseded | No: update to the newest beta |
+| v0.1.0-beta.9 | Approved, superseded | No |
+| v0.1.0-beta.8 | Approved, superseded | No |
+| v0.1.0-beta.7 | Approved, superseded | No |
+| v0.1.0-beta.6 | Approved, superseded | No |
 | v0.1.0-beta.5 | Withdrawn, never approved | No |
-| v0.1.0-beta.4 | Approved, superseded | No: update to the newest beta |
-| v0.1.0-beta.3 | Approved, superseded | No: update to the newest beta |
-| v0.1.0-beta.2 and earlier | Withdrawn | No |
+| v0.1.0-beta.4 | Approved, superseded | No |
+| v0.1.0-beta.3 | Approved, superseded | No |
+| v0.1.0-beta.2 | Withdrawn | No |
+| v0.1.0-beta.1 | Withdrawn | No |
 
 "Approved" and "withdrawn" are the states in the
 [release status](docs/DEPLOY.md#release-status-and-rollback). The table
