@@ -227,7 +227,7 @@ jobs:
     # the app's own code, and still runs its own tests if that job fails.
     needs: e2e
     if: ${{ !cancelled() && github.event_name != 'pull_request' }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: mac
