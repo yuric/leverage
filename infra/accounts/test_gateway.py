@@ -51,6 +51,7 @@ class GatewayTest(unittest.TestCase):
         self.assertIn("DisableExecuteApiEndpoint: true", self.resources["Api"])
         self.assertIn("Type: SRV", self.resources["Registry"])
         self.assertIn("HealthCheckCustomConfig:", self.resources["Registry"])
+        self.assertIn("HealthCheckCustomConfig: {FailureThreshold: 1}", self.resources["Registry"])
         for setting in ("ConnectionType: VPC_LINK", "IntegrationType: HTTP_PROXY", "IntegrationMethod: ANY",
                         "IntegrationUri: !GetAtt Registry.Arn", "overwrite:path: $request.path"):
             self.assertIn(setting, self.resources["Integration"])

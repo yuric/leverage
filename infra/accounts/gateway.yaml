@@ -15,7 +15,8 @@ Resources:
       DnsConfig:
         DnsRecords: [{Type: SRV, TTL: 10}]
         RoutingPolicy: MULTIVALUE
-      HealthCheckCustomConfig: {}
+      # Cloud Map fixes this at one. CloudFormation fails on an empty object.
+      HealthCheckCustomConfig: {FailureThreshold: 1}
       Tags: [{Key: CostApp, Value: leverage}]
   LinkGroup:
     Type: AWS::EC2::SecurityGroup
