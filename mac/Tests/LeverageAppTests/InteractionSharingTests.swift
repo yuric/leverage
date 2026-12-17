@@ -256,7 +256,7 @@ struct InteractionSharingTests {
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.setFrameOrigin(NSPoint(x: -50_000, y: -50_000))
-        window.orderBack(nil)
+        window.orderInWithoutAnimation()
         let host = NSHostingView(rootView: ProjectsContent(model: model).recordInteractions(
             sharing.recorder, section: Navigator.Place.projects,
             enabled: sharing.enabled, movement: sharing.movement))
