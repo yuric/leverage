@@ -1,6 +1,6 @@
 # 0054. Optional Mac interaction analytics
 
-Status: Accepted
+Status: Superseded by 0055
 
 ## Context
 

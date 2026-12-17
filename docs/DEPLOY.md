@@ -119,19 +119,32 @@ The [hosting service runbook](../infra/hosted-apps/README.md) prepares
 the service change set with the artifact version built from its checked
 commit.
 
+## Optional Mac interaction analytics
+
+For FR-225, publish the [privacy notice](../marketing-page/privacy.html)
+before distributing the Mac build. The build includes the Leverage
+project's publishable upload key. Confirm the key matches the project in
+the [MacInteractionKit dashboard](https://macinteractionkit.ageoflever.com/).
+
+1. Open a signed-in candidate build with a test account. Confirm sharing
+   starts off, then opt in from Settings.
+2. Click a tagged control and spend time in two eligible tabs. Leave each
+   tab so the app sends its completed timing. Wait for the batch to arrive.
+3. Open the Leverage project in the dashboard. Check the click count,
+   section timing and the new recording's schematic replay. Opt in to
+   pointer movement separately if checking pointer paths.
+4. Turn sharing off. Check that further activity produces no new recording
+   or events. Remove the test recording from the dashboard.
+
+Keep the account service's cleanup worker running for
+[older Mac builds and their retained events](../accounts/README.md#mac-interaction-analytics).
+Keep any trace exports private and delete them after use.
+
 ## Shared account infrastructure
 
 The [hosted Rails account service](../accounts/README.md) owns the Leverage account database.
 Its [production runbook](../infra/accounts/README.md) covers credentials,
 rollout, mail, billing, backups and recovery.
-For FR-225, publish the privacy notice and roll out the accounts migration,
-web process and cleanup worker before distributing the Mac build. Deploy
-receiver vocabulary changes before new Mac identifiers. Check the
-[aggregate report](../accounts/README.md#mac-interaction-analytics) with a
-consenting test account. Confirm replay locally with synthetic data and
-check that the hourly cleanup worker is running. Keep trace files private,
-delete them after use and never paste them in tickets or CI logs. Roll back
-the Mac first and keep cleanup running for retained events.
 The service stack's [alarms](../infra/accounts/README.md#alarms) email the
 operator's `AlarmEmail` when the site answers 5xx, has no healthy web task,
 runs fewer tasks than desired, the mail worker stops reporting or account

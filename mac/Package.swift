@@ -109,7 +109,7 @@ let package = Package(
     products: products,
     dependencies: (when("app") ? [
         .package(url: "https://github.com/yuric/MacInteractionKit.git",
-                 revision: "53cb8bbc97f482c0701c3a76d8d4623c5a5e9110") // 1.0.1
+                 revision: "1baa7582c3327b9e675f6c134743478c779f9e52") // 1.1.0
     ] : []) + (publicRelease ? [
         // Pin the audited Sparkle release by immutable source revision. SwiftPM's resolved file
         // is conditional on this environment flag, so it is intentionally ignored per-package.

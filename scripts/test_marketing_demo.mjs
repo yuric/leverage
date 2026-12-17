@@ -142,7 +142,11 @@ test('privacy.html explains optional Mac interaction sharing and deletion', () =
   assert.match(page, /starts off for each account on each Mac/)
   assert.match(page, /Pointer movement has a separate switch that also starts off/)
   assert.match(page, /never record screen images, typed keys, task text or payment details/)
-  assert.match(page, /remove them after 14 days during hourly cleanup or when you delete your account/)
+  assert.match(page, /newer builds send these records to the hosted MacInteractionKit service/i)
+  assert.match(page, /without your Leverage account ID, account token or workspace data/)
+  assert.match(page, /automatically removes recordings after 14 days/)
+  assert.match(page, /deleting your Leverage account leaves those recordings on their own retention schedule/i)
+  assert.match(page, /for older builds, the Leverage account service removes records after 14 days or when you delete your account/i)
 })
 
 test('privacy.html is accurate about Hosted apps', () => {

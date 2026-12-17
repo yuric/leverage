@@ -3,7 +3,7 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// Sends one batch of optional Mac interaction analytics to the accounts service.
+/// Sends one batch of optional Mac interaction analytics to Leverage’s MacInteractionKit project.
 public struct HostedInteractionClient: Sendable {
     public enum Result: Sendable, Equatable {
         case accepted
@@ -11,6 +11,8 @@ public struct HostedInteractionClient: Sendable {
         case discard
     }
 
+    // Publishable, upload-only routing key. This grants no dashboard or export access.
+    private static let projectKey = "mik_fTifNU-_vUYWVYVetTmZ7hXKpQBAxiPY"
     private static let maximumBodyBytes = 128 * 1024
 
     private let sessions: any SessionStoring
@@ -24,26 +26,28 @@ public struct HostedInteractionClient: Sendable {
 
     init(
         sessions: any SessionStoring, gate: SessionGate, session: URLSession,
-        origin: URL = HostedSessionClient.origin
+        origin: URL = URL(string: "https://macinteractionkit.ageoflever.com")!
     ) {
         self.sessions = sessions
         self.gate = gate
         self.session = session
-        endpoint = origin.appending(path: "mac/interactions")
+        endpoint = origin.appending(path: "v1/batch")
     }
 
     /// The caller supplies an encoded batch and decides when to retry.
     public func upload(_ body: Data) async -> Result {
         guard body.count <= Self.maximumBodyBytes,
               gate.isOpen, !Task.isCancelled,
-              let token = try? sessions.load(), !token.isEmpty, !Task.isCancelled else {
+              (try? sessions.load())?.isEmpty == false, !Task.isCancelled else {
             return .discard
         }
 
         var request = URLRequest(url: endpoint, timeoutInterval: HTTPTransport.requestTimeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        // Account credentials are only a local eligibility check. Never forward them.
+        request.httpShouldHandleCookies = false
+        request.setValue("Bearer \(Self.projectKey)", forHTTPHeaderField: "Authorization")
         request.httpBody = body
 
         do {

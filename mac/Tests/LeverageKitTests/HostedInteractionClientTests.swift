@@ -30,19 +30,23 @@ struct HostedInteractionClientTests {
     @Test("production uploads target the fixed HTTPS endpoint")
     func productionEndpoint() {
         let client = HostedInteractionClient(sessions: FakeSessionStore(), gate: SessionGate())
-        #expect(client.endpoint.absoluteString == "https://accounts.ageoflever.com/mac/interactions")
+        #expect(client.endpoint.absoluteString == "https://macinteractionkit.ageoflever.com/v1/batch")
     }
 
-    @Test("sends the encoded batch with the native bearer to the interactions endpoint")
+    @Test("uploads only with the public project key and never the native bearer")
     func upload() async throws {
         let fixture = Fixture([.init(status: 204, json: "")])
         #expect(await fixture.client.upload(Self.body) == .accepted)
         #expect(fixture.requests.count == 1)
         let request = try #require(fixture.requests.first)
-        #expect(request.url?.absoluteString == "https://\(fixture.host)/mac/interactions")
+        #expect(request.url?.absoluteString == "https://\(fixture.host)/v1/batch")
         #expect(request.method == "POST")
         #expect(request.header("Content-Type") == "application/json")
-        #expect(request.header("Authorization") == "Bearer made-up-native-session")
+        let authorization = try #require(request.header("Authorization"))
+        #expect(authorization.hasPrefix("Bearer mik_"))
+        #expect(authorization.count == 43)
+        #expect(!authorization.contains("made-up-native-session"))
+        #expect(request.header("Cookie") == nil)
         #expect(request.body == Self.body)
     }
 

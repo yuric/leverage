@@ -20,7 +20,7 @@
   <main id="main" class="help-content">
     <h1>Privacy</h1>
     <p>Effective date: 2 December 2026</p>
-    <p>Updated 16 December 2026 to describe optional Mac usage sharing.</p>
+    <p>Updated 16 December 2026 to describe optional Mac usage sharing and where the data goes.</p>
     <p>The hosted Leverage account service is operated by <strong>CRMountains LLC</strong>.</p>
     <p>3116 S Mill Ave #295, Tempe, AZ 85282</p>
 
@@ -35,8 +35,9 @@
 
     <h2>Optional Mac usage sharing</h2>
     <p>In Settings, you can help us improve Leverage by sharing how you use its main window. This starts off for each account on each Mac. Pointer movement has a separate switch that also starts off. The toolbar shows when sharing is on and lets you stop.</p>
-    <p>If you opt in, the account service receives the app build, a random recording ID, tab and control names defined by the app, timing, click locations, window size and whether saving a task succeeded. With pointer sharing on, it also receives sampled pointer positions. We can replay these paths and clicks on a diagram. Sharing pauses on Credentials and Subscription, and when Needs You or Agents asks for a sign-in code. We never record screen images, typed keys, task text or payment details.</p>
-    <p>These records are linked to your account. We remove them after 14 days during hourly cleanup or when you delete your account. Turning sharing off discards unsent events and stops new uploads. Records already received follow the same retention schedule.</p>
+    <p>If you opt in, Leverage shares the app build, a random recording ID, tab and control names defined by the app, timing, click locations, window size and whether saving a task succeeded. With pointer sharing on, it also shares sampled pointer positions. We can replay these paths and clicks on a diagram. Sharing pauses on Credentials and Subscription, and when Needs You or Agents asks for a sign-in code. We never record screen images, typed keys, task text or payment details.</p>
+    <p>Newer builds send these records to the hosted MacInteractionKit service without your Leverage account ID, account token or workspace data. Sharing starts off again when you update to a build that uses this service. The service automatically removes recordings after 14 days, and we can remove individual recordings in its dashboard. Deleting your Leverage account leaves those recordings on their own retention schedule.</p>
+    <p>For older builds, the Leverage account service removes records after 14 days or when you delete your account. Turning sharing off discards unsent events and stops new uploads.</p>
 
     <h2>Live apps</h2>
     <p>If you deploy a live app, the hosting service receives the app’s files: an image built from a snapshot of the task’s work folder. The snapshot and the image leave out <code>.git/</code>, <code>.env</code> and <code>.env.*</code> files, <code>node_modules/</code> and <code>.DS_Store</code>. Nothing is sent unless you approve the deploy.</p>

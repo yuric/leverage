@@ -20,6 +20,23 @@ final class Navigator {
         }
     }
 
+    enum RulesTab: String, CaseIterable { case rules, workspaceSettings, analytics }
+
+    /// Only reviewed places and the three fixed Rules tabs can become section IDs.
+    struct InteractionSection: RawRepresentable, CaseIterable {
+        let rawValue: String
+
+        static let allCases = (
+            Place.allCases.filter { $0.allowsInteractionSharing && $0 != .rules }.map(\.rawValue)
+                + RulesTab.allCases.map(\.rawValue)
+        ).map(InteractionSection.init(rawValue:))
+    }
+
+    var rulesTab: RulesTab = .rules
+    var interactionSection: InteractionSection {
+        InteractionSection(rawValue: place == .rules ? rulesTab.rawValue : place.rawValue)
+    }
+
     private(set) var place: Place = .board
     /// Shared by the pane, the Board and the Add task sheet.
     var boardFilter = BoardFilter()
@@ -137,6 +154,7 @@ final class Navigator {
 
     /// Shows a tab's screen.
     func show(_ place: Place) {
+        if self.place != .rules { rulesTab = .rules }
         returningToBoard = false
         returnTask = nil
         returnOrigin = nil
