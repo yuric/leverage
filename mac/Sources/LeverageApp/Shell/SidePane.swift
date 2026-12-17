@@ -210,6 +210,7 @@ struct SidePane: View {
                 Button(ShellCopy.manageProjects.text) { context.navigator.show(.projects) }
                     .buttonStyle(.link)
                     .accessibilityLabel(ShellCopy.manageProjectsAccessibility.text)
+                    .interactionID("project.manage")
             }
             .font(.system(size: Tokens.FontSize.small, weight: .semibold))
             .padding(.horizontal, 8)

@@ -161,6 +161,14 @@ test('privacy.html explains where Mac usage records go and when they are deleted
   assert.match(page, /for older builds that sent records to the Leverage account service, that service removes records after 14 days or when you delete your account/i)
 })
 
+test('privacy.html explains which parts of the interface a Mac usage replay shows', () => {
+  const page = marketingPage('privacy.html')
+  assert.match(page, /types, sizes and positions of visible controls/)
+  assert.match(page, /Replay shows clicks and pointer paths over those control shapes/)
+  assert.match(page, /Controls without a fixed identifier appear as unnamed shapes/)
+  assert.match(page, /Replay also omits video, control labels, control values and visible text/)
+})
+
 test('privacy.html is accurate about Hosted apps', () => {
   const visible = marketingPage('privacy.html').replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, '')
   assert.doesNotMatch(visible, /workspace files, and AI-provider credentials out of the hosted/)

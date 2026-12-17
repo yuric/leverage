@@ -20,7 +20,7 @@
   <main id="main" class="help-content">
     <h1>Privacy</h1>
     <p>Effective date: 2 December 2026</p>
-    <p>Updated 16 December 2026 to describe optional Mac usage sharing and where the data goes.</p>
+    <p>Updated 17 December 2026 to describe the control layouts used in Mac usage replay.</p>
     <p>The hosted Leverage account service is operated by <strong>CRMountains LLC</strong>.</p>
     <p>3116 S Mill Ave #295, Tempe, AZ 85282</p>
 
@@ -35,8 +35,8 @@
 
     <h2>Mac usage recording</h2>
     <p>When you’re signed in to a hosted Leverage account, the latest Mac app records how you use eligible parts of its main window to help us improve Leverage. Recording is on by default for each account on each Mac. Pointer movement also starts on by default and has its own switch in Settings. The toolbar shows when recording is on and lets you stop. You can also turn recording off in Settings. If you previously turned off sharing or pointer movement, Leverage respects that choice.</p>
-    <p>Leverage shares the app build, a random recording ID, tab and control names defined by the app, click locations, window size, whether saving a task succeeded and sampled pointer positions. We can replay these paths and clicks on a diagram. Leverage measures time in each eligible tab while Leverage is active and its window is focused. It reports that time at checkpoints and when you switch tabs.</p>
-    <p>Recording pauses on Credentials and Subscription, during sign-in code entry, and while an attached sheet is open. We never record activity outside Leverage, screen images, typed keys, user content, credentials or payment details. Turning sharing off discards unsent events and stops new uploads.</p>
+    <p>Leverage shares the app build, a random recording ID, fixed tab and control identifiers, click locations, window size, whether saving a task succeeded and sampled pointer positions. It also shares the types, sizes and positions of visible controls. Replay shows clicks and pointer paths over those control shapes. Controls without a fixed identifier appear as unnamed shapes. Leverage measures time in each eligible tab while Leverage is active and its window is focused. It reports that time at checkpoints and when you switch tabs.</p>
+    <p>Recording pauses on Credentials and Subscription, during sign-in code entry, and while an attached sheet is open. We never record activity outside Leverage, screen images, typed keys, user content, credentials or payment details. Replay also omits video, control labels, control values and visible text. Turning sharing off discards unsent events and stops new uploads.</p>
     <p>Newer builds send these records to the hosted MacInteractionKit service without your Leverage account ID, account token or workspace data. The service automatically removes recordings after 14 days, and we can remove individual recordings in its dashboard. Deleting your Leverage account leaves those recordings on their own retention schedule.</p>
     <p>Earlier builds that required you to opt in still require you to opt in. For older builds that sent records to the Leverage account service, that service removes records after 14 days or when you delete your account.</p>
 

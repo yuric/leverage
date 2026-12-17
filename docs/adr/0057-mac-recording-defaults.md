@@ -14,13 +14,19 @@ batch also loses the durations of valid visits.
 
 ## Decision
 
-Pin the MIT-licensed MacInteractionKit 1.4.0 in LeverageApp only. Use the
+Pin the MIT-licensed MacInteractionKit 1.5.0 in LeverageApp only. Use the
 window content as the coordinate space of the eligible main window root.
 Keep Leverage’s sensitive-surface checks and fixed identifiers. Feed the
 SDK’s hosted encoder through the existing session and sharing gates.
 Keep its ordered queue in memory. Report focus changes, five-second
 checkpoints and section exits. Split rejected payloads to isolate a bad
 row, keeping recording IDs and sequences on retries.
+
+Enable the SDK's visual replay in the same eligible recording. It emits
+bounded `layout` events with an array of nodes and the viewport size. Each
+node contains a control role, a rectangle in whole points and an optional
+static control ID. Untagged controls appear as unnamed shapes. Layout
+events omit screen images, video, accessibility labels, text and values.
 
 Distinguish an unset preference from a saved off switch for both sharing
 and movement. Start both enabled on signed-in hosted accounts unless

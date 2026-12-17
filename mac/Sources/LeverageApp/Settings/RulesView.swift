@@ -1,4 +1,5 @@
 import LeverageKit
+import MacInteractionKit
 import SwiftUI
 
 /// Settings, Rules (RD-25, RM-2): every rule with its switch, and Add a rule.
@@ -64,6 +65,7 @@ struct RulesContent: View {
                 }
                 Spacer(minLength: 12)
                 Button(RulesCopy.addRule.text, action: add)
+                    .interactionID("rules.add")
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {

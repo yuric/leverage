@@ -1,4 +1,5 @@
 import LeverageKit
+import MacInteractionKit
 import SwiftUI
 
 struct ProjectDetailView: View {
@@ -16,6 +17,7 @@ struct ProjectDetailView: View {
         VStack(alignment: .leading, spacing: 12) {
             Button(ProjectsCopy.back.text, action: back)
                 .buttonStyle(.link)
+                .interactionID("project.back")
             if let project = model.project {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
@@ -82,6 +84,7 @@ struct ProjectDetailView: View {
                         Task { await model.setPaused(!project.paused) }
                     }
                     .disabled(model.isSaving)
+                    .interactionID("project.togglePaused")
                 }
             }
             if !project.goal.isEmpty { Text(verbatim: project.goal) }
@@ -100,6 +103,7 @@ struct ProjectDetailView: View {
                     Button(ProjectsCopy.changeBudget.text) { present(.budget) }
                         .buttonStyle(.link)
                         .disabled(model.isSaving)
+                        .interactionID("project.changeBudget")
                 }
                 LabeledContent(ProjectsCopy.spent.text) { Text(verbatim: model.spentText) }
             }
@@ -113,6 +117,7 @@ struct ProjectDetailView: View {
                 Button(ProjectsCopy.editBuildCommands.text) { present(.buildCommands) }
                     .buttonStyle(.link)
                     .disabled(model.isSaving)
+                    .interactionID("project.editBuildCommands")
                 if commands.isEmpty {
                     Text(ProjectsCopy.noBuildCommands.text).foregroundStyle(Tokens.Palette.text2)
                 } else {
@@ -129,6 +134,7 @@ struct ProjectDetailView: View {
                 Button(ProjectsCopy.editBrief.text) { present(.brief) }
                     .buttonStyle(.link)
                     .disabled(model.isSaving)
+                    .interactionID("project.editBrief")
                 if entries.isEmpty {
                     Text(ProjectsCopy.emptyBrief.text).foregroundStyle(Tokens.Palette.text2)
                 }

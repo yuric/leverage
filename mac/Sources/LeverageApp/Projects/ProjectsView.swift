@@ -1,4 +1,5 @@
 import LeverageKit
+import MacInteractionKit
 import SwiftUI
 
 struct ProjectsView: View {
@@ -52,6 +53,7 @@ struct ProjectsContent: View {
                     creating = true
                 }
                 .disabled(model.isSaving)
+                .interactionID("project.new")
             }
             if model.state == .loading { Text(ProjectsCopy.loading.text).foregroundStyle(Tokens.Palette.text2) }
             if model.state == .loaded, model.projects.isEmpty {
