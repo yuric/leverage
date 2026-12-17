@@ -69,7 +69,7 @@ struct AppShell: View {
                     let style = layout.navigation.flatMap { FloatingNavigation.fits($0, in: bounds.size) ? $0 : nil }
                     app(style)
                         .recordInteractions(
-                            context.interactions?.recorder, section: navigator.place,
+                            context.interactions?.recorder, section: navigator.interactionSection,
                             enabled: context.interactions?.enabled == true,
                             movement: context.interactions?.movement == true,
                             paused: !context.allowsInteractionSharing)
@@ -124,10 +124,13 @@ struct AppShell: View {
         case .handoff: HandoffView()
         case .imaginarium: unlessLocked(.imaginarium) { ImaginariumView() }
         case .rules:
-            TabView {
-                RulesView().tabItem { Text(RulesCopy.title.text) }
+            @Bindable var navigator = context.navigator
+            TabView(selection: $navigator.rulesTab) {
+                RulesView().tabItem { Text(RulesCopy.title.text) }.tag(Navigator.RulesTab.rules)
                 WorkspaceSettingsView().tabItem { Text(WorkspaceSettingsCopy.title.text) }
+                    .tag(Navigator.RulesTab.workspaceSettings)
                 unlessLocked(.analytics) { AnalyticsView() }.tabItem { Text(AnalyticsCopy.title.text) }
+                    .tag(Navigator.RulesTab.analytics)
             }
         case .projects: ProjectsView()
         case .subscription: SubscriptionView()

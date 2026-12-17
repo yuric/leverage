@@ -372,13 +372,17 @@ development and test make a key per process.
 
 ## Mac interaction analytics
 
-[FR-225](../docs/PRD.md#optional-mac-interaction-analytics) uses
+Older Mac builds that support
+[FR-225](../docs/PRD.md#optional-mac-interaction-analytics) use
 `POST /mac/interactions` with a verified native bearer and an
 `application/json` body shaped as `{"events":[...]}`. The endpoint accepts
 up to 100 events and 128 KiB per request. Each account can try 360 requests
 in 15 minutes across its Macs. A successful upload or retry returns 204.
 Invalid batches return 400, oversized batches return 413, and throttled
-requests return 429 with `Retry-After`.
+requests return 429 with `Retry-After`. These account-linked events expire
+after 14 days and are removed when the account is deleted. Newer builds
+send separate, pseudonymous recordings to
+[hosted MacInteractionKit](../docs/adr/0055-hosted-macinteractionkit.md).
 
 Run the aggregate report inside an accounts container with its database
 connection configured.

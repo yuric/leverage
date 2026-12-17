@@ -46,10 +46,46 @@ struct InteractionSharingTests {
         #expect(reopened.recorder == nil)
     }
 
+    @Test func accountServiceConsentDoesNotAuthorizeTheDashboard() throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let owner = UUID()
+        let previous = "leverage.interactions.v1." + owner.uuidString
+        defaults.set(true, forKey: previous)
+        defaults.set(true, forKey: previous + ".movement")
+        let sharing = InteractionSharing(account: owner, parent: SessionGate(), defaults: defaults) { _, _ in
+            Issue.record("A previous choice authorized a new destination")
+            return .discard
+        }
+        #expect(!sharing.enabled)
+        #expect(!sharing.movement)
+        #expect(sharing.recorder == nil)
+        #expect(AccountSettingsCopy.shareSummary.text.contains("MacInteractionKit"))
+    }
+
     @Test func restrictCaptureToReviewedPlaces() {
         let allowed = Navigator.Place.allCases.filter(\.allowsInteractionSharing).map(\.rawValue)
         #expect(allowed == ["board", "needsYou", "chat", "decided", "activity", "agents",
                             "handoff", "imaginarium", "rules", "projects"])
+    }
+
+    @Test func sectionsFollowTheThreeRulesTabsAndExcludePrivatePlaces() {
+        let navigator = Navigator()
+        #expect(navigator.interactionSection.rawValue == "board")
+        navigator.show(.rules)
+        #expect(navigator.interactionSection.rawValue == "rules")
+        navigator.rulesTab = .workspaceSettings
+        #expect(navigator.interactionSection.rawValue == "workspaceSettings")
+        navigator.rulesTab = .analytics
+        #expect(navigator.interactionSection.rawValue == "analytics")
+        navigator.show(.activity)
+        #expect(navigator.interactionSection.rawValue == "activity")
+        navigator.show(.rules)
+        #expect(navigator.interactionSection.rawValue == "rules")
+        let scope = Navigator.InteractionSection.allCases.map(\.rawValue)
+        let allowed = Navigator.Place.allCases.filter(\.allowsInteractionSharing).map(\.rawValue)
+        #expect(scope.sorted() == (allowed + ["workspaceSettings", "analytics"]).sorted())
     }
 
     @Test func inlineSignInPausesBothPlacesThatDisplayCodes() {

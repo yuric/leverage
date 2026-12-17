@@ -21,7 +21,8 @@ final class InteractionSharing {
     init(account: UUID, parent: SessionGate, defaults: UserDefaults = .standard,
          upload: @escaping @Sendable (Data, SessionGate) async -> HostedInteractionClient.Result) {
         self.defaults = defaults
-        self.key = "leverage.interactions.v1." + account.uuidString
+        // A choice to share with the accounts service never opts in to this destination.
+        self.key = "leverage.interactions.macinteractionkit.v1." + account.uuidString
         self.parent = parent
         self.upload = upload
         if parent.isOpen, defaults.bool(forKey: key) {
@@ -83,6 +84,7 @@ final class InteractionSharing {
         recorder = InteractionRecorder(app: "leverage") { [weak queue] event in
             guard gate.isOpen else { return }
             queue?.enqueue(event)
+            if event.kind == .sectionLeft { queue?.flush() }
         }
     }
 }

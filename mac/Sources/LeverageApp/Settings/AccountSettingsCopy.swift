@@ -10,8 +10,9 @@ enum AccountSettingsCopy: OwnerFacingCopy {
         switch self {
         case .shareUsage: "Share how I use Leverage on this Mac"
         case .shareSummary:
-            "Help improve Leverage by sharing tabs, time, click locations and task results with Leverage. "
-                + "We can replay clicks and keep them with your account for 14 days. No screen images, typing or task text."
+            "Share tabs, time, click locations and task results with Leverage through MacInteractionKit. "
+                + "We can replay clicks for 14 days, even if you delete your account. "
+                + "No account ID, screen images, typing or task text."
         case .shareMovement: "Also share pointer movement"
         case .sharing: "Sharing clicks"
         case .paused: "Sharing paused"
