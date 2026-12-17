@@ -80,10 +80,18 @@ verify_web_image() {
 
 # Compare both AWS responses in memory. Never log parameter values.
 verify_ingress() {
-  local current containers
+  local current containers proof=''
+  if jq -e 'any(.Changes[]; .ResourceChange.LogicalResourceId == "WebTasksAlarm")' <<<"$details" >/dev/null; then
+    # The property-level view excludes dependencies with no actual change.
+    # Discard property values before passing the evidence to the validator.
+    proof=$("${change_set[@]}" describe-change-set "${target[@]}" --include-property-values --output json |
+      jq -ec '{ChangeSetId, StackId, Status, ExecutionStatus, NextToken,
+        Changes: [.Changes[] | {Type, ResourceChange: (.ResourceChange |
+          {LogicalResourceId, ResourceType, Action, Replacement})}]}')
+  fi
   current=$("${change_set[@]}" describe-stacks --stack-name "$stack" --output json)
   containers=$(python3 -I - "$stack" "$digest" "$image" 3<<<"$current" 4<<<"$details" \
-    5< <(git --no-replace-objects show "$revision:infra/accounts/service.yaml") <<'PYTHON'
+    6<<<"$proof" 5< <(git --no-replace-objects show "$revision:infra/accounts/service.yaml") <<'PYTHON'
 import json
 import os
 import re
@@ -107,6 +115,27 @@ def parameters(items, previous):
             require(isinstance(value, str) and value != "****", "Unverifiable parameter value.")
         values[key] = value
     return values
+
+def verify_alarm_dependency(change, candidate):
+    expected = {"Target": {"Attribute": "Properties", "Name": "Dimensions", "RequiresRecreation": "Never"},
+                "Evaluation": "Dynamic", "ChangeSource": "ResourceAttribute", "CausingEntity": "WebService.Name"}
+    require(change["ResourceType"] == "AWS::CloudWatch::Alarm" and change["Replacement"] == "False"
+            and change["PhysicalResourceId"] == "leverage-accounts-web-not-running"
+            and change["Scope"] == ["Properties"] and change["Details"] == [expected],
+            "Unexpected web task alarm change.")
+    with os.fdopen(6) as stream:
+        proof = json.load(stream)
+    require(all(proof[key] == candidate[key] for key in ("ChangeSetId", "StackId", "Status", "ExecutionStatus"))
+            and not proof.get("NextToken"), "Incomplete property comparison or wrong change set.")
+
+    def actions(plan):
+        return sorted((item["Type"], c["LogicalResourceId"], c["ResourceType"], c["Action"], c.get("Replacement"))
+                      for item in plan["Changes"] for c in [item["ResourceChange"]])
+
+    planned = actions(candidate)
+    planned.remove(("Resource", "WebTasksAlarm", "AWS::CloudWatch::Alarm", "Modify", "False"))
+    require(("Resource", "WebService", "AWS::ECS::Service", "Modify", "False") in planned
+            and actions(proof) == planned, "Expected only a web service dependency with no alarm edit.")
 
 def validate():
     with os.fdopen(3) as stream:
@@ -155,6 +184,8 @@ def validate():
             if logical == "WebTask":
                 require(kind == "AWS::ECS::TaskDefinition" and change["Replacement"] in ("True", "False", "Conditional"),
                         "Unexpected task definition change.")
+            elif logical == "WebTasksAlarm":
+                verify_alarm_dependency(change, candidate)
             elif logical == "WebService":
                 require(kind == "AWS::ECS::Service" and change["Replacement"] == "False",
                         "The web service must update in place.")
