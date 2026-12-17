@@ -126,6 +126,8 @@ def validate():
     require(old != "retired" and abs(phases.index(old) - phases.index(new)) == 1,
             "IngressPhase must move one step from a recoverable phase.")
     require(before == after and before["ImageDigest"] == digest, "Non-ingress parameters or live digest differ.")
+    require(before.get("YcNetworkMode", "awake") == "awake" and before["DesiredCount"] == "1",
+            "Ingress rollout needs the network awake and the service running.")
 
     edge = {
         "EdgeGroup": "AWS::EC2::SecurityGroup", "EdgeToTasks": "AWS::EC2::SecurityGroupIngress",
@@ -202,18 +204,23 @@ case "$action" in
     if [[ "$action" == apply-ingress ]]; then
       verify_ingress
     else
-      # Keep a normal image release from changing the route or restoring
-      # a retired ALB through the parameter default.
-      phase=$("${change_set[@]}" describe-stacks --stack-name "$stack" --output json |
-        jq -er 'select((.Stacks | length) == 1) | .Stacks[0] |
-          [.Parameters[]? | select(.ParameterKey == "IngressPhase") | .ParameterValue] |
-          if length == 0 then "alb" elif length == 1 then .[0] else empty end')
-      jq -e --arg phase "$phase" '
-        [.Parameters[] | select(.ParameterKey == "IngressPhase")] |
-        if length == 0 then $phase == "alb"
-        else length == 1 and (.[0].ParameterValue == $phase or
-          (.[0].UsePreviousValue == true and .[0].ParameterValue == null)) end' <<<"$details" >/dev/null ||
-        fail 'Only apply-ingress may change IngressPhase.'
+      # An ordinary image release must not reset either network control.
+      controls=$("${change_set[@]}" describe-stacks --stack-name "$stack" --output json |
+        jq -ec 'select((.Stacks | length) == 1) | .Stacks[0] |
+          [.Parameters[]? | select(.ParameterKey == "IngressPhase" or .ParameterKey == "YcNetworkMode")]')
+      jq -e --argjson live "$controls" '
+        def unchanged($key; $default):
+          [$live[] | select(.ParameterKey == $key)] as $old |
+          [.Parameters[] | select(.ParameterKey == $key)] as $new |
+          ($old[0].ParameterValue // $default) as $current |
+          ($old | length) <= 1 and
+          (if ($new | length) == 0 then $current == $default
+           else ($new | length) == 1 and
+             ($new[0].ParameterValue == $current or
+              ($new[0].UsePreviousValue == true and $new[0].ParameterValue == null))
+           end);
+        unchanged("IngressPhase"; "alb") and unchanged("YcNetworkMode"; "awake")
+      ' <<<"$details" >/dev/null || fail 'An image release must preserve IngressPhase and YcNetworkMode.'
     fi
     "${change_set[@]}" execute-change-set "${target[@]}"
     ;;

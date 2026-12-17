@@ -162,6 +162,15 @@ start at `alb`. Ordinary image releases must preserve the current
 timers and service tests have ended, the DB is available, both ECS services
 have settled at one task, and there is no concurrent release.
 
+Keep `YcNetworkMode=awake` during the migration. A sleep or wake operation
+must preserve `IngressPhase` with `UsePreviousValue`. Sleep requires zero
+tasks and withdraws the public alias. Waking a retired route restores the
+alias to CloudFront without recreating the load balancer. Before retirement,
+check that the controller can recognize a healthy gateway with no ALB.
+The separate gateway stack remains provisioned during sleep. Its external
+health alarm can report the intentional outage. Ordinary image releases
+must preserve both parameters.
+
 1. Check out the reviewed main commit and confirm its CI and Docs runs
    passed with `python3 -I scripts/require_main_ci.py "$revision"`. Verify
    the AWS account and region from the provisioning steps. Check the live

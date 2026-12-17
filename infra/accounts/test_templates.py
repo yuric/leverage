@@ -319,13 +319,29 @@ class IngressRolloutTest(unittest.TestCase):
         self.assertIn("Default: alb", phases)
         self.assertIn("AllowedValues: [alb, dual, gateway, detached, retired]", phases)
         self.assertIn("WithGateway: !Not [!Equals [!Ref IngressPhase, alb]]", self.text)
-        self.assertIn("KeepEdge: !Not [!Equals [!Ref IngressPhase, retired]]", self.text)
+        self.assertIn("KeepEdge: !And [!Condition NetworkAwake, !Not [!Equals [!Ref IngressPhase, retired]]]",
+                      self.text)
         self.assertIn("UseEdge: !Or [!Equals [!Ref IngressPhase, alb], !Equals [!Ref IngressPhase, dual]]",
                       self.text)
         alias = joined(self.resources["Alias"])
         self.assertRegex(alias, r"AliasTarget: !If\s+- UseEdge\s+- \{DNSName: !GetAtt Edge.DNSName")
         self.assertIn("!ImportValue LeverageAccountsGatewayDistribution", alias)
         self.assertIn("HostedZoneId: Z2FDTNDATAQYW2", alias)
+
+    def test_deep_sleep_withdraws_the_alias_and_wake_respects_retirement(self):
+        parameters = blocks(self.text, "Parameters")
+        self.assertIn("YcNetworkMode", parameters)
+        network = joined(parameters["YcNetworkMode"])
+        self.assertIn("AllowedValues: [awake, asleep]", network)
+        self.assertIn("Default: awake", network)
+        rule = joined(blocks(self.text, "Rules")["YcSleepRequiresZeroTasks"])
+        self.assertIn("RuleCondition: !Equals [!Ref YcNetworkMode, asleep]", rule)
+        self.assertIn("Assert: !Equals [!Ref DesiredCount, '0']", rule)
+        self.assertIn("NetworkAwake: !Equals [!Ref YcNetworkMode, awake]", self.text)
+        self.assertIn("PublishDNS: !And [!Condition NetworkAwake, !Equals [!Ref Publish, 'true']]", self.text)
+        self.assertIn("Condition: PublishDNS", joined(self.resources["Alias"]))
+        for name in ("LoadBalancerHost", "TargetGroup"):
+            self.assertIn("Condition: KeepEdge", joined(blocks(self.text, "Outputs")[name]))
 
     def test_detach_before_retiring_the_old_edge(self):
         for name in ("EdgeGroup", "EdgeToTasks", "Edge", "Target", "Http", "Https", "HostRule"):

@@ -1,6 +1,11 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: Production Leverage accounts web, mail worker, database bootstrap, TLS listener and DNS.
 Parameters:
+  YcNetworkMode:
+    Type: String
+    AllowedValues: [awake, asleep]
+    Default: awake
+    Description: Keep the current ingress phase across a controlled shutdown and wake.
   IngressPhase:
     Type: String
     Default: alb
@@ -101,6 +106,11 @@ Parameters:
     AllowedPattern: '\[.*\]'
     Description: 'During a rotation, [{"key_id": ..., "public_key": ...}] of the last signing key; [] names none.'
 Rules:
+  YcSleepRequiresZeroTasks:
+    RuleCondition: !Equals [!Ref YcNetworkMode, asleep]
+    Assertions:
+      - Assert: !Equals [!Ref DesiredCount, '0']
+        AssertDescription: DesiredCount must be 0 in asleep mode.
   HostingTokenKeyNeedsId:
     RuleCondition: !Not [!Equals [!Ref HostingTokenKeySecretArn, '']]
     Assertions:
@@ -133,11 +143,12 @@ Rules:
 Conditions:
   WithGateway: !Not [!Equals [!Ref IngressPhase, alb]]
   UseEdge: !Or [!Equals [!Ref IngressPhase, alb], !Equals [!Ref IngressPhase, dual]]
-  KeepEdge: !Not [!Equals [!Ref IngressPhase, retired]]
+  NetworkAwake: !Equals [!Ref YcNetworkMode, awake]
+  KeepEdge: !And [!Condition NetworkAwake, !Not [!Equals [!Ref IngressPhase, retired]]]
   AttachEdge: !And [!Condition KeepEdge, !Not [!Equals [!Ref IngressPhase, detached]]]
   ServingTargets: !And [!Condition Serving, !Condition AttachEdge]
   ServingEdge: !And [!Condition Serving, !Condition KeepEdge]
-  PublishDNS: !Equals [!Ref Publish, 'true']
+  PublishDNS: !And [!Condition NetworkAwake, !Equals [!Ref Publish, 'true']]
   # The availability alarms exist only while the services are meant to
   # run; at DesiredCount=0 (first create, a deliberate pause) they would
   # all fire at once.
