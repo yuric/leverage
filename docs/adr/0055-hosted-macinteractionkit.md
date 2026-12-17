@@ -1,6 +1,6 @@
 # 0055. Send Mac interactions to hosted MacInteractionKit
 
-Status: Accepted
+Status: Superseded by 0057
 
 This decision supersedes [ADR 0054](0054-optional-mac-interaction-analytics.md)
 for new Mac builds at the owner's request.

@@ -778,7 +778,9 @@ final class AppModel {
 
     func prepareToQuit() async {
         isQuitting = true
-        screens?.interactions?.finish()
+        let sharing = screens?.interactions
+        let uploadDeadline = ContinuousClock.now + .seconds(2)
+        sharing?.finish()
         #if LEVERAGE_GUEST_REHEARSAL
         await runtime.server.pauseForRelease()
         #endif
@@ -795,5 +797,6 @@ final class AppModel {
         #if LEVERAGE_MANAGED_CANDIDATE || LEVERAGE_PUBLIC_RELEASE
         await runtime.server.pauseForRelease()
         #endif
+        await sharing?.waitForDelivery(until: uploadDeadline)
     }
 }

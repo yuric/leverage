@@ -11,7 +11,7 @@ import Testing
 @MainActor
 @Suite("Optional Mac interaction sharing (FR-225)")
 struct InteractionSharingTests {
-    @Test func consentIsLocalToOneOwnerAndWithdrawsImmediately() throws {
+    @Test func defaultOnChoicesAreLocalToOneOwnerAndWithdrawImmediately() throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
@@ -21,16 +21,21 @@ struct InteractionSharingTests {
             InteractionSharing(account: account, parent: parent, defaults: defaults) { _, _ in .discard }
         }
         let sharing = make(owner)
+        #expect(sharing.enabled && sharing.movement)
+        let old = try #require(sharing.recorder)
+        sharing.setMovement(false)
+        #expect(sharing.recorder !== old)
+        #expect(!make(owner).movement)
+        #expect(make(UUID()).movement)
+        sharing.setEnabled(false)
         #expect(!sharing.enabled && !sharing.movement)
         #expect(sharing.recorder == nil)
         sharing.setMovement(true)
         #expect(!sharing.movement)
         sharing.setEnabled(true)
-        let old = try #require(sharing.recorder)
         #expect(!sharing.movement)
         sharing.setMovement(true)
-        #expect(sharing.recorder !== old)
-        #expect(!make(UUID()).enabled)
+        #expect(sharing.movement)
         sharing.end()
         #expect(sharing.recorder == nil)
         sharing.setEnabled(true)
@@ -46,21 +51,36 @@ struct InteractionSharingTests {
         #expect(reopened.recorder == nil)
     }
 
-    @Test func accountServiceConsentDoesNotAuthorizeTheDashboard() throws {
+    @Test func priorAccountAndHostedOptOutsSurviveUpgrade() throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let owner = UUID()
         let previous = "leverage.interactions.v1." + owner.uuidString
-        defaults.set(true, forKey: previous)
-        defaults.set(true, forKey: previous + ".movement")
-        let sharing = InteractionSharing(account: owner, parent: SessionGate(), defaults: defaults) { _, _ in
-            Issue.record("A previous choice authorized a new destination")
-            return .discard
+        let hosted = "leverage.interactions.macinteractionkit.v1." + owner.uuidString
+        func make() -> InteractionSharing {
+            InteractionSharing(account: owner, parent: SessionGate(), defaults: defaults) { _, _ in .discard }
         }
-        #expect(!sharing.enabled)
-        #expect(!sharing.movement)
+        defaults.set(false, forKey: previous)
+        let sharing = make()
+        #expect(!sharing.enabled && !sharing.movement)
         #expect(sharing.recorder == nil)
+        defaults.set(false, forKey: previous + ".movement")
+        sharing.setEnabled(true)
+        #expect(sharing.enabled && !sharing.movement)
+        sharing.setMovement(true)
+        #expect(make().enabled && make().movement)
+        defaults.set(false, forKey: hosted)
+        defaults.set(true, forKey: previous)
+        #expect(!make().enabled)
+        #expect(make().recorder == nil)
+        defaults.set(true, forKey: hosted)
+        defaults.set(false, forKey: hosted + ".movement")
+        #expect(make().enabled && !make().movement)
+        let closed = SessionGate()
+        closed.close()
+        let signedOut = InteractionSharing(account: UUID(), parent: closed, defaults: defaults) { _, _ in .discard }
+        #expect(!signedOut.enabled)
         #expect(AccountSettingsCopy.shareSummary.text.contains("MacInteractionKit"))
     }
 
@@ -103,6 +123,44 @@ struct InteractionSharingTests {
             context.needsYou.signInCodeWaiting.remove(waiting)
             #expect(context.allowsInteractionSharing)
         }
+    }
+
+    @Test func rejectedBatchAndNormalQuitPreserveTheOrderedStream() async throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let received = Locked<[Interaction]>([])
+        let posts = Locked(0)
+        let sharing = InteractionSharing(account: UUID(), parent: SessionGate(), defaults: defaults) { body, _ in
+            let attempt = posts.update { $0 += 1; return $0 }
+            if attempt == 1 { return .invalidBatch }
+            guard let rows = try? JSONDecoder().decode([String: [Interaction]].self, from: body)["events"] else {
+                Issue.record("Expected a hosted interaction batch")
+                return .discard
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+            received.update { $0.append(contentsOf: rows) }
+            return .accepted
+        }
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: 300, height: 180),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: Color.clear.recordInteractions(
+            sharing.recorder, section: Navigator.RulesTab.rules,
+            enabled: sharing.enabled, movement: sharing.movement))
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        for _ in 0..<9 { sharing.recorder?.outcome("task.saved") }
+        sharing.finish()
+        await sharing.waitForDelivery(until: .now + .seconds(3))
+        let rows = received.value
+        #expect(posts.value == 3)
+        #expect(rows.map(\.sequence) == Array(1...11))
+        #expect(rows.filter { $0.kind == .outcome }.count == 9)
+        #expect(rows.last?.kind == .sectionLeft)
+        #expect(rows.last?.keyWindowMS != nil)
     }
 
     @Test func approvedWindowFlushesOnlyTheConsentedRecording() async throws {

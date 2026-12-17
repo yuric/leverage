@@ -137,16 +137,28 @@ for (const [filename, heading] of [['privacy.html', /Privacy/], ['terms.html', /
   })
 }
 
-test('privacy.html explains optional Mac interaction sharing and deletion', () => {
+test('privacy.html explains Mac usage recording defaults, controls and exclusions', () => {
   const page = marketingPage('privacy.html')
-  assert.match(page, /starts off for each account on each Mac/)
-  assert.match(page, /Pointer movement has a separate switch that also starts off/)
-  assert.match(page, /never record screen images, typed keys, task text or payment details/)
+  assert.match(page, /when you’re signed in to a hosted Leverage account[\s\S]*?on by default for each account on each Mac/i)
+  assert.match(page, /Pointer movement also starts on by default and has its own switch in Settings/)
+  assert.match(page, /toolbar shows when recording is on and lets you stop/)
+  assert.match(page, /If you previously turned off sharing or pointer movement, Leverage respects that choice/)
+  assert.match(page, /Earlier builds that required you to opt in still require you to opt in/)
+  assert.match(page, /whether saving a task succeeded and sampled pointer positions/)
+  assert.match(page, /time in each eligible tab while Leverage is active and its window is focused/)
+  assert.match(page, /checkpoints and when you switch tabs/)
+  assert.match(page, /Recording pauses on Credentials and Subscription, during sign-in code entry, and while an attached sheet is open/)
+  assert.match(page, /never record activity outside Leverage, screen images, typed keys, user content, credentials or payment details/)
+  assert.match(page, /Turning sharing off discards unsent events and stops new uploads/)
+})
+
+test('privacy.html explains where Mac usage records go and when they are deleted', () => {
+  const page = marketingPage('privacy.html')
   assert.match(page, /newer builds send these records to the hosted MacInteractionKit service/i)
   assert.match(page, /without your Leverage account ID, account token or workspace data/)
   assert.match(page, /automatically removes recordings after 14 days/)
   assert.match(page, /deleting your Leverage account leaves those recordings on their own retention schedule/i)
-  assert.match(page, /for older builds, the Leverage account service removes records after 14 days or when you delete your account/i)
+  assert.match(page, /for older builds that sent records to the Leverage account service, that service removes records after 14 days or when you delete your account/i)
 })
 
 test('privacy.html is accurate about Hosted apps', () => {

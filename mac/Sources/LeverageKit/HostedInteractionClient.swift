@@ -9,6 +9,7 @@ public struct HostedInteractionClient: Sendable {
         case accepted
         case retry
         case discard
+        case invalidBatch
     }
 
     // Publishable, upload-only routing key. This grants no dashboard or export access.
@@ -58,6 +59,7 @@ public struct HostedInteractionClient: Sendable {
             }
             switch http.statusCode {
             case 204: return .accepted
+            case 400, 413: return .invalidBatch
             case 408, 429, 500...599: return .retry
             default: return .discard
             }

@@ -119,24 +119,35 @@ The [hosting service runbook](../infra/hosted-apps/README.md) prepares
 the service change set with the artifact version built from its checked
 commit.
 
-## Optional Mac interaction analytics
+## Mac interaction recording
 
 For FR-225, publish the [privacy notice](../marketing-page/privacy.html)
 before distributing the Mac build. The build includes the Leverage
 project's publishable upload key. Confirm the key matches the project in
 the [MacInteractionKit dashboard](https://macinteractionkit.ageoflever.com/).
 
-1. Open a signed-in candidate build with a test account. Confirm sharing
-   starts off, then opt in from Settings.
-2. Click a tagged control and spend time in two eligible tabs. Leave each
-   tab so the app sends its completed timing. Wait for the batch to arrive.
-3. Open the Leverage project in the dashboard. Check the click count,
-   section timing and the new recording's schematic replay. Opt in to
-   pointer movement separately if checking pointer paths.
-4. Turn sharing off. Check that further activity produces no new recording
-   or events. Remove the test recording from the dashboard.
+1. Sign in to a hosted test account on a Mac with no saved recording
+   preferences for that account. Confirm that recording starts, the toolbar
+   shows the recording indicator and stop control, and Settings shows both
+   recording and pointer movement enabled.
+2. Click a tagged control, submit a task, and move the pointer in an eligible
+   tab. Leave the window active and focused on that tab long enough for a
+   timing checkpoint, then switch to another eligible tab. Background the
+   app, return to it, and leave the tab. Wait for the batches to arrive.
+3. Open the Leverage project in the dashboard. Check the click count, task
+   outcome, schematic replay with pointer paths, and timing from the
+   checkpoint and tab changes. Confirm that timing excludes the interval
+   when the window was in the background.
+4. Turn off pointer movement in Settings and confirm that clicks still
+   arrive without pointer paths. Stop recording from the toolbar and
+   confirm that further activity creates no new recordings or events.
+   Relaunch and confirm recording stays off. Repeat the upgrade check with
+   a saved opt-out from the earlier account-service build.
+5. Remove the test recordings from the dashboard. Hosted recordings expire
+   after 14 days independently of Leverage account deletion.
 
-Keep the account service's cleanup worker running for
+Earlier builds that require an opt-in continue to require it. Keep the
+account service's cleanup worker running for
 [older Mac builds and their retained events](../accounts/README.md#mac-interaction-analytics).
 Keep any trace exports private and delete them after use.
 
