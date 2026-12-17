@@ -9,6 +9,7 @@ import SwiftUI
 final class InteractionSharing {
     private let defaults: UserDefaults
     private let key: String
+    private let legacyKey: String
     private let parent: SessionGate
     private let upload: @Sendable (Data, SessionGate) async -> HostedInteractionClient.Result
     @ObservationIgnored private var consent: SessionGate?
@@ -21,21 +22,26 @@ final class InteractionSharing {
     init(account: UUID, parent: SessionGate, defaults: UserDefaults = .standard,
          upload: @escaping @Sendable (Data, SessionGate) async -> HostedInteractionClient.Result) {
         self.defaults = defaults
-        // A choice to share with the accounts service never opts in to this destination.
+        self.legacyKey = "leverage.interactions.v1." + account.uuidString
         self.key = "leverage.interactions.macinteractionkit.v1." + account.uuidString
         self.parent = parent
         self.upload = upload
-        if parent.isOpen, defaults.bool(forKey: key) {
-            start(movement: defaults.bool(forKey: key + ".movement"))
-        }
+        if parent.isOpen, preference() { start(movement: preference(".movement")) }
+    }
+
+    // Missing and explicitly disabled preferences must remain distinguishable.
+    // A newer choice for this destination takes priority over a legacy opt-out.
+    private func preference(_ suffix: String = "") -> Bool {
+        if defaults.object(forKey: key + suffix) != nil { return defaults.bool(forKey: key + suffix) }
+        let previous = legacyKey + suffix
+        return defaults.object(forKey: previous) == nil || defaults.bool(forKey: previous)
     }
 
     func setEnabled(_ on: Bool) {
         guard !ended, parent.isOpen, on != enabled else { return }
         stop()
-        defaults.removeObject(forKey: key + ".movement")
         defaults.set(on, forKey: key)
-        if on { start(movement: false) }
+        if on { start(movement: preference(".movement")) }
     }
 
     func setMovement(_ on: Bool) {
@@ -58,6 +64,13 @@ final class InteractionSharing {
         recorder?.cancel()
     }
 
+    /// Let normal shutdown overlap the last upload. Never hold quit past the deadline.
+    func waitForDelivery(until deadline: ContinuousClock.Instant) async {
+        while let delivery, delivery.pendingCount > 0, !Task.isCancelled, .now < deadline {
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+        }
+    }
+
     private func stop() {
         consent?.close()
         recorder?.cancel()
@@ -70,18 +83,26 @@ final class InteractionSharing {
 
     private func start(movement: Bool) {
         let gate = SessionGate(parent: parent)
-        let queue = InteractionDelivery { [upload] events in
-            guard gate.isOpen, let body = try? JSONEncoder().encode(["events": events]) else { return .discard }
+        let sender = HostedBatchSender { [upload] body in
+            guard gate.isOpen else { return .discard }
             switch await upload(body, gate) {
             case .accepted: return .accepted
             case .discard: return .discard
             case .retry: return .retry
+            case .invalidBatch: return .invalidBatch
             }
+        }
+        let queue = InteractionDelivery(capacity: 4096, flushInterval: .seconds(2)) { events in
+            await sender.send(events)
         }
         self.movement = movement
         consent = gate
         delivery = queue
-        recorder = InteractionRecorder(app: "leverage") { [weak queue] event in
+        // This is the sole root of the eligible main window. Its SwiftUI
+        // background can have a smaller frame than the window's content.
+        recorder = InteractionRecorder(
+            app: "leverage", captureArea: .windowContent, checkpointInterval: .seconds(5)
+        ) { [weak queue] event in
             guard gate.isOpen else { return }
             queue?.enqueue(event)
             if event.kind == .sectionLeft { queue?.flush() }

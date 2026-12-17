@@ -233,7 +233,9 @@ rule of a token provider, and every opencode reply file, is `invented`
 - Optional interaction sharing (FR-225) merged in
   [#534](https://github.com/yuric/leverage/pull/534). The owner requested
   moving uploads to [hosted MacInteractionKit](adr/0055-hosted-macinteractionkit.md).
-  The Mac release is separate.
+  [#535](https://github.com/yuric/leverage/pull/535) shipped in beta 499.
+  The owner requested [updated sharing defaults and delivery](adr/0057-mac-recording-defaults.md)
+  after two uploads failed during a Rules tab transition.
 
 #### Orchestration issue 59
 

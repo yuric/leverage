@@ -338,6 +338,9 @@ final class ScreenContext {
         // The session's own billing and hosting calls start only while its
         // gate is open, as its owner commands do (`SessionGate`).
         self.gate = gate
+        #if LEVERAGE_GUEST_REHEARSAL
+        self.interactions = nil
+        #else
         if let account = subscriptionAccount, let gate, let sessions = runtime.hostedAccount?.openSession {
             self.interactions = InteractionSharing(account: account, parent: gate) { data, consent in
                 await HostedInteractionClient(sessions: sessions, gate: consent).upload(data)
@@ -345,6 +348,7 @@ final class ScreenContext {
         } else {
             self.interactions = nil
         }
+        #endif
         self.subscriptionService = gate.map { runtime.subscriptionService.sending(while: $0) } ?? runtime.subscriptionService
         self.hosting = gate.flatMap { gate in runtime.hosting.map { $0.sending(while: gate) } } ?? runtime.hosting
         self.board = BoardModel(api: owner, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) })

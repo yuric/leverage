@@ -113,8 +113,8 @@ struct HostedInteractionClientTests {
     @Test(
         "returns the HTTP outcome without a second attempt",
         arguments: [
-            (200, HostedInteractionClient.Result.discard), (400, .discard), (401, .discard),
-            (403, .discard), (413, .discard), (422, .discard), (408, .retry), (429, .retry),
+            (200, HostedInteractionClient.Result.discard), (400, .invalidBatch), (401, .discard),
+            (403, .discard), (413, .invalidBatch), (422, .discard), (408, .retry), (429, .retry),
             (500, .retry), (503, .retry), (599, .retry),
         ])
     func responses(status: Int, expected: HostedInteractionClient.Result) async {
