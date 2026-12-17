@@ -14,7 +14,7 @@ batch also loses the durations of valid visits.
 
 ## Decision
 
-Pin the MIT-licensed MacInteractionKit 1.3.0 in LeverageApp only. Use the
+Pin the MIT-licensed MacInteractionKit 1.4.0 in LeverageApp only. Use the
 window content as the coordinate space of the eligible main window root.
 Keep Leverage’s sensitive-surface checks and fixed identifiers. Feed the
 SDK’s hosted encoder through the existing session and sharing gates.
@@ -37,8 +37,11 @@ Private workspace rehearsals never start a hosted recorder.
 ## Consequences
 
 A measured interval reaches the dashboard before a long tab visit ends.
-Bounded retries and shutdown cannot guarantee delivery after a crash or
-a prolonged outage. Withdrawal and session end discard unsent events.
+After a storage pause outlasted the original five retries, Leverage
+adopted the SDK's ordered retries with capped backoff. Respect the
+collector's retry delay on HTTP 429 and 503. The queue is still bounded.
+Overflow, a crash or shutdown can lose events. Withdrawal and session
+end discard unsent events.
 The [hosted endpoint](../ARCHITECTURE.md#interfaces), project access and
 [retention rules](../PRD.md#optional-mac-interaction-analytics) stay in
 place. Older builds keep their existing behavior.

@@ -126,6 +126,12 @@ before distributing the Mac build. The build includes the Leverage
 project's publishable upload key. Confirm the key matches the project in
 the [MacInteractionKit dashboard](https://macinteractionkit.ageoflever.com/).
 
+Check the collector's [ingestion readiness](https://macinteractionkit.ageoflever.com/ready/)
+before recording. HTTP 503 means uploads must wait for storage capacity.
+The dashboard and liveness check can still succeed during that pause.
+Keep the app open while delivery recovers. Test forced failures only
+against an isolated collector.
+
 1. Sign in to a hosted test account on a Mac with no saved recording
    preferences for that account. Confirm that recording starts, the toolbar
    shows the recording indicator and stop control, and Settings shows both

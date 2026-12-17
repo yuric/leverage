@@ -14,17 +14,44 @@ struct HostedInteractionClientTests {
         let gate: SessionGate
         let client: HostedInteractionClient
 
-        init(_ answers: [StubURLProtocol.Answer], gate: SessionGate = SessionGate()) {
+        init(_ answers: [StubURLProtocol.Answer], gate: SessionGate = SessionGate(),
+             wait: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
             self.gate = gate
             store.token.value = "made-up-native-session"
             let origin = URL(string: "https://\(host)")!
             let session = StubURLProtocol.session(host: host, answers: answers)
-            client = HostedInteractionClient(sessions: store, gate: gate, session: session, origin: origin)
+            client = HostedInteractionClient(sessions: store, gate: gate, session: session,
+                                             origin: origin, wait: wait)
         }
 
         var requests: [StubURLProtocol.Recorded] {
             StubURLProtocol.requests(host: host)
         }
+    }
+
+    @Test("collector backpressure delays retries without blocking permanent failures")
+    func retryAfter() async {
+        let pauses = Locked<[Duration]>([])
+        let fixture = Fixture([
+            .init(status: 503, json: "", headers: ["Retry-After": "60"]),
+            .init(status: 429, json: "", headers: ["Retry-After": "6000"]),
+            .init(status: 503, json: "", headers: ["Retry-After": "invalid"]),
+            .init(status: 401, json: "", headers: ["Retry-After": "30"])
+        ]) { delay in pauses.update { $0.append(delay) } }
+        for _ in 0..<3 { #expect(await fixture.client.upload(Self.body) == .retry) }
+        #expect(await fixture.client.upload(Self.body) == .discard)
+        #expect(pauses.value == [.seconds(60), .seconds(3600)])
+        #expect(fixture.requests.count == 4)
+    }
+
+    @Test("closing the session during a storage pause ends delivery")
+    func withdrawalDuringBackoff() async {
+        let gate = SessionGate()
+        let fixture = Fixture([.init(status: 503, json: "", headers: ["Retry-After": "60"])],
+                              gate: gate) { _ in gate.close() }
+        #expect(await fixture.client.upload(Self.body) == .discard)
+        #expect(await fixture.client.upload(Self.body) == .discard)
+        #expect(fixture.requests.count == 1)
     }
 
     @Test("production uploads target the fixed HTTPS endpoint")
