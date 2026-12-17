@@ -2,6 +2,7 @@
 
 The canonical web host is `accounts.ageoflever.com`. The [deployment decision](../../docs/adr/0028-host-the-account-service-with-a-web-task-role.md),
 with its role scopes amended by [ADR 0031](../../docs/adr/0031-the-account-service-roles-call-the-hosting-admin-api.md),
+and its HTTPS listener amended by [ADR 0056](../../docs/adr/0056-accounts-http-api.md),
 covers hosting. The [service guide](../../accounts/README.md) lists HTTP routes
 and handling for verification, recovery, sessions and workspace grants.
 
@@ -151,6 +152,112 @@ stateful resource.
     service is stable on the migrated image, run the one-time
     [billing history import](#billing-history) and check its exit status.
 
+## Gateway rollout
+
+This moves the canonical accounts address without changing the Rails
+image, worker, account data, billing settings or web service name. See
+[ADR 0056](../../docs/adr/0056-accounts-http-api.md). Initial installations
+start at `alb`. Ordinary image releases must preserve the current
+`IngressPhase`. Use one operator for this change. Wait until any power
+timers and service tests have ended, the DB is available, both ECS services
+have settled at one task, and there is no concurrent release.
+
+1. Check out the reviewed main commit and confirm its CI and Docs runs
+   passed with `python3 -I scripts/require_main_ci.py "$revision"`. Verify
+   the AWS account and region from the provisioning steps. Check the live
+   stack's image digest against the primary ECS web task and its immutable
+   ECR revision tag. Retain the original alias, TTL, stack parameters and
+   certificate references privately. Keep customer data and credentials out
+   of the evidence.
+2. Confirm no conflicting origin record, API custom domain, distribution
+   alias, private namespace or function name exists. Review a **CREATE**
+   change set for `leverage-accounts-gateway` from
+   [gateway.yaml](gateway.yaml). Compare its original template byte for
+   byte with the reviewed commit. It should only add dedicated resources
+   and the VPC link's TCP 8080 rule on the existing accounts task group.
+   The public accounts record remains owned by the service stack. Apply
+   the reviewed change set and wait for the link, certificate, domain,
+   mapping and distribution to be available. Confirm the execute-api
+   endpoint is disabled.
+3. For **each** service transition, create an UPDATE change set against
+   `leverage-accounts-production` from [service.yaml](service.yaml).
+   Supply the current `ImageDigest` explicitly and the next `IngressPhase`.
+   Preserve all other parameters with `UsePreviousValue`. Review the
+   exact change set before invoking the following from the clean checkout.
+
+   ```sh
+   infra/accounts/release.sh apply-ingress "$revision" "$image_revision" \
+     "$deployed_digest" "$change_set_arn"
+   ```
+
+   Both revisions must have passed CI and Docs on main and the image
+   revision must be on the template revision's first-parent history.
+   The command checks the current stack, ECS deployment, container images,
+   ECR pin, template, parameters and resource actions. It refuses a phase
+   jump or replacement of the service. Wait for each stack update, ECS
+   steady state and the corresponding health checks before proceeding.
+4. Move from `alb` to `dual`. Confirm web container health, adapter
+   health, the SRV registration on 8080 and the existing healthy target
+   on 3000. The old alias still serves everyone. Use the new distribution
+   hostname from the gateway stack output for a forced-route request.
+
+   ```sh
+   curl --connect-to "accounts.ageoflever.com:443:${distribution}:443" \
+     --fail --silent --show-error https://accounts.ageoflever.com/subscription/plans \
+     --output /dev/null
+   ```
+
+   Check the canonical host, redirect path and query, actual browser
+   sign-in, session cookies, CSRF, distinct client addresses, Mac sign-in,
+   session renewal, grant issuance, redemption and sign-out. Check profile
+   uploads through 5 MB. Verify the raw signed Stripe body through the
+   route using isolated fixtures. Use Stripe sandbox for Checkout and
+   signed deliveries, and check that a duplicate does not repeat a change.
+   Preserve the registered Stripe endpoint. Keep test events away from
+   live billing. Never use real payment details for testing. A 200 from
+   `/up` alone skips host and SSL checks.
+5. Move to `gateway` to switch the alias while retaining the ALB target.
+   Repeat the public checks through DNS. Verify the actual Mac client
+   and a successful Stripe sandbox delivery to the unchanged public URL.
+   Confirm the new alarms, notification subscription and public health.
+   Wait for DNS caches and long requests to drain and inspect ALB requests.
+   Resolve any continuing traffic before detachment.
+6. Move to `detached`. This sends ECS an empty load balancer list and
+   retires only the old target health alarm. Verify ECS and all public
+   paths again. Only then move to `retired` to remove the dedicated ALB,
+   listeners, rule, target group, edge security group and its ingress rule,
+   and remaining ALB alarms. Confirm the resources are gone, both ALB
+   addresses are released and the ECS task addresses are unchanged in
+   count. Check the next complete billing days separately.
+
+Before retirement, roll back one phase at a time. From `detached` restore
+`gateway` first and verify the ALB target before restoring the alias with
+`dual`. From `dual` restore `alb` to remove discovery and the adapter.
+Keep the foundation stack until there are no consumers of its exports.
+A retired load balancer requires a new reviewed recovery deployment.
+
+### Gateway monitoring and access
+
+CloudFront enforces HTTPS, checks the host and sets the viewer IP. The
+regional API has a dedicated origin name. Its private integration reaches
+only the adapter port. The adapter verifies a generated 64-character
+origin value before forwarding to Rails. Only the ECS execution role
+receives a grant through the secret policy. Restrict access to CloudFront
+configuration and the generated secret. Never dump distribution headers
+or raw service parameters. A change to the secret must coordinate the
+distribution and new tasks. Keep the existing origin working throughout
+any such deployment.
+
+The gateway stack publishes four alarms to the existing encrypted SNS
+topic. They cover integration errors, API errors, CloudFront 5xx responses
+and a regional Route 53 HTTPS check of the public plan catalog. The check
+tracks the active alias and can report redirects as healthy. Check TLS,
+response bodies and the actual deployed version separately. A deliberate
+shutdown can trigger alarms. The alarms and probes, origin secret,
+registration, private hosted zone, logs and API requests can still bill
+while the app is off. Check VPC link status before resuming after prolonged
+inactivity.
+
 ## Alarms
 
 The service stack sends every alarm, and its return to OK, to the SNS topic
@@ -184,7 +291,7 @@ and a silent worker.
 
 ## Plain HTTP
 
-The load balancer's security group admits port 80 for one listener, whose
+During the legacy phase, the load balancer admits port 80 for one listener, whose
 only action is a 301 to the same host, path and query over `https://`. No
 rule forwards from it, so nothing is served over HTTP. After a stack update,
 check it:
@@ -238,8 +345,9 @@ operator profile in `AWS_PROFILE`.
 infra/accounts/run-job.sh sync-stripe-emails
 ```
 
-The one-off task uses the deployed `WebTask` definition, including the
-`leverage-accounts-production-web` task role and the web task's Stripe
+The one-off task uses the deployed web container without the gateway
+adapter or HTTP probe. It retains the `leverage-accounts-production-web`
+task role and the web task's Stripe
 configuration. It takes no email address or other environment overrides.
 If any updates are still pending, the task exits with a nonzero status and
 reports their count in the web task's CloudWatch Logs.

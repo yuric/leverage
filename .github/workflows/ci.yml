@@ -136,6 +136,8 @@ jobs:
       - run: python3 -I ../infra/hosted-apps/test_check_guardrails.py
       # The account service's alarms and its HTTP redirect (issue #138).
       - run: python3 -I ../infra/accounts/test_templates.py
+      - run: python3 -I ../infra/accounts/test_gateway.py
+      - run: python3 -I ../infra/accounts/test_jobs.py
       - if: always()
         run: docker compose -f compose.test.yaml down --volumes
 

@@ -26,6 +26,15 @@ person can pick it up after an interruption.
 
 ## How the build is run
 
+On 2026-12-16 the owner delegated the account ingress migration to
+OpenAI Codex as managing agent. The scope is the network change in
+[ADR 0056](adr/0056-accounts-http-api.md), its review and release, and
+the removal of the old edge after verification. Preserve the deployed
+image and wait for control panel testing to finish before rollout. An
+independent agent reviews the change before merge. Keep the existing
+route through Stripe, Mac authentication and public health checks.
+The delegation ends at completion or when the owner stops the work.
+
 On 2026-12-01 the owner delegated milestone 8, Directing agents, to Claude
 as managing agent and Codex as implementer. The six checkpoints ship in
 one pull request. Claude reviews each checkpoint in the pull request and

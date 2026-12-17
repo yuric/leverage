@@ -309,6 +309,64 @@ class DeletionRecordTest(unittest.TestCase):
         self.assertIn("task reapply_deletions: :environment", tasks)
 
 
+class IngressRolloutTest(unittest.TestCase):
+    def setUp(self):
+        self.text = SERVICE.read_text()
+        self.resources = blocks(self.text, "Resources")
+
+    def test_initial_release_keeps_the_existing_route(self):
+        phases = joined(blocks(self.text, "Parameters")["IngressPhase"])
+        self.assertIn("Default: alb", phases)
+        self.assertIn("AllowedValues: [alb, dual, gateway, detached, retired]", phases)
+        self.assertIn("WithGateway: !Not [!Equals [!Ref IngressPhase, alb]]", self.text)
+        self.assertIn("KeepEdge: !Not [!Equals [!Ref IngressPhase, retired]]", self.text)
+        self.assertIn("UseEdge: !Or [!Equals [!Ref IngressPhase, alb], !Equals [!Ref IngressPhase, dual]]",
+                      self.text)
+        alias = joined(self.resources["Alias"])
+        self.assertRegex(alias, r"AliasTarget: !If\s+- UseEdge\s+- \{DNSName: !GetAtt Edge.DNSName")
+        self.assertIn("!ImportValue LeverageAccountsGatewayDistribution", alias)
+        self.assertIn("HostedZoneId: Z2FDTNDATAQYW2", alias)
+
+    def test_detach_before_retiring_the_old_edge(self):
+        for name in ("EdgeGroup", "EdgeToTasks", "Edge", "Target", "Http", "Https", "HostRule"):
+            self.assertIn("Condition: KeepEdge", joined(self.resources[name]))
+        self.assertIn("Condition: ServingTargets", joined(self.resources["NoHealthyTargetAlarm"]))
+        self.assertIn("ServingTargets: !And [!Condition Serving, !Condition AttachEdge]", self.text)
+        for name in ("TargetErrorsAlarm", "EdgeErrorsAlarm"):
+            self.assertIn("Condition: ServingEdge", joined(self.resources[name]))
+        web = joined(self.resources["WebService"])
+        self.assertNotIn("DependsOn: [HostRule", web)
+        self.assertIn("!Ref HostRule", web)
+        self.assertIn("!Ref EdgeToTasks", web)
+        self.assertIn("AttachEdge: !And [!Condition KeepEdge, !Not [!Equals [!Ref IngressPhase, detached]]]", self.text)
+        self.assertRegex(web, r"LoadBalancers: !If\s+- AttachEdge\s+- \[\{ContainerName: web, ContainerPort: 3000, "
+                              r"TargetGroupArn: !Ref Target\}\]\s+- \[\]")
+        self.assertRegex(web, r"ServiceRegistries: !If\s+- WithGateway\s+- \[\{RegistryArn: !ImportValue "
+                              r"LeverageAccountsGatewayRegistryArn, ContainerName: adapter, ContainerPort: 8080\}\]\s+- \[\]")
+        self.assertIn("MinimumHealthyPercent: 100", web)
+        self.assertIn("DeploymentCircuitBreaker: {Enable: true, Rollback: true}", web)
+        self.assertNotIn("ServiceRegistries", joined(self.resources["WorkerService"]))
+
+    def test_only_the_adapter_receives_origin_authentication(self):
+        web = joined(self.resources["WebTask"])
+        app, adapter = web.split("- Name: adapter")
+        self.assertIn("HealthCheck: !If", app)
+        self.assertIn("127.0.0.1:3000/up", app)
+        self.assertEqual(self.text.count("!ImportValue LeverageAccountsGatewayOriginKey"), 1)
+        self.assertIn("!ImportValue LeverageAccountsGatewayOriginKey", adapter)
+        self.assertNotIn("STRIPE_", adapter)
+        self.assertNotIn("PGPASSWORD", adapter)
+        self.assertRegex(adapter, r"nginx:[\d.]+-alpine@sha256:[a-f0-9]{64}")
+        self.assertIn('User: "101:101"', adapter)
+        self.assertIn("proxy_set_header X-Leverage-Origin \"\";", adapter)
+        self.assertIn("proxy_set_header X-Forwarded-For $http_x_leverage_viewer_ip;", adapter)
+        self.assertIn("proxy_set_header Host accounts.ageoflever.com;", adapter)
+        self.assertIn("proxy_set_header X-Forwarded-Proto https;", adapter)
+        self.assertIn("access_log off;", adapter)
+        self.assertIn('proxy_pass http://127.0.0.1:3000;', adapter)
+        self.assertIn("127.0.0.1:8081/up", adapter)
+
+
 class ParserTest(unittest.TestCase):
     def test_the_parser_reads_resources(self):
         text = "Resources:\n  A:\n    Type: X\n  # note\n  B:\n    Type: Y\nOutputs:\n  C: {}\n"

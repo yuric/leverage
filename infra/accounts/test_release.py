@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -12,6 +13,7 @@ DIGEST = "sha256:" + "a" * 64
 OTHER = "sha256:" + "b" * 64
 STACK = "leverage-accounts-production"
 IMAGE = "138035228493.dkr.ecr.us-east-1.amazonaws.com/" + STACK + "@" + DIGEST
+ADAPTER = "nginx:fixture@" + OTHER
 ARN = "arn:aws:cloudformation:us-east-1:138035228493:changeSet/release/test"
 
 STANDIN = '''#!/usr/bin/env python3
@@ -44,6 +46,7 @@ else:
     elif action == 'ecr describe-images':
         assert after('--image-ids') == 'imageTag=' + env['SHA']
         print(env['TAG_DIGEST'])
+    elif action == 'cloudformation describe-change-set' and 'CANDIDATE' in env: emit(json.loads(env['CANDIDATE']))
     elif action == 'cloudformation describe-change-set':
         emit({'ChangeSetId': env['ARN'], 'StackName': env['STACK'], 'Parameters':
               [{'ParameterKey':'ImageDigest','ParameterValue':env['SET_DIGEST']}]})
@@ -51,11 +54,16 @@ else:
         assert after('--template-stage') == 'Original' and after('--change-set-name') == env['ARN']
         emit({'TemplateBody':env['TEMPLATE']})
     elif action == 'cloudformation execute-change-set': pass
+    elif action == 'cloudformation describe-stacks' and 'CURRENT' in env: emit(json.loads(env['CURRENT']))
+    elif action == 'cloudformation describe-stacks' and '--query' not in args:
+        emit({'Stacks':[{'StackStatus':'REVIEW_IN_PROGRESS','Parameters':[]}]})
     elif action == 'cloudformation describe-stacks': print('deployed')
+    elif action == 'ecs describe-services': emit(json.loads(env['SERVICES']))
     elif action == 'ecs describe-task-definition':
         bootstrap = env.get('BOOTSTRAP')
-        emit({'taskDefinition':{'family':'web','containerDefinitions':[
-            {'name':'bootstrap' if bootstrap else 'web','image':env['DEPLOYED_IMAGE']}]}})
+        containers = [{'name':'bootstrap' if bootstrap else 'web','image':env['DEPLOYED_IMAGE']}]
+        containers.extend(json.loads(env.get('SIDECARS', '[]')))
+        emit({'taskDefinition':{'family':'web','containerDefinitions':containers}})
     elif action == 'ecs register-task-definition':
         obj = json.loads(after('--cli-input-json'))
         assert obj['containerDefinitions'][0]['image'] == env['IMAGE']
@@ -90,7 +98,7 @@ class ReleaseTest(unittest.TestCase):
         (scripts / 'require_main_ci.py').write_text(
             "import os,sys,json\nwith open(os.environ['CALLS'],'a') as f: "
             "print(json.dumps(['ci',*sys.argv[1:]]),file=f)\n"
-            "sys.exit(0 if os.environ['GREEN']=='1' and sys.argv[-1]==os.environ['SHA'] else 9)\n")
+            "sys.exit(0 if os.environ['GREEN']=='1' and sys.argv[-1] in (os.environ['SHA'],os.environ.get('TEMPLATE_SHA')) and sys.argv[-1]!=os.environ.get('RED_SHA') else 9)\n")
         context = self.root / 'accounts'
         context.mkdir()
         shutil.copy2(HERE.parent.parent / 'accounts/.dockerignore', context / '.dockerignore')
@@ -138,6 +146,21 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertIn('buildx', str(self.history()))
 
+    def test_ordinary_release_cannot_change_ingress(self):
+        original = {'ParameterKey': 'IngressPhase', 'ParameterValue': 'retired'}
+        current = {'Stacks': [{'StackStatus': 'UPDATE_COMPLETE', 'Parameters': [original]}]}
+        for ingress, allowed in [(dict(original, ParameterValue='alb'), False),
+                                 ({'ParameterKey': 'IngressPhase', 'UsePreviousValue': True}, True),
+                                 (original, True), (None, False)]:
+            params = [{'ParameterKey': 'ImageDigest', 'ParameterValue': DIGEST}]
+            if ingress:
+                params.append(ingress)
+            candidate = {'ChangeSetId': ARN, 'StackName': STACK, 'Parameters': params}
+            result = self.invoke('release.sh', 'apply', self.sha, DIGEST, ARN,
+                                 CURRENT=json.dumps(current), CANDIDATE=json.dumps(candidate))
+            self.assertEqual(allowed, result.returncode == 0, result.stderr)
+            self.assertEqual(allowed, 'execute-change-set' in str(self.history()))
+
     def test_service_applies_only_verified_change_set(self):
         result = self.invoke('release.sh', 'apply', self.sha, DIGEST, ARN)
         self.assertEqual(0, result.returncode, result.stderr)
@@ -154,6 +177,152 @@ class ReleaseTest(unittest.TestCase):
                 self.assertNotEqual(0, result.returncode)
                 self.assertNotIn('execute-change-set', str(self.history()))
                 self.assertIn(['ci', self.sha], self.history())
+
+    def ingress_fixture(self, adapter_pin=ADAPTER):
+        # Hashing the image revision's template must fail this positive case.
+        service = self.infra / 'service.yaml'
+        self.env['TEMPLATE'], count = re.subn(r'Image: nginx:[^\s]+', 'Image: ' + adapter_pin, service.read_text())
+        self.assertEqual(1, count)
+        self.env['TEMPLATE'] += '# reviewed ingress template\n'
+        service.write_text(self.env['TEMPLATE'])
+        subprocess.run(['git', 'add', 'infra/accounts/service.yaml'], cwd=self.root, check=True)
+        subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                        '-c', 'commit.gpgsign=false', 'commit', '-qm', 'template'],
+                       cwd=self.root, check=True)
+        template = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=self.root, text=True).strip()
+        stack_id = f'arn:aws:cloudformation:us-east-1:138035228493:stack/{STACK}/id'
+        current = {'StackId': stack_id, 'StackName': STACK, 'StackStatus': 'UPDATE_COMPLETE',
+                   'Parameters': [{'ParameterKey': 'ImageDigest', 'ParameterValue': DIGEST},
+                                  {'ParameterKey': 'DesiredCount', 'ParameterValue': '1'}]}
+        candidate = {'ChangeSetId': ARN, 'StackId': stack_id, 'StackName': STACK,
+                     'Status': 'CREATE_COMPLETE', 'ExecutionStatus': 'AVAILABLE',
+                     'Parameters': [*current['Parameters'],
+                                    {'ParameterKey': 'IngressPhase', 'ParameterValue': 'dual'}],
+                     'Changes': [{'Type': 'Resource', 'ResourceChange': {
+                         'Action': 'Modify', 'LogicalResourceId': 'WebService',
+                         'ResourceType': 'AWS::ECS::Service', 'Replacement': 'False'}}]}
+        self.env.update(TEMPLATE_SHA=template, SERVICES=json.dumps({'failures': [], 'services': [{
+            'serviceName': 'leverage-accounts-web', 'status': 'ACTIVE', 'taskDefinition': 'web:1',
+            'desiredCount': 1, 'runningCount': 1, 'pendingCount': 0,
+            'deployments': [{'status': 'PRIMARY', 'taskDefinition': 'web:1', 'rolloutState': 'COMPLETED'}]}]}))
+        return template, current, candidate
+
+    def ingress(self, template, current, candidate, **settings):
+        phase = next((p['ParameterValue'] for p in current['Parameters'] if p['ParameterKey'] == 'IngressPhase'), 'alb')
+        if phase != 'alb':
+            settings.setdefault('SIDECARS', json.dumps([{'name': 'adapter', 'image': ADAPTER}]))
+        return self.invoke('release.sh', 'apply-ingress', template, self.sha, DIGEST, ARN,
+                           CURRENT=json.dumps({'Stacks': [current]}),
+                           CANDIDATE=json.dumps(candidate), **settings)
+
+    def test_ingress_verifies_two_green_revisions_and_keeps_deployed_image(self):
+        template, current, candidate = self.ingress_fixture()
+        result = self.ingress(template, current, candidate)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual([template, self.sha], [call[1] for call in self.history() if call[0] == 'ci'])
+        self.assertIn('execute-change-set', self.history()[-1])
+
+    def test_ingress_rejects_incomplete_proof_before_execution(self):
+        template, current, candidate = self.ingress_fixture()
+        for settings in ({'RED_SHA': template}, {'RED_SHA': self.sha}, {'TAG_DIGEST': OTHER},
+                         {'DEPLOYED_IMAGE': IMAGE.replace(DIGEST, OTHER)}, {'SERVICES': '{}'},
+                         {'TEMPLATE': 'different'}):
+            with self.subTest(settings=settings):
+                result = self.ingress(template, current, candidate, **settings)
+                self.assertNotEqual(0, result.returncode)
+                self.assertNotIn('execute-change-set', str(self.history()))
+
+    def test_ingress_refuses_unrelated_parameters_resources_and_phase_jumps(self):
+        template, current, candidate = self.ingress_fixture()
+        for field, value in [('ImageDigest', OTHER), ('DesiredCount', '0'), ('IngressPhase', 'gateway')]:
+            with self.subTest(field=field):
+                data = json.loads(json.dumps(candidate))
+                next(p for p in data['Parameters'] if p['ParameterKey'] == field)['ParameterValue'] = value
+                self.assertNotEqual(0, self.ingress(template, current, data).returncode)
+                self.assertNotIn('execute-change-set', str(self.history()))
+        for logical, action, replacement in [('WebService', 'Modify', 'Conditional'),
+                                             ('WebTask', 'Add', 'False'), ('Alias', 'Modify', 'False'),
+                                             ('Edge', 'Remove', 'False'), ('WorkerTask', 'Modify', 'True')]:
+            with self.subTest(logical=logical):
+                data = json.loads(json.dumps(candidate))
+                data['Changes'][0]['ResourceChange'].update(LogicalResourceId=logical, Action=action,
+                                                            Replacement=replacement)
+                self.assertNotEqual(0, self.ingress(template, current, data).returncode)
+                self.assertNotIn('execute-change-set', str(self.history()))
+
+    def test_ingress_phase_changes_including_dns_rollback_and_retirement(self):
+        template, current, candidate = self.ingress_fixture()
+        for old, new, logical, kind, action, allowed in [
+                ('dual', 'gateway', 'Alias', 'AWS::Route53::RecordSet', 'Modify', True),
+                ('gateway', 'dual', 'Alias', 'AWS::Route53::RecordSet', 'Modify', True),
+                ('gateway', 'detached', 'NoHealthyTargetAlarm', 'AWS::CloudWatch::Alarm', 'Remove', True),
+                ('detached', 'gateway', 'NoHealthyTargetAlarm', 'AWS::CloudWatch::Alarm', 'Add', True),
+                ('dual', 'gateway', 'NoHealthyTargetAlarm', 'AWS::CloudWatch::Alarm', 'Remove', False),
+                ('detached', 'gateway', 'WebService', 'AWS::ECS::Service', 'Modify', True),
+                ('detached', 'retired', 'Edge', 'AWS::ElasticLoadBalancingV2::LoadBalancer', 'Remove', True),
+                ('gateway', 'detached', 'Edge', 'AWS::ElasticLoadBalancingV2::LoadBalancer', 'Remove', False),
+                ('retired', 'detached', 'WebService', 'AWS::ECS::Service', 'Modify', False),
+                ('detached', 'retired', 'WorkerTask', 'AWS::ECS::TaskDefinition', 'Remove', False)]:
+            with self.subTest(old=old, new=new, logical=logical):
+                current['Parameters'] = [*current['Parameters'][:2], {'ParameterKey': 'IngressPhase',
+                                                                      'ParameterValue': old}]
+                candidate['Parameters'][1] = {'ParameterKey': 'DesiredCount', 'UsePreviousValue': True}
+                candidate['Parameters'][2]['ParameterValue'] = new
+                change = candidate['Changes'][0]['ResourceChange']
+                change.update(LogicalResourceId=logical, ResourceType=kind, Action=action)
+                result = self.ingress(template, current, candidate)
+                self.assertEqual(allowed, result.returncode == 0, result.stderr)
+                self.assertEqual(allowed, 'execute-change-set' in str(self.history()))
+
+    def test_ingress_checks_exact_deployed_containers_for_current_phase(self):
+        template, current, candidate = self.ingress_fixture()
+        adapter = {'name': 'adapter', 'image': ADAPTER}
+        for phase, extras, allowed in [
+                ('alb', [adapter], False),
+                ('dual', [adapter], True),
+                ('dual', [], False),
+                ('dual', [dict(adapter, image='nginx:latest')], False),
+                ('dual', [dict(adapter, image=ADAPTER.replace(OTHER, DIGEST))], False),
+                ('dual', [adapter, adapter], False),
+                ('dual', [adapter, dict(adapter, name='other')], False)]:
+            with self.subTest(phase=phase, extras=extras):
+                current['Parameters'] = [*current['Parameters'][:2], {'ParameterKey': 'IngressPhase',
+                                                                      'ParameterValue': phase}]
+                candidate['Parameters'][2]['ParameterValue'] = 'dual' if phase == 'alb' else 'gateway'
+                result = self.ingress(template, current, candidate, SIDECARS=json.dumps(extras))
+                self.assertEqual(allowed, result.returncode == 0, result.stderr)
+                self.assertEqual(allowed, 'execute-change-set' in str(self.history()))
+
+    def test_ingress_refuses_to_introduce_an_unpinned_adapter(self):
+        template, current, candidate = self.ingress_fixture(adapter_pin='nginx:latest')
+        result = self.ingress(template, current, candidate)
+        self.assertNotEqual(0, result.returncode)
+        self.assertNotIn('execute-change-set', str(self.history()))
+
+    def test_ingress_refuses_live_digest_drift_even_for_valid_image_tag(self):
+        template, current, candidate = self.ingress_fixture()
+        current['Parameters'][0]['ParameterValue'] = OTHER
+        result = self.ingress(template, current, candidate)
+        self.assertNotEqual(0, result.returncode)
+        self.assertNotIn('execute-change-set', str(self.history()))
+
+    def test_ingress_refuses_a_second_parent_image_even_if_ci_is_green(self):
+        template, current, candidate = self.ingress_fixture()
+        git = ['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+               '-c', 'commit.gpgsign=false']
+        tree = subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], cwd=self.root, text=True).strip()
+        def commit(*parents):
+            return subprocess.check_output([*git, 'commit-tree', tree, *parents, '-m', 'fixture'],
+                                           cwd=self.root, text=True).strip()
+        side = commit('-p', self.sha)
+        merge = commit('-p', template, '-p', side)
+        subprocess.run(['git', 'reset', '--soft', merge], cwd=self.root, check=True)
+        self.sha = side
+        self.env.update(TEMPLATE_SHA=merge, SHA=side, LABEL=side)
+        result = self.ingress(merge, current, candidate)
+        self.assertNotEqual(0, result.returncode)
+        self.assertNotIn('execute-change-set', str(self.history()))
+        self.assertIn('first-parent', result.stderr)
 
     def test_dirty_or_wrong_checkout_refused_before_build(self):
         for sha in ('b' * 40, self.sha[:7]):
