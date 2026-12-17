@@ -167,7 +167,9 @@ must preserve `IngressPhase` with `UsePreviousValue`. Sleep requires zero
 tasks and withdraws the public alias. Waking a retired route restores the
 alias to CloudFront without recreating the load balancer. Before retirement,
 check that the controller can recognize a healthy gateway with no ALB.
-The separate gateway stack remains provisioned during sleep.
+The separate gateway stack remains provisioned during sleep. Its external
+health alarm can report the intentional outage. Ordinary image releases
+must preserve both parameters.
 
 1. Check out the reviewed main commit and confirm its CI and Docs runs
    passed with `python3 -I scripts/require_main_ci.py "$revision"`. Verify

@@ -161,6 +161,21 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(allowed, result.returncode == 0, result.stderr)
             self.assertEqual(allowed, 'execute-change-set' in str(self.history()))
 
+    def test_ordinary_release_cannot_reset_network_mode(self):
+        old = {'ParameterKey': 'YcNetworkMode', 'ParameterValue': 'asleep'}
+        current = {'Stacks': [{'StackStatus': 'UPDATE_COMPLETE', 'Parameters': [old]}]}
+        for mode, allowed in [(dict(old, ParameterValue='awake'), False), (None, False),
+                              ({'ParameterKey': 'YcNetworkMode', 'UsePreviousValue': True}, True),
+                              (old, True)]:
+            params = [{'ParameterKey': 'ImageDigest', 'ParameterValue': DIGEST}]
+            if mode:
+                params.append(mode)
+            candidate = {'ChangeSetId': ARN, 'StackName': STACK, 'Parameters': params}
+            result = self.invoke('release.sh', 'apply', self.sha, DIGEST, ARN,
+                                 CURRENT=json.dumps(current), CANDIDATE=json.dumps(candidate))
+            self.assertEqual(allowed, result.returncode == 0, result.stderr)
+            self.assertEqual(allowed, 'execute-change-set' in str(self.history()))
+
     def test_service_applies_only_verified_change_set(self):
         result = self.invoke('release.sh', 'apply', self.sha, DIGEST, ARN)
         self.assertEqual(0, result.returncode, result.stderr)
