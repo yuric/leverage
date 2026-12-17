@@ -1,12 +1,21 @@
 /// The owner-facing sentences of Settings' Leverage account section (FR-086).
 enum AccountSettingsCopy: OwnerFacingCopy {
     case heading, summary, deleteButton
+    case shareUsage, shareSummary, shareMovement, sharing, paused, stopSharing
     case sheetTitle, whatIsDeleted, whatStays, subscription, exportOffer, exportButton
     case passwordLabel, understood, cancel, confirm, busy
     case wrongPassword, signedOut, rateLimited, subscriptionRunning, billingUnavailable, lastAdmin, unconfirmed
 
     var text: String {
         switch self {
+        case .shareUsage: "Share how I use Leverage on this Mac"
+        case .shareSummary:
+            "Help improve Leverage by sharing tabs, time, click locations and task results with Leverage. "
+                + "We can replay clicks and keep them with your account for 14 days. No screen images, typing or task text."
+        case .shareMovement: "Also share pointer movement"
+        case .sharing: "Sharing clicks"
+        case .paused: "Sharing paused"
+        case .stopSharing: "Stop sharing on this Mac"
         case .heading: "Leverage account"
         case .summary: "Delete your Leverage account and sign out of it everywhere."
         case .deleteButton: "Delete Account…"

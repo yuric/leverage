@@ -33,6 +33,24 @@ struct AddTaskModelTests {
         return model
     }
 
+    @Test("interaction outcomes separate failed, partial, idea and completed saves without using draft text")
+    func interactionOutcomes() async {
+        for (api, result) in [
+            (scripted(), "task.saved"),
+            (scripted(), "task.idea"),
+            (scripted(add: { _, _ in throw URLError(.timedOut) }), "task.failed"),
+            (scripted(complete: { _, _, _ in throw URLError(.timedOut) }), "task.partial"),
+        ] {
+            var events: [String] = []
+            let model = AddTaskModel(api: api, outcome: { events.append($0.description) }, onSaved: {})
+            await model.save()
+            #expect(events.isEmpty)
+            model.title = "Private task subject"
+            if result == "task.idea" { await model.saveAsIdea() } else { await model.save() }
+            #expect(events == ["task.start", result])
+        }
+    }
+
     // MARK: the form
 
     @Test("a new form is empty, with normal priority, and cannot be saved without a title")

@@ -1,4 +1,5 @@
 import LeverageKit
+import MacInteractionKit
 import SwiftUI
 
 /// The floating left pane: tabs, project filters, setup's progress while the
@@ -115,6 +116,7 @@ struct SidePane: View {
                         if entry.place == .board { context.navigator.selectBoard() }
                         else { context.navigator.show(entry.place) }
                     }
+                    .interactionID(option: entry.place)
                     .spotlightAnchor(Self.spotlightTarget(for: entry.place))
                 }
             }

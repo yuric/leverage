@@ -1504,6 +1504,12 @@ The Imaginarium is a gallery of ready-made prompts for pictures, websites, small
 | FR-040 | After the save, the sheet shows where the task went and offers See it on the board, filtered to its project, or Keep browsing. Retrying or pressing twice reuses the key for each command and creates one task. |
 | FR-041 | Each gallery task stores the catalog entry id and version and has an Imaginarium badge on the board. The event log records the entry id. The version and prompt text are stored on the task. |
 
+## Optional Mac interaction analytics
+
+| ID | Requirement |
+| --- | --- |
+| FR-225 | A signed-in hosted owner can choose in Settings to share how they use the Mac app, off by default for each account on each Mac. Show a recording indicator and a way to stop while enabled. Share fixed section and control identifiers, time in front, mouse presses and coarse outcomes with Leverage accounts. Pointer movement is a separate choice, off by default. Never collect screen images, key events, user content, credentials or billing details. Exclude sensitive surfaces. Stop and discard unsent data on withdrawal or session end. Failure to send never blocks work. The hosted service accepts bounded batches only for the verified native session, deduplicates events, removes them on account deletion and expires them after 14 days. |
+
 ## Hosted workspace access
 
 The [first public release requirements](first-public-release.md#one-leverage-account)

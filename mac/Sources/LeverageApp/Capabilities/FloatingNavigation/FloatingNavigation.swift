@@ -1,3 +1,4 @@
+import MacInteractionKit
 import SwiftUI
 
 /// Extra shortcuts. The sidebar still owns the account, status and update controls.
@@ -51,6 +52,7 @@ struct FloatingNavigation: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .interactionID(option: tab.place)
                 .help(tab.copy.text)
                 .accessibilityLabel(tab.copy.text)
                 .accessibilityAddTraits(selected ? .isSelected : [])

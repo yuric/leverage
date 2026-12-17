@@ -370,6 +370,48 @@ key during a rotation
 usable key in production the route answers 503 and no token checks;
 development and test make a key per process.
 
+## Mac interaction analytics
+
+[FR-225](../docs/PRD.md#optional-mac-interaction-analytics) uses
+`POST /mac/interactions` with a verified native bearer and an
+`application/json` body shaped as `{"events":[...]}`. The endpoint accepts
+up to 100 events and 128 KiB per request. Each account can try 360 requests
+in 15 minutes across its Macs. A successful upload or retry returns 204.
+Invalid batches return 400, oversized batches return 413, and throttled
+requests return 429 with `Retry-After`.
+
+Run the aggregate report inside an accounts container with its database
+connection configured.
+
+```sh
+bin/rails mac_interactions:summary
+```
+
+The command reads the retained 14-day window by time of receipt and writes
+JSON counts and active milliseconds grouped by section, event kind and
+control to stdout. Active time uses `activeMS` with `keyWindowMS` as a
+fallback. The report does not include account or recording identifiers,
+raw geometry, or catalog and control inventories.
+
+An operator with accounts database access can export one recording for
+the offline trace viewer. Supply its UUID to write SDK events in sequence
+order as NDJSON. The command uses the same retention window and refuses
+a UUID shared by multiple accounts. A full export also refuses recordings
+over 10,000 events. The export includes the opaque recording UUID and
+excludes account identifiers.
+
+```sh
+bin/rails 'mac_interactions:trace[<recording-uuid>]' > recording.ndjson
+```
+
+To export in pages, supply a positive starting sequence. Each page contains
+up to 10,000 events starting at or after that sequence. Use the last emitted
+sequence plus one for the next page.
+
+```sh
+bin/rails 'mac_interactions:trace[<recording-uuid>,1]' > recording-page.ndjson
+```
+
 ## Subscription routes
 
 The subscription service of ADR 0023

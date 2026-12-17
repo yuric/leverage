@@ -157,9 +157,9 @@ final class AppModel {
         checkingAccount = false
         screens?.board.stop()
         screens?.feed.stop()
+        closeSession()
         screens = nil
         signIn = nil
-        closeSession()
         hostedLease = nil
         offlineDeadline = nil
         phase = .releaseBlocked(decision)
@@ -724,8 +724,8 @@ final class AppModel {
         offlineDeadline = nil
         screens?.board.stop()
         screens?.feed.stop()
-        screens = nil
         closeSession()
+        screens = nil
         try? runtime.sessions.clear()
         stopHelper()
         if let hosted = runtime.hostedAccount {
@@ -738,6 +738,7 @@ final class AppModel {
     /// Closes the open session's gate: from here no request of it starts.
     private func closeSession() {
         sessionGate?.close()
+        screens?.interactions?.end()
         runtime.hostedAccount?.closed()
         sessionGate = nil
         sessionToken = nil
@@ -777,6 +778,7 @@ final class AppModel {
 
     func prepareToQuit() async {
         isQuitting = true
+        screens?.interactions?.finish()
         #if LEVERAGE_GUEST_REHEARSAL
         await runtime.server.pauseForRelease()
         #endif

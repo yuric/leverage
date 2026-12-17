@@ -160,6 +160,7 @@ contents="$app/Contents"
 say "assembling $app"
 rm -rf "$app"
 mkdir -p "$contents/MacOS" "$contents/Resources"
+cp "$source/mac/Packaging/MacInteractionKit-LICENSE.txt" "$contents/Resources/"
 cp -R "$source/mac/Sources/LeverageApp/Themes" "$contents/Resources/Themes"
 if [ "$public_release" = 1 ]; then mkdir -p "$contents/Frameworks"; fi
 for product in LeverageApp LeverageHelper LeverageRunner LeverageMCP; do

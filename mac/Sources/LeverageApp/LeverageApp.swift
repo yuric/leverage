@@ -45,6 +45,9 @@ struct LeverageApp: App {
         Settings {
             VStack(spacing: 0) {
                 AppearanceSettingsView(model: themes)
+                if let sharing = model.screens?.interactions {
+                    InteractionSettings(sharing: sharing)
+                }
                 if model.canDeleteHostedAccount {
                     AccountSettingsView(makeDeletion: { [model] in
                         AccountDeletionModel(delete: { try await model.deleteHostedAccount(password: $0) },

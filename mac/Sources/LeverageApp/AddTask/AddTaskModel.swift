@@ -96,6 +96,7 @@ final class AddTaskModel {
     }
 
     @ObservationIgnored let api: any OwnerAPI
+    @ObservationIgnored private let outcome: @MainActor (StaticString) -> Void
     @ObservationIgnored private let onSaved: @MainActor () -> Void
     /// The keys Save task and Save as an idea keep between presses, and the
     /// task Add task created (LeverageKit's `AddTaskSave`).
@@ -138,8 +139,10 @@ final class AddTaskModel {
         set { draft.actions = newValue }
     }
 
-    init(api: any OwnerAPI, boardFilter: BoardFilter = BoardFilter(), onSaved: @escaping @MainActor () -> Void) {
+    init(api: any OwnerAPI, boardFilter: BoardFilter = BoardFilter(),
+         outcome: @escaping @MainActor (StaticString) -> Void = { _ in }, onSaved: @escaping @MainActor () -> Void) {
         self.api = api
+        self.outcome = outcome
         self.onSaved = onSaved
         selectedProjectID = boardFilter.projectID
     }
@@ -282,16 +285,19 @@ final class AddTaskModel {
     func saveAsIdea() async {
         guard canSaveAsIdea else { return }
         state = .saving
+        outcome("task.start")
         let sent = draft
         var sending = self.sending
         do {
             try await sending.saveAsIdea(sent, projectID: projectID, api: api)
             keep(sending, after: sent)
             state = .saved
+            outcome("task.idea")
             onSaved()
         } catch {
             keep(sending, after: sent)
             state = .failed(ShellCopy.sentence(for: error))
+            outcome(savedWithoutContract ? "task.partial" : "task.failed")
         }
     }
 
@@ -299,16 +305,19 @@ final class AddTaskModel {
     func save() async {
         guard canSave else { return }
         state = .saving
+        outcome("task.start")
         let sent = draft
         var sending = self.sending
         do {
             try await sending.save(sent, projectID: projectID, api: api)
             keep(sending, after: sent)
             state = .saved
+            outcome("task.saved")
             onSaved()
         } catch {
             keep(sending, after: sent)
             state = .failed(ShellCopy.sentence(for: error))
+            outcome(savedWithoutContract ? "task.partial" : "task.failed")
         }
     }
 

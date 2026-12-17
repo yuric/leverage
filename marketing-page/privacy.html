@@ -20,6 +20,7 @@
   <main id="main" class="help-content">
     <h1>Privacy</h1>
     <p>Effective date: 2 December 2026</p>
+    <p>Updated 16 December 2026 to describe optional Mac usage sharing.</p>
     <p>The hosted Leverage account service is operated by <strong>CRMountains LLC</strong>.</p>
     <p>3116 S Mill Ave #295, Tempe, AZ 85282</p>
 
@@ -31,6 +32,11 @@
     <h2>Your Mac and your AI providers</h2>
     <p>Your board, workspace files, and local backups are stored on your Mac. Leverage stores the AI-provider API tokens it manages in macOS Keychain. Provider sign-ins stay in the providers’ own tools. We keep board contents and AI-provider credentials out of the hosted services. Workspace files stay on your Mac too, except the files of an app you deploy as a live app (see Live apps below).</p>
     <p>When you run a task, the selected AI provider receives prompts through your own provider account. Prompts can include task details, acceptance criteria, and answers you’ve supplied. The provider’s tool can read files in the work folder and send relevant contents to the provider. The provider’s terms and privacy policy apply to what it receives.</p>
+
+    <h2>Optional Mac usage sharing</h2>
+    <p>In Settings, you can help us improve Leverage by sharing how you use its main window. This starts off for each account on each Mac. Pointer movement has a separate switch that also starts off. The toolbar shows when sharing is on and lets you stop.</p>
+    <p>If you opt in, the account service receives the app build, a random recording ID, tab and control names defined by the app, timing, click locations, window size and whether saving a task succeeded. With pointer sharing on, it also receives sampled pointer positions. We can replay these paths and clicks on a diagram. Sharing pauses on Credentials and Subscription, and when Needs You or Agents asks for a sign-in code. We never record screen images, typed keys, task text or payment details.</p>
+    <p>These records are linked to your account. We remove them after 14 days during hourly cleanup or when you delete your account. Turning sharing off discards unsent events and stops new uploads. Records already received follow the same retention schedule.</p>
 
     <h2>Live apps</h2>
     <p>If you deploy a live app, the hosting service receives the app’s files: an image built from a snapshot of the task’s work folder. The snapshot and the image leave out <code>.git/</code>, <code>.env</code> and <code>.env.*</code> files, <code>node_modules/</code> and <code>.DS_Store</code>. Nothing is sent unless you approve the deploy.</p>

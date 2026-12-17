@@ -221,6 +221,10 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 ### In flight
 
+- [FR-225 on `codex/macinteractionkit`](https://github.com/yuric/leverage/pull/534)
+  adds optional interaction sharing. Codex is managing this change from
+  2026-12-16 at the owner's request. The Mac release is separate.
+
 #### Orchestration issue 59
 
 The nine items in [#59](https://github.com/yuric/leverage/issues/59)
@@ -4325,6 +4329,10 @@ skeleton's pull request description, as rule AR-004 asks.
     FR-064 column and partial unique index intact.
 
 ## Waiting for the owner
+
+- Review the AI attestation on [#534](https://github.com/yuric/leverage/pull/534),
+  [ADR 0054](adr/0054-optional-mac-interaction-analytics.md) for FR-225
+  and the accompanying privacy copy before releasing the Mac build.
 
 The maintainer’s AI-assistance attestations remain open for the merged
 [native signup](https://github.com/yuric/leverage/pull/167),

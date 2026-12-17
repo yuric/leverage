@@ -25,6 +25,8 @@ module LeverageAccounts
     # holders' names, so none of them is written to the logs either. admin is
     # the admin page's mark, signed like gate, so it names the host as well.
     config.filter_parameters +=%i[password token grant email_address typed_email authorization confirmation image] + [/\Aq\z/, /\Asession\z/, /\Acode\z/, /\Agate\z/, /\Areturn\z/, /\Ahost\z/, /\Afirst_name\z/, /\Alast_name\z/, /\Aadmin\z/]
+    # The bound interaction batch is filtered even at SQL debug level.
+    config.filter_parameters << /\Amac_interaction_events\z/
     # The redirect to a private app's gate names the app's host, which no query filter reaches.
     config.filter_redirect << "/.leverage/gate"
     config.action_mailer.logger = nil

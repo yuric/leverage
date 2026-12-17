@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_07_130000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_16_230000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -170,6 +170,26 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_130000) do
     t.index ["account_id", "kind"], name: "index_hosting_requests_on_account_id_and_kind", unique: true
     t.index ["available_at"], name: "index_hosting_requests_on_available_at"
     t.check_constraint "kind::text = 'state'::text AND (state::text = ANY (ARRAY['active'::character varying, 'disabled'::character varying]::text[])) AND version > 0 OR kind::text = 'teardown'::text AND state IS NULL AND version IS NULL", name: "valid_hosting_request"
+  end
+
+  create_table "mac_interactions", force: :cascade do |t|
+    t.uuid "user_id", null: false
+    t.datetime "received_at", null: false
+    t.integer "schema_version", null: false
+    t.string "app", null: false
+    t.string "build", null: false
+    t.uuid "recording", null: false
+    t.bigint "sequence", null: false
+    t.bigint "elapsed_ms", null: false
+    t.string "section", null: false
+    t.string "kind", null: false
+    t.string "control"
+    t.bigint "key_window_ms"
+    t.bigint "active_ms"
+    t.jsonb "details", null: false
+    t.index ["received_at"], name: "index_mac_interactions_on_received_at"
+    t.index ["recording"], name: "index_mac_interactions_on_recording"
+    t.index ["user_id", "recording", "sequence"], name: "index_mac_interactions_on_event", unique: true
   end
 
   create_table "plan_features", force: :cascade do |t|
@@ -370,6 +390,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_130000) do
   add_foreign_key "checkout_requests", "plans", column: "plan", primary_key: "key"
   add_foreign_key "checkout_requests", "users", on_delete: :cascade
   add_foreign_key "gate_codes", "users", on_delete: :cascade
+  add_foreign_key "mac_interactions", "users", on_delete: :cascade
   add_foreign_key "plan_features", "plans", column: "plan_key", primary_key: "key"
   add_foreign_key "restored_subscription_prices", "users", on_delete: :cascade
   add_foreign_key "stripe_customers", "users"

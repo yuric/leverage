@@ -37,6 +37,11 @@ class UserSession < ApplicationRecord
     scope.where("user_sessions.expires_at > ?", Time.current).find_by(kind: kind, token_digest: Digest::SHA256.hexdigest(token))
   end
 
+  def self.lookup_native_authorization(authorization, require_usable: true)
+    match = /\ABearer ([A-Za-z0-9_-]{43})\z/i.match(authorization.to_s)
+    lookup(match[1], "native", require_usable: require_usable) if match
+  end
+
   def renew_native
     return unless kind == "native"
 
