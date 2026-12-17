@@ -105,7 +105,7 @@ final class InteractionSharing {
         // This is the sole root of the eligible main window. Its SwiftUI
         // background can have a smaller frame than the window's content.
         recorder = InteractionRecorder(
-            app: "leverage", captureArea: .windowContent, checkpointInterval: .seconds(5)
+            app: "leverage", captureArea: .windowContent, checkpointInterval: .seconds(5), visualReplay: true
         ) { [weak queue] event in
             guard gate.isOpen else { return }
             queue?.enqueue(event)

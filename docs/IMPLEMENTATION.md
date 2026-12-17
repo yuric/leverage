@@ -242,6 +242,9 @@ rule of a token provider, and every opencode reply file, is `invented`
   after two uploads failed during a Rules tab transition. A subsequent
   collector storage pause exceeded the old retry limit. The hosted queue
   now retries temporary failures while the session stays open.
+  Schematic layouts use the MacInteractionKit 1.5.0 update described in
+  [ADR 0057](adr/0057-mac-recording-defaults.md). The app's hosted upload
+  regression covers a tagged Projects control with pointer movement off.
 
 #### Orchestration issue 59
 

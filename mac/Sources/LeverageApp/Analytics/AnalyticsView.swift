@@ -1,4 +1,5 @@
 import LeverageKit
+import MacInteractionKit
 import SwiftUI
 
 /// The Analytics section of the Rules tab (FR-155). Built with no
@@ -73,6 +74,7 @@ struct AnalyticsContent: View {
             }
             .fixedSize()
             .accessibilityLabel(AnalyticsCopy.periodLabel.text)
+            .interactionID("analytics.period")
 
             Picker(selection: Binding(get: { model.project }, set: { project in
                 Task { await model.choose(project: project) }
@@ -87,6 +89,7 @@ struct AnalyticsContent: View {
             }
             .fixedSize()
             .accessibilityLabel(AnalyticsCopy.projectLabel.text)
+            .interactionID("analytics.project")
 
             Spacer(minLength: 8)
             if let readAt = model.readAt {
@@ -98,6 +101,7 @@ struct AnalyticsContent: View {
             Button(AnalyticsCopy.refresh.text) { Task { await model.refresh() } }
                 .disabled(model.isReading)
                 .accessibilityHint(AnalyticsCopy.refreshHint.text)
+                .interactionID("analytics.refresh")
         }
     }
 

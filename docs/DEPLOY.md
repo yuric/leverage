@@ -125,6 +125,8 @@ For FR-225, publish the [privacy notice](../marketing-page/privacy.html)
 before distributing the Mac build. The build includes the Leverage
 project's publishable upload key. Confirm the key matches the project in
 the [MacInteractionKit dashboard](https://macinteractionkit.ageoflever.com/).
+Deploy a collector that accepts schema 1 `layout` events before distributing
+the visual replay build.
 
 Check the collector's [ingestion readiness](https://macinteractionkit.ageoflever.com/ready/)
 before recording. HTTP 503 means uploads must wait for storage capacity.
@@ -141,11 +143,11 @@ against an isolated collector.
    timing checkpoint, then switch to another eligible tab. Background the
    app, return to it, and leave the tab. Wait for the batches to arrive.
 3. Open the Leverage project in the dashboard. Check the click count, task
-   outcome, schematic replay with pointer paths, and timing from the
-   checkpoint and tab changes. Confirm that timing excludes the interval
+   outcome, the control layout and pointer paths in replay, and timing from
+   the checkpoint and tab changes. Confirm that timing excludes the interval
    when the window was in the background.
-4. Turn off pointer movement in Settings and confirm that clicks still
-   arrive without pointer paths. Stop recording from the toolbar and
+4. Turn off pointer movement in Settings and confirm that layouts and clicks
+   still arrive without pointer paths. Stop recording from the toolbar and
    confirm that further activity creates no new recordings or events.
    Relaunch and confirm recording stays off. Repeat the upgrade check with
    a saved opt-out from the earlier account-service build.

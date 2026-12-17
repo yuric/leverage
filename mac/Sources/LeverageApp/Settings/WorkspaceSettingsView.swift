@@ -1,3 +1,4 @@
+import MacInteractionKit
 import SwiftUI
 
 struct WorkspaceSettingsView: View {
@@ -48,6 +49,7 @@ struct WorkspaceSettingsContent: View {
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(!model.canSave)
+                .interactionID("workspaceSettings.save")
             }
         }
         .padding(12)

@@ -207,4 +207,77 @@ struct InteractionSharingTests {
         #expect(events.last?.activeMS != nil)
         #expect(Set(events.map(\.recording)).count == 1)
     }
+
+    @Test func projectsReplayIncludesControlGeometryWithPointerMovementOff() async throws {
+        struct LayoutEvent: Decodable {
+            struct Node: Decodable {
+                let id: String?
+                let role: String
+                let rect: [Int]
+            }
+
+            let kind: String
+            let section: String
+            let viewport: CGSize?
+            let nodes: [Node]?
+        }
+
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let account = UUID()
+        defaults.set(false, forKey: "leverage.interactions.v1.\(account.uuidString).movement")
+        let uploadedLayout = Locked<LayoutEvent?>(nil)
+        let sharing = InteractionSharing(account: account, parent: SessionGate(), defaults: defaults) { body, _ in
+            guard let events = try? JSONDecoder().decode([String: [LayoutEvent]].self, from: body)["events"] else {
+                Issue.record("Expected a hosted interaction batch")
+                return .discard
+            }
+            #expect(!String(decoding: body, as: UTF8.self).contains("Private project name"))
+            if let layout = events.first(where: {
+                $0.kind == "layout" && $0.nodes?.contains { $0.id == "project.new" } == true
+            }) {
+                uploadedLayout.update { $0 = layout }
+            }
+            return .accepted
+        }
+        defer { sharing.end() }
+        #expect(sharing.enabled && !sharing.movement)
+
+        let owner = FakeOwnerAPI()
+        let project = Project(id: UUID(), name: "Private project name", goal: "", budget: nil, briefVersion: 0)
+        owner.script { $0.listProjects = { ProjectsList(projects: [project]) } }
+        let model = ProjectsModel(api: owner)
+        await model.load()
+
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 300),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setFrameOrigin(NSPoint(x: -50_000, y: -50_000))
+        window.orderBack(nil)
+        let host = NSHostingView(rootView: ProjectsContent(model: model).recordInteractions(
+            sharing.recorder, section: Navigator.Place.projects,
+            enabled: sharing.enabled, movement: sharing.movement))
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+
+        let deadline = ContinuousClock.now + Patience.scaled(.seconds(8))
+        while uploadedLayout.value == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let layout = try #require(uploadedLayout.value)
+        let control = try #require(layout.nodes?.first { $0.id == "project.new" })
+        #expect(layout.section == "projects")
+        let viewport = try #require(layout.viewport)
+        #expect(viewport == host.bounds.size)
+        #expect(["AXButton", "control"].contains(control.role))
+        let rect = control.rect
+        try #require(rect.count == 4)
+        #expect(rect.prefix(2).allSatisfy { $0 >= 0 })
+        #expect(rect.suffix(2).allSatisfy { $0 > 0 })
+        #expect(CGFloat(rect[0] + rect[2]) <= viewport.width)
+        #expect(CGFloat(rect[1] + rect[3]) <= viewport.height)
+    }
 }
