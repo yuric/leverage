@@ -239,7 +239,9 @@ rule of a token provider, and every opencode reply file, is `invented`
   moving uploads to [hosted MacInteractionKit](adr/0055-hosted-macinteractionkit.md).
   [#535](https://github.com/yuric/leverage/pull/535) shipped in beta 499.
   The owner requested [updated sharing defaults and delivery](adr/0057-mac-recording-defaults.md)
-  after two uploads failed during a Rules tab transition.
+  after two uploads failed during a Rules tab transition. A subsequent
+  collector storage pause exceeded the old retry limit. The hosted queue
+  now retries temporary failures while the session stays open.
 
 #### Orchestration issue 59
 

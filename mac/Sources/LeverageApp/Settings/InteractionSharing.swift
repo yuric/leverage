@@ -92,7 +92,11 @@ final class InteractionSharing {
             case .invalidBatch: return .invalidBatch
             }
         }
-        let queue = InteractionDelivery(capacity: 4096, flushInterval: .seconds(2)) { events in
+        // Hosted ingestion deduplicates by recording and sequence. Keep the head
+        // batch during temporary outages until delivery, withdrawal or teardown.
+        let queue = InteractionDelivery(
+            capacity: 4096, flushInterval: .seconds(2), retryPolicy: .untilCancelled
+        ) { events in
             await sender.send(events)
         }
         self.movement = movement

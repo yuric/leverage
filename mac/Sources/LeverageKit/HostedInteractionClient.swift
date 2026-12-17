@@ -19,6 +19,7 @@ public struct HostedInteractionClient: Sendable {
     private let sessions: any SessionStoring
     private let gate: SessionGate
     private let session: URLSession
+    private let wait: @Sendable (Duration) async throws -> Void
     let endpoint: URL
 
     public init(sessions: any SessionStoring, gate: SessionGate) {
@@ -27,11 +28,13 @@ public struct HostedInteractionClient: Sendable {
 
     init(
         sessions: any SessionStoring, gate: SessionGate, session: URLSession,
-        origin: URL = URL(string: "https://macinteractionkit.ageoflever.com")!
+        origin: URL = URL(string: "https://macinteractionkit.ageoflever.com")!,
+        wait: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.sessions = sessions
         self.gate = gate
         self.session = session
+        self.wait = wait
         endpoint = origin.appending(path: "v1/batch")
     }
 
@@ -56,6 +59,14 @@ public struct HostedInteractionClient: Sendable {
                 for: request, on: session, delegate: NoAccountRedirects.shared, while: gate)
             guard !Task.isCancelled, gate.isOpen, let http = response as? HTTPURLResponse else {
                 return .discard
+            }
+            // The collector sends delta-seconds for capacity or rate limits.
+            // Keep its minimum delay cancellable within the single delivery task.
+            if http.statusCode == 429 || http.statusCode == 503,
+               let value = http.value(forHTTPHeaderField: "Retry-After"),
+               let seconds = Int(value), seconds > 0 {
+                try await wait(.seconds(min(seconds, 3600)))
+                guard !Task.isCancelled, gate.isOpen else { return .discard }
             }
             switch http.statusCode {
             case 204: return .accepted
