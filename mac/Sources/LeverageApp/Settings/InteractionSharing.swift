@@ -19,7 +19,6 @@ final class InteractionSharing {
     @ObservationIgnored private var ended = false
     private(set) var recorder: InteractionRecorder?
     private(set) var movement = false
-    private(set) var screenshots = false
     var enabled: Bool { recorder != nil }
 
     init(account: UUID, parent: SessionGate, defaults: UserDefaults = .standard,
@@ -32,7 +31,7 @@ final class InteractionSharing {
         self.parent = parent
         self.upload = upload
         self.uploadImage = uploadImage
-        if parent.isOpen, preference() { start(movement: preference(".movement"), screenshots: screenshotChoice) }
+        if parent.isOpen, preference() { start(movement: preference(".movement")) }
     }
 
     // Missing and explicitly disabled preferences must remain distinguishable.
@@ -43,30 +42,18 @@ final class InteractionSharing {
         return defaults.object(forKey: previous) == nil || defaults.bool(forKey: previous)
     }
 
-    // Screenshots start off and have no legacy preference: only a saved on switch counts.
-    private var screenshotChoice: Bool { defaults.bool(forKey: key + ".screenshots") }
-
     func setEnabled(_ on: Bool) {
         guard !ended, parent.isOpen, on != enabled else { return }
         stop()
         defaults.set(on, forKey: key)
-        if on { start(movement: preference(".movement"), screenshots: screenshotChoice) }
+        if on { start(movement: preference(".movement")) }
     }
 
     func setMovement(_ on: Bool) {
         guard !ended, parent.isOpen, enabled, on != movement else { return }
-        let pictures = screenshots
         stop()
         defaults.set(on, forKey: key + ".movement")
-        start(movement: on, screenshots: pictures)
-    }
-
-    func setScreenshots(_ on: Bool) {
-        guard !ended, parent.isOpen, enabled, on != screenshots else { return }
-        let moving = movement
-        stop()
-        defaults.set(on, forKey: key + ".screenshots")
-        start(movement: moving, screenshots: on)
+        start(movement: on)
     }
 
     func end() {
@@ -99,10 +86,9 @@ final class InteractionSharing {
         delivery = nil
         images = nil
         movement = false
-        screenshots = false
     }
 
-    private func start(movement: Bool, screenshots: Bool) {
+    private func start(movement: Bool) {
         let gate = SessionGate(parent: parent)
         let sender = HostedBatchSender { [upload] body in
             guard gate.isOpen else { return .discard }
@@ -121,36 +107,33 @@ final class InteractionSharing {
             await sender.send(events)
         }
         self.movement = movement
-        self.screenshots = screenshots
         consent = gate
         delivery = queue
         // This is the sole root of the eligible main window. Its SwiftUI
         // background can have a smaller frame than the window's content.
         let recorder = InteractionRecorder(
             app: "leverage", captureArea: .windowContent, checkpointInterval: .seconds(5), visualReplay: true,
-            screenshots: screenshots
+            screenshots: true
         ) { [weak queue] event in
             guard gate.isOpen else { return }
             queue?.enqueue(event)
             if event.kind == .sectionLeft { queue?.flush() }
         }
-        // Pictures upload beside the ordered events. The SDK renders none without this handler,
-        // and the screens that pause recording are never pictured.
-        if screenshots {
-            let images = InteractionFrameDelivery { [uploadImage] frame in
-                guard gate.isOpen else { return .discard }
-                switch await uploadImage(frame.jpeg, frame.sha256, gate) {
-                case .accepted: return .accepted
-                case .retry: return .retry
-                case .discard, .invalidBatch: return .discard
-                }
+        // Pictures are part of sharing and upload beside the ordered events. The screens
+        // that pause recording are never pictured, and stop() discards waiting pictures.
+        let images = InteractionFrameDelivery { [uploadImage] frame in
+            guard gate.isOpen else { return .discard }
+            switch await uploadImage(frame.jpeg, frame.sha256, gate) {
+            case .accepted: return .accepted
+            case .retry: return .retry
+            case .discard, .invalidBatch: return .discard
             }
-            recorder.frames = { [weak images] frame in
-                guard gate.isOpen else { return }
-                images?.enqueue(frame)
-            }
-            self.images = images
         }
+        recorder.frames = { [weak images] frame in
+            guard gate.isOpen else { return }
+            images?.enqueue(frame)
+        }
+        self.images = images
         self.recorder = recorder
     }
 }
@@ -169,13 +152,6 @@ struct InteractionSettings: View {
             Toggle(AccountSettingsCopy.shareMovement.text, isOn: Binding(
                 get: { sharing.movement }, set: { sharing.setMovement($0) }))
                 .disabled(!sharing.enabled)
-            Toggle(AccountSettingsCopy.shareScreenshots.text, isOn: Binding(
-                get: { sharing.screenshots }, set: { sharing.setScreenshots($0) }))
-                .disabled(!sharing.enabled)
-            Text(AccountSettingsCopy.screenshotsSummary.text)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 8)

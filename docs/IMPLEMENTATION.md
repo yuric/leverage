@@ -245,9 +245,9 @@ rule of a token provider, and every opencode reply file, is `invented`
   Schematic layouts use the MacInteractionKit 1.5.0 update described in
   [ADR 0057](adr/0057-mac-recording-defaults.md). The app's hosted upload
   regression covers a tagged Projects control with pointer movement off.
-  The owner then requested optional screenshots: MacInteractionKit 1.6.0
-  and a separate "Also share screenshots" switch, off by default, as
-  described in [ADR 0058](adr/0058-mac-interaction-screenshots.md).
+  The owner then asked for screenshots as part of sharing, with
+  MacInteractionKit 1.6.0, as described in
+  [ADR 0058](adr/0058-mac-interaction-screenshots.md).
 
 #### Orchestration issue 59
 

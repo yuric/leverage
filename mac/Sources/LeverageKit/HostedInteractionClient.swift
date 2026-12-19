@@ -3,8 +3,8 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// Sends one batch, or one screenshot the owner opted in to, of optional Mac interaction
-/// analytics to Leverage’s MacInteractionKit project.
+/// Sends one batch, or one screenshot, of optional Mac interaction analytics to Leverage’s
+/// MacInteractionKit project.
 public struct HostedInteractionClient: Sendable {
     public enum Result: Sendable, Equatable {
         case accepted

@@ -148,15 +148,17 @@ test('privacy.html explains Mac usage recording defaults, controls and exclusion
   assert.match(page, /time in each eligible tab while Leverage is active and its window is focused/)
   assert.match(page, /checkpoints and when you switch tabs/)
   assert.match(page, /Recording pauses on Credentials and Subscription, during sign-in code entry, and while an attached sheet is open/)
-  assert.match(page, /never record activity outside Leverage, screen images, typed keys, user content, credentials or payment details/)
-  assert.match(page, /Turning sharing off discards unsent events and stops new uploads/)
+  assert.match(page, /while an attached sheet is open, and no pictures are taken there/)
+  assert.match(page, /never record activity outside Leverage, other apps or windows, video, typed keys, credentials or payment details/)
+  assert.match(page, /Turning sharing off discards unsent events and pictures and stops new uploads/)
 })
 
 test('privacy.html explains where Mac usage records go and when they are deleted', () => {
   const page = marketingPage('privacy.html')
   assert.match(page, /newer builds send these records to the hosted MacInteractionKit service/i)
-  assert.match(page, /without your Leverage account ID, account token or workspace data/)
-  assert.match(page, /automatically removes recordings after 14 days/)
+  assert.match(page, /without your Leverage account ID or account token/)
+  assert.match(page, /Pictures can show workspace data that appears in the window/)
+  assert.match(page, /automatically removes recordings and their pictures after 14 days/)
   assert.match(page, /deleting your Leverage account leaves those recordings on their own retention schedule/i)
   assert.match(page, /for older builds that sent records to the Leverage account service, that service removes records after 14 days or when you delete your account/i)
 })
@@ -164,9 +166,10 @@ test('privacy.html explains where Mac usage records go and when they are deleted
 test('privacy.html explains which parts of the interface a Mac usage replay shows', () => {
   const page = marketingPage('privacy.html')
   assert.match(page, /types, sizes and positions of visible controls/)
-  assert.match(page, /Replay shows clicks and pointer paths over those control shapes/)
+  assert.match(page, /a picture of the main window shortly after each click and tab change/)
+  assert.match(page, /can show your email address, tasks, chats, project names and other text in the window/)
+  assert.match(page, /Replay shows clicks and pointer paths over those pictures, or over the control shapes when a picture is missing/)
   assert.match(page, /Controls without a fixed identifier appear as unnamed shapes/)
-  assert.match(page, /Replay also omits video, control labels, control values and visible text/)
 })
 
 test('privacy.html is accurate about Hosted apps', () => {

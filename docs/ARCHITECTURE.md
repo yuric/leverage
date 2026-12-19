@@ -1370,7 +1370,7 @@ the stability rules.
 
 | Interface | Defined in |
 | --- | --- |
-| Optional Mac interactions (FR-225) | `POST https://macinteractionkit.ageoflever.com/v1/batch` with the Leverage project's publishable app key as bearer. With "Also share screenshots" on, each picture goes to `PUT https://macinteractionkit.ageoflever.com/v1/frames/<sha256>` with the same key. The [MacInteractionKit wire contract](https://github.com/yuric/MacInteractionKit/blob/e2a31aed28bb7ec0515f8345173d2555ec358009/Service/README.md#wire-contract) defines schema 1 layout and frame events, batching and deduplication. Older builds use the [legacy account endpoint](../accounts/README.md#mac-interaction-analytics). |
+| Optional Mac interactions (FR-225) | `POST https://macinteractionkit.ageoflever.com/v1/batch` with the Leverage project's publishable app key as bearer. Each picture goes to `PUT https://macinteractionkit.ageoflever.com/v1/frames/<sha256>` with the same key. The [MacInteractionKit wire contract](https://github.com/yuric/MacInteractionKit/blob/e2a31aed28bb7ec0515f8345173d2555ec358009/Service/README.md#wire-contract) defines schema 1 layout and frame events, batching and deduplication. Older builds use the [legacy account endpoint](../accounts/README.md#mac-interaction-analytics). |
 | The agent, owner and helper HTTP interfaces | `api/contract/openapi.json` (OpenAPI 3.1, tags `agent`, `owner`, `helper`) |
 | Which operations are served | `Leverage::Http::RouteTable` (`api/lib/leverage/http/route_table.rb`); `config/routes.rb` draws each from the registry's method and path |
 | Events: types and payloads | `api/contract/registry.json` and `api/contract/payloads/<type>.v<n>.json` |
@@ -1948,4 +1948,4 @@ missing from this list):
 - [0055. Send Mac interactions to hosted MacInteractionKit](adr/0055-hosted-macinteractionkit.md) (Superseded by 0057)
 - [0056. Route accounts through an HTTP API](adr/0056-accounts-http-api.md) (Accepted)
 - [0057. Mac recording defaults and delivery](adr/0057-mac-recording-defaults.md) (Accepted)
-- [0058. Optional screenshots in Mac interaction sharing](adr/0058-mac-interaction-screenshots.md) (Accepted)
+- [0058. Screenshots in Mac interaction sharing](adr/0058-mac-interaction-screenshots.md) (Accepted)
