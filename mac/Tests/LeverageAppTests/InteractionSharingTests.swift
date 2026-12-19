@@ -51,6 +51,44 @@ struct InteractionSharingTests {
         #expect(reopened.recorder == nil)
     }
 
+    @Test func screenshotsStartOffAndFollowOnlyTheirOwnSavedSwitch() throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let owner = UUID()
+        let parent = SessionGate()
+        func make(_ account: UUID) -> InteractionSharing {
+            InteractionSharing(account: account, parent: parent, defaults: defaults) { _, _ in .discard }
+        }
+        // An earlier opt-in to sharing never turns pictures on.
+        defaults.set(true, forKey: "leverage.interactions.v1." + owner.uuidString)
+        defaults.set(true, forKey: "leverage.interactions.macinteractionkit.v1." + owner.uuidString)
+        let sharing = make(owner)
+        #expect(sharing.enabled && sharing.movement && !sharing.screenshots)
+        #expect(try #require(sharing.recorder).frames == nil)
+        let old = try #require(sharing.recorder)
+        sharing.setScreenshots(true)
+        #expect(sharing.screenshots && sharing.movement)
+        #expect(sharing.recorder !== old)
+        #expect(try #require(sharing.recorder).frames != nil)
+        #expect(make(owner).screenshots)
+        #expect(!make(UUID()).screenshots)
+        sharing.setMovement(false)
+        #expect(sharing.screenshots && !sharing.movement)
+        sharing.setEnabled(false)
+        #expect(!sharing.screenshots && sharing.recorder == nil)
+        sharing.setScreenshots(false)
+        sharing.setEnabled(true)
+        #expect(sharing.screenshots && !sharing.movement)
+        sharing.setScreenshots(false)
+        #expect(!sharing.screenshots)
+        #expect(try #require(sharing.recorder).frames == nil)
+        #expect(!make(owner).screenshots)
+        sharing.end()
+        sharing.setScreenshots(true)
+        #expect(!sharing.screenshots && sharing.recorder == nil)
+    }
+
     @Test func priorAccountAndHostedOptOutsSurviveUpgrade() throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))

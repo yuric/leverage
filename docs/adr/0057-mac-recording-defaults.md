@@ -5,6 +5,10 @@ Status: Accepted
 This supersedes [ADR 0055](0055-hosted-macinteractionkit.md) at the
 owner’s request for FR-225.
 
+[ADR 0058](0058-mac-interaction-screenshots.md) supersedes the statement
+below that layout events omit screen images, when the owner turns on
+screenshots.
+
 ## Context
 
 The hosted collector rejects an entire invalid request. A SwiftUI

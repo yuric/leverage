@@ -1370,7 +1370,7 @@ the stability rules.
 
 | Interface | Defined in |
 | --- | --- |
-| Optional Mac interactions (FR-225) | `POST https://macinteractionkit.ageoflever.com/v1/batch` with the Leverage project's publishable app key as bearer. The [MacInteractionKit wire contract](https://github.com/yuric/MacInteractionKit/blob/232d4abb073dcd6828d51c47dd0bd429fe07a985/Service/README.md#wire-contract) defines schema 1 layout events, batching and deduplication. Older builds use the [legacy account endpoint](../accounts/README.md#mac-interaction-analytics). |
+| Optional Mac interactions (FR-225) | `POST https://macinteractionkit.ageoflever.com/v1/batch` with the Leverage project's publishable app key as bearer. With "Also share screenshots" on, each picture goes to `PUT https://macinteractionkit.ageoflever.com/v1/frames/<sha256>` with the same key. The [MacInteractionKit wire contract](https://github.com/yuric/MacInteractionKit/blob/e2a31aed28bb7ec0515f8345173d2555ec358009/Service/README.md#wire-contract) defines schema 1 layout and frame events, batching and deduplication. Older builds use the [legacy account endpoint](../accounts/README.md#mac-interaction-analytics). |
 | The agent, owner and helper HTTP interfaces | `api/contract/openapi.json` (OpenAPI 3.1, tags `agent`, `owner`, `helper`) |
 | Which operations are served | `Leverage::Http::RouteTable` (`api/lib/leverage/http/route_table.rb`); `config/routes.rb` draws each from the registry's method and path |
 | Events: types and payloads | `api/contract/registry.json` and `api/contract/payloads/<type>.v<n>.json` |
@@ -1827,7 +1827,7 @@ Each choice is recorded in the ADR named beside it.
 | Ruby and Rails | Ruby 4.0.10 (image `ruby:4.0.10-slim` in a build from source, built into the native runtime in the public app), Rails 8.1.4.1; gem versions fixed in `api/Gemfile.lock` | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | PostgreSQL version | 17.12 (image `postgres:17.12-trixie` in a build from source, bundled in the native runtime in the public app) | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | API checks | Minitest, RuboCop (`rubocop-rails-omakase`); no security scanner (question 6 in [IMPLEMENTATION.md](IMPLEMENTATION.md#questions-for-the-owner)) | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
-| Mac interaction capture | MacInteractionKit 1.5.0 in LeverageApp only. The immutable SwiftPM revision is in `mac/Package.swift`. | [ADR 0057](adr/0057-mac-recording-defaults.md) |
+| Mac interaction capture | MacInteractionKit 1.6.0 in LeverageApp only. The immutable SwiftPM revision is in `mac/Package.swift`. | [ADR 0057](adr/0057-mac-recording-defaults.md), [ADR 0058](adr/0058-mac-interaction-screenshots.md) |
 | Swift | Swift tools version 6.2, macOS 14 or later. Public Mac builds link Sparkle 2.9.5 for owner-initiated installation ([ADR 0027](adr/0027-owner-initiated-mac-updates.md)) | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | Swift tests | Swift Testing | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | Continuous integration | GitHub Actions: `ubuntu-24.04` for the API, the import check and the `e2e` job (the whole loop, with the helper and the runner built for Linux), `macos-26` for Swift and the app bundle | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md), [ADR 0005](adr/0005-code-units-of-the-core-loop.md) |
@@ -1948,3 +1948,4 @@ missing from this list):
 - [0055. Send Mac interactions to hosted MacInteractionKit](adr/0055-hosted-macinteractionkit.md) (Superseded by 0057)
 - [0056. Route accounts through an HTTP API](adr/0056-accounts-http-api.md) (Accepted)
 - [0057. Mac recording defaults and delivery](adr/0057-mac-recording-defaults.md) (Accepted)
+- [0058. Optional screenshots in Mac interaction sharing](adr/0058-mac-interaction-screenshots.md) (Accepted)

@@ -150,6 +150,68 @@ struct HostedInteractionClientTests {
         #expect(fixture.requests.count == 1)
     }
 
+    private static let image = Data([0xFF, 0xD8, 0xFF, 0xE0]) + Data(repeating: 0x20, count: 60)
+    private static let hash = String(repeating: "0123456789abcdef", count: 4)
+
+    @Test("production screenshots go to the fixed HTTPS image endpoint")
+    func productionImageEndpoint() {
+        let client = HostedInteractionClient(sessions: FakeSessionStore(), gate: SessionGate())
+        #expect(client.images.absoluteString == "https://macinteractionkit.ageoflever.com/v1/frames")
+    }
+
+    @Test("puts a screenshot under its hash with the public project key and never the native bearer")
+    func uploadImage() async throws {
+        let fixture = Fixture([.init(status: 204, json: "")])
+        #expect(await fixture.client.uploadImage(Self.image, sha256: Self.hash) == .accepted)
+        let request = try #require(fixture.requests.first)
+        #expect(request.url?.absoluteString == "https://\(fixture.host)/v1/frames/\(Self.hash)")
+        #expect(request.method == "PUT")
+        #expect(request.header("Content-Type") == "image/jpeg")
+        let authorization = try #require(request.header("Authorization"))
+        #expect(authorization.hasPrefix("Bearer mik_"))
+        #expect(authorization.count == 43)
+        #expect(!authorization.contains("made-up-native-session"))
+        #expect(request.header("Cookie") == nil)
+        #expect(request.body == Self.image)
+    }
+
+    @Test("sends no empty, oversized or misnamed screenshot, and permits the exact limit")
+    func imageLimits() async {
+        let fixture = Fixture([.init(status: 204, json: "")])
+        let atLimit = Self.image + Data(repeating: 0x20, count: 1_048_576 - Self.image.count)
+        #expect(await fixture.client.uploadImage(Data(), sha256: Self.hash) == .discard)
+        #expect(await fixture.client.uploadImage(atLimit + Data([0x20]), sha256: Self.hash) == .discard)
+        for name in [Self.hash.uppercased(), String(Self.hash.dropLast()), "../batch", Self.hash + "0"] {
+            #expect(await fixture.client.uploadImage(Self.image, sha256: name) == .discard, "\(name)")
+        }
+        #expect(fixture.requests.isEmpty)
+        #expect(await fixture.client.uploadImage(atLimit, sha256: Self.hash) == .accepted)
+        #expect(fixture.requests.count == 1)
+    }
+
+    @Test("sends no screenshot without an open hosted session and consent")
+    func imageNeedsSessionAndConsent() async {
+        let fixture = Fixture([.init(status: 204, json: "")])
+        fixture.store.token.value = nil
+        #expect(await fixture.client.uploadImage(Self.image, sha256: Self.hash) == .discard)
+        fixture.store.token.value = "made-up-native-session"
+        fixture.gate.close()
+        #expect(await fixture.client.uploadImage(Self.image, sha256: Self.hash) == .discard)
+        #expect(fixture.requests.isEmpty)
+    }
+
+    @Test(
+        "discards a rejected screenshot and retries only temporary failures",
+        arguments: [
+            (200, HostedInteractionClient.Result.discard), (400, .discard), (401, .discard), (413, .discard),
+            (415, .discard), (408, .retry), (429, .retry), (500, .retry), (503, .retry),
+        ])
+    func imageResponses(status: Int, expected: HostedInteractionClient.Result) async {
+        let fixture = Fixture([.init(status: status, json: ""), .init(status: 204, json: "")]) { _ in }
+        #expect(await fixture.client.uploadImage(Self.image, sha256: Self.hash) == expected)
+        #expect(fixture.requests.count == 1)
+    }
+
     @Test(
         "returns the transport outcome without a second attempt",
         arguments: [

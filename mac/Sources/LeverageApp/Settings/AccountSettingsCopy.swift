@@ -1,7 +1,7 @@
 /// The owner-facing sentences of Settings' Leverage account section (FR-086).
 enum AccountSettingsCopy: OwnerFacingCopy {
     case heading, summary, deleteButton
-    case shareUsage, shareSummary, shareMovement, sharing, paused, stopSharing
+    case shareUsage, shareSummary, shareMovement, shareScreenshots, screenshotsSummary, sharing, paused, stopSharing
     case sheetTitle, whatIsDeleted, whatStays, subscription, exportOffer, exportButton
     case passwordLabel, understood, cancel, confirm, busy
     case wrongPassword, signedOut, rateLimited, subscriptionRunning, billingUnavailable, lastAdmin, unconfirmed
@@ -12,8 +12,14 @@ enum AccountSettingsCopy: OwnerFacingCopy {
         case .shareSummary:
             "Sharing starts on. MacInteractionKit receives tabs, timing, clicks, pointer paths, task-save results "
                 + "and control layouts. We keep these schematic replays for 14 days, even if you delete your account. "
-                + "Recordings omit account IDs, screen images, video, labels and text."
+                + "Recordings omit account IDs, video, labels and text. They include pictures of this window only "
+                + "if you also share screenshots."
         case .shareMovement: "Also share pointer movement"
+        case .shareScreenshots: "Also share screenshots"
+        case .screenshotsSummary:
+            "Off unless you turn it on. After each click or tab change, sends a picture of this window. It can "
+                + "show your email address, tasks, chats and project names. Credentials, billing and sign-in codes "
+                + "are never pictured."
         case .sharing: "Recording · Stop"
         case .paused: "Sharing paused"
         case .stopSharing: "Stop sharing on this Mac"
