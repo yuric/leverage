@@ -51,6 +51,30 @@ struct InteractionSharingTests {
         #expect(reopened.recorder == nil)
     }
 
+    @Test func picturesComeWithSharingAndStopWithIt() throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let owner = UUID()
+        let parent = SessionGate()
+        func make(_ account: UUID) -> InteractionSharing {
+            InteractionSharing(account: account, parent: parent, defaults: defaults) { _, _ in .discard }
+        }
+        let sharing = make(owner)
+        #expect(sharing.enabled)
+        #expect(try #require(sharing.recorder).frames != nil)
+        sharing.setMovement(false)
+        #expect(try #require(sharing.recorder).frames != nil)
+        sharing.setEnabled(false)
+        #expect(sharing.recorder == nil)
+        // A saved opt-out keeps pictures off with everything else.
+        #expect(make(owner).recorder == nil)
+        sharing.setEnabled(true)
+        #expect(try #require(sharing.recorder).frames != nil)
+        sharing.end()
+        #expect(sharing.recorder == nil)
+    }
+
     @Test func priorAccountAndHostedOptOutsSurviveUpgrade() throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))

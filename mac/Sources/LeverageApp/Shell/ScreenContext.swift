@@ -342,7 +342,9 @@ final class ScreenContext {
         self.interactions = nil
         #else
         if let account = subscriptionAccount, let gate, let sessions = runtime.hostedAccount?.openSession {
-            self.interactions = InteractionSharing(account: account, parent: gate) { data, consent in
+            self.interactions = InteractionSharing(account: account, parent: gate, uploadImage: { jpeg, sha256, consent in
+                await HostedInteractionClient(sessions: sessions, gate: consent).uploadImage(jpeg, sha256: sha256)
+            }) { data, consent in
                 await HostedInteractionClient(sessions: sessions, gate: consent).upload(data)
             }
         } else {

@@ -10,9 +10,11 @@ enum AccountSettingsCopy: OwnerFacingCopy {
         switch self {
         case .shareUsage: "Share how I use Leverage on this Mac"
         case .shareSummary:
-            "Sharing starts on. MacInteractionKit receives tabs, timing, clicks, pointer paths, task-save results "
-                + "and control layouts. We keep these schematic replays for 14 days, even if you delete your account. "
-                + "Recordings omit account IDs, screen images, video, labels and text."
+            "Sharing starts on. MacInteractionKit receives tabs, timing, clicks, pointer paths, task-save results, "
+                + "control layouts and a picture of this window after each click or tab change. Pictures can show "
+                + "your email address, tasks, chats and project names. Credentials, billing and sign-in codes are "
+                + "never pictured. We keep these replays for 14 days, even if you delete your account. Recordings "
+                + "omit account IDs, typed keys and video."
         case .shareMovement: "Also share pointer movement"
         case .sharing: "Recording · Stop"
         case .paused: "Sharing paused"
