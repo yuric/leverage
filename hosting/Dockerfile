@@ -1,7 +1,7 @@
 # The hosting service's test image: Ruby 3.4, as on Lambda's ruby3.4 runtime, the locked
 # gems and the code. The Lambda functions themselves run from a zip on
 # Lambda's managed Ruby runtime (hosting/README.md, Packaging).
-FROM docker.io/library/ruby:3.4.13-slim@sha256:d1495ff8630c2f86d61f9bda1b8951851f90274aa840c7e62e97876f7c4b3130 AS base
+FROM docker.io/library/ruby:3.4.13-slim@sha256:b52345aadece7434239b7d331ac4e812e79ebbb1d27b9180b2c2685e880fdd8d AS base
 WORKDIR /hosting
 ENV BUNDLE_FROZEN=true
 
